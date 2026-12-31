@@ -41,6 +41,8 @@ vi.mock("../lib/api-client", () => ({
 			: fallback,
 }));
 
+const uploadCloudAttachment = vi.hoisted(() => vi.fn());
+vi.mock("../lib/cloud-attachments", () => ({ uploadCloudAttachment }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ POST: postMock }) }));
 
 const hookState = vi.hoisted(() => ({
@@ -67,7 +69,7 @@ const hookState = vi.hoisted(() => ({
 	setAnnotationMode: vi.fn(),
 	annotationAction: vi.fn(),
 	annotationMode: false,
-	annotationState: { count: 0, screenshotCount: 0, hasDraft: false },
+	annotationState: { count: 0, screenshotCount: 0, hasDraft: false } as { count: number; screenshotCount: number; hasDraft: boolean; stale?: true },
 	runtimeState: { connected: true, connecting: false, rejected: false } as BrowserRuntimeState | null,
 	tabs: [
 		{ id: "t1", url: "", title: "", active: true },
@@ -166,6 +168,7 @@ it("keeps a dragged browser tab inside the current tab strip bounds", () => {
 	expect(constrain(760, 1060, -300)).toMatchObject({ x: 110, y: 0 });
 });
 
+let annotationCount = 0;
 function annotationPayload(
 	body: string,
 	options: { selector?: string; tag?: string; width?: number; height?: number } = {},
@@ -185,7 +188,7 @@ function annotationPayload(
 			page: { url: "http://localhost:5173/", title: "Preview" },
 			annotations: [
 				{
-					id: "annotation-1",
+					id: `annotation-${(annotationCount += 1)}`,
 					number: 1,
 					kind: "comment",
 					body,
@@ -1865,6 +1868,15 @@ describe("BrowserPanel", () => {
 		expect(hookState.annotationAction).toHaveBeenCalledWith("discard-all");
 	});
 
+	it("offers neither Send nor Discard while the agent's page and the overlay disagree on the batch", () => {
+		hookState.navState = { ...hookState.navState, url: "https://example.test/docs" };
+		hookState.annotationMode = true;
+		hookState.annotationState = { count: 2, screenshotCount: 0, hasDraft: false, stale: true };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		expect(screen.getByRole("button", { name: "Send annotations" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Discard all comments" })).toBeDisabled();
+	});
+
 	it("renders the empty annotation placeholder text in the annotation context area", async () => {
 		hookState.navState = { ...hookState.navState, url: "https://example.test/docs" };
 		hookState.annotationMode = true;
@@ -2237,6 +2249,123 @@ describe("BrowserPanel", () => {
 		const retryBody = postMock.mock.calls[1][1].body as { message: string };
 		expect(retryBody.message).toContain("Keep my original annotation request.");
 		expect(retryBody.message).toContain("button#save");
+	});
+
+	it("retries a batch too long for one message without sending its first part again", async () => {
+		postMock
+			.mockResolvedValueOnce({ data: {} })
+			.mockResolvedValueOnce({ error: { message: "Orchestrator daemon is not ready." } })
+			.mockResolvedValueOnce({ data: {} });
+		hookState.navState = { ...hookState.navState, url: "http://localhost:5173/" };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		const bodies = ["first", "second", "third"].map((name) => `${name} ${"word ".repeat(240)}`.trim());
+		const payload = annotationPayload(bodies[0]!);
+		for (const body of bodies.slice(1)) payload.session.annotations.push(...annotationPayload(body).session.annotations);
+
+		act(() => annotationSubmitListeners.forEach((listener) => listener(payload)));
+		expect(await screen.findByText("Orchestrator daemon is not ready.")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: /retry annotation/i }));
+		expect(await screen.findByText("Sent")).toBeInTheDocument();
+
+		const messages = postMock.mock.calls.map(([, input]) => (input.body as { message: string }).message);
+		expect(messages).toHaveLength(3);
+		expect(messages[2]).toBe(messages[1]);
+		for (const body of bodies) expect(messages[0] + messages[1]).toContain(`Comment: ${body}`);
+	});
+
+	it("sends a Cloud session's annotations to the control plane, and only the rest again after a failure", async () => {
+		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
+		uploadCloudAttachment.mockReset().mockResolvedValue({ id: "file-1", fileName: "annotation-1.png" });
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", orgId: "org-1", attachments: true };
+		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl: "https://agent.example/" }));
+		const payload = { ...annotationPayload(`${"word ".repeat(1_200)}end`), snapshot: { mimeType: "image/png", data: "cG5n" } };
+
+		act(() => result.current.enqueue(payload));
+		await waitFor(() => expect(result.current).toMatchObject({ status: "error", error: "Cloud is away." }));
+		act(() => result.current.retryQueued());
+		await waitFor(() => expect(result.current.status).toBe("sent"));
+
+		expect(postMock).not.toHaveBeenCalled();
+		expect(uploadCloudAttachment).toHaveBeenCalledTimes(1);
+		const calls = sendSessionMessage.mock.calls;
+		expect(calls).toHaveLength(3);
+		expect(calls[0].slice(0, 2)).toEqual(["org-1", "sess-1"]);
+		expect(calls[2][2]).toEqual({ attachmentIds: ["file-1"], text: expect.stringContaining("- annotation-1.png") });
+		expect(calls[2][2].text).toContain("end");
+		// The retry repeats the failed message, under its key, and not the one that arrived.
+		expect(calls[2]).toEqual(calls[1]);
+		expect(calls[1][3].idempotencyKey).not.toBe(calls[0][3].idempotencyKey);
+	});
+
+	it("replaces a failed batch that is submitted again", async () => {
+		postMock.mockResolvedValueOnce({ error: { message: "Away." } }).mockResolvedValue({ data: {} });
+		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", navUrl: "http://localhost:5173/" }));
+		const payload = annotationPayload("Make it blue.");
+		act(() => result.current.enqueue(payload));
+		await waitFor(() => expect(result.current.status).toBe("error"));
+		act(() => result.current.enqueue({ ...payload, sessionToken: "again" }));
+		await waitFor(() => expect(result.current.status).toBe("sent"));
+		expect(postMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("continues a Cloud batch that is submitted again after the panel lost its page", async () => {
+		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", orgId: "org-1", attachments: false };
+		const { result, rerender } = renderHook(({ navUrl }) => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl }), {
+			initialProps: { navUrl: "https://agent.example/" },
+		});
+		const payload = annotationPayload(`${"word ".repeat(1_200)}end`);
+		act(() => result.current.enqueue(payload));
+		await waitFor(() => expect(result.current.status).toBe("error"));
+		rerender({ navUrl: "" });
+		rerender({ navUrl: "https://agent.example/" });
+		act(() => result.current.enqueue({ ...payload, sessionToken: "again" }));
+		await waitFor(() => expect(result.current.status).toBe("sent"));
+		const calls = sendSessionMessage.mock.calls;
+		expect(calls).toHaveLength(3);
+		expect(calls[2]).toEqual(calls[1]);
+	});
+
+	it.each([false, true])("sends only what is new of a failed Cloud batch submitted again with another comment (queue reset: %s)", async (reset) => {
+		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", orgId: "org-1", attachments: false };
+		const { result, rerender } = renderHook(({ navUrl }) => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl }), {
+			initialProps: { navUrl: "https://agent.example/" },
+		});
+		const words = Array.from({ length: 1_500 }, (_, index) => `w${index}`);
+		const payload = annotationPayload(words.join(" "));
+		act(() => result.current.enqueue(payload));
+		await waitFor(() => expect(result.current.status).toBe("error"));
+		if (reset) {
+			rerender({ navUrl: "" });
+			rerender({ navUrl: "https://agent.example/" });
+		}
+		const annotations = [...payload.session.annotations, ...annotationPayload("One more thing.").session.annotations];
+		act(() => result.current.enqueue({ ...payload, sessionToken: "again", session: { ...payload.session, annotations } }));
+		await waitFor(() => expect(result.current.status).toBe("sent"));
+
+		const calls = sendSessionMessage.mock.calls;
+		expect(calls[2]).toEqual(calls[1]);
+		// Every word once and in order: the untried rest goes on where the tried message ended.
+		const comments = [calls[0], ...calls.slice(2)].flatMap((call) => [...(call[2].text as string).matchAll(/^Comment: (.*)$/gm)].map(([, comment]) => comment));
+		expect(comments.length).toBeGreaterThan(3);
+		expect(comments.join(" ")).toBe(`${words.join(" ")} One more thing.`);
+		// The interrupted parts keep their numbers to the end; the addition is a message of its own.
+		const total = calls.length - 2;
+		const part = (call: (typeof calls)[number]) => /^Part: (.*)$/m.exec(call[2].text)?.[1];
+		expect([calls[0], ...calls.slice(2)].map(part)).toEqual([...Array.from({ length: total }, (_, index) => `${index + 1} of ${total}`), undefined]);
+		expect(new Set(calls.map((call) => call[3].idempotencyKey)).size).toBe(calls.length - 1);
+	});
+
+	it("sends a Cloud session's annotations without the picture where the control plane takes no files", async () => {
+		const sendSessionMessage = vi.fn().mockResolvedValue({});
+		uploadCloudAttachment.mockReset();
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", orgId: "org-1", attachments: false };
+		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl: "https://agent.example/" }));
+		act(() => result.current.enqueue({ ...annotationPayload("Fix this."), snapshot: { mimeType: "image/png", data: "cG5n" } }));
+		await waitFor(() => expect(result.current.status).toBe("sent"));
+		expect(uploadCloudAttachment).not.toHaveBeenCalled();
+		expect(sendSessionMessage.mock.calls[0][2]).toEqual({ text: expect.stringContaining("Comment: Fix this.") });
 	});
 
 	it("clears picking state when the page cancels annotation mode", async () => {

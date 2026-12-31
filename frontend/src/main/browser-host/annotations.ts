@@ -71,39 +71,62 @@ export function cancelAnnotation(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   reason: BrowserAnnotationCancelPayload["reason"],
+  saveDraft = false,
 ): void {
   if (!entry.annotationEnabled) return;
   entry.annotationEnabled = false;
-  entry.view.webContents.send("browser:annotation:setMode", { enabled: false });
+  entry.view.webContents.send("browser:annotation:setMode", { enabled: false, ...(saveDraft ? { saveDraft } : {}) });
   shellContents(options).send("browser:annotation:canceled", {
     viewId: entry.state.viewId,
     reason,
   });
 }
 
-export function annotationPageKey(url: string): string {
+/** Tells the tab's overlay whether it is annotating, and with which batch. */
+export function sendAnnotationMode(entry: BrowserEntry, session?: BrowserAnnotationSession): void {
+  const enabled = entry.annotationEnabled;
+  if (enabled) entry.annotationPage = annotationPageKey(entry);
+  entry.view.webContents.send("browser:annotation:setMode", {
+    enabled,
+    ...(enabled ? { run: entry.annotationRun } : {}),
+    ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.url } : {}),
+    ...(session ? { session } : {}),
+    ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+    ...(entry.annotationDictation ? { dictation: true } : {}),
+  });
+}
+
+// An agent tab's key keeps the hash: its page may route by it, and nothing
+// here sees the page's elements change.
+export function annotationPageKey(entry: BrowserEntry, url = annotationPageUrl(entry)): string {
+  const keepHash = entry.agentTab !== undefined;
   try {
     const parsed = new URL(url);
-    parsed.hash = "";
+    if (!keepHash) parsed.hash = "";
     return parsed.href;
   } catch {
-    return url.split("#")[0] ?? url;
+    return keepHash ? url : (url.split("#")[0] ?? url);
   }
+}
+
+// The page a tab's annotations are on: an agent tab's is the agent's page its
+// viewer reports, not the viewer's own address.
+export function annotationPageUrl(entry: BrowserEntry): string {
+  if (entry.agentTab !== undefined && entry.remote?.url) return entry.remote.url;
+  return entry.view.webContents.getURL();
 }
 
 export function annotationSessionFor(
   entry: BrowserEntry,
 ): BrowserAnnotationSession | undefined {
-  return entry.annotationSessions.get(
-    annotationPageKey(entry.view.webContents.getURL()),
-  )?.session;
+  return entry.annotationSessions.get(annotationPageKey(entry))?.session;
 }
 
 export function storeAnnotationSession(
   entry: BrowserEntry,
   session: BrowserAnnotationSession,
 ): { pageKey: string; token: string } {
-  const pageKey = annotationPageKey(session.page.url);
+  const pageKey = annotationPageKey(entry, session.page.url);
   const token = randomUUID();
   entry.annotationSessions.set(pageKey, { session, token });
   return { pageKey, token };
@@ -114,11 +137,14 @@ export function pushAnnotationState(
   entry: BrowserEntry,
   annotationSession = annotationSessionFor(entry),
 ): void {
+  const pageKey = annotationPageKey(entry);
   const payload: BrowserAnnotationStatePayload = {
     viewId: entry.state.viewId,
     count: annotationSession?.annotations.length ?? 0,
     screenshotCount: annotationSession?.screenshots.length ?? 0,
     hasDraft: Boolean(annotationSession?.draft),
+    ...(entry.agentTab !== undefined ? { tabId: entry.tabId, pageKey } : {}),
+    ...(entry.agentTab !== undefined && entry.annotationEnabled && entry.annotationPage !== pageKey ? { stale: true } : {}),
   };
   shellContents(options).send("browser:annotation:state", payload);
 }

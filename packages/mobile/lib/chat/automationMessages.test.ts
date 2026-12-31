@@ -16,6 +16,7 @@ import {
 	humanVisibleText,
 	inlineRuns,
 	latestWorkerUpdateKeys,
+	parseBrowserFeedback,
 	piggybackedUpdates,
 	pullRequestFeedbackOf,
 	pullRequestFeedbackSummary,
@@ -413,5 +414,17 @@ describe("a PR's review comments and failing CI as one line", () => {
 		expect(summary!.checks.map((check) => check.name)).toEqual(["renderer-smoke", "lint"]);
 		expect(summary!.comments).toHaveLength(1);
 		expect(summary!.at).toBe("2026-10-20T12:40:00Z");
+	});
+});
+
+describe("parseBrowserFeedback", () => {
+	it.each([
+		['"Plans \\u003cbeta> \\"2026\\""', 'Plans <beta> "2026"'],
+		["Plans and pricing", "Plans and pricing"],
+		["2026", "2026"],
+		["Untitled page", "Untitled page"],
+	])("shows the page title of %s", (written, title) => {
+		const text = `<browser_annotations>\nBrowser feedback\nPage: ${written}\nURL: https://example.com/\nAnnotations: 0\n\n</browser_annotations>`;
+		expect(parseBrowserFeedback(text)?.pageTitle).toBe(title);
 	});
 });

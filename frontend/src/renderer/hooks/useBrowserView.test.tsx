@@ -1206,6 +1206,24 @@ describe("useBrowserView", () => {
 		expect(result.current.closedTabs).toEqual([]);
 	});
 
+	it("keeps annotating when another page's batch is submitted, and names the shown batch with each action", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalled());
+		await act(() => result.current.setAnnotationMode(true));
+		expect(result.current.annotationMode).toBe(true);
+		const [submitted] = (bridge.onAnnotationSubmit as unknown as { mock: { calls: Array<[(payload: object) => void]> } }).mock.calls.at(-1)!;
+		act(() => submitted({ viewId: "42:sess-1", annotating: true }));
+		expect(result.current.annotationMode).toBe(true);
+
+		act(() => bridge.emitAnnotationState({ viewId: "42:sess-1", count: 2, screenshotCount: 0, hasDraft: false, tabId: "a1", pageKey: "https://a.example/" }));
+		await act(() => result.current.annotationAction!("submit"));
+		expect(bridge.annotationAction).toHaveBeenCalledWith({ viewId: "42:sess-1", action: "submit", tabId: "a1", pageKey: "https://a.example/" });
+
+		act(() => submitted({ viewId: "42:sess-1" }));
+		expect(result.current.annotationMode).toBe(false);
+	});
+
 	// Regression: unlike live tabs (kept alive in the main process and simply
 	// re-fetched), Recently Closed was built up purely from this hook's own
 	// state — so switching sessions and back lost the list for good, even

@@ -357,7 +357,7 @@ function quotedField(value: string): string {
 	}
 }
 
-/** The desktop browser's annotation handoff, as formatBrowserAnnotationMessage writes it. */
+/** The desktop browser's annotation handoff, as formatBrowserAnnotationMessages writes it. */
 export function parseBrowserFeedback(message: string): BrowserFeedback | null {
 	const match = BROWSER_ANNOTATIONS.exec(message.trim());
 	if (!match) return null;
@@ -397,7 +397,7 @@ export function parseBrowserFeedback(message: string): BrowserFeedback | null {
 		else if (line.startsWith("Comment: ")) current.comment = line.slice("Comment: ".length).trim();
 		else if (readingChanges && line.startsWith("- ")) current.changes.push(line.slice(2).trim());
 	}
-	return { pageTitle: after("Page: ") || "Untitled page", pageUrl: after("URL: "), items, screenshotCount };
+	return { pageTitle: quotedField(after("Page: ")) || "Untitled page", pageUrl: after("URL: "), items, screenshotCount };
 }
 
 function readUserAction(text: string): Automation | null {

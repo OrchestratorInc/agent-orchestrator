@@ -68,8 +68,9 @@ export type BrowserTabState = {
   muted?: boolean;
   audible?: boolean;
   // Set when the tab shows the agent's own browser: the agent browser tab it
-  // shows ("" until its viewer first reports).
-  remote?: { tabId: string };
+  // shows ("" until its viewer first reports), and whether its viewer lets a
+  // person annotate the agent's page.
+  remote?: { tabId: string; annotate?: boolean };
   preview?: boolean;
 };
 
@@ -569,6 +570,10 @@ export type BrowserEntry = {
   navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
   annotationEnabled: boolean;
+  // Counts the times annotating was turned on here.
+  annotationRun: number;
+  // The page (annotationPageKey) the overlay was last turned on for.
+  annotationPage?: string;
   annotationSessions: Map<
     string,
     { session: BrowserAnnotationSession; token: string }

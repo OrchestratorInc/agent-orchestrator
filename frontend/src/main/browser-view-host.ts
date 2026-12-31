@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   browserPageURL,
   sanitizeBrowserTitle,
@@ -147,6 +148,7 @@ import {
 import {
   annotationPageKey,
   annotationSessionFor,
+  sendAnnotationMode,
   cancelAnnotation,
   isSameAnnotationPage,
   isValidAnnotationSession,
@@ -915,6 +917,7 @@ export function createBrowserViewHost(
         finalUpdate: true,
       },
       annotationEnabled: false,
+      annotationRun: 0,
       annotationSessions: new Map(),
       documentGeneration: 0,
       navigationGeneration: 0,
@@ -1200,8 +1203,12 @@ export function createBrowserViewHost(
         });
         if (kind) shellWebContents.send("browser:usage", kind);
       }
+      const annotatedPage = annotationPageKey(entry);
       entry.remote = report;
       entry.agentTab ||= report.tabId;
+      if (session.activeTabId === entry.tabId && annotationPageKey(entry) !== annotatedPage) {
+        pushAnnotationState(options, entry);
+      }
       if (entry.pendingRemoteURL && report.tabs.some(({ id }) => id === report.tabId)) {
         const pending = entry.pendingRemoteURL;
         entry.pendingRemoteURL = undefined;
@@ -2055,9 +2062,10 @@ export function createBrowserViewHost(
       // With no tab in use (the person closed them all), the agent's tab is
       // the one in front: a panel with tabs always has an active one.
       activate ||= !session.tabs.has(session.activeTabId);
-      const entry = createTab(session, activate, false, id);
+      const entry = createTab(session, false, false, id);
       entry.agentTab = agentTab;
       entry.listed = listed;
+      if (activate) activateTab(session, id, false);
       // A viewer holds a socket and a CDP session on the agent's host, and
       // every session showing the agent's browser has its own: a page not
       // brought to the front gets its viewer when first shown (loadViewer).
@@ -2424,9 +2432,16 @@ export function createBrowserViewHost(
       }
       previous.driver().show(false);
       // A hidden tab's composer cannot be seen, so its dictation finishes, as
-      // leaving the app does; the final wording still reaches the page.
+      // leaving the app does; the final wording still reaches the page, unless
+      // an agent tab is involved (below): then the words so far are kept.
       if (previous.annotationEnabled && previous.annotationDictation)
         previous.view.webContents.send("browser:annotation:stopDictation");
+      // Annotating is on in one tab only: in front of another, a pick would
+      // click the agent's page.
+      if (previous.agentTab !== undefined || next.agentTab !== undefined) {
+        cancelAnnotation(options, previous, "navigation", true);
+        pushAnnotationState(options, next);
+      }
     }
     next.driver().show(true);
     if (session.devtools && (
@@ -4161,9 +4176,12 @@ export function createBrowserViewHost(
     if (!browserSession || !browserSession.tabs.size) return;
     assertProfileStable(browserSession);
     const active = activeEntry(browserSession);
-    // An agent tab shows the agent's page as its viewer's picture: a pick
-    // would land on the viewer's canvas and report the viewer's address.
-    if (input.enabled && active.agentTab !== undefined) return;
+    // An agent tab shows the agent's page as its viewer's picture: the
+    // overlay asks the viewer what is under the pointer (remote mode), so
+    // only a viewer that answers it can be annotated. An older one's picks
+    // would land on its canvas.
+    const remote = active.agentTab !== undefined;
+    if (input.enabled && remote && !active.remote?.annotate) return;
     if (!input.enabled) {
       for (const entry of browserSession.tabs.values()) {
         if (entry !== active && !entry.annotationEnabled) continue;
@@ -4177,26 +4195,17 @@ export function createBrowserViewHost(
         entry.annotationEnabled = false;
         if (input.theme) entry.annotationTheme = input.theme;
         if (input.dictation !== undefined) entry.annotationDictation = input.dictation === true;
-        const annotationSession = annotationSessionFor(entry);
-        entry.view.webContents.send("browser:annotation:setMode", {
-          enabled: false,
-          ...(annotationSession ? { session: annotationSession } : {}),
-          ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-          ...(entry.annotationDictation ? { dictation: true } : {}),
-        });
+        sendAnnotationMode(entry, annotationSessionFor(entry));
       }
       return;
     }
     active.annotationEnabled = true;
+    active.annotationRun += 1;
     if (input.theme) active.annotationTheme = input.theme;
     if (input.dictation !== undefined) active.annotationDictation = input.dictation === true;
     const annotationSession = annotationSessionFor(active);
-    active.view.webContents.send("browser:annotation:setMode", {
-      enabled: true,
-      ...(annotationSession ? { session: annotationSession } : {}),
-      ...(active.annotationTheme ? { theme: active.annotationTheme } : {}),
-      ...(active.annotationDictation ? { dictation: true } : {}),
-    });
+    sendAnnotationMode(active, annotationSession);
+    if (remote) pushAnnotationState(options, active, annotationSession);
     active.view.webContents.focus();
   };
 
@@ -4207,8 +4216,21 @@ export function createBrowserViewHost(
     const entry = tabsByWebContentsId.get(event.sender.id);
     if (!entry || !isValidAnnotationSession(annotationSession)) return;
     storeAnnotationSession(entry, annotationSession);
-    pushAnnotationState(options, entry, annotationSession);
+    if (
+      entries.get(entry.state.viewId)?.activeTabId === entry.tabId &&
+      onAnnotatedPage(entry, annotationPageKey(entry, annotationSession.page.url))
+    )
+      pushAnnotationState(options, entry, annotationSession);
   };
+
+  // An agent tab's viewer outlives the agent's pages, so a message about one
+  // page can arrive when the tab already shows another.
+  const onAnnotatedPage = (entry: BrowserEntry, pageKey: string): boolean =>
+    entry.agentTab === undefined || annotationPageKey(entry) === pageKey;
+
+  // A page answers late: annotating may have been turned on again since.
+  const ownsAnnotationMode = (entry: BrowserEntry, payload: { run?: number } | undefined): boolean =>
+    payload?.run === undefined || payload.run === entry.annotationRun;
 
   const forwardAnnotationSubmit = async (
     event: IpcMainInvokeEvent,
@@ -4230,17 +4252,22 @@ export function createBrowserViewHost(
       browserSession.tabs.get(entry.tabId) !== entry
     )
       return;
-    const { pageKey, token: sessionToken } = storeAnnotationSession(
-      entry,
-      payload.session,
-    );
+    // A late batch must not replace, nor its delivery clear, what a newer run saved on its page.
+    const savedSince =
+      !ownsAnnotationMode(entry, payload) &&
+      JSON.stringify(entry.annotationSessions.get(annotationPageKey(entry, payload.session.page.url))?.session) !== JSON.stringify(payload.session);
+    const { pageKey, token: sessionToken } = savedSince
+      ? { pageKey: annotationPageKey(entry, payload.session.page.url), token: randomUUID() }
+      : storeAnnotationSession(entry, payload.session);
     await withBrowserOperation(browserSession, async () => {
-      entry.annotationEnabled = false;
+      if (ownsAnnotationMode(entry, payload)) entry.annotationEnabled = false;
       // Captured now, before returning: the preload only tears down the
       // highlight overlay after this handler resolves, so the frame we grab
       // here still has the selection ring(s) on it and not the prompt box
       // (the preload hides that synchronously before invoking).
-      const snapshot = await captureAnnotationSnapshot(entry);
+      // Nothing says which of the agent's pages an agent tab's viewer last
+      // painted, so its picture is left out.
+      const snapshot = entry.agentTab === undefined ? await captureAnnotationSnapshot(entry) : undefined;
       if (
         entries.get(viewId) !== browserSession ||
         browserSession.tabs.get(entry.tabId) !== entry ||
@@ -4255,6 +4282,7 @@ export function createBrowserViewHost(
         sessionToken,
         session: payload.session,
         ...(snapshot ? { snapshot } : {}),
+        ...(activeEntry(browserSession).annotationEnabled ? { annotating: true } : {}),
       };
       shellWebContents.send("browser:annotation:submitted", forwarded);
     });
@@ -4266,8 +4294,11 @@ export function createBrowserViewHost(
   ): void => {
     const entry = tabsByWebContentsId.get(event.sender.id);
     const viewId = entry?.state.viewId;
-    if (!viewId || !entry) return;
+    if (!viewId || !entry || !ownsAnnotationMode(entry, payload)) return;
     entry.annotationEnabled = false;
+    // A tab left behind has nothing to say about the one being annotated.
+    const browserSession = entries.get(viewId);
+    if (browserSession?.tabs.size && activeEntry(browserSession).annotationEnabled) return;
     const forwarded: BrowserAnnotationCancelPayload = {
       viewId,
       reason: payload?.reason ?? "cancel",
@@ -4291,20 +4322,19 @@ export function createBrowserViewHost(
   };
 
   const discardAnnotationSession = (entry: BrowserEntry): void => {
-    entry.annotationSessions.delete(
-      annotationPageKey(entry.view.webContents.getURL()),
-    );
-    entry.view.webContents.send("browser:annotation:setMode", {
-      enabled: entry.annotationEnabled,
-      ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-      ...(entry.annotationDictation ? { dictation: true } : {}),
-    });
+    entry.annotationSessions.delete(annotationPageKey(entry));
+    sendAnnotationMode(entry);
     pushAnnotationState(options, entry);
   };
 
-  const discardAnnotationFromPage = (event: IpcMainEvent): void => {
+  const discardAnnotationFromPage = (event: IpcMainEvent, input?: { pageUrl?: unknown }): void => {
     const entry = tabsByWebContentsId.get(event.sender.id);
-    if (entry) discardAnnotationSession(entry);
+    if (!entry) return;
+    if (entry.agentTab === undefined || typeof input?.pageUrl !== "string") return discardAnnotationSession(entry);
+    // Only the page discarded there: this tab may show another by now, or its viewer know none yet.
+    if (input.pageUrl && onAnnotatedPage(entry, annotationPageKey(entry, input.pageUrl))) return discardAnnotationSession(entry);
+    entry.annotationSessions.delete(annotationPageKey(entry, input.pageUrl));
+    pushAnnotationState(options, entry);
   };
 
   const completeAnnotation = (
@@ -4318,8 +4348,9 @@ export function createBrowserViewHost(
     if (!entry) return;
     const stored = entry.annotationSessions.get(input.pageKey);
     if (!stored || stored.token !== input.sessionToken) return;
-    entry.annotationEnabled = false;
     if (input.success) entry.annotationSessions.delete(input.pageKey);
+    // Annotating started again meanwhile: only the batch that was sent goes, not the mode.
+    if (entry.annotationEnabled && (!input.success || !onAnnotatedPage(entry, input.pageKey))) return;
     const active = activeEntry(browserSession) === entry;
     // The page keeps its own copy of the batch and only drops it when handed
     // a replacement, so a sent batch is replaced even on a background tab.
@@ -4327,12 +4358,7 @@ export function createBrowserViewHost(
     const pageSession = input.success
       ? createBrowserAnnotationSession(stored.session.page.url, stored.session.page.title)
       : annotationSessionFor(entry);
-    entry.view.webContents.send("browser:annotation:setMode", {
-      enabled: false,
-      ...(pageSession ? { session: pageSession } : {}),
-      ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-      ...(entry.annotationDictation ? { dictation: true } : {}),
-    });
+    sendAnnotationMode(entry, pageSession);
     if (active) pushAnnotationState(options, entry);
   };
 
@@ -4354,7 +4380,14 @@ export function createBrowserViewHost(
     if (!browserSession || !browserSession.tabs.size) return;
     const entry = activeEntry(browserSession);
     if (!entry.annotationEnabled) return;
-    entry.view.webContents.send("browser:annotation:action", input.action);
+    if (entry.agentTab === undefined || (input.action !== "submit" && input.action !== "discard-all")) {
+      entry.view.webContents.send("browser:annotation:action", input.action);
+      return;
+    }
+    // The toolbar, this process and the overlay each learn of the agent's next page in their own time.
+    const pageKey = annotationPageKey(entry);
+    if (input.tabId !== entry.tabId || input.pageKey !== pageKey || entry.annotationPage !== pageKey) return;
+    entry.view.webContents.send("browser:annotation:action", input.action, { pageUrl: pageKey });
   };
 
   const replSessions = createReplSessionManager({

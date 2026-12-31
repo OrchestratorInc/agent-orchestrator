@@ -79,7 +79,17 @@ import { useLendHosts } from "../hooks/useLendHosts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
-import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
+import { formatBrowserAnnotationMessages, type BrowserAnnotationSnapshot, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
+import {
+	annotationBatch,
+	annotationDelivery,
+	isSameAnnotationBatch,
+	noteAnnotationArrival,
+	planAnnotationDelivery,
+	type AnnotationDelivery,
+} from "../lib/annotation-delivery";
+import { uploadCloudAttachment } from "../lib/cloud-attachments";
+import type { CloudAnnotationTarget } from "../hooks/useCloudAnnotationTarget";
 import type { BrowserProfile } from "../../shared/browser-profiles";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
@@ -210,11 +220,13 @@ export type BrowserAnnotationQueueModel = {
 export function useBrowserAnnotationQueue({
 	sessionId,
 	hostId,
+	cloud,
 	sourcePreviewUrl,
 	navUrl,
 }: {
 	sessionId?: string;
 	hostId?: string;
+	cloud?: CloudAnnotationTarget;
 	sourcePreviewUrl?: string;
 	navUrl?: string;
 }): BrowserAnnotationQueueModel {
@@ -224,10 +236,11 @@ export function useBrowserAnnotationQueue({
 		queuedCount: 0,
 	});
 	const annotationQueueRef = useRef<BrowserAnnotationSubmitPayload[]>([]);
-	const stagedScreenshotPathsRef = useRef(new Map<BrowserAnnotationSubmitPayload, string[]>());
+	const deliveriesRef = useRef(new Map<string, AnnotationDelivery>());
 	const annotationSendingRef = useRef(false);
 	const sessionIdRef = useRef(sessionId ?? "");
 	const hostIdRef = useRef(hostId);
+	const cloudRef = useRef(cloud);
 	const sourcePreviewUrlRef = useRef(sourcePreviewUrl);
 	const generationRef = useRef(0);
 	const sentTimerRef = useRef<number | null>(null);
@@ -237,7 +250,6 @@ export function useBrowserAnnotationQueue({
 		if (sentTimerRef.current !== null) window.clearTimeout(sentTimerRef.current);
 		sentTimerRef.current = null;
 		annotationQueueRef.current = [];
-		stagedScreenshotPathsRef.current.clear();
 		annotationSendingRef.current = false;
 		setState({ status: "idle", error: "", queuedCount: 0 });
 	}, []);
@@ -254,53 +266,87 @@ export function useBrowserAnnotationQueue({
 		annotationSendingRef.current = true;
 		const sendGeneration = generationRef.current;
 		const sendSessionId = sessionIdRef.current;
+		const cloudTarget = cloudRef.current;
 		const client = clientForSessionHost(hostIdRef.current);
+		const delivery = annotationDelivery(
+			deliveriesRef.current,
+			JSON.stringify([hostIdRef.current, sendSessionId, payload.tabId, payload.pageKey]),
+		);
+		const previousTurn = delivery.turn;
+		let endTurn = (): void => undefined;
+		delivery.turn = new Promise((resolve) => { endTurn = resolve; });
 		setState({ status: "sending", error: "", queuedCount: annotationQueueRef.current.length });
 
 		void (async () => {
 			let sent = false;
 			let failureMessage = appI18n.t("browser.unableSendAnnotation");
 			try {
-				let screenshotPaths = stagedScreenshotPathsRef.current.get(payload);
-				if (!screenshotPaths) {
-					const attachments = [
+				// A send from before the queue was reset may still be running.
+				if (previousTurn) await previousTurn;
+				if (delivery.batch !== annotationBatch(payload)) {
+					const images: BrowserAnnotationSnapshot[] = [
 						...payload.session.screenshots.map(({ mimeType, data }) => ({ mimeType, data })),
 						...(payload.snapshot ? [payload.snapshot] : []),
 					];
-					if (attachments.length > 0) {
+					let screenshotPaths: string[] = [];
+					let attachmentIds: string[] = [];
+					if (images.length > 0 && cloudTarget?.attachments) {
+						const uploaded = await Promise.all(
+							images.map(({ mimeType, data }, index) =>
+								uploadCloudAttachment(cloudTarget.baseUrl, cloudTarget.orgId, sendSessionId, {
+									name: `annotation-${index + 1}.${mimeType === "image/jpeg" ? "jpg" : "png"}`,
+									data,
+								}),
+							),
+						);
+						attachmentIds = uploaded.map(({ id }) => id);
+						screenshotPaths = uploaded.map(({ fileName }) => fileName);
+					} else if (images.length > 0 && !cloudTarget) {
 						const staged = await client.POST("/api/v1/sessions/{sessionId}/attachments", {
 							params: { path: { sessionId: sendSessionId } },
-							body: { attachments },
+							body: { attachments: images },
 						});
 						if (staged.error || !staged.data) {
 							failureMessage = apiErrorMessage(staged.error, appI18n.t("browser.unableSendAnnotation"));
 							return;
 						}
 						screenshotPaths = staged.data.paths;
-						stagedScreenshotPathsRef.current.set(payload, screenshotPaths);
-					} else {
-						screenshotPaths = [];
 					}
+					let sendPayload = payload;
+					if (hostIdRef.current && sourcePreviewUrlRef.current) {
+						let pageUrl = "";
+						try {
+							pageUrl = await aoBridge.remotes.resolvePreviewUrl(hostIdRef.current, sendSessionId, payload.session.page.url);
+						} catch { /* A disconnected host cannot resolve a preview capability. */ }
+						sendPayload = { ...payload, session: { ...payload.session, page: { ...payload.session.page, url: pageUrl } } };
+					}
+					planAnnotationDelivery(delivery, payload, attachmentIds, (arrived, continued) =>
+						formatBrowserAnnotationMessages(sendPayload, { screenshotPaths, arrived, continued }),
+					);
 				}
-				let sendPayload = payload;
-				if (hostIdRef.current && sourcePreviewUrlRef.current) {
-					let pageUrl = "";
-					try {
-						pageUrl = await aoBridge.remotes.resolvePreviewUrl(hostIdRef.current, sendSessionId, payload.session.page.url);
-					} catch { /* A disconnected host cannot resolve a preview capability. */ }
-					sendPayload = { ...payload, session: { ...payload.session, page: { ...payload.session.page, url: pageUrl } } };
-				}
-				const message = formatBrowserAnnotationMessage(sendPayload, { screenshotPaths });
-				const { error } = await client.POST("/api/v1/sessions/{sessionId}/send", {
-					params: { path: { sessionId: sendSessionId } },
-					body: { message, userAuthored: true },
-				});
-				if (error) {
-					failureMessage = apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
-					return;
+				for (let message = delivery.pending[0]; message; message = delivery.pending[0]) {
+					message.attempted = true;
+					if (cloudTarget) {
+						const { attachmentIds, key, text } = message;
+						await cloudTarget.client.sendSessionMessage(
+							cloudTarget.orgId,
+							sendSessionId,
+							{ text, ...(attachmentIds.length > 0 ? { attachmentIds } : {}) },
+							{ idempotencyKey: key },
+						);
+					} else {
+						const { error } = await client.POST("/api/v1/sessions/{sessionId}/send", {
+							params: { path: { sessionId: sendSessionId } },
+							body: { message: message.text, userAuthored: true },
+						});
+						if (error) {
+							failureMessage = apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
+							return;
+						}
+					}
+					noteAnnotationArrival(delivery);
 				}
 				sent = true;
-				stagedScreenshotPathsRef.current.delete(payload);
 				await window.ao?.browser.completeAnnotation?.({
 					viewId: payload.viewId,
 					tabId: payload.tabId,
@@ -311,6 +357,7 @@ export function useBrowserAnnotationQueue({
 			} catch (error) {
 				failureMessage = apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
 			} finally {
+				endTurn();
 				if (sendGeneration !== generationRef.current || sendSessionId !== sessionIdRef.current) return;
 				annotationSendingRef.current = false;
 				if (!sent) {
@@ -339,6 +386,10 @@ export function useBrowserAnnotationQueue({
 			}
 		})();
 	}, []);
+
+	useEffect(() => {
+		cloudRef.current = cloud;
+	}, [cloud]);
 
 	useEffect(() => {
 		sessionIdRef.current = sessionId ?? "";
@@ -377,6 +428,8 @@ export function useBrowserAnnotationQueue({
 
 	const enqueue = useCallback(
 		(payload: BrowserAnnotationSubmitPayload) => {
+			// A failed batch sent again, perhaps with more in it, replaces the one waiting for a retry.
+			annotationQueueRef.current = annotationQueueRef.current.filter((queued) => !isSameAnnotationBatch(payload, queued));
 			annotationQueueRef.current.push(payload);
 			setState({ status: "queued", error: "", queuedCount: annotationQueueRef.current.length });
 			drainAnnotationQueue();
@@ -515,9 +568,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		annotationQueue;
 	const hasNativeBrowser = Boolean(window.ao?.browser);
 	const showStaticPreview = !hasNativeBrowser && navState.url !== "";
-	// Not on an agent tab: its page is its viewer's picture of the agent's page.
-	const onAgentTab = Boolean(tabs.find((tab) => tab.active)?.remote);
-	const canAnnotate = Boolean(session && !sessionEnded && window.ao?.browser && viewId && navState.url && !onAgentTab);
+	const activeRemote = tabs.find((tab) => tab.active)?.remote;
+	const onAgentTab = Boolean(activeRemote);
+	// An agent tab annotates through its viewer, when the viewer supports it.
+	const canAnnotate = Boolean(session && !sessionEnded && window.ao?.browser && viewId && navState.url && (!onAgentTab || activeRemote?.annotate));
 	// An agent tab's localhost page is the host's: opened here it would be this
 	// computer's own. Before the viewer's first report the tab shows the viewer
 	// itself, an ao-preview-….localhost address, so that is held back too.
@@ -1329,7 +1383,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						<Button
 							aria-label={t("browser.annotationDiscardAllComments")}
 							className="browser-panel__annotation-discard hover:before:opacity-0"
-							disabled={annotationIdle && annotationState.screenshotCount === 0}
+							disabled={annotationState.stale || (annotationIdle && annotationState.screenshotCount === 0)}
 							onClick={() => void annotationAction("discard-all")}
 							size="icon-sm"
 							type="button"
@@ -1411,7 +1465,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				<Button
 					aria-label={t("browser.annotationSendAll")}
 					className="browser-panel__annotation-send"
-					disabled={annotationIdle}
+					disabled={annotationState.stale || annotationIdle}
 					onClick={() => void annotationAction("submit")}
 					size="sm"
 					type="button"
@@ -1529,7 +1583,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						agentStatusLabel ||
 						(canRetryAnnotation
 							? t("browser.retryAnnotation")
-							: onAgentTab
+							: onAgentTab && !activeRemote?.annotate
 								? t("browser.annotateAgentTab")
 								: t("browser.annotate"))
 					}

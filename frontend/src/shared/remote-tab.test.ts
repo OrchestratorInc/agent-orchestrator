@@ -16,6 +16,12 @@ describe("parseRemoteTabReport", () => {
 		});
 	});
 
+	it("says the viewer answers the annotation overlay only when it says so exactly", () => {
+		const annotate = (value: unknown) => parseRemoteTabReport(REMOTE_TAB_REPORT + JSON.stringify({ tabId: "R1", annotate: value }))?.annotate;
+		expect(annotate(true)).toBe(true);
+		for (const value of [false, "true", 1, null, undefined]) expect(annotate(value)).toBeUndefined();
+	});
+
 	it("keeps each listed tab's title and address, capped and filtered as the tab's own", () => {
 		const tabs = (listed: unknown[]) => parseRemoteTabReport(REMOTE_TAB_REPORT + JSON.stringify({ tabId: "R1", tabs: listed }))?.tabs;
 		expect(tabs([

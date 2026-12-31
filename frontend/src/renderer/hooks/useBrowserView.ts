@@ -140,7 +140,7 @@ export type BrowserViewModel = {
 	agentBrowserActivity: ObservedBrowserAgentActivity | null;
 	destroy: () => void;
 	annotationMode: boolean;
-	annotationState?: Pick<BrowserAnnotationStatePayload, "count" | "screenshotCount" | "hasDraft">;
+	annotationState?: Omit<BrowserAnnotationStatePayload, "viewId">;
 	setAnnotationMode: (enabled: boolean) => Promise<void>;
 	annotationAction?: (action: BrowserAnnotationActionInput["action"]) => Promise<void>;
 };
@@ -386,7 +386,7 @@ export function useBrowserView({
 	const [viewInstanceId, setViewInstanceId] = useState<number | undefined>(undefined);
 	const [navState, setNavState] = useState<BrowserNavState>(EMPTY_NAV_STATE);
 	const [annotationMode, setAnnotationModeState] = useState(false);
-	const [annotationState, setAnnotationState] = useState({ count: 0, screenshotCount: 0, hasDraft: false });
+	const [annotationState, setAnnotationState] = useState<Omit<BrowserAnnotationStatePayload, "viewId">>({ count: 0, screenshotCount: 0, hasDraft: false });
 	const [tabsState, setTabsState] = useState<BrowserTabsState>(EMPTY_TABS_STATE);
 	// Display-only tab order (drag-to-reorder). Re-projected onto every incoming
 	// tabsState push below, since the main process's own tab order is not
@@ -1208,9 +1208,9 @@ export function useBrowserView({
 		async (action: BrowserAnnotationActionInput["action"]) => {
 			const id = viewIdRef.current;
 			if (!id || !hasNativeBrowser) return;
-			await window.ao!.browser.annotationAction({ viewId: id, action });
+			await window.ao!.browser.annotationAction({ viewId: id, action, tabId: annotationState.tabId, pageKey: annotationState.pageKey });
 		},
-		[hasNativeBrowser],
+		[annotationState.pageKey, annotationState.tabId, hasNativeBrowser],
 	);
 
 	const selectTab = useCallback(
@@ -1449,7 +1449,7 @@ export function useBrowserView({
 
 	useEffect(() => {
 		const handleDone = (payload: BrowserAnnotationSubmitPayload | BrowserAnnotationCancelPayload) => {
-			if (payload.viewId !== viewIdRef.current) return;
+			if (payload.viewId !== viewIdRef.current || ("annotating" in payload && payload.annotating)) return;
 			setAnnotationModeState(false);
 		};
 		const offSubmit = window.ao?.browser.onAnnotationSubmit(handleDone);
@@ -1467,6 +1467,9 @@ export function useBrowserView({
 				count: payload.count,
 				screenshotCount: payload.screenshotCount,
 				hasDraft: payload.hasDraft,
+				tabId: payload.tabId,
+				pageKey: payload.pageKey,
+				stale: payload.stale,
 			});
 		});
 		return () => offState?.();
