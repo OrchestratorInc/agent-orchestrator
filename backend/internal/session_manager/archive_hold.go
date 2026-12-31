@@ -25,18 +25,7 @@ func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 	if err != nil || m.chatStartPending(rec) {
 		return true
 	}
-	if store, ok := m.store.(interface {
-		AwaitsSubagents(context.Context, domain.SessionID) (bool, error)
-	}); ok {
-		if awaits, err := store.AwaitsSubagents(ctx, id); err != nil || awaits {
-			return true
-		}
-	}
-	subagents, err := m.subagentsOf(ctx, rec)
-	if err != nil || slices.ContainsFunc(subagents, func(child domain.SessionRecord) bool {
-		// A failed start keeps its opening prompt queued for good.
-		return !child.IsTerminated && child.ProvisionState != domain.SessionProvisionFailed && m.HoldsArchive(ctx, child.ID)
-	}) {
+	if m.holdsArchiveNonChat(ctx, rec) {
 		return true
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
@@ -45,14 +34,46 @@ func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 				return true
 			}
 		}
-	} else if inspector, ok := m.runtime.(ports.WorkloadCommandInspector); ok && rec.Activity.State != domain.ActivityExited && m.launchesSupervised(rec.Harness) {
-		commands, err := inspector.RunningWorkloadCommands(ctx, runtimeHandle(rec.Metadata), ports.SupervisedProcessRef{
-			SessionID: id, LaunchID: rec.Metadata.RuntimeLaunchID,
-		})
-		if err != nil || commands > 0 {
-			return true
+	}
+	return false
+}
+
+func (m *Manager) holdsArchiveNonChat(ctx context.Context, rec domain.SessionRecord) bool {
+	if m.awaitsSubagents(ctx, rec.ID) {
+		return true
+	}
+	subagents, err := m.subagentsOf(ctx, rec)
+	if err != nil || slices.ContainsFunc(subagents, func(child domain.SessionRecord) bool {
+		// A failed start keeps its opening prompt queued for good.
+		return !child.IsTerminated && child.ProvisionState != domain.SessionProvisionFailed && m.HoldsArchive(ctx, child.ID)
+	}) {
+		return true
+	}
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		if inspector, ok := m.runtime.(ports.WorkloadCommandInspector); ok && rec.Activity.State != domain.ActivityExited && m.launchesSupervised(rec.Harness) {
+			commands, err := inspector.RunningWorkloadCommands(ctx, runtimeHandle(rec.Metadata), ports.SupervisedProcessRef{
+				SessionID: rec.ID, LaunchID: rec.Metadata.RuntimeLaunchID,
+			})
+			if err != nil || commands > 0 {
+				return true
+			}
 		}
 	}
+	return m.shellRunsProgram(ctx, rec.ID)
+}
+
+func (m *Manager) awaitsSubagents(ctx context.Context, id domain.SessionID) bool {
+	store, ok := m.store.(interface {
+		AwaitsSubagents(context.Context, domain.SessionID) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	awaits, err := store.AwaitsSubagents(ctx, id)
+	return err != nil || awaits
+}
+
+func (m *Manager) shellRunsProgram(ctx context.Context, id domain.SessionID) bool {
 	m.shellTerminalsMu.Lock()
 	shells := m.shellTerminals
 	m.shellTerminalsMu.Unlock()

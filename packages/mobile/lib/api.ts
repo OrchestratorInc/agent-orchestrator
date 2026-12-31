@@ -79,6 +79,8 @@ export type DashboardSession = {
 	projectId: string;
 	/** The session that started this one: in Orchestrator V2, its project's orchestrator. */
 	parentSessionId?: string;
+	/** The chat's latest message, the person's or the agent's. */
+	latestMessage?: string;
 	/** Opaque daemon runtime handle used only for terminal mux operations. */
 	terminalHandleId?: string;
 	status: string | null;
@@ -427,6 +429,7 @@ function mapSession(s: WireSession): DashboardSession {
 		// `shortLabel(undefined)` threw inside render and took the whole board down.
 		projectId: s.projectId ?? "",
 		...(s.parentSessionId ? { parentSessionId: s.parentSessionId } : {}),
+		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
 		terminalHandleId: s.terminalHandleId,
 		status: s.status ?? null,
 		kanbanColumn: isKanbanColumn(s.kanbanColumn) ? s.kanbanColumn : null,

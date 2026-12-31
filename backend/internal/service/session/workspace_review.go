@@ -25,7 +25,8 @@ import (
 const (
 	maxWorkspaceDiffPaths      = 100
 	maxWorkspaceDiffGroupBytes = 2 * 1024 * 1024
-	maxWorkspaceRevisionBytes  = 2 * 1024 * 1024
+	maxWorkspaceRevisionBytes  = 5 * 1024 * 1024
+	maxWorkspaceAddedFileBytes = 2 * 1024 * 1024
 	maxWorkspaceSearchResults  = 100
 	maxGitlinkDiffBytes        = 64 * 1024
 	workspaceReviewTimeout     = 15 * time.Second
@@ -386,11 +387,11 @@ func appendSyntheticAddedPatch(group *WorkspaceDiffGroup, patch *strings.Builder
 		return err
 	}
 	displayPath := joinWorkspaceRelative(target.prefix, target.rel)
-	if info.Size() > maxWorkspaceRevisionBytes {
+	if info.Size() > maxWorkspaceAddedFileBytes {
 		group.Deferred = append(group.Deferred, WorkspaceDiffDeferred{Path: displayPath, Reason: "oversized"})
 		return nil
 	}
-	content, binary, _, err := readWorkspaceTextFile(file, maxWorkspaceRevisionBytes)
+	content, binary, _, err := readWorkspaceTextFile(file, maxWorkspaceAddedFileBytes)
 	if err != nil {
 		return err
 	}
@@ -452,7 +453,14 @@ func completeWorkspaceFileRevision(result WorkspaceFileRevision, data []byte, si
 	result.Size = size
 	result.Exists = exists
 	result.Truncated = truncated
-	if !exists || truncated {
+	if !exists {
+		return result, nil
+	}
+	if truncated {
+		result.Binary = isBinary(data)
+		if !result.Binary {
+			result.Content = string(data)
+		}
 		return result, nil
 	}
 	result.Revision = hashWorkspaceReviewValue(string(data))
@@ -550,7 +558,7 @@ func scopedWorkspaceFileStatus(ctx context.Context, target workspaceFileTarget, 
 	var args []string
 	switch scope {
 	case WorkspaceDiffStaged:
-		args = []string{"--cached"}
+		args = []string{"--cached", "--ignore-submodules=none"}
 	case WorkspaceDiffUnstaged:
 		args = nil
 	case WorkspaceDiffUncommitted:
@@ -587,9 +595,6 @@ func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64,
 		}
 		return nil, 0, false, false, err
 	}
-	if info.Size() > maxWorkspaceRevisionBytes {
-		return nil, info.Size(), true, true, nil
-	}
 	handle, err := os.Open(file)
 	if err != nil {
 		return nil, 0, false, false, apierr.NotFound("WORKSPACE_FILE_NOT_FOUND", "Workspace file not found")
@@ -599,7 +604,10 @@ func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64,
 	if err != nil {
 		return nil, 0, false, false, err
 	}
-	return data, int64(len(data)), true, len(data) > maxWorkspaceRevisionBytes, nil
+	if len(data) > maxWorkspaceRevisionBytes {
+		return trimPartialRune(data[:maxWorkspaceRevisionBytes]), max(info.Size(), int64(len(data))), true, true, nil
+	}
+	return data, int64(len(data)), true, false, nil
 }
 
 func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, bool, bool, error) {
@@ -610,12 +618,15 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 		commandFailed = err != nil
 		return result, err
 	}
-	result, err := workspacereader.ReadGitRevision(ctx, execute, spec, workspacereader.GitRevisionOptions{Limit: maxWorkspaceRevisionBytes})
+	result, err := workspacereader.ReadGitRevision(ctx, execute, spec, workspacereader.GitRevisionOptions{Limit: maxWorkspaceRevisionBytes, IncludeOversizedPrefix: true})
 	if err != nil {
 		if commandFailed && !retryableGitRead(err) {
 			return nil, 0, false, false, nil
 		}
 		return nil, 0, false, false, errors.WithStack(err)
+	}
+	if result.Truncated {
+		result.Data = trimPartialRune(result.Data)
 	}
 	return result.Data, result.Size, result.Exists, result.Truncated, nil
 }

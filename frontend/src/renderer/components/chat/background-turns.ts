@@ -2,6 +2,7 @@ import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, or
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
 import { botEras, withoutTag } from "../../lib/bot-chat";
 import { automationOf } from "./AutomationMessage";
+import { isPullRequestWatch } from "../../../../../packages/shared/chat/pull-request-automation";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { isRelayedMention } from "./relayedMention";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -151,7 +152,7 @@ export function isDaemonLead(lead: ConversationItem | undefined): boolean {
 	// AO Cloud sends all pull request feedback as GitHub, some without the
 	// event it reports (CI passing): it shows as it is, as the event does.
 	if (lead.origin === "automation" && lead.senderLabel === CLOUD_PULL_REQUEST_SENDER) return false;
-	return isWorkerLead(lead) || (lead.origin === "automation" && !lead.authoredByUser && !lead.continuation && automationOf(lead) === null);
+	return isWorkerLead(lead) || (lead.origin === "automation" && !lead.authoredByUser && !lead.continuation && (automationOf(lead) === null || isPullRequestWatch(automationOf(lead))));
 }
 
 const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";

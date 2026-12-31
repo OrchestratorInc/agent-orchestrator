@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { readAttachmentNames } from "../../lib/chat-attachment-names";
-import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
+import { sentAttachmentIdentity, useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { ChatImage, ChatImageAttachmentRow } from "./ChatImage";
@@ -86,12 +86,19 @@ export function StagedAttachmentItems({
 	if (paths.length === 0) return null;
 	const images = paths.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
 	const originalNames = readAttachmentNames();
+	const keys = new Set<string>();
+	const tileKey = (path: string) => {
+		const identity = sentAttachmentIdentity(path, sessionId);
+		const key = identity && !keys.has(identity) ? identity : path;
+		keys.add(key);
+		return key;
+	};
 	return (
 		<ChatImageAttachmentRow>
 			<ul aria-label={ariaLabel} className={cn("flex max-w-full flex-wrap gap-2", className)}>
 				{paths.map((path) => (
 					<StagedAttachmentItem
-						key={path}
+						key={tileKey(path)}
 						path={path}
 						name={names?.[path] ?? originalNames[path] ?? attachmentName(path)}
 						imageIndex={images.indexOf(path)}

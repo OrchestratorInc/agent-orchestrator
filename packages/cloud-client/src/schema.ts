@@ -1821,6 +1821,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/session-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The folders of every project the caller sees in the organization, or of one project, with the sessions in each. A project's folders are shared by everyone in it. */
+        get: operations["listSessionFolders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Make a folder, optionally with sessions in it. A name the project already has, ignoring case, returns that folder with created false and adds the sessions to it. Either every session moves or none does. */
+        post: operations["createSessionFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Move sessions into a folder, out of the one each was in, or out of their folders when folderId is omitted. Only the project's workers can be in a folder. Either every session moves or none does. */
+        post: operations["assignSessionFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/{folderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Delete a folder. Its sessions stay in the project. */
+        delete: operations["deleteSessionFolder"];
+        options?: never;
+        head?: never;
+        patch: operations["renameSessionFolder"];
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions": {
         parameters: {
             query?: never;
@@ -1953,6 +2033,26 @@ export interface paths {
         /** @description Pins the session in the caller's sidebar. A pin is one person's: nobody else sees the session move. Pinning a pinned session keeps its first pin time. */
         post: operations["pinSession"];
         delete: operations["unpinSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Records how far the caller has read the session's chat, for every device they use. Send the time of the newest reply they were shown. The mark is one person's and only moves forward: an earlier time changes nothing, and a time ahead of the server's clock counts as now. */
+        post: operations["markSessionRead"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7075,8 +7175,10 @@ export interface components {
             inputTokens: number;
             /** @description Output tokens, reasoning included. */
             outputTokens: number;
-            /** @description Input tokens written to the prompt cache (Anthropic models). */
+            /** @description Input tokens written to the prompt cache, by vendors that report them. */
             cacheCreationInputTokens: number;
+            /** @description The part of cacheCreationInputTokens written with a one-hour lifetime, which costs more than the five-minute one. A control plane that does not count it leaves it out. */
+            cacheCreation1hInputTokens?: number;
             /** @description Input tokens read from the prompt cache. */
             cacheReadInputTokens: number;
             /** @description The part of outputTokens spent reasoning, where the vendor reports it. */
@@ -7094,6 +7196,7 @@ export interface components {
             inputTokens: number;
             outputTokens: number;
             cacheCreationInputTokens: number;
+            cacheCreation1hInputTokens?: number;
             cacheReadInputTokens: number;
             reasoningTokens: number;
             totalTokens: number;
@@ -7113,7 +7216,7 @@ export interface components {
             total: components["schemas"]["CloudTokenCounts"];
             byModel: components["schemas"]["CloudTokenUsageByModel"][];
         };
-        /** @description CloudTokenCounts for one hour of one session's use of one model, through one agent account. sessionId is always set: an hour goes with its session. sessionTitle, harness, projectId and projectName are empty strings when the caller can no longer see the session (they left its organization, say), and the project fields are empty for a session without a project. */
+        /** @description CloudTokenCounts for one hour of one session's use of one model, through one agent account. sessionId is always set: an hour goes with its session. sessionTitle, harness, projectId and projectName are empty strings when the caller can no longer see the session (they left its organization, say), and the project fields are empty for a session without a project. An hour whose requests are priced differently comes as several items, one per serviceTier and requestInputAboveTokens; their counts do not overlap. */
         CloudTokenUsageHour: {
             /**
              * Format: date-time
@@ -7141,9 +7244,14 @@ export interface components {
             inputTokens: number;
             outputTokens: number;
             cacheCreationInputTokens: number;
+            cacheCreation1hInputTokens?: number;
             cacheReadInputTokens: number;
             reasoningTokens: number;
             totalTokens: number;
+            /** @description The speed tier these requests ran at, as the vendor names it (such as fast, priority, flex or ultrafast). Left out for the standard tier, and by a control plane that does not count tiers. */
+            serviceTier?: string;
+            /** @description Each of these requests had more input tokens than this, cached and cache-written input included: vendors charge more for a request whose input is over a model's threshold, which an hour's total cannot show. Left out when no such size was passed, and by a control plane that does not count it. */
+            requestInputAboveTokens?: number;
         };
         /**
          * @description grok is Grok Unified (v2). A control plane that runs it lists grok in CurrentAccount chatHarnesses; a client offers Grok only then.
@@ -9688,6 +9796,11 @@ export interface components {
              * @description When the caller pinned the session; present only while pinned.
              */
             pinnedAt?: string;
+            /**
+             * Format: date-time
+             * @description How far the caller has read the session's chat on any of their devices, on the session read, list and rename routes: replies after it are unread. Absent when they never read it, and from older control planes.
+             */
+            readAt?: string;
             agentUsageLimit?: components["schemas"]["SessionAgentUsageLimit"];
             sideChats?: components["schemas"]["SideChatAvailability"];
             /** Format: date-time */
@@ -10497,6 +10610,8 @@ export interface components {
             displayName: string;
             /** @description displayName is a provisional name the client cut from the prompt, not one the user chose; omitted means false. For a worker with a prompt and no branch, the control plane may replace it with a title generated from the prompt once the session starts, unless the session was renamed first. Send it only when /me offering.features lists session.nameFromPrompt: an older control plane rejects the whole create. */
             nameFromPrompt?: boolean;
+            /** @description The session folder a worker starts in, by id or name. A name the project does not have makes the folder. An older control plane rejects the whole create. */
+            folder?: string;
             prompt: string;
             /** @default trusted */
             mode: components["schemas"]["SessionMode"];
@@ -10646,6 +10761,16 @@ export interface components {
             /** Format: date-time */
             pinnedAt?: string;
         };
+        MarkSessionReadInput: {
+            /** Format: date-time */
+            upTo: string;
+        };
+        SessionReadResponse: {
+            /** Format: uuid */
+            sessionId: string;
+            /** Format: date-time */
+            readAt: string;
+        };
         UpdateSessionPreferencesInput: {
             reviewerHarness?: components["schemas"]["CloudReviewerHarness"] | string;
             /** @description The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
@@ -10669,7 +10794,54 @@ export interface components {
         HarnessInspectResponse: {
             harnesses: components["schemas"]["HarnessStatus"][];
         };
+        SessionFolder: {
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            name: string;
+            /** @description The project's workers in the folder, archived ones included. */
+            sessionIds: string[];
+            /** @enum {string} */
+            createdBy: "user" | "agent";
+            /**
+             * Format: uuid
+             * @description The session that made the folder, when an agent did.
+             */
+            createdBySessionId?: string;
+            /**
+             * Format: uuid
+             * @description The person who made the folder, when a person did.
+             */
+            createdByUserId?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        SessionFolderList: {
+            folders: components["schemas"]["SessionFolder"][];
+        };
+        SessionFolderResult: {
+            folder: components["schemas"]["SessionFolder"];
+        };
+        SessionFolderCreated: {
+            folder: components["schemas"]["SessionFolder"];
+            /** @description False when the project already had a folder with this name. */
+            created: boolean;
+        };
+        CreateSessionFolderInput: {
+            name: string;
+            sessionIds?: string[];
+        };
+        AssignSessionFolderInput: {
+            /** @description The folder to move the sessions into. Omitted, they leave their folders. */
+            folderId?: string;
+            sessionIds: string[];
+        };
+        RenameSessionFolderInput: {
+            name: string;
+        };
         SessionPage: {
+            /** @description The session folders of the listed projects, on the first page only. Absent on later pages and from an older control plane. */
+            folders?: components["schemas"]["SessionFolder"][];
             items: components["schemas"]["Session"][];
             page: components["schemas"]["PageInfo"];
         };
@@ -16525,6 +16697,137 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listSessionFolders: {
+        parameters: {
+            query?: {
+                projectId?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folders, oldest first in each project. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFolderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSessionFolderInput"];
+            };
+        };
+        responses: {
+            /** @description The folder. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFolderCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    assignSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignSessionFolderInput"];
+            };
+        };
+        responses: {
+            /** @description The sessions were moved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folder was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    renameSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameSessionFolderInput"];
+            };
+        };
+        responses: {
+            /** @description The renamed folder. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFolderResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSessions: {
         parameters: {
             query?: {
@@ -16913,6 +17216,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionPinResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    markSessionRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkSessionReadInput"];
+            };
+        };
+        responses: {
+            /** @description How far the caller has now read. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionReadResponse"];
                 };
             };
             default: components["responses"]["Error"];

@@ -295,11 +295,42 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 		m.batch.mu.Unlock()
 		return nil
 	}
-	m.prepareSubscriptions(ctx, id, prs, parked, parkedConflict)
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && chat != nil {
+	toChat := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && chat != nil
+	if !toChat {
+		if err := m.dropClosedPRFeedback(ctx, id, prs); err != nil {
+			return err
+		}
+	}
+	m.prepareSubscriptions(ctx, rec, prs, parked, parkedConflict)
+	if toChat {
 		return m.flushChat(ctx, rec, prs, parked || len(prs) > 0, parkedConflict, chat)
 	}
 	return m.flushTerminal(ctx, rec, prs)
+}
+
+// dropClosedPRFeedback removes merged and closed PRs' items, except PR watches, from prs and id's batch.
+func (m *Manager) dropClosedPRFeedback(ctx context.Context, id domain.SessionID, prs []prBatch) error {
+	dropped := map[string]string{}
+	for i, pr := range prs {
+		stored, found, err := m.store.GetPR(ctx, pr.url)
+		if err != nil {
+			return errors.Errorf("load %s before sending its feedback: %w", pr.url, err)
+		}
+		if !found || (!stored.Merged && !stored.Closed) {
+			continue
+		}
+		prs[i].nudges = slices.DeleteFunc(pr.nudges, func(n pendingNudge) bool {
+			if strings.HasPrefix(n.key, "sub:") {
+				return false
+			}
+			dropped[n.key] = n.sig
+			return true
+		})
+	}
+	if len(dropped) > 0 {
+		m.forget(id, prs, dropped, false, false)
+	}
+	return nil
 }
 
 // conflictsFirst orders a PR's items with its merge conflict first.
@@ -712,6 +743,7 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	for _, d := range due {
 		m.react.seen[d.n.key] = d.n.sig
 		m.react.attempts[d.n.key]++
+		m.react.recordToldLocked(d.n.key, id)
 		sent[d.n.key] = d.n.sig
 		if d.pr.url != "" && !slices.Contains(prURLs, d.pr.url) {
 			prURLs = append(prURLs, d.pr.url)

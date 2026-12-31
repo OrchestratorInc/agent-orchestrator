@@ -75,6 +75,7 @@ import type {
 type Query = Record<string, string | number | boolean | readonly string[] | undefined>;
 
 type SendOptions = {
+	priority?: "prefetch";
 	query?: Query;
 	body?: unknown;
 	idempotencyKey?: string;
@@ -262,6 +263,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		try {
 			return await request(url, {
 				method,
+				lanePriority: init.priority,
 				headers,
 				body: init.body === undefined ? undefined : JSON.stringify(init.body),
 				signal: init.signal,
@@ -544,6 +546,9 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudSessionPin>("POST", `${session(orgId, sessionId)}/pin`),
 		unpinSession: (orgId: string, sessionId: string) =>
 			json<CloudSessionPin>("DELETE", `${session(orgId, sessionId)}/pin`),
+		/** How far the signed-in person read its chat, for all their devices. */
+		markSessionRead: (orgId: string, sessionId: string, upTo: string) =>
+			json<{ sessionId: string; readAt: string }>("POST", `${session(orgId, sessionId)}/read`, { body: { upTo } }),
 		deleteSession: (orgId: string, sessionId: string) =>
 			json<{ session: { id: string; desiredState?: string } }>("DELETE", session(orgId, sessionId)),
 		restoreSession: (orgId: string, sessionId: string) =>
@@ -590,8 +595,8 @@ export function createCloudClient(options: CloudClientOptions) {
 		 * the newest below it (see chatHistory.ts); `since` narrows a `before`
 		 * read to events created at or after a time.
 		 */
-		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal }) =>
-			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal }),
+		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal; priority?: "prefetch" }) =>
+			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal, priority: query.priority }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey(), quotesOthers = false) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { query: { quotesOthers: quotesOthers || undefined }, body: input, idempotencyKey, timeZone: deviceTimeZone() }),
 		/** Whom a message here can mention; the phone offers only the orchestrators. Read once per chat, so it asks for the most Cloud lists. */

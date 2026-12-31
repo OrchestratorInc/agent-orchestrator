@@ -342,18 +342,6 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByText(reason)).toBeInTheDocument();
 	});
 
-	it("keeps a failed spawn the daemon recorded nothing for under the fold, like any failed call", () => {
-		const cmd = "ao spawn --project proj --name 'background config snapshot'";
-		const failedCall: ConversationActivity = {
-			kind: "activity", id: "t1-spawn", turnId: "t1", sequence: 12, revision: 0, activityKind: "command", status: "failed",
-			summary: cmd, detail: { command: cmd }, createdAt: at(1),
-		};
-		renderOrchestrator([automation("t1", 1, "Check the config."), failedCall, { ...reply("t1", 1, "I couldn't start the check."), sequence: 14 }]);
-		// An older daemon, or a record that landed in another run: no step says why, so the
-		// call that failed stays on screen.
-		expect(screen.getByRole("button", { name: /background config snapshot/ })).toBeInTheDocument();
-	});
-
 	it("keeps a failed spawn as the action row that says so, inside Worked for", async () => {
 		renderOrchestrator([automation("t1", 1, "Check current usage."), { ...spawnRecord("", undefined, 2, "failed"), detail: { action: "session.spawned", operationId: "failed:req-1", error: "project not found" } }]);
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();
@@ -422,7 +410,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
 	});
 
-	it("shows a termination no call in the turn made as a bare row, with only its session link", async () => {
+	it("names the agent a termination no call in the turn made ended, as its session link", async () => {
 		const terminated: ConversationActivity = {
 			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
 			status: "completed", summary: "Terminated an agent", createdAt: at(1),
@@ -431,10 +419,9 @@ describe("orchestrator worker updates", () => {
 		renderOrchestrator([automation("t1", 1, "Stop the audit."), command("t1", 1, "ao session ls"), terminated, { ...reply("t1", 1, "Stopped it."), sequence: 13 }]);
 		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
 		await userEvent.click(await screen.findByRole("button", { name: /^Ran 1 tool call/ }));
-		const row = await screen.findByRole("button", { name: /^Terminated an agent,/ });
-		expect(row).not.toHaveAttribute("aria-expanded");
+		expect(await screen.findByText("Terminated an agent")).toBeInTheDocument();
 		expect(screen.queryByText("claude-code")).not.toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "Open worker" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /Audit usage/ })).toHaveAttribute("href", "ao://sessions/proj/proj-300");
 	});
 
 	it("keeps a termination of a worker this chat did not spawn, and a failed one", () => {
@@ -2328,7 +2315,7 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.getByText(/may not have received this message/)).toBeInTheDocument();
 		});
 
-		it("keeps room under the user's latest message, a joined one too, so it sits near the top", () => {
+		it("adds the user's latest message under the last one in bubbles, and keeps room under it in the full chat", () => {
 			const heights = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
 			const range = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
 			const scrolled = vi.spyOn(Element.prototype, "scrollTop", "get").mockReturnValue(0);
@@ -2340,13 +2327,16 @@ describe("Orchestrator V2 chat", () => {
 				summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?" },
 			};
 			const room = () => Number.parseFloat(screen.getByTestId("chat-prompt-spacer").style.height || "0");
-			const worker = show(running("t3", [human("t3", 3, "Check CI")]), { orchestratorV2: false });
-			expect(room()).toBe(0);
-			worker.unmount();
 			const sent = show(running("t3", [human("t3", 3, "Check CI")]));
-			expect(room()).toBe(800 - 160 - 300);
+			expect(room()).toBe(0);
 			sent.unmount();
-			show(running("t3", [wake, busy, joined]));
+			const joinedBubbles = show(running("t3", [wake, busy, joined]));
+			expect(room()).toBe(0);
+			joinedBubbles.unmount();
+			const full = show(running("t3", [human("t3", 3, "Check CI")]), {}, false);
+			expect(room()).toBe(800 - 160 - 300);
+			full.unmount();
+			show(running("t3", [wake, busy, joined]), {}, false);
 			expect(room()).toBe(800 - 160 - 100);
 			for (const spy of [heights, range, scrolled, tops]) spy.mockRestore();
 		});
@@ -2527,11 +2517,13 @@ describe("Orchestrator V2 chat", () => {
 			const view = show(value, { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
 			await user.click(screen.getByRole("button", { name: "Edit queued message" }));
 			expect(await screen.findByLabelText("Message the agent")).toHaveTextContent("What is the status?");
-			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
+			expect(screen.queryByRole("button", { name: "Delete queued message" })).not.toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "Cancel edit" }));
+			await waitFor(() => expect(screen.getByLabelText("Message the agent")).not.toHaveTextContent("What is the status?"));
+			await user.click(await screen.findByRole("button", { name: "Delete queued message" }));
 			expect(await screen.findByText("It is already running.")).toBeInTheDocument();
 			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
 			expect(onCancelQueuedTurn).toHaveBeenLastCalledWith("t4");
-			await waitFor(() => expect(screen.getByLabelText("Message the agent")).not.toHaveTextContent("What is the status?"));
 			view.unmount();
 			show(running("t4", [human("t3", 3, "Check CI"), human("t4", 4, "What is the status?")]), { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
 			expect(screen.queryByRole("button", { name: /queued message/ })).not.toBeInTheDocument();
