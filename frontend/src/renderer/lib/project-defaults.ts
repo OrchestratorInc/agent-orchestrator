@@ -1,5 +1,5 @@
 import type { components } from "../../api/schema";
-import type { ProjectAgentDefaults } from "./agent-select-options";
+import { listedAgentId, type AgentInfo, type ProjectAgentDefaults } from "./agent-select-options";
 
 // What each project added from here starts with, saved once during
 // onboarding: its orchestrator and worker agents (picked on Your tools, applied
@@ -104,10 +104,13 @@ export function remoteProjectDefaults(defaults: ProjectDefaults | null): Project
  * while they are still ready here, otherwise the ranked pick. */
 export function withChosenAgents(
 	ranked: ProjectAgentDefaults,
-	agents: readonly { id: string; effectiveReadiness?: string }[],
+	agents: readonly AgentInfo[],
 	chosen: ProjectDefaults | null,
 ): ProjectAgentDefaults {
-	const ready = (id: string | undefined) => (id && agents.some((agent) => agent.id === id && agent.effectiveReadiness === "ready") ? id : undefined);
+	const ready = (chosenId = "") => {
+		const id = listedAgentId(chosenId, agents);
+		return agents.some((agent) => agent.id === id && agent.effectiveReadiness === "ready") ? id : undefined;
+	};
 	return {
 		...ranked,
 		orchestratorAgent: ready(chosen?.orchestratorAgent) ?? ranked.orchestratorAgent,

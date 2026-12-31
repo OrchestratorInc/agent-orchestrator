@@ -70,7 +70,10 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 	return m
 }
 
-var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
+var (
+	lanHookPath          = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
+	lanDeviceInstallPath = regexp.MustCompile(`^/api/v1/sessions/[^/]+/device/install/?$`)
+)
 
 // lanControlBlockedPrefixes are the loopback-only daemon-control route
 // prefixes that must never be reachable through the LAN listener: /shutdown,
@@ -80,7 +83,8 @@ var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
 // through Cua Driver under /api/v1/computer-use and the switch that hands it to
 // new chat sessions at /api/v1/settings/computer-use (the user's other
 // computers drive it only through /api/v1/remote-computer-use, which refuses
-// every call until that computer's row is on; see ADR 0009), and personal
+// every call until that computer's row is on; see ADR 0009), deleting devices
+// and session files under /api/v1/storage, and personal
 // Codex account-management routes under /api/v1/agents/codex/accounts and
 // /api/v1/agents/codex/account-switches (the harmless read-only Codex model
 // routes stay reachable so mobile can pick a model). Some routes
@@ -101,15 +105,19 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/side-chats/launch",
 	"/api/v1/system/install",
 	"/api/v1/computer-use",
-	"/api/v1/dictation",
 	"/api/v1/settings/computer-use",
 	"/api/v1/settings/claude-in-chrome",
+	"/api/v1/settings/local-only",
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/account-switches",
+	"/api/v1/agents/codex/plugins",
+	"/api/v1/agents/codex/marketplaces",
 	"/oauth/mcp",
 	"/mcp/s",
 	"/mcp/side",
 	"/api/v1/connectors/import",
+	"/api/v1/cloud-access-requests",
+	"/api/v1/storage",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested
@@ -128,6 +136,9 @@ func lanControlBlock(next http.Handler) http.Handler {
 
 func isLANControlBlockedRequest(method, path string) bool {
 	trimmed := strings.TrimSuffix(path, "/")
+	if strings.HasPrefix(trimmed, "/api/v1/dictation/") {
+		return true
+	}
 	if method != http.MethodPost || !strings.HasPrefix(trimmed, "/api/v1/agents/") || !strings.HasSuffix(trimmed, "/install") {
 		return false
 	}
@@ -143,6 +154,10 @@ func isLANControlBlockedPath(path string) bool {
 	// A move takes a credential for another computer, so only this computer may start one.
 	trimmedPath := strings.TrimSuffix(path, "/")
 	if strings.HasPrefix(path, "/api/v1/sessions/") && (strings.HasSuffix(trimmedPath, "/preview/server") || strings.HasSuffix(trimmedPath, "/move")) {
+		return true
+	}
+	// Installing on a device reads any path on this computer.
+	if lanDeviceInstallPath.MatchString(path) {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/projects/") && strings.HasSuffix(trimmedPath, "/move") {
@@ -251,6 +266,23 @@ func (m *LANManager) SetPasswordLoginDisabled(off bool) {
 		return
 	}
 	m.DisconnectCredential(m.state.currentHash())
+}
+
+// SetViewOnly changes the devices' access and closes their open connections.
+func (m *LANManager) SetViewOnly(on bool) {
+	m.transitionMu.Lock()
+	defer m.transitionMu.Unlock()
+	if m.state.viewOnly.Swap(on) == on {
+		return
+	}
+	m.mu.Lock()
+	ln := m.ln
+	m.mu.Unlock()
+	if ln != nil {
+		if err := ln.closeConnections(""); err != nil {
+			m.log.Warn("close LAN connections after changing view only", "err", err)
+		}
+	}
 }
 
 // DisconnectCredential closes the connections of the credential with this SHA-256.

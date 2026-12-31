@@ -389,3 +389,64 @@ func TestAgyShareSignInWithACPReturnsALinkItCannotMake(t *testing.T) {
 	}
 	linksTo(t, filepath.Join(acp, "antigravity-oauth-token-unified"), filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"))
 }
+
+func TestAgyFolderUsageRejectsAnotherLogin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell CLI")
+	}
+	for _, tc := range []struct {
+		name, reported, after string
+		reject                bool
+	}{
+		{"same login", "A@example.com", "a@example.com", false},
+		{"legacy without log email", "", "a@example.com", false},
+		{"other login reported during round trip", "b@example.com", "a@example.com", true},
+		{"folder changed while reading", "c@example.com", "b@example.com", true},
+		{"signed out while reading", "", "", true},
+		{"malformed sign-in while reading", "", "invalid", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "antigravity-cli", agyTokenFile)
+			write(t, path, `{"token":{"access_token":"fake"},"id_token_email":"a@example.com"}`)
+			bin := filepath.Join(t.TempDir(), "agy")
+			next := `{"token":{"access_token":"fake-new"},"id_token_email":"` + tc.after + `"}`
+			switch tc.after {
+			case "":
+				next = "{}"
+			case "invalid":
+				next = "{"
+			}
+			write(t, bin, `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.5.22"; exit 0; fi
+echo 'applyAuthResult: email=`+tc.reported+`, authMethod=consumer' > "$3"
+echo '`+next+`' > "`+path+`"
+echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"test","window":"5h","remaining_fraction":0.5}]}]}}}'
+`)
+			if err := os.Chmod(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			agy := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+			got := agy.ReadAccount(t.Context(), home)
+			if tc.after == "invalid" {
+				if got.IdentityErr == nil || got.Identity.SignedIn || got.Limits != nil {
+					t.Fatalf("malformed identity = %+v", got)
+				}
+				return
+			}
+			if got.IdentityErr != nil || got.Identity.SignedIn != (tc.after != "") || got.Identity.Email != tc.after {
+				t.Fatalf("saved identity = %+v", got)
+			}
+			if tc.reject {
+				if !errors.Is(got.LimitsErr, ports.ErrAgentAccountChanged) || got.Limits != nil || got.Identity.Plan != "" {
+					t.Fatalf("misattributed usage: %+v", got)
+				}
+				if errors.Is(got.LimitsErr, ports.ErrAgentAccountLimitsUnverified) != (tc.after == "a@example.com") {
+					t.Fatalf("wrong conflict type: %v", got.LimitsErr)
+				}
+			} else if got.LimitsErr != nil || got.Limits == nil || len(got.Limits.Windows) != 1 {
+				t.Fatalf("valid reading lost: %+v", got)
+			}
+		})
+	}
+}

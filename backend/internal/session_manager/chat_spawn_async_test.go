@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -98,7 +99,8 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
 
-	cfg := asyncChatSpawnConfig("do the thing")
+	const prompt = "  first line\n    second line\n"
+	cfg := asyncChatSpawnConfig(prompt)
 	cfg.Kind = kind
 	if kind == domain.KindOrchestrator {
 		cfg.RequestedMode = ""
@@ -119,8 +121,8 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	if len(launcher.started) != 0 {
 		t.Fatal("controller started before the caller was answered")
 	}
-	if got := launcher.queued; len(got) != 1 || got[0] != "do the thing" {
-		t.Fatalf("queued = %v, want the opening prompt", got)
+	if got := launcher.queued; len(got) != 1 || got[0] != prompt {
+		t.Fatalf("queued = %q, want the opening prompt %q", got, prompt)
 	}
 	if rt.created != 0 {
 		t.Fatal("chat spawn touched the terminal runtime")
@@ -147,6 +149,32 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	}
 	if got := st.sessions[rec.ID].ProvisionState; got != domain.SessionProvisionReady {
 		t.Fatalf("provision state after start = %q, want ready", got)
+	}
+}
+
+func TestSpawnAsyncChatNamesTheCallingSessionAsTheBriefsSender(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sender domain.SessionID
+		want   ports.PromptSender
+	}{
+		{name: "an orchestrator's ao spawn", sender: "orchestrator-1", want: ports.PromptSender{SessionID: "orchestrator-1", UserTask: true}},
+		{name: "the user's spawn", want: ports.PromptSender{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			m, _, _ := newChatManager(t, launcher)
+			m.browserCapabilities = browsersvc.NewAuthority()
+			deferredBackground(m)
+			cfg := asyncChatSpawnConfig("do the thing")
+			cfg.SenderSessionID = tc.sender
+			if _, _, _, err := m.Spawn(context.Background(), cfg); err != nil {
+				t.Fatalf("spawn: %v", err)
+			}
+			if got := launcher.queuedSenders; !reflect.DeepEqual(got, []ports.PromptSender{tc.want}) {
+				t.Fatalf("queued brief senders = %+v, want [%+v]", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -806,12 +834,12 @@ func TestSpawnAsyncChat_PublishedSessionIsNeverDeleted(t *testing.T) {
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig(""))
+	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig(" \n\t "))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	if len(launcher.queued) != 0 {
-		t.Fatalf("queued = %v, want nothing for an empty brief", launcher.queued)
+		t.Fatalf("queued = %q, want nothing for a whitespace-only brief", launcher.queued)
 	}
 	(*deferred)[0]()
 

@@ -84,6 +84,19 @@ describe("Side chat tab", () => {
 		expect(result.current.showTab).toBe(false);
 	});
 
+	it("closes the inspector when its only remaining tab is a deleted side chat", () => {
+		const { result } = renderHook(() => useSideChatTab(key, true));
+		act(() => {
+			result.current.onSideChatsChange({ present: true, creating: false });
+			const ui = useUiStore.getState();
+			ui.setInspectorView(key, "sideChat");
+			ui.closeInspectorTab(key, "summary");
+			ui.setInspectorOpen(key, true);
+		});
+		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
+		expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(false);
+	});
+
 	it("returns to Summary when the last side chat closes", () => {
 		const { result } = renderHook(() => useSideChatTab(key, true));
 		act(() => result.current.onSideChatsChange({ present: true, creating: false }));

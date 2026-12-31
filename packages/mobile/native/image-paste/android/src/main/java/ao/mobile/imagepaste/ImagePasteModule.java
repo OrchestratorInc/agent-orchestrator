@@ -125,11 +125,17 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
         if (split.first != null) {
           List<Uri> uris = new ArrayList<>();
           for (int i = 0; i < split.first.getClip().getItemCount(); i++) uris.add(split.first.getClip().getItemAt(i).getUri());
+          String batch = java.util.UUID.randomUUID().toString();
+          WritableArray previews = Arguments.createArray();
+          for (int i = 0; i < Math.min(uris.size(), MAX_IMAGES); i++) {
+            previews.pushMap(Arguments.createMap());
+          }
+          sendBatch(tag, batch, previews, true, uris.size() > MAX_IMAGES ? "count" : null);
           // The job holds the payload itself, not just its URIs: for a keyboard
           // insertion it owns the IME's temporary read grant, which ends when the
           // grant's InputContentInfo is collected. Released once the reads are done.
           reader.execute(() -> {
-            try { emit(tag, resolver, uris); }
+            try { emit(tag, resolver, uris, batch); }
             finally { releaseImeGrant(payload); }
           });
           view.post(binding::finishToolbars);
@@ -185,7 +191,7 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
     return payload.getClip().getDescription().hasMimeType("image/*");
   }
 
-  private void emit(int tag, ContentResolver resolver, List<Uri> uris) {
+  private void emit(int tag, ContentResolver resolver, List<Uri> uris, String batch) {
     WritableArray images = Arguments.createArray();
     Set<String> own = ownAuthorities();
     String overflow = null;
@@ -193,17 +199,23 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
     long sent = 0;
     for (Uri uri : uris) {
       if (count >= MAX_IMAGES) { overflow = "count"; break; }
-      WritableMap image = isForeignContent(uri, own) ? read(resolver, uri) : unreadable(null);
+      WritableMap image = isForeignContent(uri, own) ? read(resolver, uri, tag, batch, count, MAX_BATCH_BYTES - sent) : unreadable(null);
       long bytes = image.hasKey("data") ? (long) image.getDouble("bytes") : 0;
       if (count > 0 && sent + bytes > MAX_BATCH_BYTES) { overflow = "size"; break; }
       sent += bytes;
       images.pushMap(image);
       count++;
     }
+    sendBatch(tag, batch, images, false, overflow);
+  }
+
+  private void sendBatch(int tag, String batch, WritableArray images, boolean pending, String overflow) {
     ReactApplicationContext context = getReactApplicationContext();
     if (!context.hasActiveReactInstance()) return;
     WritableMap event = Arguments.createMap();
     event.putInt("tag", tag);
+    event.putString("batch", batch);
+    event.putBoolean("pending", pending);
     event.putArray("images", images);
     if (overflow != null) event.putString("overflow", overflow);
     context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit("AOImagePaste", event);
@@ -215,7 +227,11 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
    * which could otherwise hand a crafted clip our private files.
    */
   private static boolean isForeignContent(Uri uri, Set<String> own) {
-    return ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) && uri.getAuthority() != null && !own.contains(uri.getAuthority());
+    String authority = uri.getAuthority();
+    if (own == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || authority == null) return false;
+    authority = authority.substring(authority.lastIndexOf('@') + 1);
+    for (String provider : own) if (provider.equalsIgnoreCase(authority)) return false;
+    return !authority.isEmpty();
   }
 
   private Set<String> ownAuthorities() {
@@ -228,7 +244,7 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
           if (provider.authority != null) authorities.addAll(Arrays.asList(provider.authority.split(";")));
         }
       }
-    } catch (PackageManager.NameNotFoundException ignored) {}
+    } catch (PackageManager.NameNotFoundException ignored) { return null; }
     return authorities;
   }
 
@@ -240,7 +256,7 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
   }
 
   /** `{ mimeType, bytes, data? }`; no data means the image was too large or unreadable. */
-  private static WritableMap read(ContentResolver resolver, Uri uri) {
+  private WritableMap read(ContentResolver resolver, Uri uri, int tag, String batch, int index, long remaining) {
     WritableMap image = Arguments.createMap();
     String type = null;
     try { type = resolver.getType(uri); } catch (RuntimeException ignored) {}
@@ -262,6 +278,19 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
     } catch (Exception failed) {
       return unreadable(type);
     }
+    // Use the bytes already read under the paste limits, even for one-shot providers.
+    if (PASSTHROUGH_TYPES.contains(type) && bytes.length <= remaining) {
+      String preview = thumbnail(bytes);
+      ReactApplicationContext context = getReactApplicationContext();
+      if (preview != null && context.hasActiveReactInstance()) {
+        WritableMap event = Arguments.createMap();
+        event.putInt("tag", tag);
+        event.putString("batch", batch);
+        event.putInt("index", index);
+        event.putString("thumbnail", preview);
+        context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit("AOImagePaste", event);
+      }
+    }
     // HEIC and other formats the agents can't take are re-encoded as JPEG.
     if (type == null || !PASSTHROUGH_TYPES.contains(type)) {
       Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
@@ -276,6 +305,29 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
     image.putDouble("bytes", bytes.length);
     if (bytes.length <= MAX_IMAGE_BYTES) image.putString("data", Base64.encodeToString(bytes, Base64.NO_WRAP));
     return image;
+  }
+
+  private static String thumbnail(byte[] bytes) {
+    Bitmap bitmap = null;
+    try {
+      BitmapFactory.Options options = new BitmapFactory.Options();
+      options.inJustDecodeBounds = true;
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+      int edge = Math.max(options.outWidth, options.outHeight);
+      if (edge <= 0 || edge > 32768) return null;
+      options.inJustDecodeBounds = false;
+      options.inSampleSize = 1;
+      while (edge > 320 * options.inSampleSize) options.inSampleSize *= 2;
+      bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+      if (bitmap == null || bitmap.getWidth() > 320 || bitmap.getHeight() > 320) return null;
+      ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+      if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 80, jpeg) || jpeg.size() > 128 * 1024) return null;
+      return "data:image/jpeg;base64," + Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP);
+    } catch (RuntimeException ignored) {
+      return null;
+    } finally {
+      if (bitmap != null) bitmap.recycle();
+    }
   }
 
   @Override public void invalidate() {

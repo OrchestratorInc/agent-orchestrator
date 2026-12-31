@@ -3,7 +3,9 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -38,5 +40,48 @@ func TestChatLauncherForwardsSessionRelay(t *testing.T) {
 				t.Fatalf("relay = (%q, %v), want chat service's missing-controller error", id, err)
 			}
 		})
+	}
+}
+
+func TestChatLauncherQueuedBriefNamesItsSenderAndStaysTheUsersTask(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := sqlitetest.MustOpenAt(t, dir)
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: dir, RegisteredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	session := func(kind domain.SessionKind, state domain.SessionProvisionState) domain.SessionRecord {
+		created, err := store.CreateSession(ctx, domain.SessionRecord{
+			ProjectID: "proj", Kind: kind, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, ProvisionState: state,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created
+	}
+	orchestrator := session(domain.KindOrchestrator, domain.SessionProvisionReady)
+	worker := session(domain.KindWorker, domain.SessionProvisionProvisioning)
+	next := 0
+	var launcher sessionmanager.ChatLauncher = chatLauncher{svc: chatsvc.New(chatsvc.Options{
+		Store: store, Sessions: store,
+		NewID: func() string { next++; return fmt.Sprintf("id-%d", next) },
+	})}
+
+	if _, err := launcher.QueueChatPrompt(ctx, worker.ID, "Fix the flaky login test", ports.PromptSender{SessionID: orchestrator.ID, UserTask: true}); err != nil {
+		t.Fatalf("queue brief: %v", err)
+	}
+	conversation, err := store.ConversationForSession(ctx, worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := store.NextQueuedTurn(ctx, conversation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued.SenderSessionID != string(orchestrator.ID) || queued.SenderProjectID != "proj" {
+		t.Fatalf("brief sender = %q in %q, want %q in proj", queued.SenderSessionID, queued.SenderProjectID, orchestrator.ID)
+	}
+	if !domain.UserSentMessage(queued.Origin, queued.SenderSessionID, queued.AuthoredByUser) {
+		t.Fatal("an orchestrator's brief must still be delivered and queued as the user's task")
 	}
 }

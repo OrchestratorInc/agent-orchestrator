@@ -1,6 +1,7 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
@@ -16,6 +17,9 @@ import {
 import { Archive, Check, Copy, File, GitBranch, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
 import type { MessageKey } from "../i18n";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { usePointerRest } from "../hooks/usePointerRest";
+import { warmArtifactHoverPreview } from "../lib/artifact-preview";
+import { artifactTitle, sessionArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
 import { commitSessionRename } from "../lib/commit-session-rename";
@@ -23,7 +27,7 @@ import { MAX_SESSION_DISPLAY_NAME_LEN } from "../hooks/useSessionRename";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useSettings } from "../hooks/useSettings";
-import { prepareUnpublish, sessionDeleteTargets, sessionPublishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
+import { closeSessionLinks, countActiveLinks, sessionLinks, sessionLinksToDelete, sessionPublishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { BranchNamingLabel } from "./BranchNamingLabel";
 import { formatTimeCompact } from "../lib/format-time";
@@ -117,9 +121,9 @@ export function toBoardSessionPresentation(
 	};
 }
 
-export function sessionsBoardLabels(t: TFunction): BoardColumnLabels {
+export function sessionsBoardLabels(t: TFunction, workerLabels: boolean): BoardColumnLabels {
 	return {
-		columnAria: (label) => t("shell.sessionsAria", { label }),
+		columnAria: (label) => workerLabels ? label : t("shell.sessionsAria", { label }),
 	};
 }
 
@@ -287,6 +291,7 @@ function DesktopSessionCard({
 	still?: boolean;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const queryClient = useQueryClient();
 	const issue = useSessionIssueLink(session);
 	const [confirmOpen, setConfirmOpen] = useState(false);
@@ -352,7 +357,7 @@ function DesktopSessionCard({
 						</span>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">
-						{termination.isPending ? t("shell.archivingSession") : t("shell.archiveSession")}
+						{termination.isPending ? t(workerLabels ? "worker.archiving" : "shell.archivingSession") : t(workerLabels ? "worker.archive" : "shell.archiveSession")}
 					</TooltipContent>
 				</Tooltip>
 			}
@@ -570,6 +575,8 @@ function BoardArtifactLinks({
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const [previewPath, setPreviewPath] = useState<string | null>(null);
+	const queryClient = useQueryClient();
+	const rest = usePointerRest();
 	const suppressedPointer = useRef<{ x: number; y: number } | null>(null);
 	const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const listId = useId();
@@ -614,14 +621,18 @@ function BoardArtifactLinks({
 							>
 								<HoverCardTrigger asChild>
 									<Pressable
-										aria-label={t("shell.openArtifactNamed", { name: artifact.name })}
+										aria-label={t("shell.openArtifactNamed", { name: artifactTitle(artifact.name) })}
 										data-telemetry-id="board.artifact_link"
 										className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm py-0.5 text-foreground hover:underline"
 										onFocus={() => {
 											cancelPendingPreview();
 											suppressedPointer.current = null;
 										}}
-										onPointerLeave={cancelPendingPreview}
+										onPointerEnter={() => rest.start(() => warmArtifactHoverPreview(sessionArtifactRow(session, artifact), queryClient))}
+										onPointerLeave={() => {
+											rest.stop();
+											cancelPendingPreview();
+										}}
 										onPointerMove={(event) => {
 											const pointer = suppressedPointer.current;
 											if (!pointer) return;
@@ -640,7 +651,7 @@ function BoardArtifactLinks({
 										type="button"
 									>
 										<File aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
-										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifact.name}</span>
+										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifactTitle(artifact.name)}</span>
 									</Pressable>
 								</HoverCardTrigger>
 								<ArtifactPreviewCard artifact={artifact} session={session} />
@@ -833,6 +844,7 @@ export function DeleteArchivedSessionDialog({
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels(session);
 	const queryClient = useQueryClient();
 	const [deleting, setDeleting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -848,9 +860,13 @@ export function DeleteArchivedSessionDialog({
 	}
 	const released = session.workspaceCleanup === "removed" || session.workspaceCleanup === "not_applicable";
 	const baseUrl = useSettings().settings?.cloudControlPlaneUrl ?? "";
-	// Only a local or remote host's session is deleted here: its files, matched
-	// to this computer's host links on a remote host, say which are published.
-	const publishedCount = sessionPublishedCheck(session, useHostShareLinks()).known;
+	const listedCount = sessionPublishedCheck(session, useHostShareLinks()).known;
+	const { data: links } = useQuery({
+		queryKey: ["session-links", session.hostId ?? "", session.id],
+		queryFn: () => sessionLinks(session),
+		enabled: open,
+		staleTime: 0,
+	});
 	// This computer's session keeps its artifacts unless the box is checked;
 	// they stay on the Artifacts page. A remote host's are deleted with it.
 	const keepable = !session.hostId;
@@ -859,30 +875,33 @@ export function DeleteArchivedSessionDialog({
 	// An empty or stale list is no proof the folder is empty; the daemon deletes
 	// a session without files plainly.
 	const keeping = keepable && !deleteArtifacts;
+	// Kept files keep their links; a file already gone loses its link either way.
+	const stoppingCount = links && countActiveLinks(baseUrl, keeping ? links.filter((link) => link.missing) : links);
+	const publishedCount = stoppingCount ?? (keeping ? 0 : listedCount);
 	const confirmDelete = async () => {
 		setDeleting(true);
 		setError(null);
 		try {
-			// Looked up while the files are there; unpublished only once they are gone.
-			const links = keeping ? null : await prepareUnpublish(baseUrl, await sessionDeleteTargets(baseUrl, session), { deleting: [{ hostId: session.hostId, sessionId: session.id }] });
+			// Read first, so a failed read stops the delete; unpublished only once it succeeded.
+			const deletedLinks = await sessionLinksToDelete(baseUrl, session);
 			const { error: deleteError } = await (session.hostId ? clientForHost(session.hostId) : apiClient).DELETE("/api/v1/sessions/{sessionId}", {
 				params: { path: { sessionId: session.id }, query: { cleanup: true, ...(keeping ? { keepArtifacts: true } : {}) } },
 			});
 			if (deleteError) {
-				setError(apiErrorMessage(deleteError, t("deleteSession.failed")));
+				setError(apiErrorMessage(deleteError, t(workerLabels ? "worker.deleteFailed" : "deleteSession.failed")));
 				return;
 			}
 			// Kept files keep their threads; deleted ones take them along.
 			if (!keeping) useArtifactCommentsStore.getState().pruneSession(session.id, session.hostId);
 			onOpenChange(false);
 			onDeleted?.();
-			if (links) warnLinksStillLive(t, await links.unpublish());
+			warnLinksStillLive(t, await closeSessionLinks(baseUrl, keeping ? deletedLinks.filter((link) => link.missing) : deletedLinks));
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
 				...(keepable ? [queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey })] : []),
 			]);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t("deleteSession.failed"));
+			setError(err instanceof Error ? err.message : t(workerLabels ? "worker.deleteFailed" : "deleteSession.failed"));
 		} finally {
 			setDeleting(false);
 		}
@@ -893,7 +912,7 @@ export function DeleteArchivedSessionDialog({
 	return (
 		<ConfirmDialog
 			busy={deleting}
-			confirmAriaLabel={t("deleteSession.confirmAria")}
+			confirmAriaLabel={t(workerLabels ? "shell.deleteSession" : "deleteSession.confirmAria")}
 			busyLabel={t("deleteSession.deleting")}
 			confirmLabel={t("deleteSession.confirm")}
 			description={body}
@@ -902,7 +921,7 @@ export function DeleteArchivedSessionDialog({
 			onConfirm={() => void confirmDelete()}
 			onOpenChange={onOpenChange}
 			open={open}
-			title={t("deleteSession.dialog")}
+			title={t(workerLabels ? "worker.deleteDialog" : "deleteSession.dialog")}
 		>
 			{keepable && artifactCount > 0 ? (
 				<div className="flex items-start gap-2">
@@ -921,6 +940,8 @@ export function DeleteArchivedSessionDialog({
 								? publishedCount > 0 ? t("deleteSession.published", { count: publishedCount }) : t("deleteSession.deleteArtifactsHint", { count: artifactCount })
 								: t("deleteSession.keepArtifactsHint", { count: artifactCount })}
 						</p>
+						{keeping ? <p className="text-settings-muted">{t("deleteSession.keepsFinalVersion", { count: artifactCount })}</p> : null}
+						{keeping && publishedCount > 0 ? <p className="text-settings-muted">{t("deleteSession.published", { count: publishedCount })}</p> : null}
 					</div>
 				</div>
 			) : publishedCount > 0 ? (
@@ -942,6 +963,7 @@ function ArchiveRestoreButton({
 	isDisabled: boolean;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
@@ -961,7 +983,7 @@ function ArchiveRestoreButton({
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="top">
-				{isRestoring ? t("shell.restoringSession") : t("shell.restoreSession")}
+				{isRestoring ? t(workerLabels ? "artifacts.history.restoring" : "shell.restoringSession") : t(workerLabels ? "archiveModal.restore" : "shell.restoreSession")}
 			</TooltipContent>
 		</Tooltip>
 	);

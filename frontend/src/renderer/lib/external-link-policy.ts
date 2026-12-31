@@ -58,10 +58,6 @@ export function workspaceFilePath(url: string, workspacePaths: string[]): string
 		.sort((left, right) => right.length - left.length)[0];
 }
 
-export function isWorkspaceFileLink(url: string, workspacePaths: string[]): boolean {
-	return workspaceFilePath(url, workspacePaths) !== undefined;
-}
-
 /**
  * Whether a chat href looks like a local file path worth asking the daemon to
  * resolve. This does not grant filesystem access: the session preview endpoint

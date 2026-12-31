@@ -7,6 +7,7 @@ import type { ChatConfigOption, ChatModel } from "../types/conversation";
 vi.mock("./useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: (agentId: string) => ({
 		queryKey: ["agent-models", agentId],
+		enabled: agentId !== "",
 		queryFn: async () => agentId === "claude-code"
 			? {
 				agentId,
@@ -53,6 +54,17 @@ describe("useChatModelChoices", () => {
 
 		rerender({ models: live, loaded: true });
 		expect(result.current.models.map((model) => model.id)).toEqual(["live-model"]);
+	});
+
+	it("drops device choices when switching to Cloud and restores them on return", async () => {
+		const { result, rerender } = renderHook((local: boolean) =>
+			useChatModelChoices("claude-code", [], undefined, undefined, undefined, false, local),
+		{ wrapper, initialProps: true });
+		await waitFor(() => expect(result.current.models).toHaveLength(2));
+		rerender(false);
+		expect(result.current.models).toEqual([]);
+		rerender(true);
+		expect(result.current.models).toHaveLength(2);
 	});
 
 	it("keeps an answered empty live list empty, so an agent without model choice hides its picker", async () => {
@@ -102,8 +114,7 @@ describe("useChatModelChoices", () => {
 		});
 
 		const cloud = renderHook(() => useChatModelChoices("claude-code", [], options, undefined, undefined, true, false), { wrapper });
-		await waitFor(() => expect(cloud.result.current.models.map((model) => model.id)).toContain("claude-opus-5-5"));
-		expect(cloud.result.current.models.every((model) => !model.unavailableReason)).toBe(true);
+		expect(cloud.result.current.models).toEqual([]);
 		expect(Object.values(reasons(cloud.result.current.configOptions)).every((reason) => !reason)).toBe(true);
 	});
 

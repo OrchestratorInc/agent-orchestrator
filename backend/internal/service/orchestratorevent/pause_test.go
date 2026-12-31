@@ -10,6 +10,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/prwatch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -389,7 +391,7 @@ func TestPRWatchWakesOnceAndIsHeldWhilePaused(t *testing.T) {
 		f.settle(h)
 		f.setPaused(paused)
 		f.tick(h)
-		if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "The user's review was requested again.", f.now); err != nil || !ok {
+		if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "The user's review was requested again.", watch.PRSeen, f.now); err != nil || !ok {
 			t.Fatalf("match = %v, %v", ok, err)
 		}
 		f.now = f.now.Add(time.Minute)
@@ -416,6 +418,67 @@ func TestPRWatchWakesOnceAndIsHeldWhilePaused(t *testing.T) {
 			t.Errorf("paused %v: status = %s, want fired", paused, got.Status)
 		}
 	}
+}
+
+type watchedPRs struct{ pr ports.WatchedPR }
+
+func (p *watchedPRs) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchRef, _ func(ports.WatchAllowance) bool) (ports.WatchedPRs, error) {
+	return ports.WatchedPRs{refs[0].Key(): p.pr}, nil
+}
+
+func (p *watchedPRs) FetchWatchedThreads(context.Context, []domain.PRWatchRef, string) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
+	return nil, ports.WatchAllowance{}, nil
+}
+
+func TestACIWatchSetAgainReportsOnlyANewResult(t *testing.T) {
+	f := newFlow(t)
+	f.editConfig(func(c *domain.ProjectConfig) {
+		c.Identity = &domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
+	})
+	github := &watchedPRs{pr: ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", CI: ports.WatchedCIFailed, CIRun: "1"}}
+	watcher := prwatch.New(prwatch.Deps{Provider: github, Store: f.store, Now: func() time.Time { return f.now }})
+	svc := f.followUps()
+	svc.SetPRWatching(watcher.Baseline)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.settle(h)
+	look := func(wantWakes int, when string) {
+		t.Helper()
+		f.now = f.now.Add(time.Hour)
+		if err := watcher.Pass(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			f.now = f.now.Add(time.Minute)
+			f.settle(h)
+		}
+		if len(f.delivery.sent) != wantWakes {
+			t.Fatalf("%s: %d wakes, want %d", when, len(f.delivery.sent), wantWakes)
+		}
+	}
+	watch := func() {
+		t.Helper()
+		if _, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#42", State: "ci_finished", Instruction: "check CI"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	watch()
+	look(1, "first result")
+	watch()
+	look(1, "same result again")
+	github.pr.CI, github.pr.CIRun = ports.WatchedCIPending, ""
+	look(1, "a rerun that started")
+	github.pr.CI = ports.WatchedCIFailed
+	look(1, "a rerun with another check still running")
+	github.pr.CIRun = "2"
+	look(2, "a rerun that failed again")
+	watch()
+	look(2, "same failed rerun again")
+	github.pr.CI, github.pr.CIRun = ports.WatchedCIPassed, ""
+	look(3, "a rerun that passed")
+	watch()
+	look(3, "same pass again")
+	github.pr.HeadSHA = "two"
+	look(4, "a new commit that passed")
 }
 
 func TestPRWatchConcurrentAdmission(t *testing.T) {
@@ -505,7 +568,7 @@ func TestPRWatchLimitsCountWatchesThatFiredButAreNotDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	// It matched while the orchestrator could not be woken, so it is due but still open.
-	if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "It was merged.", f.now); err != nil || !ok {
+	if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "It was merged.", watch.PRSeen, f.now); err != nil || !ok {
 		t.Fatalf("match = %v, %v", ok, err)
 	}
 	var api *apierr.Error

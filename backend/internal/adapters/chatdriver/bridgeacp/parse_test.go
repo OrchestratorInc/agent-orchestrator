@@ -1,6 +1,7 @@
 package bridgeacp
 
 import (
+	"encoding/json"
 	"io"
 	"reflect"
 	"strings"
@@ -18,6 +19,9 @@ func (r *recordedSink) Thought(text string) { r.events = append(r.events, "thoug
 func (r *recordedSink) ToolStarted(id, title string, _ any) {
 	r.events = append(r.events, "tool:"+id+":"+title)
 }
+func (r *recordedSink) ToolRetitled(id, title string) {
+	r.events = append(r.events, "title:"+id+":"+title)
+}
 func (r *recordedSink) ToolFinished(id, output string, failed bool) {
 	status := "ok"
 	if failed {
@@ -26,6 +30,7 @@ func (r *recordedSink) ToolFinished(id, output string, failed bool) {
 	r.events = append(r.events, "done:"+id+":"+status+":"+output)
 }
 func (r *recordedSink) NativeSession(id string) { r.nativeID = id }
+func (r *recordedSink) DeviceReached()          {}
 func (r *recordedSink) Failed(message string)   { r.failure = message }
 
 func TestParseClaudeStreamJSON(t *testing.T) {
@@ -152,6 +157,42 @@ func TestParseCodewhaleExecStream(t *testing.T) {
 }
 
 // Tau prints Pi's events (tau_agent/events.py, 0.4.13).
+func TestParsePerplexityEvents(t *testing.T) {
+	sink := &recordedSink{}
+	stream := `{"type":"session.started","thread_id":"93e8326d-08bb-4c33-97c5-5488b5f9881d"}
+{"type":"item.completed","item":{"id":"k/user","kind":"user_message","text":"hi"}}
+{"type":"item.started","item":{"id":"k/s1","kind":"step","title":"Running ls","tool_name":"bash","status":"pending","detail":{"kind":"command","text":"ls"}}}
+{"type":"item.updated","item":{"id":"k/s1","kind":"step","title":"Running ls","tool_name":"bash","status":"pending"}}
+{"type":"item.updated","item":{"id":"k/s1","kind":"step","title":"Ran ls","tool_name":"bash","status":"pending"}}
+{"type":"item.completed","item":{"id":"k/s1","kind":"step","title":"Ran ls","tool_name":"bash","status":"failed","detail":[{"kind":"command","text":"ls"},{"kind":"output","header":"Output","text":"no such file"}]}}
+{"type":"item.started","item":{"id":"k/answer","kind":"answer_markdown","markdown":"- Apple"}}
+{"type":"item.completed","item":{"id":"k/answer","kind":"answer_markdown","markdown":"- Banana"}}
+{"type":"interaction.requested","kind":"questions","questions":[{"prompt":"Which one?","options":[{"label":"Blue","description":"Calm"},{"label":"Red"}]}]}
+{"type":"error","error":"the session asked a question","code":"interaction_required"}`
+	if err := Parse(strings.NewReader(stream), FormatPerplexityEvents, sink); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tool:k/s1:Running ls", "title:k/s1:Ran ls", "done:k/s1:failed:no such file", "text:- Banana", "text:\n\nWhich one?\n- Blue: Calm\n- Red"}
+	if !reflect.DeepEqual(sink.events, want) || sink.nativeID != "93e8326d-08bb-4c33-97c5-5488b5f9881d" || sink.failure != "" {
+		t.Fatalf("events = %q, id = %q, failure = %q", sink.events, sink.nativeID, sink.failure)
+	}
+	if input := perplexityStepInput("bash", json.RawMessage(`{"kind":"command","text":"ls"}`)); !reflect.DeepEqual(input, map[string]any{"command": "ls"}) {
+		t.Fatalf("step input = %v", input)
+	}
+	asked := &recordedSink{}
+	nested := `{"type":"interaction.requested","questions":[{"prompt":"Which one?"}]}
+{"type":"turn.failed","error":{"code":"interaction_required","message":"waiting"}}`
+	if err := Parse(strings.NewReader(nested), FormatPerplexityEvents, asked); err != nil || asked.failure != "" {
+		t.Fatalf("a question failed the turn: %q, %v", asked.failure, err)
+	}
+	for _, line := range []string{`{"type":"error","error":"out of credits","code":"credits"}`, `{"type":"turn.failed","error":{"code":"credits","message":"out of credits"}}`} {
+		failed := &recordedSink{}
+		if err := Parse(strings.NewReader(line), FormatPerplexityEvents, failed); err != nil || failed.failure != "out of credits" {
+			t.Fatalf("%s: failure = %q, %v", line, failed.failure, err)
+		}
+	}
+}
+
 func TestParsePiEvents(t *testing.T) {
 	output := strings.Join([]string{
 		`{"type":"agent_start"}`,

@@ -120,6 +120,8 @@ export function resolveWindowsShellProbe(
 		case "custom":
 			if (preference.path?.trim()) candidates.push(preference.path.trim());
 			break;
+		case "wsl":
+			break;
 	}
 	for (const candidate of candidates) {
 		const shellPath = lookup(candidate);
@@ -179,13 +181,12 @@ function normalizeTerm(term: string | undefined): string {
 }
 
 // Base = shell env, overlaid by processEnv so Electron/AO runtime vars win, then
-// PATH forced to the shell's PATH (with floor), TERM forced to a tmux-usable
+// PATH forced to the shell's PATH (with floor), TERM forced to a usable
 // value, then explicit overrides.
 //
 // TERM defaults to xterm-256color (what the renderer's xterm.js emulates): a
 // Finder/Dock launch starts under launchd with no controlling tty, so TERM is
-// unset, and the daemon's tmux attach client inherits that and dies with
-// "open terminal failed: terminal does not support clear". Seeded as the base
+// unset, and programs the daemon starts would inherit that. Seeded as the base
 // so a real TERM from the shell/process env still wins.
 export function buildDaemonEnv(
 	processEnv: NodeJS.ProcessEnv,

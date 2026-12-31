@@ -543,10 +543,11 @@ function namedCommandStep(command: string): CommandStep {
 	if (lookup) return { done: "Looked for", live: "Looking for", target: lookup, icon: "search" };
 	const waitLoop = sessionWaitLoop(command);
 	if (waitLoop) return waitLoop;
-	const step = describeKnownCommand(command);
+	const segments = commandSegments(command);
+	const segment = workSegment(segments);
+	const step = segment && describeKnownCommand(command, segments, segment);
 	if (step) return step;
-	const binary = mainSegment(command)?.binary;
-	if (binary) return { done: "Ran", live: "Running", target: binary, icon: "run" };
+	if (segment?.binary) return fallbackStep(segment.binary);
 	return shellSetupStep(command) ?? GENERIC_STEP;
 }
 
@@ -579,6 +580,42 @@ export function aoKillShownBy(activity: StepActivity): string | undefined {
 	const step = activityCommandStep(activity);
 	if (step.done !== "Terminated" || !step.target) return undefined;
 	return aoKilledSessions(ranCommand(activity.detail) ?? activity.summary).includes(step.target) ? step.target : undefined;
+}
+
+const CLAIMED_PR = "Claimed PR";
+
+/** `session` is the session the call claims for, when it names one outright rather than by a variable. */
+export type ClaimedPullRequest = { number: string; repo?: string; session?: string };
+
+/**
+ * The pull request a claim call's row names ("Claimed PR #12"), when that claim is the only
+ * one the call makes. With several, the call's outcome does not say how each one ended.
+ */
+export function aoClaimShownBy(activity: StepActivity): ClaimedPullRequest | undefined {
+	const step = activityCommandStep(activity);
+	if (step.done !== CLAIMED_PR || !step.target) return undefined;
+	const claims = everyStage(ranCommand(activity.detail) ?? activity.summary).flatMap((segment) => claimedBy(segment, 0));
+	return claims.length === 1 && `#${claims[0]!.number}` === step.target ? claims[0] : undefined;
+}
+
+/** The host and repository of a pull request URL, to tell `o/app#12` from `o/lib#12`. */
+export function pullRequestRepo(url: string | undefined): string | undefined {
+	return /^[a-z]+:\/\/([^?#\s]+?)(?:\/-)?\/(?:pull|merge_requests)\/\d+/i.exec(url ?? "")?.[1]?.toLowerCase();
+}
+
+function claimedBy(segment: Segment, depth: number): ClaimedPullRequest[] {
+	if (segment.binary === "ao") {
+		// `--help` only asks how the command works, and `--dry-run` only asks whether it may run.
+		const dryRun = segment.args.find((arg) => arg === "--dry-run" || arg.startsWith("--dry-run="));
+		if (segment.args.includes("--help") || segment.args.includes("-h") || (dryRun && dryRun !== "--dry-run=false")) return [];
+		const values = positionals(segment.args, AO_VALUE_FLAGS);
+		const number = values[0] === "session" && values[1] === "claim-pr" ? issueNumber(values.at(-1)) : undefined;
+		const session = values.length > 3 && /^[\w.-]+$/.test(values[2]!) ? values[2] : undefined;
+		return number ? [{ number, repo: pullRequestRepo(values.at(-1)), session }] : [];
+	}
+	if (depth > 1 || !SHELLS.has(segment.binary)) return [];
+	const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
+	return inline === undefined ? [] : everyStage(inline).flatMap((inner) => claimedBy(inner, depth + 1));
 }
 
 function killedBy(segment: Segment, depth: number): string[] {
@@ -697,10 +734,7 @@ function shellSetupStep(command: string): CommandStep | undefined {
 
 type Segment = { binary: string; binaryPath: string; args: string[]; writeTarget?: string; append?: boolean };
 
-function describeKnownCommand(command: string): CommandStep | undefined {
-	const segments = commandSegments(command);
-	const segment = workSegment(segments);
-	if (!segment) return undefined;
+function describeKnownCommand(command: string, segments: Segment[], segment: Segment): CommandStep | undefined {
 	// `sed -n 1,80p a.ts && sed -n 1,80p b.ts` reads two files, not one.
 	if (segments.length > 1 && segments.every(isPlainRead)) {
 		return readStep(segments.flatMap((each) => (each.binary === "sed" ? sedFiles(each.args) : readerFiles(each.binary, each.args))));
@@ -1398,12 +1432,14 @@ export function isOrchestratorPlumbing(activity: StepActivity): boolean {
 	if (activity.activityKind !== "command" || !detail?.command) return false;
 	const cached = guideCommandChecks.get(activity);
 	if (cached?.command === detail.command) return cached.hidden;
-	const hidden = isPlumbingCommand(detail.command);
+	const hidden = isPlumbingCommand(unwrapShellCommand(detail.command));
 	guideCommandChecks.set(activity, { command: detail.command, hidden });
 	return hidden;
 }
 
 function isPlumbingCommand(command: string): boolean {
+	// Nearly every command names no guide and asks for no help, even unquoted, so most are never parsed.
+	if (!/using-ao|help|-h/.test(command.replace(/["'\\\r\n]/g, ""))) return false;
 	// Every stage counts, piped ones too: `cat SKILL.md | cat > copy.md` writes a file.
 	let stages = 0;
 	for (const line of logicalLines(command)) {
@@ -1495,8 +1531,8 @@ function aoStep(args: string[]): CommandStep {
 			return { done: "Checked code reviews", live: "Checking code reviews", icon: "pr" };
 		case "session":
 			if (action === "claim-pr") {
-				const number = issueNumber(values[2]);
-				return { done: "Took over PR", live: "Taking over PR", target: number ? `#${number}` : undefined, icon: "pr" };
+				const number = issueNumber(values.at(-1));
+				return { done: CLAIMED_PR, live: "Claiming PR", target: number ? `#${number}` : undefined, icon: "pr" };
 			}
 			if (action === "ls" || action === "list") return { done: "Listed sessions", live: "Listing sessions", icon: "list" };
 			if (action === "kill") return { done: "Terminated", live: "Terminating", target: values[2], icon: "tool" };
@@ -1747,7 +1783,7 @@ function fallbackStep(binary: string): CommandStep {
  */
 export function commandIntent(command: string): { program?: string; writes: boolean } {
 	if (conditionalFileLookup(command)) return { program: "find", writes: false };
-	const segment = mainSegment(command);
+	const segment = mainSegment(unwrapShellCommand(command));
 	if (!segment) return { writes: false };
 	const writes = segment.writeTarget ? WRITERS.has(segment.binary) : segment.binary === "sed" && sedInPlace(segment.args);
 	return { program: segment.binary, writes };
@@ -1771,6 +1807,7 @@ function conditionalFileLookup(command: string): string | undefined {
 
 /** A `while`/`until` polling loop that only checks an Orchestrator session and sleeps. */
 function sessionWaitLoop(command: string): CommandStep | undefined {
+	if (!/while|until/.test(command)) return undefined;
 	const { hasLoop, segments } = inspectPollLoop(command);
 	if (!hasLoop) return undefined;
 
@@ -2222,7 +2259,7 @@ function stripGitGlobals(args: string[]): string[] {
 
 function issueNumber(value: string | undefined): string | undefined {
 	if (!value) return undefined;
-	return /^#?(\d+)$/.exec(value)?.[1] ?? /\/(?:pull|issues)\/(\d+)/.exec(value)?.[1];
+	return /^#?(\d+)$/.exec(value)?.[1] ?? /\/(?:pull|issues|merge_requests)\/(\d+)/.exec(value)?.[1];
 }
 
 function looksLikeFile(value: string): boolean {
@@ -2358,7 +2395,7 @@ const SEARCH_VALUE_FLAGS = new Set([
 	"-M", "--max-columns", "-j", "--threads", "--max-depth", "-d", "--include", "--exclude",
 	"--exclude-dir", "--type-add", "--sort", "--sortr",
 ]);
-const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
+const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "-p", "--orchestrator", "--host", "--org", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
 const POLL_FILTER_PROGRAMS = new Set(["echo", "printf", "date", "grep", "egrep", "fgrep", "rg", "jq", "awk", "cut", "tr", "head", "tail", "wc"]);
 const DATABASE_CLIS = new Set(["psql", "sqlite3", "mysql", "mariadb", "redis-cli", "mongosh"]);

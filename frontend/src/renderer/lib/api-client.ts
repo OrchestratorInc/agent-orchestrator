@@ -126,6 +126,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/{agent}/auth/operations/{operationId}",
 	"/api/v1/agents/{agent}/auth/operations/{operationId}/code",
 	"/api/v1/agents/{agent}/logout",
+	"/api/v1/agents/{agent}/connect",
 	"/api/v1/settings/harness-defaults/{agent}",
 	"/api/v1/settings/cloud-skills/local", "/api/v1/settings/cloud-skills/local/{folder}/bundle",
 	"/api/v1/agents/{agent}/install",
@@ -276,7 +277,14 @@ function matchRouteTemplate(pathname: string, template: string): { normalized: s
 
 function fallbackNormalize(pathname: string): string {
 	const segments = pathname.split("/");
+	// A remote host's path starts with its proxy's secret, which may hold no digit.
+	if (segments[1] && segments[2] === "api") segments[1] = ":id";
 	for (let i = 0; i < segments.length - 1; i += 1) {
+		if (segments[i] === "received-skills") {
+			// A computer's id, then a skill's folder, which the person named.
+			segments.fill(":id", i + 1);
+			break;
+		}
 		if (RESOURCE_SEGMENTS.has(segments[i]) && segments[i + 1]) {
 			segments[i + 1] = ":id";
 			i += 1;
@@ -314,6 +322,39 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	// daemon keeps these 502s out of its own Sentry too.
 	"LINK_PREVIEW_FETCH_FAILED",
 	"PR_PREVIEW_FETCH_FAILED",
+	"LINK_PREVIEW_NOT_FOUND",
+	// The move banner's poll while the agent has not asked to move.
+	"NO_MOVE_REQUEST",
+	// The suggestion hook retries or drops these on its own.
+	"CHAT_PROMPT_SUGGESTION_STALE",
+	"CHAT_PROMPT_SUGGESTION_BUSY",
+	// The Files view rereads a snapshot that moved under it.
+	"WORKSPACE_SNAPSHOT_STALE",
+	// The update dialog lists the sessions to end first.
+	"HARNESS_ACTIVE",
+	// A remote host paired with a device token; the reporter stops asking it.
+	"ATTENTION_REQUIRES_DESKTOP",
+	// The composer rereads background tasks every 5 s; the agent was busy or gone.
+	"BACKGROUND_TASKS_UNAVAILABLE",
+	// The person cancelled a move, or did so after its session had moved.
+	"MOVE_CANCELLED",
+	"MOVE_TOO_LATE",
+]);
+
+// Codes that are an expected state only on one route.
+const RESUME_STATE_CODES = new Set(["SESSION_OPEN_ELSEWHERE", "AGENT_NOT_EXITED", "AGENT_RESUME_IN_PROGRESS"]);
+const EXPECTED_OPERATION_CODES = new Map<string, ReadonlySet<string>>([
+	["POST /api/v1/sessions/:id/resume-agent", RESUME_STATE_CODES],
+	["POST /:id/api/v1/sessions/:id/resume-agent", RESUME_STATE_CODES],
+	// A host older than skill sharing, one with view only access, and a skill a
+	// host does not take: Settings says each of them.
+	["GET /:id/api/v1/received-skills/:id", new Set(["ROUTE_NOT_FOUND"])],
+	["PUT /:id/api/v1/received-skills/:id/:id", new Set([
+		"VIEW_ONLY", "SKILL_FOLDER_INVALID", "SKILL_NAME_RESERVED", "SKILL_LIBRARY_FULL", "SKILL_TOO_LARGE", "SKILL_HASH_MISMATCH", "SKILL_INVALID",
+		"SKILL_UNREADABLE", "SKILL_WITHDRAWN",
+	])],
+	["DELETE /:id/api/v1/received-skills/:id/:id", new Set(["VIEW_ONLY"])],
+	["DELETE /:id/api/v1/received-skills/:id", new Set(["VIEW_ONLY"])],
 ]);
 
 // Conversation probes that 409 while the chat controller is not ready.
@@ -324,6 +365,7 @@ const EXPECTED_PROBE_CONFLICTS = new Set([
 	"GET /api/v1/sessions/:id/conversation/config-options",
 	"GET /api/v1/sessions/:id/conversation/models",
 	"GET /api/v1/sessions/:id/conversation/skills",
+	"GET /api/v1/sessions/:id/conversation/goal",
 	// A remote host older than the new chat page's skill scan answers 404; the
 	// page keeps the list a session last reported.
 	"GET /api/v1/agents/:id/skills",
@@ -372,7 +414,7 @@ async function reportResponseError(operation: string, response: Response): Promi
 	} catch {
 		// Non-JSON or empty body: fall back to status-only classification.
 	}
-	if (!(code && EXPECTED_API_ERROR_CODES.has(code)) && !expectedProbeConflict(operation, response.status)) reportApiError(
+	if (!(code && (EXPECTED_API_ERROR_CODES.has(code) || EXPECTED_OPERATION_CODES.get(operation)?.has(code))) && !expectedProbeConflict(operation, response.status)) reportApiError(
 		operation,
 		response.status >= 500 ? "http_5xx" : "http_4xx",
 		response.status,

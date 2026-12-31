@@ -2,6 +2,7 @@
 // useBrowserAnnotationQueue: every state change the main process pushes must
 // still reach the panel, while its parent also renders for unrelated reasons.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	resetClosedTabsForTest,
@@ -63,6 +64,8 @@ function navState(viewId: string, host: string, patch: Partial<BrowserNavState> 
 	};
 }
 
+const queryClient = new QueryClient();
+
 function Harness({
 	sessionId,
 	unrelated,
@@ -75,18 +78,20 @@ function Harness({
 	const browserView = useBrowserView({ sessionId, active: true, poppedOut: false });
 	const annotationQueue = useBrowserAnnotationQueue({ sessionId, navUrl: browserView.navState.url });
 	return (
-		<TooltipProvider>
-			{/* Stands in for the SessionView state that changes without touching Browser. */}
-			<span data-testid="unrelated">{unrelated}</span>
-			<BrowserPanelView
-				active
-				annotationQueue={annotationQueue}
-				browserView={browserView}
-				onTogglePopOut={onTogglePopOut}
-				poppedOut={false}
-				session={sessions[sessionId]!}
-			/>
-		</TooltipProvider>
+		<QueryClientProvider client={queryClient}>
+			<TooltipProvider>
+				{/* Stands in for the SessionView state that changes without touching Browser. */}
+				<span data-testid="unrelated">{unrelated}</span>
+				<BrowserPanelView
+					active
+					annotationQueue={annotationQueue}
+					browserView={browserView}
+					onTogglePopOut={onTogglePopOut}
+					poppedOut={false}
+					session={sessions[sessionId]!}
+				/>
+			</TooltipProvider>
+		</QueryClientProvider>
 	);
 }
 
@@ -114,6 +119,10 @@ describe("BrowserPanelView with the live browser hook", () => {
 					tabs: [{ id: "t1", url: "http://alpha.test/", title: "First", active: true }],
 				})),
 				setAnnotationMode: setAnnotationModeMock,
+				onBoundsApplied: vi.fn((listener) => {
+					listener({ viewId: "v:sess-1", revision: 1, rect: { x: 0, y: 0, width: 400, height: 600 }, visible: true });
+					return () => undefined;
+				}),
 				onNavState: vi.fn((listener: (state: BrowserNavState) => void) => {
 					navListeners.add(listener);
 					return () => {
