@@ -58,6 +58,7 @@ export function SlideDeckThumbnail({ row, onState }: { row: ArtifactRow; onState
 					loading="eager"
 					sandbox="allow-scripts allow-same-origin"
 					src={deckPage(row.inlineUrl!, { mode: "rail", width: SLIDE_WIDTH })}
+					// oxlint-disable-next-line shadcn/no-inline-styles -- the slide drawn at its own size and scaled to the card, which is measured
 					style={{ width: SLIDE_WIDTH, height: SLIDE_HEIGHT, transform: `translate(-50%, -50%) scale(${scale})` }}
 					tabIndex={-1}
 					title={artifactTitle(row.name)}

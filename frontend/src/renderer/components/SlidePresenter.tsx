@@ -15,6 +15,7 @@ const STEPS: Record<string, "next" | "previous" | "first" | "last"> = {
 	Home: "first", End: "last",
 };
 /** The largest 16:9 box in a size container. */
+// oxlint-disable-next-line shadcn/no-arbitrary-values -- sized from its container on both axes, which no class does
 const SLIDE_BOX = "relative aspect-video w-[min(100cqw,calc(100cqh*16/9))] overflow-hidden";
 type Deck = { index: number; onStep: (to: number) => void; page: string; revision: string; slides: readonly string[]; title: string };
 
@@ -180,6 +181,7 @@ function SpeakerView({ index, onClose, onStep, onSwap, page, revision, slides, t
 				<ShowButton label={t("artifacts.slides.show.end")} onClick={onClose}><X aria-hidden="true" className={icon} /></ShowButton>
 			</div>
 			<div className="flex min-h-0 flex-1 gap-4 p-4">
+				{/* oxlint-disable-next-line shadcn/no-arbitrary-values -- the slide is sized from this box's width and height */}
 				<div className="[container-type:size] min-w-0 flex-1" inert>
 					<div className={cn(SLIDE_BOX, "ring-1 ring-border")}>
 						<DeckFrame index={index} key={`${page} ${revision}`} page={page} title={title} />
@@ -210,6 +212,7 @@ function AudienceView({ index, onClose, onStep, page, revision, title }: Deck & 
 	const { t } = useTranslation();
 	return (
 		<div className="group relative h-full overflow-hidden">
+			{/* oxlint-disable-next-line shadcn/no-arbitrary-values -- the slide is sized from this box's width and height */}
 			<div className="[container-type:size] grid h-full place-items-center">
 				<div className={SLIDE_BOX}>
 					<DeckFrame index={index} key={`${page} ${revision}`} onStep={onStep} page={page} title={title} />
@@ -246,5 +249,6 @@ function DeckFrame({ index, onStep, page, title }: { index: number; onStep?: (to
 		return () => host.removeEventListener("message", onMessage);
 	}, [index, onStep]);
 	// The page keeps 16px around its slide, which are left outside here with 1px of the slide: the page behind it may be white.
+	// oxlint-disable-next-line shadcn/no-arbitrary-values -- the frame is its box plus that 17px on every side
 	return <iframe className="absolute -inset-4.25 h-[calc(100%+2.125rem)] w-[calc(100%+2.125rem)] max-w-none border-0" ref={frameRef} sandbox="allow-scripts allow-forms allow-same-origin" src={deckPage(page, { mode: "stage", index: first })} title={title} />;
 }
