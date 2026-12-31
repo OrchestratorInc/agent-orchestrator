@@ -1015,8 +1015,6 @@
 	"browser.signins.cleared": "{{project}} からサインイン情報を消去しました。",
 	"browser.signins.notReloaded_one": "実行中の {{count}} 件のセッションに古いサインイン情報が残っています。もう一度お試しください。",
 	"browser.signins.notReloaded_other": "実行中の {{count}} 件のセッションに古いサインイン情報が残っています。もう一度お試しください。",
-	"browser.continueElsewhere.openIn": "{{browser}} で開く",
-	"browser.continueElsewhere.openInYourBrowser": "ブラウザで開く",
 	"browser.continueElsewhere.continueIn": "{{browser}} で続ける",
 	"browser.continueElsewhere.continueInYourBrowser": "ブラウザで続ける",
 	"browser.continueElsewhere.openedIn": "{{browser}} で開きました",
