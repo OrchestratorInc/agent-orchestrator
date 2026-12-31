@@ -264,6 +264,8 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			});
 			// Unheard, a socket error would crash the main process; "close" follows it.
 			upstream.on("error", (error: Error) => warn(`control plane socket failed (${error.message})`));
+			let transport: Socket | undefined;
+			if (devtools) upstream.once("upgrade", (response) => { transport = response.socket; });
 			const abandon = () => upstream.terminate();
 			socket.once("close", abandon);
 			upstream.once("close", () => {
@@ -279,13 +281,18 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 					// from main even when the inspector renderer is minimized.
 					if (devtools) {
 						let waiting = false;
+						let received = 0;
 						upstream.on("pong", () => { waiting = false; });
 						const timer = setInterval(() => {
 							if (upstream.readyState !== WebSocket.OPEN || upstream.isPaused || upstream.bufferedAmount) {
 								waiting = false;
 								return;
 							}
-							if (waiting) return upstream.terminate();
+							// A pong can be queued behind a large frame. ws emits
+							// message only at its end, so count incoming bytes.
+							const bytes = transport?.bytesRead ?? 0;
+							if (waiting && bytes === received) return upstream.terminate();
+							received = bytes;
 							waiting = true;
 							upstream.ping();
 						}, heartbeatMs);

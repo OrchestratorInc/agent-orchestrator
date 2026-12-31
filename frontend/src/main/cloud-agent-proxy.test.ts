@@ -401,6 +401,13 @@ describe("cloud agent proxy", () => {
 		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF?window=7`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
 		await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
 		try {
+			// A slowly arriving message may delay a pong until its last byte.
+			const [sender] = [...wss.clients];
+			for (let i = 0; i < 12; i++) {
+				sender!.send("partial", { fin: false });
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+			expect(disconnected).not.toHaveBeenCalled();
 			await vi.waitFor(() => expect(disconnected.mock.calls).toEqual([["7", true]]));
 		} finally {
 			viewer.terminate();

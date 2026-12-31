@@ -2273,6 +2273,14 @@ describe("BrowserPanel", () => {
 		for (const body of bodies) expect(messages[0] + messages[1]).toContain(`Comment: ${body}`);
 	});
 
+	it("preserves an explicit annotation upload refusal", async () => {
+		uploadCloudAttachment.mockReset().mockRejectedValueOnce(Object.assign(new Error("Quota exceeded"), { code: "CLOUD_ATTACHMENT_UPLOAD_FAILED" }));
+		const cloud = { client: { sendSessionMessage: vi.fn() }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: true };
+		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl: "https://agent.example/" }));
+		act(() => result.current.enqueue({ ...annotationPayload("Fix this."), snapshot: { mimeType: "image/png", data: "cG5n" } }));
+		await waitFor(() => expect(result.current).toMatchObject({ status: "error", error: "Quota exceeded" }));
+	});
+
 	it("sends a Cloud session's annotations to the control plane, and only the rest again after a failure", async () => {
 		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValue({});
 		uploadCloudAttachment.mockReset().mockResolvedValue({ id: "file-1", fileName: "annotation-1.png" });

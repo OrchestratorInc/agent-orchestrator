@@ -377,8 +377,8 @@ export type BrowserViewHostOptions = {
     /** Whether a tab with this viewer gets the page's DevTools window (never the viewer's own). */
     handles: (viewerUrl: string) => boolean;
     closeAll: () => void;
-    /** Called when one of its windows closes, however it closed. Returns how to stop. */
-    onClosed: (listener: () => void) => () => void;
+    /** Called when a window closes or reopens after disconnect. Returns how to stop. */
+    onStateChange: (listener: () => void) => () => void;
   };
   mainWindow: BrowserWindowLike;
   shellWebContents?: WebContents;

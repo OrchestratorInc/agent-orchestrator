@@ -6009,7 +6009,7 @@ describe("agent browser runtime", () => {
 				isOpen: vi.fn(() => open),
 				handles: vi.fn(() => true),
 				closeAll: vi.fn(),
-				onClosed: (listener: () => void) => { closed = listener; return () => { closed = () => {}; }; },
+				onStateChange: (listener: () => void) => { closed = listener; return () => { closed = () => {}; }; },
 			};
 			const harness = setupTabHost(undefined, false, undefined, undefined, undefined, { agentDevTools });
 			const { viewId } = await harness.invoke("browser:ensure", "sess-1") as BrowserNavState;
@@ -6101,7 +6101,7 @@ describe("agent browser runtime", () => {
 				isOpen: () => inspectorOpen,
 				handles: () => true,
 				closeAll: vi.fn(),
-				onClosed: vi.fn(() => () => {}),
+				onStateChange: vi.fn(() => () => {}),
 			};
 			const { host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentDevTools });
 			const { viewId } = await invoke("browser:ensure", "sess-1") as BrowserNavState;

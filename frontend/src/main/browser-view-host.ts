@@ -4770,8 +4770,8 @@ export function createBrowserViewHost(
 		emitLiveState(session);
 	}
 
-  // A DevTools window the person closed: the toolbar shows it closed.
-  const stopAgentDevToolsClosed = options.agentDevTools?.onClosed(() => {
+  // A window may close or reopen without a toolbar action.
+  const stopAgentDevToolsChanges = options.agentDevTools?.onStateChange(() => {
     if (shellWebContents.isDestroyed?.()) return;
     for (const session of entries.values()) pushDevToolsState(session);
   });
@@ -4828,7 +4828,7 @@ export function createBrowserViewHost(
         while (pendingReplDisposes.size > 0) {
           await Promise.all([...pendingReplDisposes]);
         }
-        stopAgentDevToolsClosed?.();
+        stopAgentDevToolsChanges?.();
         options.agentDevTools?.closeAll();
         if (options.browserHistoryStore)
           await options.browserHistoryStore.drain();

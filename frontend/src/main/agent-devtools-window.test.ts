@@ -185,13 +185,26 @@ describe("agent DevTools window", () => {
 	it("offers to reopen a disconnected inspector even while minimized", () => {
 		const { devtools, windows, disconnect, onDisconnected } = setup();
 		devtools.open(VIEWER, PAGE);
+		const states: boolean[] = [];
+		devtools.onStateChange(() => states.push(devtools.isOpen(VIEWER, PAGE)));
 		windows[0]!.close.mockImplementationOnce(() => {});
 		disconnect(0, true);
 		expect(windows[0]!.destroyed).toBe(true);
 		expect(onDisconnected).toHaveBeenCalledOnce();
-		onDisconnected.mock.calls[0]![0]();
+		onDisconnected.mock.calls[0]![0](true);
+		expect(states).toEqual([false, true]);
 		expect(windows).toHaveLength(2);
 		expect(windows[1]!.loaded[0]).toContain("/devtools/inspector.html");
+	});
+
+	it.each(["tab", "host"])("invalidates pending reopen after closing the %s", (owner) => {
+		const { devtools, windows, disconnect, onDisconnected } = setup();
+		devtools.open(VIEWER, PAGE);
+		disconnect(0, true);
+		if (owner === "tab") devtools.close(VIEWER, PAGE);
+		else devtools.closeAll();
+		onDisconnected.mock.calls[0]![0](true);
+		expect(windows).toHaveLength(1);
 	});
 
 	it("keeps a replacement open when the window before it loses its page", () => {
@@ -210,7 +223,7 @@ describe("agent DevTools window", () => {
 	it.each(["connection refused", "HTTP 502"])("drops a window whose front end failed to load (%s), so the next open starts fresh", async (failure) => {
 		const { devtools, windows, onLoadFailed } = setup(undefined, undefined, failure === "HTTP 502" ? 0 : 1);
 		const closed = vi.fn();
-		devtools.onClosed(closed);
+		devtools.onStateChange(closed);
 		devtools.open(VIEWER, PAGE);
 		const navigated = windows[0]!.listeners.get("did-navigate") as unknown as (event: unknown, url: string, status: number) => void;
 		navigated({}, windows[0]!.loaded[0] ?? "", failure === "HTTP 502" ? 502 : 200);
@@ -228,7 +241,7 @@ describe("agent DevTools window", () => {
 	it("tells its listeners when a window closes, however it closed", () => {
 		const { devtools, windows } = setup();
 		const closed = vi.fn();
-		const stop = devtools.onClosed(closed);
+		const stop = devtools.onStateChange(closed);
 		devtools.open(VIEWER, PAGE);
 		devtools.open(VIEWER, "FEDCBA9876543210FEDCBA9876543210");
 		windows[0]?.close();

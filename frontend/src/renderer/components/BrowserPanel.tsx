@@ -366,8 +366,8 @@ export function useBrowserAnnotationQueue({
 					success: true,
 				});
 			} catch (error) {
-				const status = (error as { status?: number } | null)?.status;
-				failureMessage = !status || status === 408 || status >= 500
+				const { status, code } = (error as { status?: number; code?: string } | null) ?? {};
+				failureMessage = code !== "CLOUD_ATTACHMENT_UPLOAD_FAILED" && (!status || status === 408 || status >= 500)
 					? appI18n.t("browser.annotationSendInterrupted")
 					: apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
 			} finally {

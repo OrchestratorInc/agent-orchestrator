@@ -37,7 +37,7 @@ export type AgentDevToolsDeps = {
 	isCloudAgentViewer: (url: string) => boolean;
 	/** Called when a window closes because its front end could not load. */
 	onLoadFailed: () => void;
-	onDisconnected: (reopen: () => void) => void;
+	onDisconnected: (decide: (reopen: boolean) => void) => void;
 	/** Calls listener with a window's id once its page connection is lost, or never came up (connected: false); with no id, all are. Returns how to stop. */
 	onPageDisconnected?: (listener: (window: string | undefined, connected: boolean) => void) => () => void;
 };
@@ -53,8 +53,8 @@ export type AgentDevTools = {
 	/** Whether a tab with this viewer gets the page's DevTools window (never the viewer's own). */
 	handles: (viewerUrl: string) => boolean;
 	closeAll: () => void;
-	/** Calls listener when one of its windows closes, however it closed. Returns how to stop. */
-	onClosed: (listener: () => void) => () => void;
+	/** Calls listener when a window closes or reopens after disconnect. Returns how to stop. */
+	onStateChange: (listener: () => void) => () => void;
 };
 
 /** The socket address (host:port/path) for one page and the front end for one window on it, or null. */
@@ -106,7 +106,8 @@ function guardSession(session: Session): void {
 
 export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 	const windows = new Map<string, WindowLike>();
-	const closedListeners = new Set<() => void>();
+	const pendingReopen = new Map<string, string>();
+	const stateListeners = new Set<() => void>();
 
 	const live = (key: string): WindowLike | undefined => {
 		const window = windows.get(key);
@@ -141,6 +142,7 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			autoHideMenuBar: true,
 			webPreferences: { ...(session ? { session } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false },
 		});
+		pendingReopen.delete(urls.key);
 		windows.set(urls.key, window);
 		const windowId = randomUUID();
 		const contentsId = window.webContents.id;
@@ -159,16 +161,21 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			// A disconnected front end cannot finish an unload reliably. Remove
 			// the dead window even if minimized, then offer a fresh connection.
 			windows.delete(urls.key);
+			pendingReopen.set(urls.key, windowId);
 			window.destroy();
-			deps.onDisconnected(() => {
-				if (!open(viewerUrl, page, title)) deps.onLoadFailed();
+			deps.onDisconnected((reopen) => {
+				if (pendingReopen.get(urls.key) !== windowId) return;
+				pendingReopen.delete(urls.key);
+				if (!reopen) return;
+				if (!open(viewerUrl, page, title)) return deps.onLoadFailed();
+				for (const listener of stateListeners) listener();
 			});
 		});
 		window.on("closed", () => {
 			stopPageDisconnected?.();
 			policies.delete(contentsId);
 			if (windows.get(urls.key) === window) windows.delete(urls.key);
-			for (const listener of closedListeners) listener();
+			for (const listener of stateListeners) listener();
 		});
 		// It stays on its front end: links it shows open nowhere.
 		window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -189,6 +196,7 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 
 	const close = (viewerUrl: string, page: string | undefined): boolean => {
 		const urls = agentDevToolsUrls(viewerUrl, page);
+		if (urls) pendingReopen.delete(urls.key);
 		const window = urls && live(urls.key);
 		if (!window) return false;
 		windows.delete(urls.key);
@@ -204,12 +212,13 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			const urls = agentDevToolsUrls(viewerUrl, page);
 			return !!urls && !!live(urls.key);
 		},
-		onClosed: (listener) => {
-			closedListeners.add(listener);
-			return () => void closedListeners.delete(listener);
+		onStateChange: (listener) => {
+			stateListeners.add(listener);
+			return () => void stateListeners.delete(listener);
 		},
 		handles: (viewerUrl) => deps.isCloudAgentViewer(viewerUrl),
 		closeAll: () => {
+			pendingReopen.clear();
 			for (const window of windows.values()) if (!window.isDestroyed()) window.close();
 			windows.clear();
 		},
