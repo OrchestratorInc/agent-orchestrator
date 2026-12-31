@@ -903,6 +903,8 @@
     deckMode.apply(initialDeck);
     // The rail is a picture of the slides: nothing in it plays.
     if (initialDeck.mode === "rail") window.addEventListener("load", function () { setParked(true); });
+    // A frame can start before it has a size, and getting its first one is no resize event.
+    else if (window.ResizeObserver) new window.ResizeObserver(function () { deckMode.apply({}); }).observe(document.documentElement);
     // Presenting turns the slide by the fragment: a message drawn into a second window does not come from this page's parent.
     window.addEventListener("hashchange", function () {
       try {
