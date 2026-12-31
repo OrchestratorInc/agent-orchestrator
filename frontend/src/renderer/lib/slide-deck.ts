@@ -58,16 +58,21 @@ function findSlide({ slides }: SlideDeck, index: number, slide: string): number 
 }
 
 /**
- * The slide seen at `index` as `slide` in `before`, as it reads in `after`: the
- * same source with only attributes changed since, such as boxes brought to the
- * top. Null when `before` changed too much to tell.
+ * The slide seen at `index` among the `shown` slides, found in `before` and
+ * read in `after`: the same source with only attributes changed since, such as
+ * boxes brought to the top. `before` holds only the view's own changes since
+ * `shown`, so when that slide alone changed, as text typed on it was saved
+ * meanwhile, it is still the slide at `index`. Null when `before` changed too
+ * much to tell.
  */
-export function slideAfter(before: string, after: string, index: number, slide: string): { index: number; slide: string } | null {
+export function slideAfter(before: string, after: string, shown: readonly string[], index: number): { index: number; slide: string } | null {
 	const deck = readSlideDeck(before);
 	const changed = readSlideDeck(after);
-	const at = deck ? findSlide(deck, index, slide) : -1;
-	if (!deck || !changed || at < 0 || changed.slides.length !== deck.slides.length) return null;
-	return { index: at, slide: changed.slides[at]! };
+	const slide = shown[index];
+	if (!deck || !changed || slide === undefined || changed.slides.length !== deck.slides.length) return null;
+	let at = findSlide(deck, index, slide);
+	if (at < 0 && deck.slides.length === shown.length && deck.slides.every((each, i) => i === index || each === shown[i])) at = index;
+	return at < 0 ? null : { index: at, slide: changed.slides[at]! };
 }
 
 /** One change to the slide seen at `index`. */

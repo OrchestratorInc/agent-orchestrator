@@ -187,6 +187,9 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 		return () => window.clearTimeout(timer);
 	}, [gap, gapOver, typing]);
 	const kept = gap && !gapOver ? good : null;
+	// The deck kept on screen is not the file's content, so nothing done on it is written into the file.
+	const keptRef = useRef(kept);
+	keptRef.current = kept;
 	const content = kept ? kept.content : edits.content;
 	const slides = kept ? kept.slides : readSlides;
 	const [opening] = useState(() => (openings += 1));
@@ -203,7 +206,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	const withRaised = useCallback((apply: (source: string, before: string) => string | null) => {
 		const kept = [...raised.current.values()];
 		raised.current.clear();
-		return (source: string) => apply(kept.reduce((next, each) => setSourceAttributes(next, each, { style: each.style }) ?? next, source), source);
+		return (source: string) => keptRef.current ? null : apply(kept.reduce((next, each) => setSourceAttributes(next, each, { style: each.style }) ?? next, source), source);
 	}, []);
 	const saveRaised = useCallback(() => {
 		if (raised.current.size === 0) return;
@@ -231,12 +234,12 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	useEffect(() => () => saveRaisedRef.current(), []);
 
 	const onChange = useCallback((at: number, made: SlideChange) => {
-		const slide = slides?.[at];
-		if (slide === undefined) return;
+		const shown = slides;
+		if (shown?.[at] === undefined) return;
 		let show = at;
 		change({
 			apply: withRaised((source, before) => {
-				const found = slideAfter(before, source, at, slide);
+				const found = slideAfter(before, source, shown, at);
 				const result = found && changeSlide(source, found.index, found.slide, made);
 				if (result) show = result.index;
 				return result?.source ?? null;
@@ -247,12 +250,12 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	}, [change, refused, slides, withRaised]);
 
 	const insert = useCallback((kind: SlideInsert) => {
-		const slide = slides?.[index];
-		if (slide === undefined) return;
+		const shown = slides;
+		if (shown?.[index] === undefined) return;
 		let added = "";
 		change({
 			apply: withRaised((source, before) => {
-				const found = slideAfter(before, source, index, slide);
+				const found = slideAfter(before, source, shown, index);
 				const result = found && insertOnSlide(source, found.index, found.slide, kind, t("artifacts.slides.tools.text"));
 				if (result) added = result.path;
 				return result?.source ?? null;
@@ -468,7 +471,7 @@ const PickedTools = memo(function PickedTools({ fonts, onPicture, onRevert, onSt
 			clearable
 			label={t("canvas.design.fill")}
 			onCancel={onRevert}
-			onChange={(css, change) => onStyle({ "background-color": css }, change)}
+			onChange={(css, change) => onStyle({ "background-color": css || "transparent" }, change)}
 			swatches={swatches}
 			value={shownColor(picked.style["background-color"])}
 		/>
