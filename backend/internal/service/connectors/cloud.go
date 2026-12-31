@@ -20,6 +20,9 @@ const cloudTokenFreshness = 20 * time.Minute
 // CloudRenewalLimit bounds a renewal that has started, whatever happens to the export that asked for it.
 const CloudRenewalLimit = 30 * time.Second
 
+// cloudRenewalSlots bounds how many sign-ins one export renews at the same time.
+const cloudRenewalSlots = 8
+
 const (
 	cloudMaxURLBytes   = 8192
 	cloudMaxValueBytes = 8192
@@ -52,8 +55,7 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 	records := slices.Clone(s.records)
 	s.mu.Unlock()
 	public := s.cloudTargets(ctx, records, renew)
-	renewCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
-	defer cancel()
+	signIns := s.cloudSignIns(ctx, records, public, renew)
 	out := []CloudConnector{}
 	sources := map[string]*savingSource{}
 	exported := map[string]record{}
@@ -81,8 +83,9 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 		}
 		// Automatic mode also covers servers that confirmed anonymous access.
 		if rec.Transport == TransportHTTP && rec.Auth == AuthOAuth && !anonymousConnection(*rec) {
-			token, source, err := s.cloudToken(renewCtx, *rec, renew)
-			if err != nil || token == nil || token.AccessToken == "" || !token.Valid() {
+			signIn := signIns[rec.ID]
+			token := signIn.token
+			if signIn.err != nil || token == nil || token.AccessToken == "" || !token.Valid() {
 				// Cloud's clock can still place an expiry ahead, so never rely on it alone.
 				one.URL, one.Headers, one.SignInMissing = "", nil, true
 				if rec.OAuth != nil && !rec.OAuth.Expiry.IsZero() && !rec.OAuth.Expiry.After(s.now()) {
@@ -95,7 +98,7 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 				maps.DeleteFunc(one.Headers, func(name, _ string) bool { return strings.EqualFold(name, "Authorization") })
 				one.Headers["Authorization"] = token.Type() + " " + token.AccessToken
 				one.ExpiresAt = token.Expiry
-				sources[rec.ID] = source
+				sources[rec.ID] = signIn.source
 			}
 		}
 		exported[one.Key] = *rec
@@ -130,6 +133,53 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 		withValues++
 	}
 	return out, ctx.Err()
+}
+
+// cloudSignIns reads or renews the sign-ins an export needs, a few at a time
+// within one budget. The ones tried longest ago go first, so providers that
+// stall cannot keep the same connectors waiting on every export.
+func (s *Service) cloudSignIns(ctx context.Context, records []record, public map[string]bool, renew bool) map[string]cloudRenewal {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	type job struct {
+		rec   record
+		tried time.Time
+		done  cloudRenewal
+	}
+	var jobs []*job
+	s.mu.Lock()
+	for _, rec := range records {
+		if !public[rec.ID] || rec.Auth != AuthOAuth || anonymousConnection(rec) {
+			continue
+		}
+		next := &job{rec: rec}
+		if source := s.sources[rec.ID]; source != nil {
+			next.tried = source.cloudTried
+		}
+		jobs = append(jobs, next)
+	}
+	s.mu.Unlock()
+	slices.SortStableFunc(jobs, func(a, b *job) int { return a.tried.Compare(b.tried) })
+	queue := make(chan *job, len(jobs))
+	for _, next := range jobs {
+		queue <- next
+	}
+	close(queue)
+	var workers sync.WaitGroup
+	for range min(cloudRenewalSlots, len(jobs)) {
+		workers.Go(func() {
+			for next := range queue {
+				// Past the budget this still returns a token that works, without renewing it.
+				next.done.token, next.done.source, next.done.err = s.cloudToken(ctx, next.rec, renew)
+			}
+		})
+	}
+	workers.Wait()
+	signIns := make(map[string]cloudRenewal, len(jobs))
+	for _, next := range jobs {
+		signIns[next.rec.ID] = next.done
+	}
+	return signIns
 }
 
 func anonymousConnection(rec record) bool {
@@ -229,6 +279,11 @@ func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oaut
 		return nil, nil, nil
 	}
 	if renew {
+		if ctx.Err() == nil {
+			s.mu.Lock()
+			source.cloudTried = s.now()
+			s.mu.Unlock()
+		}
 		if err := source.awaitCloudRenewal(ctx); err != nil {
 			return nil, source, err
 		}
@@ -346,20 +401,48 @@ func (s *Service) finishCloudRenewal(ctx context.Context, rec record, source *sa
 	return cloudRenewal{token: next, source: source}
 }
 
-// CloseCloudRenewals starts no more Cloud renewals and waits for the open ones to save.
+// CloseCloudRenewals starts no more Cloud renewals, waits for the open ones and
+// saves again any renewed sign-in that could not be saved before. It returns an
+// error when one is still not saved.
 func (s *Service) CloseCloudRenewals(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true
 	s.mu.Unlock()
-	saved := make(chan struct{})
+	saved := make(chan error, 1)
 	go func() {
 		s.renewals.Wait()
-		close(saved)
+		saved <- s.saveUnsavedTokens(ctx)
 	}()
 	select {
-	case <-saved:
-		return nil
+	case err := <-saved:
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (s *Service) saveUnsavedTokens(ctx context.Context) error {
+	s.mu.Lock()
+	sources := slices.Collect(maps.Values(s.sources))
+	s.mu.Unlock()
+	failed := make([]error, 0, len(sources))
+	for _, source := range sources {
+		failed = append(failed, source.saveUnsaved(ctx))
+	}
+	return errors.Join(failed...)
+}
+
+func (t *savingSource) saveUnsaved(ctx context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// After the deadline another daemon may already own the file.
+	if !t.unsaved || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	current := t.token
+	if err := t.service.keepToken(t, &current); err != nil {
+		return errors.Errorf("save the renewed sign-in of connector %s: %w", t.id, err)
+	}
+	t.unsaved = false
+	return nil
 }

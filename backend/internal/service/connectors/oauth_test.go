@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -731,11 +732,12 @@ func TestCallsAtTheSameTimeRenewAnExpiredTokenOnce(t *testing.T) {
 }
 
 func TestARenewedTokenSurvivesAFailedSaveOfTheFile(t *testing.T) {
-	t.Run("local", func(t *testing.T) { testRenewalSaveRetry(t, false) })
-	t.Run("cloud only", func(t *testing.T) { testRenewalSaveRetry(t, true) })
+	t.Run("local", func(t *testing.T) { testRenewalSaveRetry(t, false, false) })
+	t.Run("cloud only", func(t *testing.T) { testRenewalSaveRetry(t, true, false) })
+	t.Run("cloud then shutdown", func(t *testing.T) { testRenewalSaveRetry(t, true, true) })
 }
 
-func testRenewalSaveRetry(t *testing.T, cloud bool) {
+func testRenewalSaveRetry(t *testing.T, cloud, shutdown bool) {
 	dir := t.TempDir()
 	fake := newFakeServer(t, true)
 	svc := New(dir, testBaseURL)
@@ -773,13 +775,22 @@ func testRenewalSaveRetry(t *testing.T, cloud bool) {
 	if got := svc.records[0].OAuth; got.RefreshToken != "refresh-1" {
 		t.Fatalf("the file state changed while it could not be written: %+v", got)
 	}
+	if shutdown {
+		if err := svc.CloseCloudRenewals(t.Context()); err == nil {
+			t.Error("shutdown did not report a sign-in it could not save")
+		}
+	}
 	svc.mu.Lock()
 	svc.path = good
 	svc.mu.Unlock()
-	checkToken()
+	if !shutdown {
+		checkToken()
+	} else if err := svc.CloseCloudRenewals(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	saved, err := New(dir, testBaseURL).snapshot(created.ID)
 	if err != nil || saved.OAuth == nil || saved.OAuth.AccessToken != "access-2" || saved.OAuth.RefreshToken != "refresh-2" || fake.tokenCalls.Load() != 2 {
-		t.Fatalf("the next call must persist the rotation without renewing again, token calls %d, reload error %v", fake.tokenCalls.Load(), err)
+		t.Fatalf("the next call or shutdown must persist the rotation without renewing again, token calls %d, reload error %v", fake.tokenCalls.Load(), err)
 	}
 }
 
@@ -911,6 +922,53 @@ func rotatingProvider(grant *atomic.Value, arrived chan<- struct{}, delay time.D
 	}
 }
 
+func stalledNames(count int) []string {
+	names := make([]string, count)
+	for i := range names {
+		names[i] = "stalled-" + strconv.Itoa(i)
+	}
+	return names
+}
+
+func TestStalledProvidersDoNotKeepAHealthyConnectorFromRenewing(t *testing.T) {
+	for _, stalled := range []int{2, 2 * cloudRenewalSlots} {
+		t.Run(strconv.Itoa(stalled), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				svc := New(t.TempDir(), testBaseURL)
+				svc.lookupIP = syntheticLookup
+				var grant atomic.Value
+				grant.Store("single-use")
+				healthy := rotatingProvider(&grant, nil, time.Second)
+				svc.http.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+					if strings.HasPrefix(req.URL.Host, "stalled") {
+						<-req.Context().Done()
+						return nil, req.Context().Err()
+					}
+					return healthy(req)
+				})
+				for i, name := range append(stalledNames(stalled), "healthy") {
+					if _, err := svc.Create(t.Context(), httpInput(name)); err != nil {
+						t.Fatal(err)
+					}
+					svc.records[i].OAuth = &oauthToken{ClientID: "c", TokenURL: "https://" + name + ".example.test/token", AuthStyle: int(oauth2.AuthStyleInParams),
+						AccessToken: "old", RefreshToken: "single-use", Expiry: time.Now().Add(-time.Minute)}
+				}
+				var got []CloudConnector
+				for range 2 {
+					var err error
+					if got, err = svc.CloudExport(t.Context(), true); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(10 * time.Minute)
+				}
+				if got[0].Key != "healthy" || got[0].Headers["Authorization"] != "Bearer renewed" {
+					t.Errorf("the healthy connector was never renewed: %+v", got[0])
+				}
+			})
+		})
+	}
+}
+
 func TestACloudRenewalOutlivesItsExport(t *testing.T) {
 	for _, cause := range []string{"disconnect", "budget", "sign out"} {
 		t.Run(cause, func(t *testing.T) {
@@ -923,7 +981,7 @@ func TestACloudRenewalOutlivesItsExport(t *testing.T) {
 				arrived := make(chan struct{}, 1)
 				provider := rotatingProvider(&grant, arrived, 6*time.Second)
 				svc.http.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
-					if req.URL.Host == "stalled.example.test" {
+					if strings.HasPrefix(req.URL.Host, "stalled") {
 						<-req.Context().Done()
 						return nil, req.Context().Err()
 					}
@@ -931,7 +989,8 @@ func TestACloudRenewalOutlivesItsExport(t *testing.T) {
 				})
 				names := []string{"rotating"}
 				if cause == "budget" {
-					names = []string{"stalled", "rotating"}
+					// Every slot is taken until just before the budget ends.
+					names = append(stalledNames(cloudRenewalSlots), "rotating")
 				}
 				for i, name := range names {
 					if _, err := svc.Create(t.Context(), httpInput(name)); err != nil {
@@ -948,7 +1007,7 @@ func TestACloudRenewalOutlivesItsExport(t *testing.T) {
 				began := time.Now()
 				got, err := svc.CloudExport(ctx, true)
 				if cause == "budget" {
-					if err != nil || len(got) != 2 || got[0].URL != "" || got[1].URL != "" || time.Since(began) != 35*time.Second {
+					if err != nil || len(got) != len(names) || slices.ContainsFunc(got, func(c CloudConnector) bool { return c.URL != "" }) || time.Since(began) != 35*time.Second {
 						t.Errorf("export after %s = %+v, %v", time.Since(began), got, err)
 					}
 				} else if !errors.Is(err, context.Canceled) {

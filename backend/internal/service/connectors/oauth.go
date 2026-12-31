@@ -454,6 +454,7 @@ type savingSource struct {
 	token        oauth2.Token
 	unsaved      bool
 	cloudRefresh chan struct{}
+	cloudTried   time.Time // guarded by service.mu
 }
 
 func (t *savingSource) Token() (*oauth2.Token, error) {
