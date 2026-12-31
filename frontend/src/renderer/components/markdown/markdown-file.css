@@ -1,6 +1,6 @@
 /* Keep the Markdown structure, with colors inherited from the active AO theme. */
 .markdown-body.ao-markdown {
-	--fontStack-sansSerif: var(--font-family-base);
+	--fontStack-sansSerif: var(--font-family-document);
 	--fontStack-monospace: var(--font-family-mono);
 	--fgColor-default: var(--color-text-primary);
 	--fgColor-muted: var(--color-text-muted);
@@ -25,9 +25,9 @@
 	max-width: 52rem;
 	margin-inline: auto;
 	padding: var(--space-8) var(--space-6) var(--space-10);
-	font-family: var(--font-family-base);
+	font-family: var(--font-family-document);
 	font-size: var(--font-size-reading);
-	line-height: 1.65;
+	line-height: var(--line-height-relaxed);
 }
 
 /* Room for a block's two buttons beside it, as far as the space around the page does not give it already. */
@@ -37,28 +37,111 @@
 }
 
 .markdown-body.ao-markdown :is(h1, h2, h3, h4, h5, h6) {
-	margin-top: 1.6em;
-	margin-bottom: 0.65em;
+	margin-top: var(--space-6);
+	margin-bottom: var(--space-2);
 	padding-bottom: 0;
 	border-bottom: 0;
 	color: var(--color-text-primary);
-	font-weight: 600;
+	font-size: var(--font-size-subtitle);
+	font-weight: var(--font-weight-semibold);
 	line-height: 1.25;
-	letter-spacing: -0.015em;
+	letter-spacing: var(--tracking-tight);
 }
 
-.markdown-body.ao-markdown h1 { font-size: 2.5em; }
-.markdown-body.ao-markdown h2 { font-size: 1.875em; }
-.markdown-body.ao-markdown h3 { font-size: 1.5em; }
-.markdown-body.ao-markdown h4 { font-size: 1.25em; }
-.markdown-body.ao-markdown h5 { font-size: 1.125em; }
-.markdown-body.ao-markdown h6 { font-size: 1em; }
-
-.markdown-body.ao-markdown :is(p, blockquote, ul, ol, dl, table, pre, details) {
-	margin-bottom: 1.15em;
+.markdown-body.ao-markdown h1 {
+	margin-top: var(--space-10);
+	margin-bottom: var(--space-3);
+	font-size: var(--text-3xl);
+	letter-spacing: var(--tracking-document-title);
 }
 
-.markdown-body.ao-markdown li + li { margin-top: 0.4em; }
+.markdown-body.ao-markdown h2 {
+	margin-top: var(--space-10);
+	margin-bottom: var(--space-2_5);
+	font-size: var(--font-size-heading);
+	letter-spacing: var(--tracking-tight-lg);
+}
+
+.markdown-body.ao-markdown h3 {
+	margin-top: calc(var(--space-6) + var(--space-1));
+	font-size: var(--font-size-heading-sm);
+}
+
+.markdown-body.ao-markdown h5 { font-size: var(--font-size-md); }
+.markdown-body.ao-markdown h6 { font-size: var(--font-size-base); }
+
+/* A long file is drawn in parts, so its first block is not the page's own child. */
+.markdown-body.ao-markdown > [data-block]:first-child > :first-child { margin-top: 0; }
+
+.markdown-body.ao-markdown :is(p, blockquote, ul, ol, dl, pre, details) {
+	margin-bottom: var(--space-4);
+}
+
+.markdown-body.ao-markdown :is(ul, ol) { padding-left: var(--space-6); }
+.markdown-body.ao-markdown :is(li, .task-list-item) + li { margin-top: var(--space-1_5); }
+.markdown-body.ao-markdown li > :is(ul, ol) { margin-top: var(--space-1_5); }
+.markdown-body.ao-markdown li::marker { color: var(--color-text-muted); }
+
+.markdown-body.ao-markdown :is(li, td, th, blockquote, .markdown-alert, .markdown-alert > div) > :last-child {
+	margin-bottom: 0;
+}
+
+.markdown-body.ao-markdown blockquote {
+	padding: 0 0 0 var(--space-4);
+	border-left: 2px solid var(--color-border-strong);
+}
+
+.markdown-body.ao-markdown .markdown-alert .markdown-alert-title {
+	height: var(--size-control-sm);
+	margin-bottom: 0;
+	font-size: var(--font-size-md);
+}
+
+.markdown-body.ao-markdown .task-list-item input { margin-inline: -1.4em var(--space-1); }
+
+/* The frame a table scrolls sideways in, whose corners clip it. */
+.markdown-body.ao-markdown .markdown-table {
+	margin-block: var(--space-5) var(--space-6);
+	overflow-x: auto;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+}
+
+.markdown-body.ao-markdown table {
+	display: table;
+	width: 100%;
+	max-width: none;
+	margin: 0;
+	border-collapse: separate;
+	font-size: var(--font-size-md);
+	line-height: var(--line-height-row);
+}
+
+/* Several columns in a narrow pane scroll rather than break after every word. */
+.markdown-body.ao-markdown table:has(tr > :nth-child(4)) { min-width: 35rem; }
+
+.markdown-body.ao-markdown table tr { background-color: transparent; }
+
+.markdown-body.ao-markdown table :is(td, th) {
+	min-width: 4em;
+	padding: var(--space-2_5) var(--space-3_5);
+	border: 0;
+	text-align: left;
+	vertical-align: top;
+}
+
+.markdown-body.ao-markdown table :is(td, th) + :is(td, th) { border-left: 1px solid var(--color-border); }
+.markdown-body.ao-markdown table td { border-top: 1px solid var(--color-border); }
+.markdown-body.ao-markdown table td:first-child { font-weight: var(--font-weight-medium); }
+
+.markdown-body.ao-markdown table th {
+	padding-block: var(--space-2);
+	background-color: var(--bgColor-muted);
+	color: var(--color-text-muted);
+	font-size: var(--font-size-base);
+	font-weight: var(--font-weight-medium);
+	white-space: nowrap;
+}
 
 /* Markers Tailwind's preflight removes; :where() lets .no-list and ol[type] still win. */
 .markdown-body.ao-markdown :where(ul) { list-style-type: disc; }
@@ -71,6 +154,11 @@
 .markdown-body.ao-markdown input:enabled { accent-color: var(--color-text-markdown-link); }
 
 .markdown-body.ao-markdown [data-card-link] { color: var(--color-text-markdown-link); }
+.markdown-body.ao-markdown a[href] {
+	text-decoration: underline;
+	text-underline-offset: var(--space-0_75);
+}
+.markdown-body.ao-markdown a:is(.anchor, [data-footnote-ref], [data-footnote-backref]) { text-decoration: none; }
 .markdown-body.ao-markdown a:hover { color: var(--color-text-markdown-link-hover); }
 
 .markdown-body.ao-markdown :is(code, kbd, pre) {
@@ -78,13 +166,15 @@
 }
 
 .markdown-body.ao-markdown :not(pre) > code {
+	padding: var(--space-0_5) var(--space-1_5);
 	border-radius: var(--radius-sm);
 	color: var(--color-text-primary);
+	font-size: 0.875em;
 }
 
 .markdown-body.ao-markdown hr {
 	height: 1px;
-	margin-block: 2em;
+	margin-block: var(--space-8);
 	background-color: var(--color-border);
 }
 
@@ -92,9 +182,22 @@
 [data-markdown-excerpt] .markdown-body.ao-markdown {
 	padding: var(--space-2) var(--space-3);
 	font-size: var(--font-size-sm);
-	line-height: 1.5;
+	line-height: var(--line-height-normal);
 }
 
-[data-markdown-excerpt] .markdown-body.ao-markdown :is(h1, h2, h3, h4, h5, h6) { font-size: var(--font-size-md); }
+[data-markdown-excerpt] .markdown-body.ao-markdown :is(h1, h2, h3, h4, h5, h6) {
+	margin-block: var(--space-3) var(--space-1_5);
+	font-size: var(--font-size-md);
+}
 [data-markdown-excerpt] .markdown-body.ao-markdown h1 { font-size: var(--font-size-subtitle); }
-[data-markdown-excerpt] .markdown-body.ao-markdown :is(th, td) { padding: var(--space-1) var(--space-2); }
+[data-markdown-excerpt] .markdown-body.ao-markdown :is(p, blockquote, ul, ol, dl, pre, details) { margin-bottom: var(--space-2_5); }
+[data-markdown-excerpt] .markdown-body.ao-markdown .markdown-table { margin-block: var(--space-2_5); }
+[data-markdown-excerpt] .markdown-body.ao-markdown table {
+	font-size: inherit;
+	line-height: inherit;
+}
+[data-markdown-excerpt] .markdown-body.ao-markdown table:has(tr > :nth-child(4)) { min-width: 0; }
+[data-markdown-excerpt] .markdown-body.ao-markdown table :is(td, th) {
+	padding: var(--space-1) var(--space-2);
+	font-size: inherit;
+}

@@ -20,8 +20,22 @@
 	padding-block: 0;
 }
 
+.markdown-body.doc-footnotes > .footnotes {
+	margin-top: var(--space-4);
+}
+
 .doc-footnotes > p:first-child {
 	display: none;
+}
+
+.doc-editor .markdown-alert-title {
+	gap: var(--space-2);
+	padding-inline: var(--space-2);
+}
+
+.doc-editor .markdown-alert-title > svg {
+	width: var(--space-4);
+	height: var(--space-4);
 }
 
 .doc-editor pre {
@@ -44,10 +58,6 @@
 	margin-left: -1.4em;
 }
 
-.doc-editor .doc-editor__check + .doc-editor__check {
-	margin-top: var(--space-1);
-}
-
 .doc-editor__check > input {
 	flex-shrink: 0;
 	margin: 0;
@@ -63,22 +73,16 @@
 	margin-block: 0;
 }
 
-.doc-editor :is(li, .doc-editor__check > div, td, th, blockquote) > :last-child {
+.doc-editor .doc-editor__check > div > :last-child {
 	margin-bottom: 0;
-}
-
-/* The heading row is in the same body here, and does not count for the stripes. */
-.markdown-body.doc-editor table tr:nth-child(2n) {
-	background-color: var(--bgColor-default);
-}
-
-.markdown-body.doc-editor table tr:nth-child(2n + 3) {
-	background-color: var(--bgColor-muted);
 }
 
 .doc-editor :is(td, th) {
 	position: relative;
-	min-width: 7em;
+}
+
+.markdown-body.ao-markdown.doc-editor table th {
+	white-space: pre;
 }
 
 .doc-editor :is(td, th) > p {
@@ -104,6 +108,10 @@
 
 .doc-editor__code {
 	position: relative;
+}
+
+.doc-editor__code > [data-part] {
+	font-family: var(--font-family-base);
 }
 
 .doc-source-preview.markdown-body {

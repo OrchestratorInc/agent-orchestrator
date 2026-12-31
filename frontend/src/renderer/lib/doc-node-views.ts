@@ -124,6 +124,17 @@ class QuoteView implements NodeView {
 	update = (node: Node) => node.type.name === "blockquote" && node.attrs.alert === null;
 }
 
+/** The frame the Markdown view puts around a table. */
+class TableView implements NodeView {
+	readonly dom = document.createElement("div");
+	readonly contentDOM: HTMLElement;
+
+	constructor() {
+		this.dom.className = "markdown-table board-scrollbar";
+		this.contentDOM = this.dom.appendChild(document.createElement("table")).appendChild(document.createElement("tbody"));
+	}
+}
+
 export function docNodeViews(parts: DocParts, imageMarkdown: (image: Node) => string, taskLabel: string): Record<string, NodeViewConstructor> {
 	const partOf = (at: () => number | undefined) => (node: Node): DocPart => ({ kind: node.attrs.kind ?? "block", markdown: node.attrs.markdown, node, at });
 	return {
@@ -147,5 +158,6 @@ export function docNodeViews(parts: DocParts, imageMarkdown: (image: Node) => st
 		kept: (node, _view, getPos) => new PartView(node, parts, partOf(getPos)),
 		kept_inline: (node, _view, getPos) => new PartView(node, parts, partOf(getPos)),
 		list_item: (node, view, getPos) => new ItemView(node, view, getPos, taskLabel),
+		table: () => new TableView(),
 	};
 }

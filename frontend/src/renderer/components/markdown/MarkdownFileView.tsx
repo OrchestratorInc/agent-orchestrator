@@ -199,6 +199,8 @@ export function MarkdownFileView({
 					</code>
 				),
 
+			table: ({ node: _node, ...rest }) => <div className="markdown-table board-scrollbar"><table {...rest} /></div>,
+
 			// Never reachable in a card, and not greyed out, as in the document.
 			...(card ? { input: ({ node: _node, disabled: _disabled, ...rest }) => <input {...rest} readOnly /> } : {}),
 
