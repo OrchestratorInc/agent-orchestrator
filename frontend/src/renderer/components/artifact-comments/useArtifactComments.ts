@@ -194,7 +194,7 @@ export function useArtifactComments(slug: string | null, { panelOpen = false, en
 			() => client.markArtifactShareThreadSent(slug!, threadId),
 			(thread) => patch((current) => replaceThread(current, thread)),
 		),
-	}), [client, patch, query.data?.snapshot.version, slug, write]);
+	}), [client, key, patch, query.data?.snapshot.version, queryClient, slug, write]);
 
 	const openCount = snapshot?.threads.filter((thread) => thread.status === "open").length ?? 0;
 	return {
