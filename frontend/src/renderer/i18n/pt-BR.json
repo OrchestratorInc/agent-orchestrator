@@ -5376,6 +5376,7 @@
 	"remote.emptyHosts": "Ainda não há hosts. Adicione um abaixo.",
 	"remote.newAgentsOn": "Novos agentes começam em",
 	"remote.newAgentsOnDescription": "Um host remoto só é usado quando está online e tem o projeto. Você pode mudar isso em cada chat. Os testes com ao verify também são executados nele.",
+	"remote.newAgentsOnNotSaved": "Não foi possível salvar onde os novos agentes começam. A configuração não mudou.",
 	"remote.editHost": "Editar {{label}}",
 	"remote.removeHost": "Remover {{label}}",
 	"remote.setupHint": "No outro computador, escolha Mostrar endereço e código ao lado do link de pareamento ou execute ao remote pair nele. Se o acesso remoto estiver desativado, ative-o antes nele.",

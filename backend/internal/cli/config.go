@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -72,6 +74,8 @@ var settingsNotCopied = map[string]string{
 	"claudeInChrome":         "it needs that computer's Chrome",
 	"browserScripts":         "it needs that computer's desktop app",
 	"sessionRetentionDays":   "it deletes archived sessions for good",
+	"localOnly":              "it is that computer's own choice for privacy",
+	"localOnlyForced":        "that computer's environment sets it",
 }
 
 // settingRoutes says how to save each key of copiedSettings. An empty field sends the value itself as the body.
@@ -147,8 +151,6 @@ var projectConfigNotCopied = map[string]string{
 var (
 	copiedSecret = regexp.MustCompile(`(?i)(?:token|secret|passwd|password|passphrase|api[_-]?key|private[_-]?key|credentials?)[a-z0-9_-]*["'\\]*\s*[:=]\s*["'\\]*[^\s"'\\$<{]` +
 		`|--?(?:token|secret|password|api-key)\s+["']?[^\s"'$<{-]` +
-		// curl's name:password, but not Docker's uid:gid.
-		`|(?:^|[\s"'])(?:-u|--user|--proxy-user)[\s=]*["'\\]*[^\s:"'\\$<{]*[^\s:"'\\$<{0-9][^\s:"'\\$<{]*:[^\s"'\\$<{]` +
 		`|\b(?:bearer|basic)\s+[a-z0-9._~+/=-]{12,}` +
 		`|\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|akia|asia|aiza|eyj)[a-z0-9_-]{12,}` +
 		`|-----begin|hooks\.slack\.com/services/|https?://[^\s/@]+@|[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]*@`)
@@ -158,7 +160,7 @@ var (
 
 // unsafeToCopy says why text must stay on this computer, or "".
 func unsafeToCopy(text string) string {
-	if copiedSecret.MatchString(text) {
+	if copiedSecret.MatchString(text) || literalLogin(text) {
 		return "it may hold a secret"
 	}
 	for _, token := range copiedLongToken.FindAllString(text, -1) {
@@ -173,6 +175,53 @@ func unsafeToCopy(text string) string {
 	}
 	return ""
 }
+
+// literalLogin is whether a command in text has a login as name:password. What
+// such a flag means depends on the program: Docker's --user is a user and a group.
+func literalLogin(text string) bool {
+	written := func(s string) bool { return s != "" && !strings.ContainsAny(s[:1], "$<{`") }
+	for command := range strings.FieldsFuncSeq(text, func(r rune) bool { return strings.ContainsRune(";|&()\n", r) }) {
+		words := strings.FieldsFunc(command, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("\"'\\,[]", r) })
+		login, flags := false, loginFlag
+		for i, word := range words {
+			switch path.Base(word) {
+			case "docker", "podman", "nerdctl", "docker-compose":
+				login, flags = false, containerLoginFlag
+			case "curl":
+				flags = curlLoginFlag
+			case "login":
+				login = true
+			}
+			found := flags.FindStringSubmatch(word)
+			if found == nil {
+				continue
+			}
+			value := found[1]
+			if value == "" && i+1 < len(words) {
+				value = words[i+1]
+			}
+			if flags == containerLoginFlag {
+				if login && written(value) {
+					return true
+				}
+				continue
+			}
+			name, password, both := strings.Cut(value, ":")
+			if both && (written(password) || password == "" && written(name)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The flags that take a login, with its value when that is in the same word.
+// curl's can follow other short ones, as in -sSu.
+var (
+	loginFlag          = regexp.MustCompile(`^(?:-u|--user|--proxy-user)(?:=(.*))?$`)
+	curlLoginFlag      = regexp.MustCompile(`^(?:--user|--proxy-user|-[a-zA-Z#0-9]*?[uU])=?(.*)$`)
+	containerLoginFlag = regexp.MustCompile(`^-p=?(.*)$`)
+)
 
 func unsafeValue(value any) string {
 	switch value := value.(type) {

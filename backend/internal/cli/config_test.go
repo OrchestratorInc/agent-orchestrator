@@ -201,6 +201,8 @@ func TestUnsafeToCopy(t *testing.T) {
 		"DB=postgres://app:" + "pw1@db/x", "export API_KEY=abc", "tool --pass" + "word hunter2", `{"client_secret":"abc"}`, "Authorization: Basic " + strings.Repeat("A1", 8),
 		"AKIA" + strings.Repeat("A1", 8), "https://hooks.slack.com" + "/services/T0/B0/abc", "-----BEGIN " + "PRIVATE KEY-----", "/home/dev/run.sh", "sh ~/x && cp /Users/dev/.env .",
 		"curl " + "--user deploy:" + "pw1 https://x", "curl " + "-u'deploy:" + "pw1' https://x",
+		"curl " + "-u 123:" + "demo https://x", "curl " + "-sSu 1000:" + "1000 https://x", "curl " + "-u key1: https://x", "docker run --user 1:1 x curl " + "-u a:" + "pw1 https://x",
+		"curl " + "-U p:" + "pw1 https://x", "docker login " + "-u dev -p " + "pw1", "sh -c 'curl " + "--user=me:" + "pw1 https://x'",
 	} {
 		if unsafeToCopy(private) == "" {
 			t.Errorf("%q would be copied", private)
@@ -209,11 +211,42 @@ func TestUnsafeToCopy(t *testing.T) {
 	for _, plain := range []string{
 		"A token must never reach the log. Ask before auth changes.", "npm ci && npm run build", "echo $GITHUB_TOKEN | wc -c", "TOKEN=$TOKEN ./x", "docs/rules.md",
 		"git@github.com:example/calc.git", "https://github.com/example/calc.git", "claude-opus-5",
-		"docker run -u 1000:1000 x", "docker run --user $(id -u):$(id -g) x", "curl " + "-u $NAME:$PASS https://x", "systemctl --user start x",
+		"docker run -u 1000:1000 x", "docker run --user $(id -u):$(id -g) x", "curl " + "-u $NAME:" + "$PASS https://x", "systemctl --user start x",
+		"docker run --user app:app image", "docker run -p 80:80 " + "-u app:" + "app image", "docker compose run " + "-u node:" + "node web npm ci", "curl " + "-u me https://x", "go test -run=A:B ./...", "git push -u origin work:main",
 	} {
 		if reason := unsafeToCopy(plain); reason != "" {
 			t.Errorf("%q would stay behind: %s", plain, reason)
 		}
+	}
+}
+
+// One login in a setup command keeps the whole list here, and a container's
+// user and group does not.
+func TestConfigExportKnowsALoginFromAContainersUser(t *testing.T) {
+	export := func(commands ...any) (string, configCopy) {
+		t.Helper()
+		d := configDaemon{settings: map[string]any{"localOnly": true, "localOnlyForced": true}, config: map[string]any{"postCreate": commands}}
+		d.serve(t)
+		out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "config", "export")
+		if err != nil {
+			t.Fatalf("export: %v %s", err, errOut)
+		}
+		var file configCopy
+		if err := json.Unmarshal([]byte(out), &file); err != nil {
+			t.Fatal(err)
+		}
+		return out, file
+	}
+	out, file := export("npm ci", "curl "+"-u 123:"+"demo https://example.test/bootstrap")
+	if strings.Contains(out, "demo") || len(file.Projects[0].Config.PostCreate) > 0 || !strings.Contains(strings.Join(file.NotCopied, "\n"), "postCreate") {
+		t.Errorf("the login is in the export, or what is missing is not said:\n%s", out)
+	}
+	if strings.Contains(out, "localOnly") {
+		t.Errorf("another computer would get this one's choice for privacy:\n%s", out)
+	}
+	want := []string{"npm ci", "docker run --user app:app image"}
+	if out, file = export(want[0], want[1]); !slices.Equal(file.Projects[0].Config.PostCreate, want) {
+		t.Errorf("the export has not both commands:\n%s", out)
 	}
 }
 
@@ -224,7 +257,7 @@ func TestConfigImportSetsOnlyWhatDiffers(t *testing.T) {
 	}
 	d.serve(t)
 	path := filepath.Join(t.TempDir(), "copy.json")
-	if err := os.WriteFile(path, []byte(`{"version":1,"settings":{"skillSharing":true,"backgroundCi":true,"futureSetting":1,"harnessDefaults":{"codex":{"defaultModel":"gpt-5"}}},
+	if err := os.WriteFile(path, []byte(`{"version":1,"settings":{"skillSharing":true,"backgroundCi":true,"futureSetting":1,"localOnly":true,"harnessDefaults":{"codex":{"defaultModel":"gpt-5"}}},
 		"projects":[{"name":"Calc","repo":"github.com/example/calc","config":{"defaultBranch":"main","agentRules":"Keep it small."},"identity":{"name":"Ada"}},
 			{"name":"Other","repo":"github.com/example/other","config":{}}],"notCopied":["Calc: environment variables API_KEY"]}`), 0o600); err != nil {
 		t.Fatal(err)

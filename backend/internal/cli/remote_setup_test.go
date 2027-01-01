@@ -140,7 +140,8 @@ func newRemoteMachine(t *testing.T) *remoteMachine {
 			t.Fatalf("mkfifo: %v %s", err, out)
 		}
 	}
-	daemon := configDaemon{settings: map[string]any{"skillSharing": true}, config: map[string]any{"env": map[string]any{"KEY": "env-secret"}}}
+	daemon := configDaemon{settings: map[string]any{"skillSharing": true}, config: map[string]any{"env": map[string]any{"KEY": "env-secret"},
+		"postCreate": []any{"npm ci", "docker run --user app:app image"}, "preRemove": []any{"curl " + "-u 123:" + "curl-secret https://example.test/"}}}
 	daemon.serve(t)
 
 	home, repo := t.TempDir(), t.TempDir()
@@ -187,7 +188,7 @@ func (m *remoteMachine) setup(args ...string) (string, error) {
 	if err != nil {
 		out += err.Error()
 	}
-	for _, secret := range []string{"PAIR-SECRET", "pass-secret", "env-secret"} {
+	for _, secret := range []string{"PAIR-SECRET", "pass-secret", "env-secret", "curl-secret"} {
 		if strings.Contains(out+m.read("imported")+m.read("commands"), secret) {
 			m.t.Errorf("%s left its machine:\n%s", secret, out)
 		}
@@ -235,7 +236,7 @@ func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
 		t.Fatalf("after the sign-ins: %v\n%s", err, out)
 	}
 	m.wants(out, "GitHub: signed in as octo", "Project Calc: cloned to ~/ao/projects/Calc", "Settings: copied, 1 changed", "Sign in to a coding agent", "tracker")
-	m.wants(m.read("imported"), `"skillSharing":true`, "github.com/example/calc")
+	m.wants(m.read("imported"), `"skillSharing":true`, "github.com/example/calc", `"postCreate":["npm ci","docker run --user app:app image"]`)
 	m.wants(m.read("home/.gitconfig"), "dev@example.com", "gh auth git-credential")
 	if _, err := os.Stat(filepath.Join(m.dir, "home", ".ao", "setup")); !os.IsNotExist(err) {
 		t.Errorf("the setup folder is still on the machine: %v", err)

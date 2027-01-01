@@ -99,7 +99,7 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 			defer stop()
 			if withMe {
-				run.show = func(log io.Writer, address string) { ctx.showApp(runCtx, log, address) }
+				run.show = func(log io.Writer, address string) (func(), error) { return ctx.showApp(runCtx, log, address), nil }
 			}
 			return ctx.verify(runCtx, cmd, run)
 		},
@@ -171,17 +171,20 @@ func newVerifyAskCommand() *cobra.Command {
 	}
 }
 
-// showApp shows the running app to the person who takes part in its test.
-func (c *commandContext) showApp(ctx context.Context, log io.Writer, address string) {
+// showApp shows the running app to the person who takes part in its test. hide
+// gives the session's Browser tab back what it showed before.
+func (c *commandContext) showApp(ctx context.Context, log io.Writer, address string) (hide func()) {
 	_, _ = fmt.Fprintf(log, "The person who takes part finds the app at %s\n", address)
 	if os.Getenv("AO_SESSION_ID") == "" {
-		return
+		return nil
 	}
-	if err := c.openPreview(ctx, address); err != nil {
+	hide, err := c.borrowPreview(ctx, address)
+	if err != nil {
 		_, _ = fmt.Fprintln(log, "It did not open in the session's Browser tab:", err)
-		return
+		return nil
 	}
 	_, _ = fmt.Fprintln(log, "It is open in the session's Browser tab.")
+	return hide
 }
 
 // longSubtitle is about two lines below a 1280 x 720 page.
@@ -244,8 +247,9 @@ type verifyRun struct {
 	machine string
 	// branch is the checkout's, which a copy on another machine does not know.
 	branch string
-	// show shows the app to the person who takes part. It is nil when nobody does.
-	show func(log io.Writer, address string)
+	// show shows the app to the person who takes part, and returns how to take it
+	// away. It is nil when nobody does.
+	show func(log io.Writer, address string) (hide func(), err error)
 }
 
 // hereMachine is this computer as the value of --on.
@@ -353,6 +357,10 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 	if recipe, err = verify.LoadRecipe(checkout); err != nil && (run.url == "" || run.test == "") {
 		return nil, usageError{err}
 	}
+	// Before the needs: they are those of the test that runs.
+	if run.test != "" {
+		recipe.Test = run.test
+	}
 	if run.url != "" {
 		recipe.Start, recipe.Stop, recipe.URL, recipe.Repos = "", "", run.url, nil
 	} else if err := c.installNeeds(ctx, log, recipe, result); err != nil {
@@ -371,13 +379,10 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 		}
 		defer remove()
 	}
-	if run.test != "" {
-		recipe.Test = run.test
-	}
 	opts := verify.Options{Root: checkout, Checkout: root, OutDir: run.outDir, LockDir: verify.LockDir(dataDir),
 		Recipe: recipe, Repos: result.Repos, Size: run.size, Browser: c.verifyBrowser(), Log: log}
 	if run.show != nil {
-		opts.Show = func(address string) { run.show(log, address) }
+		opts.Show = func(address string) (func(), error) { return run.show(log, address) }
 	}
 	if opts.Browser == nil {
 		c.installRecorder(ctx, log)

@@ -84,8 +84,9 @@ func newRemoteSetupCommand(ctx *commandContext) *cobra.Command {
 			"clones and adds the project of the current directory (or each --project), and copies this\n" +
 			"computer's settings, with your name and email for Git when it has none. For the two sign-ins\n" +
 			"it shows a link and a code to approve in a browser. No sign-in, stored token, key or\n" +
-			"password is copied. A project's setup commands are, unless they look like they hold a secret:\n" +
-			"check them first. It is safe to run again: it skips what is done.\n\n" +
+			"password is copied. A project's setup commands are, unless one of them looks like it holds a\n" +
+			"secret or names a folder of this computer: check them first. It ends with what it left out.\n" +
+			"It is safe to run again: it skips what is done.\n\n" +
 			"The user there may use Docker through the docker group. That equals root on that machine.\n\n" +
 			"Without a terminal it does not wait for the sign-ins: it prints the links and exits 10. Run\n" +
 			"it again once they are approved.",

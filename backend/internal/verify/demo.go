@@ -69,6 +69,20 @@ type scene struct {
 	blank bool
 }
 
+// fit gives a scene that is too short for a frame time from the scenes beside
+// it. The picture is seen only between from and to: without room there, the
+// scene has none.
+func (s *scene) fit(from, to, last time.Duration) {
+	if s.to-s.from >= shortestScene {
+		return
+	}
+	s.from = max(from, min(s.from, to-shortestScene))
+	if s.blank = s.from+shortestScene > to; s.blank {
+		s.from = min(s.from, last)
+	}
+	s.to = s.from + shortestScene
+}
+
 // scenes are the parts of a recording of this length that its test spoke about.
 func scenes(dir string, started time.Time, length time.Duration, failed bool) []scene {
 	data, err := os.ReadFile(filepath.Join(dir, subtitlesFile))
@@ -77,23 +91,38 @@ func scenes(dir string, started time.Time, length time.Duration, failed bool) []
 	}
 	last := max(0, length-shortestScene)
 	var found []scene
-	open := false
+	// The scenes since first follow each other without a cut.
+	first, open := 0, false
+	stretch := func(end time.Duration) (from time.Duration) {
+		from = found[first].from
+		found[len(found)-1].to = end
+		for i := range found[first:] {
+			found[first+i].fit(from, end, last)
+		}
+		first, open = len(found), false
+		return from
+	}
 	lines := bufio.NewScanner(bytes.NewReader(data))
 	for lines.Scan() {
 		var said subtitle
 		if json.Unmarshal(lines.Bytes(), &said) != nil {
 			continue
 		}
-		at := min(max(0, said.At.Sub(started)), last)
-		if open {
-			found[len(found)-1].to = max(at, found[len(found)-1].from+shortestScene)
-		}
-		if open = said.Text != ""; open {
-			found = append(found, scene{from: at, to: length, text: said.Text})
+		at := min(max(0, said.At.Sub(started)), length)
+		switch {
+		case said.Text != "":
+			if open {
+				found[len(found)-1].to = at
+			}
+			found, open = append(found, scene{from: at, text: said.Text}), true
+		case open:
+			stretch(at)
 		}
 	}
+	// The last moment is seen unless the test cut it.
+	seen := open && stretch(length) <= last
 	if failed && len(found) > 0 {
-		found = append(found, scene{from: last, to: length, text: failedLine, failed: true, blank: !open})
+		found = append(found, scene{from: last, to: length, text: failedLine, failed: true, blank: !seen})
 	}
 	return found
 }
@@ -127,19 +156,29 @@ func makeDemo(ctx context.Context, recording, video, sheet string, parts []scene
 		read := max(readAtLeast, time.Duration(utf8.RuneCountInString(part.text))*readPerCharacter)
 		// A still stretch is waiting: it is cut to longestStill. The first frame
 		// stays until the subtitle is read, the last one until the result is seen.
-		filter := fmt.Sprintf(`[0:v]mpdecimate,setpts='if(eq(N,0),0,PREV_OUTPTS+min(PTS-PREV_INPTS,%.3f/TB))',fps=30,`+
+		// The end is a moment of the recording: a length would count from the first
+		// frame, and take one more behind a cut.
+		filter := fmt.Sprintf(`[0:v]trim=end=%s,mpdecimate,setpts='if(eq(N,0),0,PREV_OUTPTS+min(PTS-PREV_INPTS,%.3f/TB))',fps=30,`+
 			`tpad=start_mode=clone:start_duration=%.3f:stop_mode=clone:stop_duration=%.3f,pad=iw:ih+%d[picture];`+
 			`[picture][1:v]overlay=0:main_h-overlay_h,format=yuv420p`,
-			longestStill.Seconds(), read.Seconds(), holdResult.Seconds(), height)
-		if part.blank {
-			filter = strings.Replace(filter, "[0:v]", "[0:v]drawbox=color=0x1c1e23:t=fill,", 1)
+			seconds(part.to-part.from-time.Millisecond), longestStill.Seconds(), read.Seconds(), holdResult.Seconds(), height)
+		render := func(picture ...string) error {
+			err := ffmpeg(ctx, append(picture, "-i", strip, "-filter_complex", filter, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+				filepath.Join(work, clip))...)
+			if err != nil {
+				return err
+			}
+			return ffmpeg(ctx, "-sseof", "-0.2", "-i", filepath.Join(work, clip), "-frames:v", "1", filepath.Join(work, fmt.Sprintf("%03d.png", i)))
 		}
-		err = ffmpeg(ctx, "-ss", seconds(part.from), "-t", seconds(part.to-part.from), "-i", recording, "-i", strip,
-			"-filter_complex", filter, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", filepath.Join(work, clip))
+		err = errors.New("what the scene would show was cut")
+		if !part.blank {
+			err = render("-ss", seconds(part.from), "-i", recording)
+		}
+		// A recording can also have no frame in so short a time.
+		if err != nil && ctx.Err() == nil {
+			err = render("-f", "lavfi", "-i", fmt.Sprintf("color=0x1c1e23:size=%dx%d:rate=30:duration=1", size.X, size.Y))
+		}
 		if err != nil {
-			return err
-		}
-		if err := ffmpeg(ctx, "-sseof", "-0.2", "-i", filepath.Join(work, clip), "-frames:v", "1", filepath.Join(work, fmt.Sprintf("%03d.png", i))); err != nil {
 			return err
 		}
 		fmt.Fprintf(&list, "file '%s'\n", clip)

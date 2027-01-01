@@ -5285,6 +5285,7 @@
 	"remote.emptyHosts": "No hosts yet. Add one below.",
 	"remote.newAgentsOn": "New agents start on",
 	"remote.newAgentsOnDescription": "A remote host is used only when it is online and has the project. You can change this in each chat. Tests with ao verify also run there.",
+	"remote.newAgentsOnNotSaved": "Couldn't save where new agents start. The setting is unchanged.",
 	"remote.editHost": "Edit {{label}}",
 	"remote.removeHost": "Remove {{label}}",
 	"remote.setupHint": "On the other computer, choose Show address and code beside its pairing link, or run ao remote pair there. If remote access is off, turn it on there first.",

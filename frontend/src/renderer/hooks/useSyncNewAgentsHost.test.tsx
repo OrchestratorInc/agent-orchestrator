@@ -19,6 +19,7 @@ async function setup(saved?: string) {
 	const view = renderHook(() => { useSyncNewAgentsHost(); return useSettings().settings; }, { wrapper });
 	await waitFor(() => expect(view.result.current).toBeDefined());
 	return {
+		daemonHas,
 		changedElsewhere: async (hostId: string) => {
 			daemonHas(hostId);
 			await act(() => client.invalidateQueries());
@@ -29,6 +30,8 @@ async function setup(saved?: string) {
 
 beforeEach(() => {
 	patch.mockReset();
+	get.mockReset();
+	useUiStore.getState().clearGlobalToast();
 	patch.mockResolvedValue({ data: {} });
 	useUiStore.setState({ defaultHost: LOCAL_HOST });
 });
@@ -57,6 +60,48 @@ describe("useSyncNewAgentsHost", () => {
 		act(() => useUiStore.setState({ defaultHost: LOCAL_HOST }));
 		await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
 		expect(patch).toHaveBeenCalledWith("/api/v1/settings/new-agents-host", { body: { hostId: "" } });
+	});
+
+	it("goes back to the saved machine when a choice can't be saved", async () => {
+		useUiStore.setState({ defaultHost: "host-1" });
+		await setup("host-1");
+		patch.mockResolvedValue({ error: { message: "no" } });
+		act(() => useUiStore.setState({ defaultHost: LOCAL_HOST }));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.tone).toBe("error"));
+		expect(useUiStore.getState().defaultHost).toBe("host-1");
+		// And writes nothing more until the next choice.
+		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+		expect(patch).toHaveBeenCalledTimes(1);
+
+		patch.mockResolvedValue({ data: {} });
+		act(() => useUiStore.setState({ defaultHost: LOCAL_HOST }));
+		await waitFor(() => expect(patch).toHaveBeenLastCalledWith("/api/v1/settings/new-agents-host", { body: { hostId: "" } }));
+		expect(useUiStore.getState().defaultHost).toBe(LOCAL_HOST);
+	});
+
+	it("shows what the daemon has when only its answer was lost", async () => {
+		const { daemonHas } = await setup("");
+		patch.mockImplementation(async () => {
+			daemonHas("host-1");
+			throw new Error("connection lost");
+		});
+		act(() => useUiStore.setState({ defaultHost: "host-1" }));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.tone).toBe("error"));
+		await waitFor(() => expect(useUiStore.getState().defaultHost).toBe("host-1"));
+		expect(patch).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps a newer choice when an older one can't be saved", async () => {
+		await setup("");
+		let fail = (_: unknown) => {};
+		patch.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+		act(() => useUiStore.setState({ defaultHost: "host-1" }));
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+		act(() => useUiStore.setState({ defaultHost: "host-2" }));
+		act(() => fail(new Error("no")));
+		await waitFor(() => expect(patch).toHaveBeenLastCalledWith("/api/v1/settings/new-agents-host", { body: { hostId: "host-2" } }));
+		expect(useUiStore.getState().defaultHost).toBe("host-2");
+		expect(useUiStore.getState().globalToast).toBeNull();
 	});
 
 	it("never undoes a change another window made", async () => {

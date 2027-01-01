@@ -5226,6 +5226,7 @@
 	"remote.emptyHosts": "Noch keine Hosts. Fügen Sie unten einen hinzu.",
 	"remote.newAgentsOn": "Neue Agenten starten auf",
 	"remote.newAgentsOnDescription": "Ein Remote-Host wird nur verwendet, wenn er online ist und das Projekt hat. Sie können das in jedem Chat ändern. Tests mit ao verify laufen ebenfalls dort.",
+	"remote.newAgentsOnNotSaved": "Der Startort für neue Agenten konnte nicht gespeichert werden. Die Einstellung ist unverändert.",
 	"remote.editHost": "{{label}} bearbeiten",
 	"remote.removeHost": "{{label}} entfernen",
 	"remote.setupHint": "Wählen Sie auf dem anderen Computer neben dem Kopplungslink „Adresse und Code anzeigen“ oder führen Sie dort ao remote pair aus. Ist der Fernzugriff aus, schalten Sie ihn dort zuerst ein.",

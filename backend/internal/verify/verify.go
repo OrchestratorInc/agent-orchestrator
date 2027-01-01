@@ -134,9 +134,10 @@ type Options struct {
 	// BrowserProgram is agent-browser, which gives the run a browser of its own
 	// when Browser is nil. Without either, nothing is recorded.
 	BrowserProgram string
-	// Show gets the running app's address when a person takes part in the test.
-	// AO_VERIFY_WITH_ME then tells the test so, and it has time to wait for them.
-	Show func(address string)
+	// Show gets the running app's address when a person takes part in the test,
+	// and returns how to take it away again. The test starts once it is shown:
+	// AO_VERIFY_WITH_ME then tells it so, and it has time to wait for them.
+	Show func(address string) (hide func(), err error)
 	// Log receives progress and the test's own output.
 	Log io.Writer
 	// Env is the environment of the recipe's commands; nil is this process's.
@@ -324,7 +325,19 @@ func (o *Options) check(ctx context.Context, result *Result, exited chan error) 
 	stopRecording := o.record(ctx, result)
 	if o.Show != nil {
 		result.WithPerson = true
-		o.Show(o.Recipe.URL)
+		var hide func()
+		defer func() {
+			if hide != nil {
+				hide()
+			}
+		}()
+		if !result.Step(o.Log, "Show the app to the person", func() (_ string, err error) {
+			hide, err = o.Show(o.Recipe.URL)
+			return o.Recipe.URL, err
+		}) {
+			stopRecording()
+			return ctx.Err()
+		}
 	}
 	result.OK = result.Step(o.Log, "Test it", func() (string, error) { return o.test(ctx, result) })
 	select {

@@ -69,8 +69,12 @@ func Pack(ctx context.Context, root string, changes []With, objects io.Writer) (
 		wanted = append(wanted, packed.Tree)
 	}
 	for i, change := range changes {
+		// Another repository's branch can have the name of one here.
+		if !change.branch() || !change.of(repositoryOf(origin)) {
+			continue
+		}
 		// Origin's version goes first, as in a run on this machine.
-		if commit, err := Git(ctx, root, "rev-parse", "--verify", "--quiet", change.Ref+"^{commit}"); err == nil && change.branch() {
+		if commit, err := Git(ctx, root, "rev-parse", "--verify", "--quiet", change.Ref+"^{commit}"); err == nil {
 			changes[i].Commit = commit
 			wanted = append(wanted, commit)
 		}

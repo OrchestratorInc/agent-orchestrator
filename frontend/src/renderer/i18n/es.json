@@ -5376,6 +5376,7 @@
 	"remote.emptyHosts": "Todavía no hay hosts. Añade uno abajo.",
 	"remote.newAgentsOn": "Los agentes nuevos se inician en",
 	"remote.newAgentsOnDescription": "Un host remoto se usa solo cuando está en línea y tiene el proyecto. Puedes cambiarlo en cada chat. Las pruebas con ao verify también se ejecutan allí.",
+	"remote.newAgentsOnNotSaved": "No se pudo guardar dónde se inician los agentes nuevos. El ajuste no ha cambiado.",
 	"remote.editHost": "Editar {{label}}",
 	"remote.removeHost": "Eliminar {{label}}",
 	"remote.setupHint": "En el otro equipo, elige Mostrar dirección y código junto a su enlace de emparejamiento, o ejecuta allí ao remote pair. Si el acceso remoto está desactivado, actívalo antes en ese equipo.",

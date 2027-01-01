@@ -58,7 +58,7 @@ Keep every port to the machine, also a database's: `"5432:5432"` without
 warns of such a port, and `ao preview start` does not keep the app running.
 
 `"needs": ["docker", "python3"]` names the programs it uses. Leave Docker out
-when `start` or `stop` calls `docker` itself: that is seen. Missing ones are
+when `start`, `test` or `stop` calls `docker` itself: that is seen. Missing ones are
 installed on a remote host, and elsewhere the run ends with exit code 77.
 
 `start` may keep running or start the app in the background; when it ends with an

@@ -30,8 +30,9 @@ func (m *Manager) TestForAnotherComputer(_ context.Context, conn io.ReadWriter) 
 	cmd.Env = append(previewEnvironment(os.Environ(), nil, nil, "", 0), "AO_DATA_DIR="+m.dataDir)
 	logs := newLineBuffer(maxBufferedLogLines)
 	cmd.Stdout, cmd.Stderr = conn, logs
-	// What a test leaves running in the background must not hold the connection.
-	cmd.WaitDelay = time.Second
+	// What a test leaves running in the background must not hold the connection
+	// for good. The end of the report can take a while on a slow one.
+	cmd.WaitDelay = hostStopGrace
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err

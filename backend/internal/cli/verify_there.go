@@ -66,13 +66,24 @@ type verifyOrder struct {
 
 type verifyFrame struct {
 	Log string `json:"log,omitempty"`
+	// WithMe comes first when the order has it: the test there can wait for a person.
+	WithMe bool `json:"withMe,omitempty"`
 	// App is the address there of the running app, for the person who takes part.
+	// The test starts once this computer answers with a verifyShown.
 	App string `json:"app,omitempty"`
 	// Result is followed by the files. The others are why there is none.
 	Result    *verify.Result `json:"result,omitempty"`
 	NotTested string         `json:"notTested,omitempty"`
 	Error     string         `json:"error,omitempty"`
 }
+
+// verifyShown says that the person has the app, or why not.
+type verifyShown struct {
+	Problem string `json:"problem,omitempty"`
+}
+
+// verifyShowTime is how long the other machine waits for that.
+const verifyShowTime = time.Minute
 
 // verifyKey is the name of a checkout's folder on the other machine.
 var verifyKey = regexp.MustCompile(`^[0-9a-f]{16}$`)
@@ -158,7 +169,9 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 		return nil, err
 	}
 	// Beside reading: the other machine takes the objects when it is ready for them.
+	sent := make(chan struct{})
 	go func() {
+		defer close(sent)
 		if json.NewEncoder(conn).Encode(order) == nil {
 			_, _ = io.Copy(conn, objects)
 		}
@@ -167,13 +180,23 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	defer stopForwarding()
 	var show func(app string)
 	if run.show != nil {
-		show = func(app string) {
-			address, err := there.forwardApp(forwarding, app, log)
-			if err != nil {
-				_, _ = fmt.Fprintln(log, "The app cannot be shown on this computer:", err)
-				return
+		var hide func()
+		defer func() {
+			if hide != nil {
+				hide()
 			}
-			run.show(log, address)
+		}()
+		show = func(app string) {
+			var shown verifyShown
+			address, err := there.forwardApp(forwarding, app, log)
+			if err == nil {
+				hide, err = run.show(log, address)
+			}
+			if err != nil {
+				shown.Problem = "the app cannot be shown on the other computer: " + err.Error()
+			}
+			<-sent
+			_ = json.NewEncoder(conn).Encode(shown) // a connection that ended says so when it is read
 		}
 	}
 	result, err := receiveVerify(conn, log, run.outDir, show)
@@ -197,11 +220,18 @@ func (c *commandContext) forwardApp(ctx context.Context, app string, log io.Writ
 	if err != nil {
 		return "", err
 	}
-	port, err := strconv.Atoi(address.Port())
+	port, err := strconv.Atoi(cmp.Or(address.Port(), map[string]string{"http": "80", "https": "443"}[address.Scheme]))
 	if err != nil {
 		return "", fmt.Errorf("%s has no port", app)
 	}
-	host, serve, err := forwardPort(ctx, port, func(ctx context.Context) (net.Conn, error) { return c.dialHostLoopback(ctx, port) }, log)
+	dial := func(ctx context.Context) (net.Conn, error) { return c.dialHostLoopback(ctx, port) }
+	// Say now that it cannot be reached, not when the person opens it.
+	first, err := dial(ctx)
+	if err != nil {
+		return "", err
+	}
+	_ = first.Close()
+	host, serve, err := forwardPort(ctx, port, dial, log)
 	if err != nil {
 		return "", err
 	}
@@ -215,6 +245,7 @@ func (c *commandContext) forwardApp(ctx context.Context, app string, log io.Writ
 // a person takes part in; it is nil when nobody does.
 func receiveVerify(conn net.Conn, log io.Writer, outDir string, show func(app string)) (*verify.Result, error) {
 	in := bufio.NewReader(&watchedConn{conn})
+	waits := show == nil
 	for {
 		line, err := in.ReadBytes('\n')
 		if err != nil {
@@ -224,18 +255,33 @@ func receiveVerify(conn net.Conn, log io.Writer, outDir string, show func(app st
 		if err := json.Unmarshal(line, &frame); err != nil {
 			return nil, fmt.Errorf("an answer that this ao does not know: %w", err)
 		}
-		_, _ = io.WriteString(log, frame.Log)
-		if frame.App != "" && show != nil {
-			show(frame.App)
-		}
 		switch {
 		case frame.NotTested != "":
 			return nil, notTestedError{reason: frame.NotTested}
 		case frame.Error != "":
 			return nil, errors.New(frame.Error)
-		case frame.Result != nil:
-			if err := unpackFiles(in, outDir); err != nil {
-				return nil, fmt.Errorf("the test ended, but its report did not arrive: %w", err)
+		case frame.WithMe || frame == verifyFrame{}:
+			waits = waits || frame.WithMe
+			continue
+		case !waits:
+			// An older one tests without the person, and nobody would know.
+			return nil, notTestedError{reason: "its Orchestrator is too old for a test with a person; update it there"}
+		}
+		_, _ = io.WriteString(log, frame.Log)
+		if frame.App != "" && show != nil {
+			show(frame.App)
+		}
+		if frame.Result != nil {
+			left, err := unpackFiles(in, outDir, frame.Result)
+			if err != nil {
+				outcome := "failed"
+				if frame.Result.OK {
+					outcome = "passed"
+				}
+				return nil, fmt.Errorf("the test %s, but its report did not arrive: %w", outcome, err)
+			}
+			for _, file := range left {
+				_, _ = fmt.Fprintln(log, "Not sent with the report:", file)
 			}
 			return frame.Result, nil
 		}
@@ -380,6 +426,9 @@ func (c *commandContext) verifyOrdered(ctx context.Context, dataDir string, in *
 	if !verifyKey.MatchString(order.Key) || len(order.Checkouts) == 0 {
 		return "", remove, nil, errors.New("this Orchestrator does not know what to test; update both computers to the same release")
 	}
+	if order.WithMe {
+		log.send(verifyFrame{WithMe: true})
+	}
 	lockDir := verify.LockDir(dataDir)
 	release, err := verify.TakeCheckout(ctx, lockDir, order.Key, log)
 	if err != nil {
@@ -389,8 +438,22 @@ func (c *commandContext) verifyOrdered(ctx context.Context, dataDir string, in *
 	place := filepath.Join(lockDir, "checkouts", order.Key)
 	run := verifyRun{with: order.With, folders: map[string]string{}, size: order.Size, test: order.Test,
 		outDir: filepath.Join(place, "report"), branch: order.Checkouts[0].Branch}
+	shown := make(chan verifyShown, 1)
 	if order.WithMe {
-		run.show = func(_ io.Writer, address string) { log.send(verifyFrame{App: address}) }
+		run.show = func(_ io.Writer, address string) (func(), error) {
+			log.send(verifyFrame{App: address})
+			select {
+			case answer := <-shown:
+				if answer.Problem != "" {
+					return nil, errors.New(answer.Problem)
+				}
+				return nil, nil
+			case <-time.After(verifyShowTime):
+				return nil, errors.New("the other computer did not say that it shows the app")
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 	}
 	_ = os.RemoveAll(run.outDir)
 	if err := os.MkdirAll(run.outDir, 0o700); err != nil {
@@ -415,10 +478,19 @@ func (c *commandContext) verifyOrdered(ctx context.Context, dataDir string, in *
 			run.folders[packed.Name] = dir
 		}
 	}
-	// Nothing more comes in: the other computer went away when this ends.
+	// Only whether the app is shown still comes in: the other computer went away when this ends.
 	go func() {
-		_, _ = io.Copy(io.Discard, in)
-		cancel()
+		defer cancel()
+		for answers := json.NewDecoder(in); ; {
+			var answer verifyShown
+			if answers.Decode(&answer) != nil {
+				return
+			}
+			select {
+			case shown <- answer:
+			default:
+			}
+		}
 	}()
 	for _, variable := range order.Env {
 		if name, value, _ := strings.Cut(variable, "="); strings.HasPrefix(name, "AO_VERIFY_") {
@@ -458,6 +530,10 @@ func (a *verifyAnswer) send(frame verifyFrame) {
 	}
 }
 
+// sentName is the last of the files: without it, they did not all arrive. Its
+// text names those that could not be read, a line each.
+const sentName = ".ao-verify-sent"
+
 // finish sends the result and the files of folder, after which nothing follows.
 func (a *verifyAnswer) finish(result *verify.Result, folder string) error {
 	a.send(verifyFrame{Result: result})
@@ -465,24 +541,36 @@ func (a *verifyAnswer) finish(result *verify.Result, folder string) error {
 	defer a.mu.Unlock()
 	a.done = true
 	files := tar.NewWriter(a.out)
+	var unread []string
 	err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.Type().IsRegular() {
-			return err
+		name, _ := filepath.Rel(folder, path)
+		if err == nil && !entry.Type().IsRegular() {
+			return nil
 		}
-		return addFile(files, folder, path)
+		var file *os.File
+		if err == nil {
+			file, err = os.Open(path) //nolint:gosec // a file of the report
+		}
+		if err != nil {
+			// The test may keep a file of its own from others. The report's are checked when they arrive.
+			unread = append(unread, fmt.Sprintf("%q (%v)", name, errors.Unwrap(err)))
+			return nil
+		}
+		return addFile(files, name, file)
 	})
+	if err != nil {
+		return err
+	}
+	last := strings.Join(unread, "\n")
+	if err := files.WriteHeader(&tar.Header{Name: sentName, Mode: 0o600, Size: int64(len(last))}); err != nil {
+		return err
+	}
+	_, err = io.WriteString(files, last)
 	return errors.Join(err, files.Close())
 }
 
-func addFile(files *tar.Writer, folder, path string) error {
-	name, err := filepath.Rel(folder, path)
-	if err != nil {
-		return err
-	}
-	file, err := os.Open(path) //nolint:gosec // a file of the report
-	if err != nil {
-		return err
-	}
+// addFile closes file.
+func addFile(files *tar.Writer, name string, file *os.File) error {
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
@@ -496,36 +584,72 @@ func addFile(files *tar.Writer, folder, path string) error {
 	return err
 }
 
-// unpackFiles puts the files of the tar in outDir, and none outside it.
-func unpackFiles(in io.Reader, outDir string) error {
+// unpackFiles puts the files of the tar in outDir, and none outside it, once
+// they all arrived and result's are among them. unread are those that could not
+// be sent.
+func unpackFiles(in io.Reader, outDir string, result *verify.Result) (unread []string, err error) {
+	// Apart at first: outDir may have an older run's.
+	arriving, err := os.MkdirTemp(outDir, ".arriving-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(arriving) }()
+	names, unread, err := unpackInto(arriving, in)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{result.Report, result.Video, result.Recording, result.Sheet, result.TestLog, result.AppLog} {
+		if name != "" && !slices.Contains(names, filepath.FromSlash(name)) {
+			return nil, fmt.Errorf("%s is not among its files", name)
+		}
+	}
 	root, err := os.OpenRoot(outDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	files := tar.NewReader(in)
-	for {
+	for _, name := range names {
+		if err := errors.Join(root.MkdirAll(filepath.Dir(name), 0o755), root.Rename(filepath.Join(filepath.Base(arriving), name), name)); err != nil {
+			return nil, err
+		}
+	}
+	return unread, nil
+}
+
+// unpackInto puts the files of the tar in dir, and none outside it.
+func unpackInto(dir string, in io.Reader) (names, unread []string, err error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = root.Close() }()
+	for files := tar.NewReader(in); ; {
 		header, err := files.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return nil, nil, errors.New("the connection ended before all of it was sent")
 		}
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		if header.Typeflag != tar.TypeReg {
 			continue
 		}
-		name := filepath.FromSlash(header.Name)
+		if header.Name == sentName {
+			last, err := io.ReadAll(io.LimitReader(files, 64<<10))
+			return names, strings.FieldsFunc(string(last), func(r rune) bool { return r == '\n' }), err
+		}
+		name := filepath.Clean(filepath.FromSlash(header.Name))
 		if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-			return err
+			return nil, nil, err
 		}
 		file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		_, err = io.Copy(file, files) //nolint:gosec // the person's own machine sends it
 		if err := errors.Join(err, file.Close()); err != nil {
-			return err
+			return nil, nil, err
 		}
+		names = append(names, name)
 	}
 }

@@ -5,6 +5,8 @@ package verify
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -64,7 +66,7 @@ func TestTheFailureSceneIsBlankAfterACut(t *testing.T) {
 	if err := ffmpeg(t.Context(), "-f", "lavfi", "-i", "color=red:size=640x360:rate=30:duration=2", "-pix_fmt", "yuv420p", recording); err != nil {
 		t.Fatal(err)
 	}
-	reds := func(blank bool) (count int) {
+	reds := func(blank bool) int {
 		part := scene{from: 1900 * time.Millisecond, to: 2 * time.Second, text: failedLine, failed: true, blank: blank}
 		if err := makeDemo(t.Context(), recording, video, filepath.Join(dir, "sheet.png"), []scene{part}); err != nil {
 			t.Fatal(err)
@@ -73,21 +75,7 @@ func TestTheFailureSceneIsBlankAfterACut(t *testing.T) {
 		if err := ffmpeg(t.Context(), "-ss", "1", "-i", video, "-frames:v", "1", frame); err != nil {
 			t.Fatal(err)
 		}
-		file, err := os.Open(frame)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = file.Close() }()
-		picture, err := png.Decode(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for y := range 350 {
-			if r, g, _, _ := picture.At(320, y).RGBA(); r > 0x8000 && g < 0x4000 {
-				count++
-			}
-		}
-		return count
+		return rowsOf(t, frame, func(r, g, _ uint32) bool { return r > 0x8000 && g < 0x4000 })
 	}
 	if got := reds(false); got < 300 {
 		t.Fatalf("the recording's picture is not in a usual scene: %d", got)
@@ -95,6 +83,99 @@ func TestTheFailureSceneIsBlankAfterACut(t *testing.T) {
 	if got := reds(true); got > 0 {
 		t.Errorf("%d rows of what was cut are in the demo", got)
 	}
+}
+
+// A scene too short for a frame gets its time from what was seen, never from
+// what the test cut.
+func TestNoSceneCrossesACut(t *testing.T) {
+	const ms = time.Millisecond
+	type line struct {
+		at   time.Duration
+		text string
+	}
+	began := time.Now().Truncate(time.Second)
+	for name, tc := range map[string]struct {
+		said   []line
+		failed bool
+		seen   [2]time.Duration // what may be seen of a recording of 2 seconds
+		want   []scene
+	}{
+		"cut at once":             {[]line{{1000 * ms, "a"}, {1020 * ms, ""}}, false, [2]time.Duration{1000 * ms, 1020 * ms}, []scene{{from: 1000 * ms, to: 1100 * ms, text: "a", blank: true}}},
+		"at the end, after a cut": {[]line{{0, "a"}, {500 * ms, ""}, {1950 * ms, "b"}}, false, [2]time.Duration{1950 * ms, 2000 * ms}, []scene{{to: 500 * ms, text: "a"}, {from: 1900 * ms, to: 2000 * ms, text: "b", blank: true}}},
+		"two lines and a cut":     {[]line{{1000 * ms, "a"}, {1020 * ms, "b"}, {1040 * ms, ""}}, false, [2]time.Duration{1000 * ms, 1040 * ms}, []scene{{from: 1000 * ms, to: 1100 * ms, text: "a", blank: true}, {from: 1000 * ms, to: 1100 * ms, text: "b", blank: true}}},
+		"short, with room behind": {[]line{{1000 * ms, "a"}, {1500 * ms, "b"}, {1520 * ms, ""}}, false, [2]time.Duration{1000 * ms, 1520 * ms}, []scene{{from: 1000 * ms, to: 1500 * ms, text: "a"}, {from: 1420 * ms, to: 1520 * ms, text: "b"}}},
+		"short, with room ahead":  {[]line{{1000 * ms, "a"}, {1020 * ms, "b"}, {1500 * ms, ""}}, false, [2]time.Duration{1000 * ms, 1500 * ms}, []scene{{from: 1000 * ms, to: 1100 * ms, text: "a"}, {from: 1020 * ms, to: 1500 * ms, text: "b"}}},
+		"on a frame of the cut":   {[]line{{1000 * ms, "a"}, {1500 * ms, ""}}, false, [2]time.Duration{1000 * ms, 1500 * ms}, []scene{{from: 1000 * ms, to: 1500 * ms, text: "a"}}},
+		"fails right after a cut": {[]line{{0, "a"}, {500 * ms, ""}, {1950 * ms, "b"}}, true, [2]time.Duration{1950 * ms, 2000 * ms}, []scene{{to: 500 * ms, text: "a"}, {from: 1900 * ms, to: 2000 * ms, text: "b", blank: true}, {from: 1900 * ms, to: 2000 * ms, text: failedLine, failed: true, blank: true}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			var said strings.Builder
+			for _, one := range tc.said {
+				data, err := json.Marshal(subtitle{At: began.Add(one.at), Text: one.text})
+				if err != nil {
+					t.Fatal(err)
+				}
+				said.WriteString(string(data) + "\n")
+			}
+			if err := os.WriteFile(filepath.Join(dir, subtitlesFile), []byte(said.String()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got := scenes(dir, began, 2*time.Second, tc.failed)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("scenes = %+v\nwant     %+v", got, tc.want)
+			}
+			if _, err := exec.LookPath("ffmpeg"); err != nil {
+				t.Skip("needs ffmpeg")
+			}
+			// What may be seen is green, and what was cut is red. The first scene of
+			// some cases is seen earlier, and so it is red here: it is left out.
+			recording, video, sheet := filepath.Join(dir, recordingFile), filepath.Join(dir, "video.mp4"), filepath.Join(dir, "sheet.png")
+			seen := fmt.Sprintf("color=red:size=640x360:rate=30:duration=2,drawbox=color=lime:t=fill:enable='between(t,%s,%s)'", seconds(tc.seen[0]), seconds(tc.seen[1]-ms))
+			if err := ffmpeg(t.Context(), "-f", "lavfi", "-i", seen, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", recording); err != nil {
+				t.Fatal(err)
+			}
+			parts := slices.DeleteFunc(got, func(part scene) bool { return part.to <= tc.seen[0] })
+			if err := makeDemo(t.Context(), recording, video, sheet, parts); err != nil {
+				t.Fatal(err)
+			}
+			if err := ffmpeg(t.Context(), "-i", video, filepath.Join(dir, "frame-%04d.png")); err != nil {
+				t.Fatal(err)
+			}
+			frames, _ := filepath.Glob(filepath.Join(dir, "frame-*.png"))
+			if len(frames) < 30 {
+				t.Fatalf("the demo has %d frames", len(frames))
+			}
+			for _, frame := range append(frames, sheet) {
+				if red := rowsOf(t, frame, func(r, g, _ uint32) bool { return r > 0x8000 && g < 0x4000 }); red > 0 {
+					t.Fatalf("%d rows of what was cut are in %s", red, filepath.Base(frame))
+				}
+			}
+		})
+	}
+}
+
+// rowsOf counts the rows of a page's middle that are of a colour, in a frame or
+// in each page of a sheet. The subtitle below is not the page.
+func rowsOf(t *testing.T, path string, is func(r, g, b uint32) bool) (count int) {
+	t.Helper()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	picture, err := png.Decode(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for x := 320; x < picture.Bounds().Max.X; x += 648 {
+		for y := range 350 {
+			if r, g, b, _ := picture.At(x, y).RGBA(); is(r, g, b) {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 func TestASubtitleFitsItsStrip(t *testing.T) {

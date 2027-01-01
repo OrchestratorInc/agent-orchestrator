@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -17,13 +18,17 @@ const Docker = "docker"
 // package that brings the program.
 var programName = regexp.MustCompile(`^[a-z0-9][a-z0-9.+-]*$`)
 
+// callsDocker finds Docker as a program of a command, not in a file's name.
+var callsDocker = regexp.MustCompile(`(?:^|[\s;&|("'])docker(?:-compose)?(?:$|[\s;&|)"'])`)
+
 // AllNeeds are the programs that the recipe's commands use: those it names in
-// needs, else Docker when a command says docker.
+// needs, and Docker when a command calls it.
 func (r Recipe) AllNeeds() []string {
-	if len(r.Needs) == 0 && strings.Contains(r.Start+r.Test+r.Stop, Docker) {
-		return []string{Docker}
+	needs := slices.Clone(r.Needs)
+	if !slices.Contains(needs, Docker) && slices.ContainsFunc([]string{r.Start, r.Test, r.Stop}, callsDocker.MatchString) {
+		needs = append(needs, Docker)
 	}
-	return r.Needs
+	return needs
 }
 
 // checkNeeds is what is wrong with a recipe's needs.

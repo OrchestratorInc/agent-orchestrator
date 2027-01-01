@@ -4,6 +4,7 @@ package verify
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,6 +132,47 @@ func TestACheckoutGoesToAnotherMachineAsItIs(t *testing.T) {
 	}
 }
 
+// Another repository's change can have the name of a branch that is only here.
+// That branch stays here.
+func TestABranchOfAnotherRepositoryIsNotTakenFromHere(t *testing.T) {
+	host, root := t.TempDir(), filepath.Join(t.TempDir(), "server")
+	origin := filepath.Join(host, "acme", "server")
+	if err := os.MkdirAll(origin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, origin, "init", "-q", "-b", "main")
+	writeFile(t, origin, "app.txt", "one\n")
+	mustGit(t, origin, "add", ".")
+	mustGit(t, origin, "commit", "-q", "-m", "main")
+	mustGit(t, host, "clone", "-q", "file://"+origin, root)
+	mustGit(t, root, "switch", "-q", "-c", "topic")
+	writeFile(t, root, "private.txt", "not pushed\n")
+	mustGit(t, root, "add", ".")
+	mustGit(t, root, "commit", "-q", "-m", "only here")
+	private := mustGit(t, root, "rev-parse", "HEAD")
+	mustGit(t, root, "switch", "-q", "main")
+
+	for value, taken := range map[string]bool{"acme/app@topic": false, "topic": true, "Acme/Server@topic": true} {
+		change, err := ParseWith(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes := []With{change}
+		var objects bytes.Buffer
+		packed, err := Pack(t.Context(), root, changes, &objects)
+		if err != nil {
+			t.Fatal(err)
+		}
+		told, err := json.Marshal([]any{packed, changes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(told), private); got != taken || (objects.Len() > 0) != taken {
+			t.Errorf("%s: sends %d bytes and %s", value, objects.Len(), told)
+		}
+	}
+}
+
 func TestACheckoutWithoutAnOriginStaysHere(t *testing.T) {
 	root := t.TempDir()
 	mustGit(t, root, "init", "-q")
@@ -161,6 +203,10 @@ func TestNeeds(t *testing.T) {
 		{Recipe{Start: "npm start"}, nil},
 		{Recipe{Start: "docker compose up"}, []string{Docker}},
 		{Recipe{Start: "./up.sh", Needs: []string{"docker", "python3"}}, []string{"docker", "python3"}},
+		{Recipe{Start: "docker compose up", Needs: []string{"python3"}}, []string{"python3", "docker"}},
+		{Recipe{Start: "./up.sh", Test: "sh -c 'docker ps'"}, []string{"docker"}},
+		{Recipe{Start: "./up.sh", Stop: "true;docker compose down"}, []string{"docker"}},
+		{Recipe{Start: "./docker/up.sh --no-docker", Test: "cat docker-compose.yml"}, nil},
 	} {
 		if got := test.recipe.AllNeeds(); !slices.Equal(got, test.want) {
 			t.Errorf("%+v: %v", test.recipe, got)

@@ -5226,6 +5226,7 @@
 	"remote.emptyHosts": "ホストがありません。下から追加してください。",
 	"remote.newAgentsOn": "新しいエージェントの開始先",
 	"remote.newAgentsOnDescription": "リモートホストは、オンラインでプロジェクトがある場合にのみ使われます。チャットごとに変更できます。ao verify のテストもそこで実行されます。",
+	"remote.newAgentsOnNotSaved": "新しいエージェントの開始先を保存できませんでした。設定は変わっていません。",
 	"remote.editHost": "{{label}} を編集",
 	"remote.removeHost": "{{label}} を削除",
 	"remote.setupHint": "別のコンピューターで、ペアリングリンクの横にある「アドレスとコードを表示」を選ぶか、ao remote pair を実行してください。リモートアクセスがオフの場合は、先にそのコンピューターでオンにしてください。",

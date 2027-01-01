@@ -5166,6 +5166,7 @@
 	"remote.emptyHosts": "Henüz makine yok. Aşağıdan ekleyin.",
 	"remote.newAgentsOn": "Yeni aracıların başlayacağı yer",
 	"remote.newAgentsOnDescription": "Uzak makine yalnızca çevrimiçiyse ve proje onda varsa kullanılır. Bunu her sohbette değiştirebilirsiniz. ao verify testleri de orada çalışır.",
+	"remote.newAgentsOnNotSaved": "Yeni aracıların başlayacağı yer kaydedilemedi. Ayar değişmedi.",
 	"remote.editHost": "{{label}} makinesini düzenle",
 	"remote.removeHost": "{{label}} makinesini kaldır",
 	"remote.setupHint": "Diğer bilgisayarda eşleştirme bağlantısının yanındaki Adresi ve kodu göster seçeneğini seçin veya orada ao remote pair komutunu çalıştırın. Uzaktan erişim kapalıysa önce o bilgisayarda açın.",

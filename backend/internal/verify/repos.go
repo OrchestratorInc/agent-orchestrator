@@ -65,6 +65,11 @@ const branchRef = "refs/heads/"
 
 func (w With) branch() bool { return strings.HasPrefix(w.Ref, branchRef) }
 
+// of is whether it is a change of this repository, "owner/name".
+func (w With) of(repository string) bool {
+	return w.Repository == "" || strings.EqualFold(w.Repository, repository)
+}
+
 // ParseWith reads "feature/cart", "#12", "owner/name#12", "owner/name@branch"
 // or a pull request's address.
 func ParseWith(value string) (With, error) {
@@ -109,7 +114,7 @@ func SplitWith(ctx context.Context, root string, changes []With) (own, others []
 		if change.Host != "" && change.Host != host {
 			return nil, nil, fmt.Errorf("%s is on %s, and this checkout's origin is not", change.Name, change.Host)
 		}
-		if change.Repository == "" || strings.EqualFold(change.Repository, self) {
+		if change.of(self) {
 			own = append(own, change)
 		} else {
 			others = append(others, change)

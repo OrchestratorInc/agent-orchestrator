@@ -3,31 +3,91 @@
 package cli
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
 )
 
 const otherMachine = "h_box"
+
+// browserTab is what the session shop-1 shows in its Browser tab.
+type browserTab struct {
+	mu       sync.Mutex
+	url      string
+	revision int
+}
+
+func (b *browserTab) show(url string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.url, b.revision = url, b.revision+1
+}
+
+func (b *browserTab) serve(t *testing.T, w http.ResponseWriter, r *http.Request, opened func(address string)) bool {
+	if !strings.HasPrefix(r.URL.Path, "/api/v1/sessions/shop-1") || opened == nil {
+		return false
+	}
+	var shown struct{ URL string }
+	switch r.Method {
+	case http.MethodPost:
+		if err := json.NewDecoder(r.Body).Decode(&shown); err != nil {
+			t.Error(err)
+		}
+		b.show(shown.URL)
+	case http.MethodDelete:
+		b.show("")
+	}
+	b.mu.Lock()
+	_, _ = fmt.Fprintf(w, `{"session":{"previewUrl":%q,"previewRevision":%d}}`, b.url, b.revision)
+	b.mu.Unlock()
+	if shown.URL != "" && shown.URL != agentsPreview {
+		opened(shown.URL)
+	}
+	return true
+}
+
+// agentsPreview is what the session shows before a run.
+const agentsPreview = "http://127.0.0.1:1/the-agents-own"
+
+var tab browserTab
 
 // aRemoteHost is another of the account's machines, on which new agents start.
 // It tests with a real `ao verify-host` when tests is true. opened gets what a
 // session of this computer shows in its Browser tab.
 func aRemoteHost(t *testing.T, tests bool, opened func(address string)) (stop func()) {
 	t.Helper()
+	if !tests {
+		return aRemoteHostThat(t, nil, opened)
+	}
+	return aRemoteHostThat(t, func(ctx context.Context, conn io.ReadWriter) error {
+		cmd := NewRootCommand(Deps{In: conn, Out: conn, Err: io.Discard, LookPath: noBrowserProgram.LookPath})
+		cmd.SetArgs([]string{"verify-host"})
+		return cmd.ExecuteContext(ctx)
+	}, opened)
+}
+
+func aRemoteHostThat(t *testing.T, tests func(context.Context, io.ReadWriter) error, opened func(address string)) (stop func()) {
+	t.Helper()
+	tab.show("")
 	cfg := setConfigEnv(t)
 	account := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(account.Close)
@@ -40,12 +100,8 @@ func aRemoteHost(t *testing.T, tests bool, opened func(address string)) (stop fu
 		_, _ = fmt.Fprintf(w, `{"hostId":%q,"apiVersion":1}`, otherMachine)
 	}), otherMachine, 0, slog.New(slog.DiscardHandler), nil)
 	lan.SetPasswordHash(mobilebridge.HashPassword(forwardPassword))
-	if tests {
-		lan.UseVerifyHost(func(ctx context.Context, conn io.ReadWriter) error {
-			cmd := NewRootCommand(Deps{In: conn, Out: conn, Err: io.Discard, LookPath: noBrowserProgram.LookPath})
-			cmd.SetArgs([]string{"verify-host"})
-			return cmd.ExecuteContext(ctx)
-		})
+	if tests != nil {
+		lan.UseVerifyHost(tests)
 	}
 	port, err := lan.Start(0)
 	if err != nil {
@@ -58,12 +114,7 @@ func aRemoteHost(t *testing.T, tests bool, opened func(address string)) (stop fu
 		t.Fatal(err)
 	}
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/sessions/shop-1/preview" {
-			var shown struct{ URL string }
-			if err := json.NewDecoder(r.Body).Decode(&shown); err != nil {
-				t.Error(err)
-			}
-			opened(shown.URL)
+		if tab.serve(t, w, r, opened) {
 			return
 		}
 		if r.URL.Path != "/api/v1/settings" {
@@ -182,19 +233,247 @@ func TestAPersonTakesPartInATest(t *testing.T) {
 	}
 	t.Setenv("AO_VERIFY_OPTION", did)
 	t.Setenv("AO_SESSION_ID", "shop-1")
-	for _, machine := range []string{"build box", "here"} {
+	for machine, before := range map[string]string{"build box": agentsPreview, "here": ""} {
 		_ = os.Remove(did)
+		tab.show(before)
 		dir := t.TempDir()
 		out, _, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--on", machine, "--out", dir, "--", "./person.sh")
 		if err != nil || !strings.Contains(out, "It is open in the session's Browser tab.") {
 			t.Errorf("%s: err = %v\n%s", machine, err, out)
 		}
-		if report, _ := os.ReadFile(filepath.Join(dir, "report.html")); !strings.Contains(string(report), "A person took part.") {
-			t.Errorf("%s: the report does not say that a person took part", machine)
+		if report, _ := os.ReadFile(filepath.Join(dir, "report.html")); !strings.Contains(string(report), "Interactive mode enabled (--with-me).") {
+			t.Errorf("%s: the report does not say that a person could take part", machine)
+		}
+		// The app's port can be another app's from now on.
+		if tab.url != before {
+			t.Errorf("%s: the Browser tab shows %q after the run, want %q", machine, tab.url, before)
 		}
 	}
 	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", "here", "--out", t.TempDir(), "--", "./person.sh"); err == nil || !strings.Contains(out, "exit status 5") {
 		t.Errorf("nobody takes part: err = %v\n%s", err, out)
+	}
+}
+
+// What the person opens during the run stays, and nobody did anything says the
+// report of a run that passed by itself.
+func TestTheBrowserTabStaysAsThePersonLeftIt(t *testing.T) {
+	const chosen = "http://127.0.0.1:2/chosen"
+	aRemoteHost(t, true, func(string) { tab.show(chosen) })
+	shopCheckout(t, runningApp(t))
+	t.Setenv("AO_SESSION_ID", "shop-1")
+	tab.show(agentsPreview)
+	dir := t.TempDir()
+	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--on", "here", "--out", dir, "--", "true"); err != nil {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if tab.url != chosen {
+		t.Errorf("the Browser tab shows %q", tab.url)
+	}
+	report, _ := os.ReadFile(filepath.Join(dir, "report.html"))
+	if !strings.Contains(string(report), "Passed") || strings.Contains(string(report), "took part") {
+		t.Errorf("nobody did anything, and the report says otherwise")
+	}
+}
+
+// A preview that does not open leaves the address in the output. The report
+// claims no more than what is known.
+func TestAPersonWithoutABrowserTab(t *testing.T) {
+	aRemoteHost(t, true, nil)
+	shopCheckout(t, runningApp(t))
+	t.Setenv("AO_SESSION_ID", "shop-1")
+	dir := t.TempDir()
+	out, _, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--on", "here", "--out", dir, "--", "true")
+	if err != nil || !strings.Contains(out, "finds the app at http://127.0.0.1:") || !strings.Contains(out, "It did not open in the session's Browser tab") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if report, _ := os.ReadFile(filepath.Join(dir, "report.html")); strings.Contains(string(report), "took part") {
+		t.Error("the report says that a person took part")
+	}
+}
+
+// aPeer answers a run with these frames, and then with what it gets back after
+// the objects.
+func aPeer(t *testing.T, answer chan<- string, frames ...verifyFrame) func(context.Context, io.ReadWriter) error {
+	return func(_ context.Context, conn io.ReadWriter) error {
+		in := bufio.NewReader(conn)
+		line, err := in.ReadBytes('\n')
+		var order verifyOrder
+		if err := errors.Join(err, json.Unmarshal(line, &order)); err != nil {
+			return err
+		}
+		for _, packed := range order.Checkouts {
+			if _, err := io.CopyN(io.Discard, in, packed.Size); err != nil {
+				return err
+			}
+		}
+		for _, frame := range frames {
+			if err := json.NewEncoder(conn).Encode(frame); err != nil {
+				return err
+			}
+		}
+		said, _ := in.ReadString('\n')
+		answer <- said
+		return nil
+	}
+}
+
+func TestATestWithAPersonNeedsAMachineThatWaits(t *testing.T) {
+	passed := verifyFrame{Result: &verify.Result{OK: true}}
+	answer := make(chan string, 2)
+	stop := aRemoteHostThat(t, aPeer(t, answer, verifyFrame{}, verifyFrame{Log: "Getting the code...\n"}, passed), nil)
+	shopCheckout(t, runningApp(t))
+	out, errOut, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--out", t.TempDir(), "--", "true")
+	if ExitCode(err) != exitNotTested || !strings.Contains(err.Error()+out+errOut, "too old for a test with a person") {
+		t.Errorf("an older machine: err = %v\n%s%s", err, out, errOut)
+	}
+	stop()
+
+	// Nothing listens there. The machine hears it, and so does not start the test.
+	for _, app := range []string{"http://127.0.0.1:9/", "http://localhost/"} {
+		aRemoteHostThat(t, aPeer(t, answer, verifyFrame{WithMe: true}, verifyFrame{App: app}), nil)
+		for len(answer) > 0 {
+			<-answer
+		}
+		if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--out", t.TempDir(), "--", "true"); err == nil {
+			t.Errorf("%s: no error", app)
+		}
+		if said := <-answer; !strings.Contains(said, "cannot be shown on the other computer") || strings.Contains(said, "has no port") {
+			t.Errorf("%s: this computer said %q", app, said)
+		}
+	}
+}
+
+// The app is not shown, so its test does not start.
+func TestATestDoesNotStartWithoutItsPerson(t *testing.T) {
+	var result verify.Result
+	out := t.TempDir()
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	opts := verify.Options{Root: out, OutDir: out, LockDir: t.TempDir(), Log: io.Discard, Recipe: verify.Recipe{URL: app.URL, Test: "touch ran"},
+		Show: func(string) (func(), error) { return nil, errors.New("no way there") }}
+	if err := verify.Run(t.Context(), opts, &result); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "ran")); err == nil || result.OK || !strings.Contains(result.Steps[len(result.Steps)-1].Detail, "no way there") {
+		t.Errorf("result = %+v, stat = %v", result, err)
+	}
+}
+
+// deliver sends the result and folder's files as the other machine does. after
+// bytes of them the connection ends; 0 is never.
+func deliver(t *testing.T, folder, outDir string, result verify.Result, after int) (string, error) {
+	t.Helper()
+	var sent, log bytes.Buffer
+	if err := (&verifyAnswer{out: &sent}).finish(&result, folder); err != nil {
+		t.Fatal(err)
+	}
+	data := sent.Bytes()
+	if after > 0 {
+		data = data[:bytes.IndexByte(data, '\n')+1+after]
+	}
+	here, there := net.Pipe()
+	go func() { _, _ = there.Write(data); _ = there.Close() }()
+	got, err := receiveVerify(here, &log, outDir, nil)
+	if err == nil && got.OK != result.OK {
+		t.Errorf("result = %+v", got)
+	}
+	return log.String(), err
+}
+
+func TestAReportArrivesWholeOrNotAtAll(t *testing.T) {
+	folder, out := t.TempDir(), t.TempDir()
+	put := func(dir, name, text string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700), os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(folder, "00-extra", "secret")
+	put(folder, "more/page.txt", "page")
+	put(folder, "report.html", "the new one")
+	put(folder, "video.mp4", strings.Repeat("v", 3000))
+	put(out, "report.html", "an older run's")
+	result := verify.Result{OK: true, Report: "report.html", Video: "video.mp4"}
+	old := func(why string) {
+		t.Helper()
+		if text, _ := os.ReadFile(filepath.Join(out, "report.html")); string(text) != "an older run's" {
+			t.Errorf("%s: report.html = %q", why, text)
+		}
+		if left, _ := os.ReadDir(out); len(left) != 1 {
+			t.Errorf("%s: left %v", why, left)
+		}
+	}
+	// Between two files, in one, and right before the end.
+	for _, after := range []int{1024, 1500, 4 * 1024} {
+		if _, err := deliver(t, folder, out, result, after); err == nil || !strings.Contains(err.Error(), "the test passed, but its report did not arrive") {
+			t.Errorf("after %d bytes: err = %v", after, err)
+		}
+		old("interrupted")
+	}
+	missing := result
+	missing.TestLog = "test.log"
+	if _, err := deliver(t, folder, out, missing, 0); err == nil || !strings.Contains(err.Error(), "test.log is not among its files") {
+		t.Errorf("a file of the report is missing: err = %v", err)
+	}
+	old("incomplete")
+
+	if err := os.Chmod(filepath.Join(folder, "00-extra"), 0); err != nil {
+		t.Fatal(err)
+	}
+	log, err := deliver(t, folder, out, result, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"report.html": "the new one", "more/page.txt": "page"} {
+		if text, _ := os.ReadFile(filepath.Join(out, name)); string(text) != want {
+			t.Errorf("%s = %q", name, text)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(out, ".a*")); len(left) > 0 {
+		t.Errorf("left %v", left)
+	}
+	if os.Getuid() != 0 && !strings.Contains(log, `Not sent with the report: "00-extra" (permission denied)`) {
+		t.Errorf("log = %q", log)
+	}
+}
+
+// The needs are those of the test that runs, not of the one it replaces. This
+// computer has no Docker.
+func TestTheNeedsFollowTheTest(t *testing.T) {
+	aRemoteHost(t, false, nil)
+	bin, path := t.TempDir(), os.Getenv("PATH")
+	for _, program := range []string{"sh", "git", "python3"} {
+		found, err := exec.LookPath(program)
+		if err != nil {
+			t.Skip("no " + program)
+		}
+		if err := os.Symlink(found, filepath.Join(bin, program)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := strings.TrimSuffix(runningApp(t), "}")
+	for _, tc := range []struct {
+		recipe, test string
+		runs         bool
+	}{
+		{`,"test":"docker ps"}`, "true", true},
+		{`}`, "docker ps", false},
+		{`,"needs":["python3"],"test":"docker ps"}`, "", false},
+		{`,"needs":["python3"],"test":"docker ps"}`, "true", true},
+		{`,"needs":["python3"]}`, "docker run x", false},
+		{`,"needs":["docker"],"test":"true"}`, "", false},
+	} {
+		t.Setenv("PATH", path)
+		shopCheckout(t, app+tc.recipe)
+		t.Setenv("PATH", bin)
+		args := []string{"verify", "--on", "here", "--out", t.TempDir()}
+		if tc.test != "" {
+			args = append(args, "--", tc.test)
+		}
+		out, _, err := executeCLI(t, noBrowserProgram, args...)
+		if tc.runs && err != nil || !tc.runs && ExitCode(err) != exitNotTested {
+			t.Errorf("%s with the test %q: err = %v\n%s", tc.recipe, tc.test, err, out)
+		}
 	}
 }
 

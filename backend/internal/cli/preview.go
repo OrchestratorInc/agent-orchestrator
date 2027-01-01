@@ -160,6 +160,40 @@ func (c *commandContext) openPreview(ctx context.Context, target string) error {
 	return c.postJSON(ctx, path, previewAPIRequest{Url: target}, nil)
 }
 
+// borrowPreview shows target in the session's browser panel for a while.
+// giveBack shows what was there before, unless another preview was chosen
+// meanwhile. What target's port answers later is not this run's app any more.
+func (c *commandContext) borrowPreview(ctx context.Context, target string) (giveBack func(), err error) {
+	path, err := sessionPreviewPath()
+	if err != nil {
+		return nil, err
+	}
+	type preview struct {
+		Session struct {
+			URL      string `json:"previewUrl"`
+			Revision int64  `json:"previewRevision"`
+		} `json:"session"`
+	}
+	var before, mine preview
+	if err := c.getJSON(ctx, strings.TrimSuffix(path, "/preview"), &before); err != nil {
+		return nil, err
+	}
+	if err := c.postJSON(ctx, path, previewAPIRequest{Url: target}, &mine); err != nil {
+		return nil, err
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		var now preview
+		if c.getJSON(ctx, strings.TrimSuffix(path, "/preview"), &now) != nil || now != mine {
+			return
+		}
+		if before.Session.URL == "" || c.openPreview(ctx, before.Session.URL) != nil {
+			_ = c.clearPreview(ctx)
+		}
+	}, nil
+}
+
 // clearPreview empties the desktop browser panel for the current session
 // (`ao preview clear`) by deleting the session's stored preview target.
 func (c *commandContext) clearPreview(ctx context.Context) error {
