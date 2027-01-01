@@ -22,12 +22,15 @@ var artifactFindJS string
 //go:embed text_edit.js
 var textEditJS string
 
+//go:embed deck_mode.js
+var deckModeJS string
+
 // bootstrapScript runs the shared find engine, comment mode
 // (pagecomments.Core), text editing and the bootstrap as one classic script. The engine is
 // an ES module for the renderer, so its single export keyword is dropped, and
 // all run inside a function so neither adds a global name that an agent page
 // could collide with or replace.
-var bootstrapScript = "(function () {\n" + strings.Replace(artifactFindJS, "export function createArtifactSearchEngine(", "function createArtifactSearchEngine(", 1) + "\n" + pagecomments.Core + "\n" + textEditJS + "\n" + bootstrapJS + "\n})();"
+var bootstrapScript = "(function () {\n" + strings.Replace(artifactFindJS, "export function createArtifactSearchEngine(", "function createArtifactSearchEngine(", 1) + "\n" + pagecomments.Core + "\n" + textEditJS + "\n" + deckModeJS + "\n" + bootstrapJS + "\n})();"
 
 // The variables agent pages style against (documented in commands/render.md).
 // The host replaces this rule before first paint with the reader's live theme.

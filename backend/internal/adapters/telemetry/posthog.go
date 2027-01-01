@@ -203,7 +203,10 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	// Artifact registrations: where they came from, their content category and
 	// size band and how many, or why the daemon refused one. Never a name,
 	// path or session.
-	"ao.artifacts.registered":      {"source": {}, "content_category": {}, "size_bucket": {}, "count": {}},
+	"ao.artifacts.registered": {
+		"source": {}, "content_category": {}, "size_bucket": {}, "count": {},
+		"video_size": {}, "video_length": {}, "video_side": {}, "video_bitrate": {},
+	},
 	"ao.artifacts.register_failed": {"source": {}, "reason": {}},
 
 	// count is direct human Chat messages; steer_count and send_count are the
@@ -1096,6 +1099,8 @@ func validArtifactValue(key string, value any) bool {
 		return domain.ValidArtifactSizeBucket(text)
 	case "reason":
 		return domain.ValidArtifactRegisterFailure(text)
+	case "video_size", "video_length", "video_side", "video_bitrate":
+		return domain.ValidArtifactVideoBand(key, text)
 	}
 	return false
 }

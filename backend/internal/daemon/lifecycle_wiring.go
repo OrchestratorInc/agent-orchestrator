@@ -308,6 +308,7 @@ type sessionLifecycle interface {
 	SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool))
 	SetDevicesOffered(offered func() bool)
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
+	SetMoreArtifactsEnabled(enabled func(context.Context) bool)
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
 	SetBrowserScripts(enabled func(context.Context) bool, available func() bool)
 	SetBackgroundCIEnabled(enabled func(context.Context) bool)
