@@ -1080,9 +1080,12 @@ describe("CloudSessionChatSurface", () => {
 		const { cloudChatHistoryKey, cloudChatEventsKey } = await import("../../lib/cloud-chat-history");
 		const eventsKey = cloudChatEventsKey("org-1", session.id);
 		const historyKey = cloudChatHistoryKey("org-1", session.id);
-		await act(async () => { client.setQueryData(eventsKey, []); });
+		await act(async () => { client.setQueryData(eventsKey, [{ ...events[0], type: "chat.compacted", payload: {} }]); });
 		await waitFor(() => expect(disk.size).toBe(0), { timeout: 2500 });
-		await act(async () => { client.setQueryData(historyKey, { hasOlder: true, readBack: "done" }); });
+		await act(async () => {
+			client.setQueryData(historyKey, { hasOlder: true, readBack: "done" });
+			client.setQueryData(eventsKey, []);
+		});
 		await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
 		expect(snapshot().items).toEqual([]);
 		await act(async () => { client.setQueryData(eventsKey, events); });

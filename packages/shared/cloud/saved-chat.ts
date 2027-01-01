@@ -4,6 +4,10 @@ import type { ConversationMessage } from "./conversation-types";
 
 type Message = Pick<ConversationMessage, "kind" | "id" | "turnId" | "sequence" | "revision" | "role" | "origin" | "text" | "createdAt">;
 
+export function savableMessage(item: Message | { kind: "activity" }): item is Message {
+	return item.kind === "message" && (item.origin === "human" || item.origin === "provider") && Boolean(item.text);
+}
+
 export function savedChatPage({ sessionId, harness, items }: {
 	sessionId: string; harness: string; items: readonly (Message | { kind: "activity" })[];
 }) {
@@ -13,9 +17,8 @@ export function savedChatPage({ sessionId, harness, items }: {
 	const encoder = new TextEncoder();
 	for (let index = items.length - 1; index >= 0 && messages.length < CLOUD_CHAT_LATEST_PAGE; index--) {
 		const item = items[index]!;
-		if (item.kind !== "message") continue;
+		if (!savableMessage(item)) continue;
 		const { id, turnId, sequence, revision, role, origin, text, createdAt } = item;
-		if ((origin !== "human" && origin !== "provider") || !text) continue;
 		const message = { kind: "message", id, turnId, sequence, revision, role, origin, text, createdAt, streaming: false } as const;
 		bytes += encoder.encode(JSON.stringify(message)).length;
 		if (bytes > 300_000) break;

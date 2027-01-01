@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { done } from "./remote-chat-cache";
-import { invalidateChatAccess, matchesChat, readSavedChat, savedChatPage, type ChatFilter } from "../../../../packages/shared/cloud/saved-chat";
+import { invalidateChatAccess, matchesChat, readSavedChat, savableMessage, savedChatPage, type ChatFilter } from "../../../../packages/shared/cloud/saved-chat";
 import type { ConversationSnapshot } from "../types/conversation";
 
 let account = "";
@@ -83,7 +83,7 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, li
 	useEffect(() => {
 		if (!key || !live || blocked || typeof indexedDB === "undefined") return;
 		const previous = pending.get(key);
-		if (!live.hasMoreBefore && !live.items.length) {
+		if (!live.hasMoreBefore && !live.items.some(savableMessage)) {
 			setSaved(undefined);
 			if (previous) clearTimeout(previous.timer);
 			pending.delete(key);
