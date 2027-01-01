@@ -134,6 +134,7 @@ export function LastRequestBar({ request, agentName, onShow }: { request: LastRe
 						{reply ? (
 							<span data-testid="last-request-reply" className={cn(!expanded && "line-clamp-2")}>
 								<span className="font-medium text-foreground">{agentName}</span>
+								{/* oxlint-disable-next-line ao/no-ellipsis-copy -- marks text the daemon cut, which CSS cannot see */}
 								{`: ${expanded ? `${reply.truncated ? "…" : ""}${reply.text}` : replyTail(reply.text, reply.truncated)}`}
 							</span>
 						) : null}
@@ -142,6 +143,7 @@ export function LastRequestBar({ request, agentName, onShow }: { request: LastRe
 							<span key={`${item.at}:${index}`} data-testid="last-request-line" className={cn(!expanded && (reply || shown.length > 1 ? "line-clamp-1" : "line-clamp-2"))}>
 								<span className="font-medium text-foreground">{request.opening ? label : t("chat.lastRequest.you")}</span>
 								{item === newest ? <span className="text-passive">{` · ${formatTimeCompact(item.at)}`}</span> : null}
+								{/* oxlint-disable-next-line ao/no-ellipsis-copy -- marks text the daemon cut, which CSS cannot see */}
 								{`: ${item.text}${item.truncated ? "…" : ""}`}
 							</span>
 						))}
