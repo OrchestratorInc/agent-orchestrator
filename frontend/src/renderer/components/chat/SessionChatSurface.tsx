@@ -29,7 +29,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, us
 import { createPortal } from "react-dom";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
-import { isHumanSteer } from "./background-turns";
+import { isDeliveredSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
@@ -408,7 +408,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const acceptedLocalTurnObserved = Boolean(
 		pendingAcceptedTurnId && (snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId) ||
 			// A message that joined the running turn has no turn of its own.
-			(pendingAcceptedRequestId && snapshot?.items.some((item) => isHumanSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
+			(pendingAcceptedRequestId && snapshot?.items.some((item) => isDeliveredSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
 	);
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
@@ -657,7 +657,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			),
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
-		const steeredIds = new Set(snapshot.items.flatMap((item) => isHumanSteer(item) ? item.detail?.clientMessageId ?? [] : []));
+		const steeredIds = new Set(snapshot.items.flatMap((item) => isDeliveredSteer(item) ? item.detail?.clientMessageId ?? [] : []));
 		for (const echo of localEchos) {
 			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
@@ -712,7 +712,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		hostId,
 	);
 	const allowDeviceCatalog = !session.cloud && !accountMoving && snapshot?.harness === session.provider && accountSwitch.allowDeviceCatalog;
-	const { models, configOptions: offeredConfigOptions } = useChatModelChoices(
+	const { models, configOptions: offeredConfigOptions, catalogSource, customEndpointCatalog } = useChatModelChoices(
 		snapshot?.harness, controllerModels, configOptions.options, snapshot?.settings?.model, hostId, controllerModelsLoaded, allowDeviceCatalog,
 	);
 	// A new chat of this agent offers these "/" skills before its own session runs,
@@ -864,7 +864,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		onConversationWorkChange?.({ controllerBusy: controllerBusy || sideWork, hasRunningTurn: hasRunningTurn || sideWork, queuedTurnCount });
 	}, [controllerBusy, conversationWorkKnown, hasRunningTurn, onConversationWorkChange, queuedTurnCount, sideWork]);
 	const reportSubagents = useCallback(
-		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		(available: boolean | undefined) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
 		[uiSessionId],
 	);
 	const subagentPanel = useMemo(
@@ -1642,6 +1642,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// A task started from the new chat page keeps its chips until the agent's own settings load.
 				draftSettings={launchSettings && (!settingsReady || settingsLoading) ? <LaunchSettingsBar {...launchSettings} /> : undefined}
 				models={models}
+				catalogSource={catalogSource}
+				customEndpointCatalog={customEndpointCatalog}
 				onChooseSettings={hasProviderMode ? undefined : commands.chooseSettings}
 				// A Scratchpad session has no project to remember a mode for.
 				onRememberPermissions={session.workspaceId === STANDALONE_WORKSPACE_ID || (can(renderSnapshot, "config_options") && !configOptions.loaded)

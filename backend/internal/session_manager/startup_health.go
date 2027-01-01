@@ -50,8 +50,12 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 		if rec.Metadata.ProviderConversationID == "" {
 			return errors.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
 		}
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			return err
+		}
 		_, err = m.resumeChatController(ctx, "check session", rec, project,
-			workspaceInfo(rec), false, true, "")
+			ws, false, true, "")
 		if rec.Kind == domain.KindOrchestrator &&
 			(errors.Is(err, ports.ErrChatLaunchChanged) || errors.Is(err, persistenthost.ErrIncompatible)) {
 			return m.relaunchChangedOrchestrator(ctx, rec)
@@ -264,13 +268,17 @@ func (m *Manager) rollbackLegacyClientSetup(ctx context.Context, rec domain.Sess
 	if err != nil {
 		return true, current, err
 	}
+	root, err := m.workspaceFor(ctx, current)
+	if err != nil {
+		return true, current, err
+	}
 	var info *ports.WorkspaceProjectInfo
 	if isProject {
-		info = &ports.WorkspaceProjectInfo{Root: workspaceInfo(current), Worktrees: rows}
+		info = &ports.WorkspaceProjectInfo{Root: root, Worktrees: rows}
 	}
 	// The old build saved this unacknowledged path; clear it so the seed row
 	// can be deleted once the worktree is gone.
 	m.clearProvisionedWorkspace(ctx, current.ID, current.Metadata.WorkspacePath)
-	m.rollbackSeedSpawnWorkspace(ctx, current, workspaceInfo(current), info, false, false)
+	m.rollbackSeedSpawnWorkspace(ctx, current, root, info, false, false)
 	return true, current, nil
 }

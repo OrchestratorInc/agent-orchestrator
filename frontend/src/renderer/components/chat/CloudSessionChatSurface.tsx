@@ -1,4 +1,5 @@
 import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
+import { isReactionId, REACTION_NOTE } from "../../../../../packages/shared/chat/reaction";
 import { agentSwitchedActivity, cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
@@ -42,7 +43,7 @@ import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
 import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileReferenceEvents } from "../../hooks/useCloudFileReferences";
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, retryCloudArtifactFiles, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
-import { inspectorIsOpen, useUiStore } from "../../stores/ui-store";
+import { inspectorIsOpen, shownInspectorView, useUiStore } from "../../stores/ui-store";
 import { CLOUD_LINK_HOST, parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
@@ -1093,7 +1094,8 @@ export function cloudComposerMessage(
 	const message = numbered
 		? cloudMessageAttachments(displayText ?? text, displayText, [])
 		: cloudMessageAttachments(text, displayText, fileReferences);
-	const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+	const quoted = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+	const agentText = excerpts?.some((excerpt) => isReactionId(excerpt.id)) ? `${quoted}\n\n${REACTION_NOTE}` : quoted;
 	return {
 		sentText: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
 		displayText: message.displayText,
@@ -3286,9 +3288,11 @@ export function CloudSessionChatSurface({
 	], [fallbackCatalog, listedModels, session.provider, unavailablePick, unavailablePickReason, unnamedPick]);
 	// The worker runs its own Claude Code, so this computer's CLI version gates nothing here.
 	const { models, configOptions } = useChatModelChoices(session.provider, pickerModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
+	// A chat that could not be read is empty here, which says nothing of its subagents.
+	const chatRead = eventsQuery.data !== undefined;
 	const reportSubagents = useCallback(
-		(available: boolean) => useUiStore.getState().setSubagentsAvailable(sessionUiKey(session.id), available),
-		[session.id],
+		(available: boolean | undefined) => useUiStore.getState().setSubagentsAvailable(sessionUiKey(session.id), available || (chatRead ? available : undefined)),
+		[chatRead, session.id],
 	);
 	const subagentPanel = useMemo(
 		() => subagentContainer === undefined || !onRevealSubagents
@@ -3348,7 +3352,7 @@ export function CloudSessionChatSurface({
 	}, [attachmentSource, cloudAttachments]);
 	const sideUiSessionId = sessionUiKey(session.id);
 	const sidebarShowsSideChat = useUiStore((state) =>
-		inspectorIsOpen(state.inspectorSessions, sideUiSessionId) && state.inspectorSessions[sideUiSessionId]?.view === "sideChat");
+		inspectorIsOpen(state.inspectorSessions, sideUiSessionId) && shownInspectorView(state.inspectorSessions, sideUiSessionId) === "sideChat");
 	const { open: dockedTabs, active: activeDockedTab } = usePRTabs(sideUiSessionId);
 	const sideChatTab = panelTabId("sideChat");
 	const mainViewVisible = useMainViewVisible();

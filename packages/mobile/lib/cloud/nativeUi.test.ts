@@ -108,7 +108,7 @@ describe("the shared composer's attachments, uploaded to a cloud session", () =>
 	it("names photos in pick order, sends text files as their text, and reads other files from the phone", async () => {
 		const readBytes = vi.fn(async () => new Uint8Array([9, 9]));
 		const sources = composerUploadSources(
-			[{ mimeType: "image/jpeg", data: "AQID" }, { mimeType: "image/png", data: "BA==" }],
+			[{ mimeType: "image/jpeg", data: "AQID" }, { mimeType: "image/png", data: "B\u00a0A==" }],
 			[{ uri: "mobile-attachment://notes.md", name: "notes.md", mimeType: "text/markdown", text: "hi" }, { uri: "file:///cache/spec.pdf", name: "spec.pdf", mimeType: "application/pdf" }],
 			readBytes,
 		);
@@ -119,9 +119,15 @@ describe("the shared composer's attachments, uploaded to a cloud session", () =>
 			{ name: "spec.pdf", mimeType: "application/pdf", size: undefined },
 		]);
 		expect([...await sources[0].read()]).toEqual([1, 2, 3]);
+		expect([...await sources[1].read()]).toEqual([4]);
 		expect(new TextDecoder().decode(await sources[2].read())).toBe("hi");
 		await sources[3].read();
 		expect(readBytes).toHaveBeenCalledWith("file:///cache/spec.pdf");
+	});
+
+	it("rejects malformed base64 later in a batch before the first photo can upload", () => {
+		const images = ["AQID", "%%%", "BA=="].map((data) => ({ mimeType: "image/png", data }));
+		expect(() => composerUploadSources(images, undefined, async () => new Uint8Array())).toThrow();
 	});
 
 	it("decodes base64 the photo picker hands over", () => {

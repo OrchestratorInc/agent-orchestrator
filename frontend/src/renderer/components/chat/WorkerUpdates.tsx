@@ -1283,15 +1283,33 @@ export function TaskNamedLine({ title }: { title: string }) {
 // ponytail: reads command output; #6507's session.spawned rows replace this once merged.
 const SPAWNED = /\bspawned\s+(?:session\s+([\w.-]+)|([\w.-]+)\s+\()/i;
 
+const SPAWN_COMMAND = /\bao'?\s+spawn\b/;
+
 export function spawnedSessionIds(items: readonly ConversationItem[]): string[] {
 	const ids: string[] = [];
 	for (const item of items) {
 		if (item.kind !== "activity" || item.activityKind !== "command" || item.status !== "completed") continue;
-		if (!/\bao'?\s+spawn\b/.test(item.detail?.command ?? item.summary)) continue;
+		if (!SPAWN_COMMAND.test(item.detail?.command ?? item.summary)) continue;
 		const match = SPAWNED.exec(item.detail?.output ?? "");
 		if (match) ids.push((match[1] ?? match[2])!);
 	}
 	return ids;
+}
+
+/** The nearest `ao spawn` in `before`, a turn's items up to a spawn's record, that can have started that worker. */
+export function spawnCommandOf(sessionId: string, before: readonly ConversationItem[]): ConversationItem | undefined {
+	let stepped = false;
+	return before.findLast((item) => {
+		if (item.kind === "activity" && item.activityKind === "command" && SPAWN_COMMAND.test(item.detail?.command ?? item.summary)) {
+			if (item.status === "running" || item.status === "pending") return true;
+			const output = item.detail?.output ?? "";
+			if (output.split(/[^\w.-]+/).includes(sessionId)) return true;
+			// Its output can be cut or redirected; it still made the worker if the agent did nothing else in between.
+			if (!stepped && !SPAWNED.test(output)) return true;
+		}
+		stepped ||= item.kind === "message" ? item.role === "assistant" : item.activityKind === "command" || item.activityKind === "mcp_tool";
+		return false;
+	});
 }
 
 function completedActionTarget(item: ConversationItem, action: string): string | undefined {
