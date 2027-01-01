@@ -58,7 +58,7 @@ async function write(key: string, page: ConversationSnapshot) {
 	for (const oldest of keys.slice(0, -50)) store.delete(oldest);
 }
 
-export function useSavedCloudChat(key: string | undefined, sessionId: string, confirmed: number, live: ConversationSnapshot | undefined, loading: boolean) {
+export function useSavedCloudChat(key: string | undefined, sessionId: string, live: ConversationSnapshot | undefined, loading: boolean, confirmed = 0) {
 	const [saved, setSaved] = useState<{ key: string; page: ConversationSnapshot }>();
 	const [revoked, setRevoked] = useState<{ key: string; generation: number }>();
 	const blocked = revoked?.key === key && revoked !== undefined && confirmed < revoked.generation;

@@ -1845,7 +1845,7 @@ export function CloudSessionChatSurface({
 	const refetchSkills = skillsQuery.refetch;
 	const retrySkills = useCallback(() => { void refetchSkills(); }, [refetchSkills]);
 	const streaming = useCloudChatEventStream(cloud?.orgId, session.id, Boolean(cloud && ready));
-	const [confirmed, setConfirmed] = useState(0);
+	const [confirmed, setConfirmed] = useState(chatAccessGeneration);
 	const eventsQuery = useQuery({
 		queryKey: cloudChatEventsKey(cloud?.orgId ?? "", session.id),
 		enabled: Boolean(cloud && ready),
@@ -2611,9 +2611,9 @@ export function CloudSessionChatSurface({
 	}, [arrival, queuedSteerOffered, shownItems, snapshot]);
 	const pageKey = userId && cloud && !session.isTerminated && !arrival && !mentionFocus ? chatPageKey(baseUrl, userId, cloud.orgId, session.id, Boolean(cloud.shared)) : undefined;
 	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
-	const saved = useSavedCloudChat(pageKey, session.id, confirmed,
+	const saved = useSavedCloudChat(pageKey, session.id,
 		!quietPage && eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && !chatControls.branchesUnknown && !sends.length ? shownSnapshot : undefined,
-		quietPage || eventsQuery.data === undefined || chatControls.branchesUnknown);
+		quietPage || eventsQuery.data === undefined || chatControls.branchesUnknown, confirmed);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
 	const failedLogin = latestFailedTurn && ownLogin && ready
 		? JSON.stringify([baseUrl, userId, cloud?.orgId, session.id, session.provider, latestFailedTurn, agentAccounts]) : undefined;
