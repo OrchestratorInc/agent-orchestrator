@@ -327,9 +327,13 @@ export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessage
 	}, [allVersions, client, deletedWhileMoving, emptyText, key, localThreads, onPage, publishedSlug, readAt, refetch, snapshot]);
 	const shownThreads = useMemo(() => new Map((snapshot?.threads ?? []).map((thread) => [thread.id, publishedThreadShown(thread)])), [snapshot]);
 	// A thread's first comment is edited without the quote of its place, which stays in what the link keeps.
-	const editShown = useCallback<typeof edit>((commentId, body) => {
+	const editShown = useCallback<typeof edit>((commentId, body, expectedBody) => {
 		const thread = snapshot?.threads.find((item) => item.comments[0]?.id === commentId);
-		return edit(commentId, thread ? editArtifactBodyQuote(thread.anchor, thread.comments[0]!.body, body) : body);
+		const nextBody = thread ? editArtifactBodyQuote(thread.anchor, thread.comments[0]!.body, body) : body;
+		const expected = expectedBody !== undefined
+			? (thread ? editArtifactBodyQuote(thread.anchor, thread.comments[0]!.body, expectedBody) : expectedBody)
+			: undefined;
+		return edit(commentId, nextBody, expected);
 	}, [edit, snapshot]);
 	const removeShown = useCallback<typeof remove>(async (commentId) => {
 		const thread = snapshot?.threads.find((item) => item.comments.some((comment) => comment.id === commentId));

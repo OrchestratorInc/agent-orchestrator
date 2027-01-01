@@ -112,6 +112,7 @@ export function localThreadAsShared(thread: LocalArtifactThread, you: string): A
 
 /** Replies and edits typed but not sent, by thread or comment, so closing the card loses none. */
 const threadDrafts = new Map<string, string>();
+const threadDraftOrigins = new Map<string, string>();
 
 /** A thread on an unpublished file, opened from its pin; Esc or a press elsewhere closes it. */
 export function ShownLocalNote({ className, comment, queue }: { className?: string; comment: PendingArtifactComment; queue: ArtifactCommentQueue }) {
@@ -125,7 +126,7 @@ export function ShownLocalNote({ className, comment, queue }: { className?: stri
 	const you = t("artifactComments.you");
 	const thread = useMemo(() => (published ? published.thread(threadId) ?? null : local ? localThreadAsShared(local, you) : null), [local, published, threadId, you]);
 	const actions = useMemo(() => {
-		if (published) return { ...published.actions, drafts: threadDrafts };
+		if (published) return { ...published.actions, drafts: threadDrafts, draftOrigins: threadDraftOrigins };
 		const store = () => useArtifactCommentsStore.getState();
 		return {
 			reply: async (id: string, body: string) => store().replyThread(key, id, body),

@@ -26,6 +26,13 @@ type PendingWrite =
 	| { kind: "reply"; clientId: string; threadId: string; body: string; at: string }
 	| { kind: "status"; clientId: string; threadId: string; status: ArtifactCommentThreadStatus };
 
+export class ArtifactCommentEditConflictError extends Error {
+	constructor(readonly reason: "changed" | "deleted" | "unverified") {
+		super(`Artifact comment edit conflict: ${reason}`);
+		this.name = "ArtifactCommentEditConflictError";
+	}
+}
+
 /** Marks a comment or thread that only exists on this screen so far. */
 const PENDING_ID_PREFIX = "pending:";
 
@@ -157,14 +164,30 @@ export function useArtifactComments(slug: string | null, { panelOpen = false, en
 			() => client.setArtifactShareThreadStatus(slug!, threadId, status),
 			(thread) => patch((current) => replaceThread(current, thread)),
 		),
-		edit: (commentId: string, body: string) => write(
-			null,
-			() => client.editArtifactShareComment(slug!, commentId, { body }),
-			(comment) => patch((current) => ({
-				...current,
-				threads: current.threads.map((thread) => ({ ...thread, comments: thread.comments.map((item) => item.id === comment.id ? comment : item) })),
-			})),
-		),
+		edit: async (commentId: string, body: string, expectedBody?: string) => {
+			if (expectedBody !== undefined) {
+				const readAt = Date.now();
+				let fresh: Awaited<ReturnType<typeof client.listArtifactShareComments>>;
+				try {
+					fresh = await client.listArtifactShareComments(slug!, { allVersions: true });
+				} catch {
+					throw new ArtifactCommentEditConflictError("unverified");
+				}
+				if (fresh.notModified) throw new ArtifactCommentEditConflictError("unverified");
+				queryClient.setQueryData<Cached>(key, { snapshot: fresh.snapshot, etag: fresh.etag, readAt });
+				const current = fresh.snapshot.threads.flatMap((thread) => thread.comments).find((comment) => comment.id === commentId);
+				if (!current || current.deleted) throw new ArtifactCommentEditConflictError("deleted");
+				if (current.body !== expectedBody) throw new ArtifactCommentEditConflictError("changed");
+			}
+			return write(
+				null,
+				() => client.editArtifactShareComment(slug!, commentId, { body }),
+				(comment) => patch((current) => ({
+					...current,
+					threads: current.threads.map((thread) => ({ ...thread, comments: thread.comments.map((item) => item.id === comment.id ? comment : item) })),
+				})),
+			);
+		},
 		remove: (commentId: string) => write(null, () => client.deleteArtifactShareComment(slug!, commentId), () => undefined),
 		markSent: (threadId: string) => write(
 			null,

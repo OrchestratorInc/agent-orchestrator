@@ -15,7 +15,7 @@ import {
 	type ArtifactCommentThread,
 } from "../../../shared/artifact-comments";
 import { useArtifactCommentAuthorLabel } from "./author-label";
-import { isPendingId, type ArtifactCommentsState } from "./useArtifactComments";
+import { ArtifactCommentEditConflictError, isPendingId, type ArtifactCommentsState } from "./useArtifactComments";
 
 export type Viewer = { userId: string; isOwner: boolean };
 
@@ -25,6 +25,8 @@ export type ArtifactThreadActions = Pick<ArtifactCommentsState, "reply" | "setSt
 	removesThread?: boolean;
 	/** Unsent replies by thread ID and edits by comment ID, kept while the thread is closed. */
 	drafts?: Map<string, string>;
+	/** Original body of each edited comment when editing started, kept alongside `drafts`. */
+	draftOrigins?: Map<string, string>;
 };
 
 /** Unset where there is no session chat to add to. */
@@ -108,8 +110,8 @@ function AuthorRow({ children, comment, viewer }: { children?: ReactNode; commen
 }
 
 /** A thread's comments as shown: deleted replies drop out; a deleted first comment leaves "Comment deleted". */
-function visibleComments(thread: ArtifactCommentThread): ArtifactComment[] {
-	return thread.comments.filter((comment, index) => index === 0 || !comment.deleted);
+function visibleComments(thread: ArtifactCommentThread, drafts?: Map<string, string>): ArtifactComment[] {
+	return thread.comments.filter((comment, index) => index === 0 || !comment.deleted || drafts?.has(comment.id));
 }
 
 function repliesOf(thread: ArtifactCommentThread): number {
@@ -215,13 +217,18 @@ function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, 
 	const { t } = useTranslation();
 	const [editing, setEditing] = useState(() => comments.drafts?.has(comment.id) ?? false);
 	const [draft, setDraft] = useState(() => comments.drafts?.get(comment.id) ?? comment.body);
-	const endEdit = () => {
-		comments.drafts?.delete(comment.id);
-		setEditing(false);
-	};
+	const [originalBody, setOriginalBody] = useState(() => comments.draftOrigins?.get(comment.id) ?? comment.body);
+	const [conflict, setConflict] = useState<"changed" | "deleted" | "unverified" | null>(null);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	const endEdit = () => {
+		comments.drafts?.delete(comment.id);
+		comments.draftOrigins?.delete(comment.id);
+		setConflict(null);
+		setError(null);
+		setEditing(false);
+	};
 	const own = comment.author?.id === viewer.userId;
 	const pending = isPendingId(comment.id);
 	const canEdit = own && !comment.deleted && !pending && !readOnly;
@@ -232,16 +239,28 @@ function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, 
 	const run = async (action: () => Promise<unknown>, done: () => void) => {
 		setBusy(true);
 		setError(null);
+		setConflict(null);
 		try {
 			await action();
 			done();
-		} catch {
-			setError(t("artifactComments.actionFailed"));
+		} catch (cause) {
+			if (cause instanceof ArtifactCommentEditConflictError) {
+				setConflict(cause.reason);
+				setError(t(
+					cause.reason === "changed"
+						? "artifactComments.editConflictChanged"
+						: cause.reason === "deleted"
+							? "artifactComments.editConflictDeleted"
+							: "artifactComments.editConflictUnverified",
+				));
+			} else {
+				setError(t("artifactComments.actionFailed"));
+			}
 		} finally {
 			setBusy(false);
 		}
 	};
-	if (comment.deleted) {
+	if (comment.deleted && !editing) {
 		return (
 			<p className={cn("text-xs italic text-muted-foreground", reply && "ml-2.5 border-l-2 border-border pl-2.5")} data-comment-id={comment.id}>
 				{t("artifactComments.deleted")}
@@ -266,7 +285,7 @@ function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, 
 									{t("sideChat.addToChat")}
 								</DropdownMenuItem>
 							) : null}
-							{canEdit ? <DropdownMenuItem onSelect={() => { setDraft(comment.body); setEditing(true); }}>{t("artifactComments.edit")}</DropdownMenuItem> : null}
+							{canEdit ? <DropdownMenuItem onSelect={() => { setDraft(comment.body); setOriginalBody(comment.body); comments.draftOrigins?.set(comment.id, comment.body); setConflict(null); setError(null); setEditing(true); }}>{t("artifactComments.edit")}</DropdownMenuItem> : null}
 							{canDelete ? <DropdownMenuItem onSelect={() => setConfirmDelete(true)} variant="destructive">{t("artifactComments.delete")}</DropdownMenuItem> : null}
 						</DropdownMenuContent>
 					</DropdownMenu>
@@ -274,6 +293,11 @@ function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, 
 			</AuthorRow>
 			{editing ? (
 				<div className="flex flex-col gap-1.5 rounded-md border border-logo-accent bg-background p-2">
+					{conflict === "changed" ? (
+						<p className="whitespace-pre-wrap break-words rounded-sm border border-border bg-muted px-2 py-1 text-caption text-muted-foreground" data-testid="artifact-comment-saved-body">
+							{comment.body}
+						</p>
+					) : null}
 					<textarea
 						aria-label={t("artifactComments.edit")}
 						autoFocus
@@ -282,12 +306,13 @@ function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, 
 						onChange={(event) => {
 							setDraft(event.target.value);
 							comments.drafts?.set(comment.id, event.target.value);
+							comments.draftOrigins?.set(comment.id, originalBody);
 						}}
 						value={draft}
 					/>
 					<div className="flex justify-end gap-1">
 						<Button disabled={busy} onClick={endEdit} size="xs" type="button" variant="quiet">{t("artifactComments.cancel")}</Button>
-						<Button disabled={busy || !draft.trim()} onClick={() => void run(() => comments.edit(comment.id, draft.trim()), endEdit)} size="xs" type="button" variant="primary">{t("artifactComments.save")}</Button>
+						<Button disabled={busy || !draft.trim() || conflict === "deleted"} onClick={() => void run(() => comments.edit(comment.id, draft.trim(), originalBody), endEdit)} size="xs" type="button" variant="primary">{t("artifactComments.save")}</Button>
 					</div>
 				</div>
 			) : (
@@ -357,7 +382,7 @@ export function ThreadView({ comments, readOnly = false, thread, viewer }: {
 	);
 	return (
 		<div className="flex flex-col gap-2" data-thread-id={thread.id}>
-			{visibleComments(thread).map((comment, index) => (
+			{visibleComments(thread, comments.drafts).map((comment, index) => (
 				<CommentItem aside={index === 0 ? aside : undefined} comment={comment} comments={comments} key={comment.id} readOnly={readOnly} replies={index === 0 && comments.removesThread ? repliesOf(thread) : 0} reply={index > 0} viewer={viewer} />
 			))}
 			{actions && !resolved ? <ReplyBox drafts={comments.drafts} onSubmit={(body, clientId) => comments.reply(thread.id, body, clientId)} threadId={thread.id} /> : null}
