@@ -7,7 +7,7 @@ hand.
 | Source | What it holds |
 | --- | --- |
 | The `Ruto` section of [`scripts/generate-brand-assets.swift`](../../scripts/generate-brand-assets.swift) | Ruto, the mark, drawn flat on a 1024 grid: the body's outline, the eyes, the baton, the colours, the name "Orchestrator" as Geist SemiBold outlines for the lockups, and the depth Ruto has in the app icon. |
-| [`AO.icon/icon.json`](AO.icon/icon.json) | The app icon, an Apple Icon Composer document: the tile, which is dark in every appearance, and where Ruto sits on it. Both layers are glass, with a specular edge and a shadow, on top of the depth the script draws into the Ruto layer. Open `AO.icon` in Icon Composer to tune it; its `Assets/` layers are written by the script. |
+| [`AO.icon/icon.json`](AO.icon/icon.json) | The app icon, an Apple Icon Composer document: the tile and where Ruto sits on it. The tile is the same near black in every appearance: it is written twice, as the default and for the dark appearance, because with only a default the system derives a greyer tile in dark mode. Keep the two equal. Both layers are glass, with a specular edge and a shadow, on top of the depth the script draws into the Ruto layer. Open `AO.icon` in Icon Composer to tune it; its `Assets/` layers are written by the script. |
 
 ```sh
 swift scripts/generate-brand-assets.swift

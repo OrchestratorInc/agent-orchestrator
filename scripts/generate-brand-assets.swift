@@ -333,10 +333,13 @@ func color(_ value: String) -> CGColor {
     }
 }
 
-/// The tile from icon.json, full-bleed (no squircle).
+/// The tile from icon.json, full-bleed (no squircle). icon.json gives the
+/// same tile twice, as the default and for the dark appearance: with only a
+/// default, the system derives a greyer tile in dark mode.
 func background(_ size: Int) -> CGImage {
     let context = canvas(size, size, opaque: true)
-    let fill = document["fill"] as! [String: Any]
+    let fills = document["fill-specializations"] as! [[String: Any]]
+    let fill = fills.first { $0["appearance"] as? String == "dark" }!["value"] as! [String: Any]
     let s = CGFloat(size)
     if let solid = fill["solid"] as? String {
         context.setFillColor(color(solid))
@@ -359,7 +362,7 @@ let iconComposerTool = URL(fileURLWithPath: run("/usr/bin/xcode-select", ["-p"])
 func ictool(platform: String, size: Int) -> CGImage {
     let output = temporary("\(UUID().uuidString).png")
     run(iconComposerTool, [iconBundle.path, "--export-image", "--output-file", output.path, "--platform", platform,
-                           "--rendition", "Default", "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
+                           "--rendition", "Dark", "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
     return load(output)
 }
 
