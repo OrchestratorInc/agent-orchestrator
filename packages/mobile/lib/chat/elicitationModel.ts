@@ -21,6 +21,7 @@ export function initialInputValue(property: InputProperty): unknown {
 	if (property.default !== undefined) return property.default;
 	if (property.type === "array") return [];
 	if (property.type === "boolean") return false;
+	if (offersEmptyChoice(property)) return undefined;
 	return "";
 }
 
@@ -61,10 +62,15 @@ export function toggleInputValue(values: unknown[], value: string): string[] {
 	return strings.includes(value) ? strings.filter((item) => item !== value) : [...strings, value];
 }
 
-export function missingRequiredInputs(required: string[] | undefined, values: Record<string, unknown>): string[] {
+function offersEmptyChoice(property: InputProperty): boolean {
+	return property.type !== "array" && inputOptions(property).some((option) => option.value === "");
+}
+
+export function missingRequiredInputs(required: string[] | undefined, values: Record<string, unknown>, properties: Record<string, InputProperty> = {}): string[] {
 	return (required ?? []).filter((name) => {
 		const value = values[name];
-		return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+		if (value === "") return !properties[name] || !offersEmptyChoice(properties[name]);
+		return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 	});
 }
 
@@ -84,7 +90,7 @@ export function validateInput(property: InputProperty, value: unknown): string |
 
 /** What stops these fields from being sent, in words, or undefined when nothing does. */
 export function inputProblem(properties: readonly InputPropertyEntry[], required: string[] | undefined, values: Record<string, unknown>): string | undefined {
-	const missing = missingRequiredInputs(properties.flatMap(([name]) => required?.includes(name) ? [name] : []), values);
+	const missing = missingRequiredInputs(properties.flatMap(([name]) => required?.includes(name) ? [name] : []), values, Object.fromEntries(properties));
 	if (missing.length) return `Complete ${missing.join(", ")} before continuing.`;
 	for (const [name, property] of properties) {
 		const problem = validateInput(property, values[name]);
