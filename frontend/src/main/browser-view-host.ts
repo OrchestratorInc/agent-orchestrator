@@ -3537,23 +3537,27 @@ export function createBrowserViewHost(
   const capturePageImage = async (
     entry: BrowserEntry,
   ): Promise<NativeImage | undefined> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ANNOTATION_SNAPSHOT_TIMEOUT_MS);
     try {
       const contents = entry.view.webContents;
-      const timedOut = Symbol("annotation-snapshot-timeout");
-      let timer: ReturnType<typeof setTimeout> | undefined;
       // The picker's highlight stays on screen until the page draws without it.
       const capture = () =>
-        Promise.race([
-          contents.executeJavaScript(TWO_FRAMES).catch(() => undefined).then(() => contents.capturePage()),
-          new Promise<typeof timedOut>((resolve) => {
-            timer = setTimeout(() => resolve(timedOut), ANNOTATION_SNAPSHOT_TIMEOUT_MS);
-          }),
-        ]).finally(() => clearTimeout(timer));
-      const image = await (entry.agentCursor?.hiddenDuring(capture) ?? capture());
-      if (image === timedOut || image.isEmpty()) return undefined;
+        contents.executeJavaScript(TWO_FRAMES).catch(() => undefined).then(() => contents.capturePage());
+      const image = await (entry.agentCursor
+        ? entry.agentCursor.hiddenDuring(capture, controller.signal)
+        : Promise.race([
+            capture(),
+            new Promise<undefined>((resolve) => {
+              controller.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+            }),
+          ]));
+      if (!image || image.isEmpty()) return undefined;
       return image;
     } catch {
       return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   };
 
@@ -3583,36 +3587,32 @@ export function createBrowserViewHost(
     signal?: AbortSignal,
   ): Promise<NativeImage> => {
     throwIfAborted(signal);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let onAbort: (() => void) | undefined;
-    const capture = () =>
-      new Promise<NativeImage>((resolve, reject) => {
-        if (signal?.aborted) {
-          reject(browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"));
-          return;
-        }
-        timer = setTimeout(
-          () =>
-            reject(
-              browserError(
-                "SCREENSHOT_UNAVAILABLE",
-                "The browser page could not be captured in time",
-              ),
-            ),
-          SCREENSHOT_FALLBACK_TIMEOUT_MS,
-        );
-        onAbort = () =>
-          reject(
-            browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"),
-          );
-        signal?.addEventListener("abort", onAbort, { once: true });
-        void entry.view.webContents.capturePage().then(resolve, reject);
-      });
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () =>
+        controller.abort(
+          browserError(
+            "SCREENSHOT_UNAVAILABLE",
+            "The browser page could not be captured in time",
+          ),
+        ),
+      SCREENSHOT_FALLBACK_TIMEOUT_MS,
+    );
+    const onAbort = () =>
+      controller.abort(
+        browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"),
+      );
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const capture = () => entry.view.webContents.capturePage();
     try {
-      return await (entry.agentCursor?.hiddenDuring(capture) ?? capture());
+      if (entry.agentCursor) return await entry.agentCursor.hiddenDuring(capture, controller.signal);
+      return await new Promise<NativeImage>((resolve, reject) => {
+        controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+        void capture().then(resolve, reject);
+      });
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
     }
   };
 

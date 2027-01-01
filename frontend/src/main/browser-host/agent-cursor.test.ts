@@ -121,22 +121,27 @@ describe("createAgentCursor", () => {
 		expect(page.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
 	});
 
-	it("suspends new activity even when capture starts hidden, and skips the frame wait", async () => {
+	it("suppresses new mouse draws during capture (even when starting hidden or after navigation) and skips frame wait when hidden", async () => {
 		const { page, mouse, cursor, sendCommand, events } = fakePage();
 		const finishHidden = Promise.withResolvers<string>();
 		sendCommand.mockReturnValueOnce(finishHidden.promise);
 		const hiddenShot = cursor.debugger.sendCommand("Page.captureScreenshot");
 		expect(page.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
 		expect(events()).toEqual([{ seq: 1, kind: "suspend", hidden: true }]);
-		// Mid-capture mouse activity arrives after suspend:true, so the overlay mounts hidden.
-		void mouse("mouseMoved");
+		// Mid-capture navigation clears, then fresh mouse input must stay suppressed until capture ends.
+		cursor.clear();
+		void mouse("mouseMoved", 40, 50);
+		expect(events()).toEqual([{ seq: 1, kind: "suspend", hidden: true }]);
 		finishHidden.resolve("ok");
 		await expect(hiddenShot).resolves.toBe("ok");
 		expect(events()).toEqual([
 			{ seq: 1, kind: "suspend", hidden: true },
-			{ seq: 2, kind: "move", x: 10, y: 20 },
-			{ seq: 3, kind: "suspend", hidden: false },
+			{ seq: 2, kind: "suspend", hidden: false },
 		]);
+
+		// Fresh move after capture completes draws normally.
+		await mouse("mouseMoved", 10, 20);
+		expect(events().at(-1)).toMatchObject({ kind: "move", x: 10, y: 20 });
 
 		// Overlapping captures keep suspension active until every capture settles.
 		const finishA = Promise.withResolvers<string>();
@@ -383,16 +388,41 @@ describe("browser-view-host agent cursor wiring", () => {
 			page.capturePage.mock.invocationCallOrder[0]!,
 		);
 
-		// A timed-out annotation capture still releases cursor suspension so future activity is visible.
+		// A hung hide aborts within ANNOTATION_SNAPSHOT_TIMEOUT_MS (200 ms), skips capturePage, and releases suspension.
 		vi.useFakeTimers();
 		try {
+			page.capturePage.mockClear();
+			page.executeJavaScriptInIsolatedWorld.mockImplementationOnce(() => new Promise(() => {}));
+			const hungHide = handlers.get("browser:annotation:capture")!({ sender: { id: page.id } });
+			await vi.advanceTimersByTimeAsync(205);
+			expect(await hungHide).toBe(false);
+			expect(page.capturePage).not.toHaveBeenCalled();
+			expect(page.cursorEvents().filter((e) => e.kind === "suspend").at(-1)).toMatchObject({ hidden: false });
+
+			// A hung capturePage also aborts within 200 ms and releases suspension.
 			page.capturePage.mockImplementationOnce(() => new Promise(() => {}));
-			const timedOut = handlers.get("browser:annotation:capture")!({ sender: { id: page.id } });
-			await vi.advanceTimersByTimeAsync(2000);
-			expect(await timedOut).toBe(false);
+			const hungCapture = handlers.get("browser:annotation:capture")!({ sender: { id: page.id } });
+			await vi.advanceTimersByTimeAsync(205);
+			expect(await hungCapture).toBe(false);
 			expect(page.cursorEvents().filter((e) => e.kind === "suspend").at(-1)).toMatchObject({ hidden: false });
 		} finally {
 			vi.useRealTimers();
 		}
+
+		// Navigation during an active capture does not allow fresh mouse events to reveal the cursor before capture ends.
+		const finishCapture = Promise.withResolvers<Awaited<ReturnType<WiringContents["capturePage"]>>>();
+		page.capturePage.mockReturnValueOnce(finishCapture.promise);
+		const tbShot = invoke("browser:captureScreenshot", viewId);
+		await Promise.resolve();
+		await Promise.resolve();
+		page.emit("did-navigate", {}, "https://example.test/reloaded", 200, "OK");
+		const beforeMidMove = page.cursorEvents().length;
+		await runWithTarget(async (provider) => {
+			await provider.listTargets()[0]!.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 60, y: 70 });
+		});
+		expect(page.cursorEvents().slice(beforeMidMove).filter((e) => e.kind === "move")).toEqual([]);
+		finishCapture.resolve({ isEmpty: () => false, getSize: () => ({ width: 800, height: 600 }), resize: () => ({ toPNG: () => Buffer.from("png") }), toPNG: () => Buffer.from("png") });
+		await tbShot;
+		expect(page.cursorEvents().filter((e) => e.kind === "suspend").at(-1)).toMatchObject({ hidden: false });
 	});
 });

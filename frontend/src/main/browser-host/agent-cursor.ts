@@ -23,9 +23,22 @@ export type AgentCursor = {
 	clear: () => void;
 	/** Fades the cursor out smoothly (for turn end). */
 	fade: () => void;
-	/** Runs a capture without the cursor in it. */
-	hiddenDuring: <T>(capture: () => Promise<T>) => Promise<T>;
+	/** Runs a capture without the cursor in it; honors `signal` across both hiding and capture. */
+	hiddenDuring: <T>(capture: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
 };
+
+function raceSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return promise;
+	if (signal.aborted) return Promise.reject(signal.reason ?? new Error("aborted"));
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = (): void => reject(signal.reason ?? new Error("aborted"));
+		signal.addEventListener("abort", onAbort, { once: true });
+		void promise.then(
+			(value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+			(error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+		);
+	});
+}
 
 /**
  * Draws the agent's mouse input on its page (`agent-cursor-overlay.ts`). It only
@@ -66,6 +79,8 @@ export function createAgentCursor(contents: AgentCursorContents, real: AgentBrow
 		if (!canShow()) return clear();
 		// A release alone is the tail of a press from before the cursor was cleared or faded.
 		if (kind === "up" && state !== "shown") return;
+		// Never reveal the cursor on any document (including after a mid-capture navigation) while a capture runs.
+		if (hideDepth > 0) return;
 		clearTimeout(fadeTimer);
 		fadeTimer = undefined;
 		state = "shown";
@@ -82,7 +97,8 @@ export function createAgentCursor(contents: AgentCursorContents, real: AgentBrow
 			await Promise.race([script, bounded]);
 		} catch { /* A capture with the cursor in it is better than no capture. */ } finally { clearTimeout(timer); }
 	};
-	const hiddenDuring = async <T>(capture: () => Promise<T>): Promise<T> => {
+	const hiddenDuring = async <T>(capture: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+		if (signal?.aborted) throw signal.reason ?? new Error("aborted");
 		const wasVisible = state !== "hidden";
 		if (state === "fading") clear();
 		if (++hideDepth === 1) {
@@ -92,8 +108,8 @@ export function createAgentCursor(contents: AgentCursorContents, real: AgentBrow
 			hiding = waitHidden();
 		}
 		try {
-			if (hiding) await hiding;
-			return await capture();
+			if (hiding) await raceSignal(hiding, signal);
+			return await raceSignal(capture(), signal);
 		} finally {
 			if (--hideDepth === 0) {
 				hiding = undefined;
