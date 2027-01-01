@@ -37,11 +37,9 @@ func (p *Plugin) authStatus(ctx context.Context, readUsage bool) (ports.AgentAut
 	}
 	usageCtx, cancelUsage := context.WithTimeout(ctx, 8*time.Second)
 	defer cancelUsage()
-	usage := make(chan accountUsage, 1)
+	collectUsage := func() accountUsage { return accountUsage{} }
 	if readUsage {
-		go func() { usage <- readAccountUsage(usageCtx, binary) }()
-	} else {
-		usage <- accountUsage{}
+		collectUsage = startAccountUsage(usageCtx, binary)
 	}
 	var identity domain.AgentAccountIdentity
 	status, steps, err := authprobe.CLIStatusWithDiagnostics(ctx, binary, [][]string{accountStatusArgs}, 15*time.Second, func(output []byte) (ports.AgentAuthStatus, bool) {
@@ -65,15 +63,7 @@ func (p *Plugin) authStatus(ctx context.Context, readUsage bool) (ports.AgentAut
 	case "connected":
 		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "perplexity_connected"))
 	}
-	var balance accountUsage
-	select {
-	case balance = <-usage:
-	case <-usageCtx.Done():
-		select {
-		case balance = <-usage:
-		default:
-		}
-	}
+	balance := collectUsage()
 	identity.Usage, identity.UsageDetails = balance.text, balance.details
 	return status, identity, steps, nil
 }

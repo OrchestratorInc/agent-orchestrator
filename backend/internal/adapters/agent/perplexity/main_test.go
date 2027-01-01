@@ -44,7 +44,7 @@ func runFakePerplexity(dir string, args []string) int {
 		if _, err := os.Stat(filepath.Join(dir, "usage-fails")); err == nil {
 			return 1
 		}
-		if _, err := os.Stat(filepath.Join(dir, "usage-hangs")); err == nil {
+		if hung, err := os.ReadFile(filepath.Join(dir, "usage-hangs")); err == nil && strings.HasPrefix(call, string(hung)) { //nolint:gosec // test-only path
 			time.Sleep(time.Minute)
 		}
 		if call == "computer usage --json" {

@@ -18,16 +18,36 @@ type accountUsage struct {
 	details *domain.AgentAccountBalance
 }
 
-// readAccountUsage reads both outputs of `perplexity computer usage`. Only the
-// JSON gives exact amounts and reset times, and only the text covers every kind
-// of plan and the Engineering bonus (2026.12.26).
-func readAccountUsage(ctx context.Context, binary string) accountUsage {
-	report := make(chan []byte, 1)
+// startAccountUsage starts both forms of `perplexity computer usage` and returns
+// a function that waits for them. Only the JSON gives exact amounts and reset
+// times, and only the text covers every kind of plan and the Engineering bonus
+// (2026.12.26), so the text stands alone but the JSON does not.
+func startAccountUsage(ctx context.Context, binary string) func() accountUsage {
+	text, report := make(chan []byte, 1), make(chan []byte, 1)
+	go func() { text <- usageOutput(ctx, binary, "--non-interactive") }()
 	go func() { report <- usageOutput(ctx, binary, "--json") }()
-	lines := usageLines(usageOutput(ctx, binary, "--non-interactive"))
-	return accountUsage{text: strings.Join(lines, " · "), details: parseUsage(<-report, lines)}
+	return func() accountUsage {
+		lines := usageLines(receiveUsage(ctx, text))
+		if len(lines) == 0 {
+			return accountUsage{}
+		}
+		return accountUsage{text: strings.Join(lines, " · "), details: parseUsage(receiveUsage(ctx, report), lines)}
+	}
 }
 
+func receiveUsage(ctx context.Context, output <-chan []byte) []byte {
+	select {
+	case value := <-output:
+		return value
+	case <-ctx.Done():
+		select {
+		case value := <-output:
+			return value
+		default:
+			return nil
+		}
+	}
+}
 func usageOutput(ctx context.Context, binary, format string) []byte {
 	cmd := process.CommandContext(ctx, binary, "computer", "usage", format)
 	process.ConfigureTreeCancellation(cmd)
