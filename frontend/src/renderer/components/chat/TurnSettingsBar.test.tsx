@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ChatConfigOption } from "../../types/conversation";
+import type { ApprovalMode, ChatConfigOption } from "../../types/conversation";
 import type { PickerSource } from "./AgentSwitchPicker";
 import { OptionMenu, OptionMenuContent, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerModeItems, hasProviderPermissionMode, TurnSettingsBar } from "./TurnSettingsBar";
@@ -2100,6 +2100,40 @@ describe("agent picker effort names", () => {
 		expect(rows.map((effort) => effort.label)).toEqual(["High", "Xhigh"]);
 		expect(shown).toBe("Xhigh");
 	});
+
+	it("offers unverified choices for a listed configured-gateway model with no effort metadata", async () => {
+		const user = userEvent.setup();
+		render(
+			<TurnSettingsBar
+				harness="codex"
+				models={[{ id: "gateway-model", displayName: "Gateway model", default: true }]}
+				catalogSource="configured"
+				settings={{ model: "gateway-model" }}
+				onChange={vi.fn()}
+			/>,
+		);
+		await user.click(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" }));
+		await user.click(screen.getByRole("menuitem", { name: /^Effort/ }));
+
+		expect(screen.getByText("Unverified — provider did not report effort levels")).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "Low" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "Medium" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "High" })).toBeInTheDocument();
+	});
+
+	it("does not offer unverified efforts when no model is chosen and the catalog has no default", async () => {
+		const user = userEvent.setup();
+		render(
+			<TurnSettingsBar
+				harness="codex"
+				models={[{ id: "model-1", displayName: "Model 1", default: false }]}
+				settings={{}}
+				onChange={vi.fn()}
+			/>,
+		);
+		await user.click(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" }));
+		expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
+	});
 });
 
 
@@ -2330,10 +2364,10 @@ describe("permissions for the agent picked for the next message", () => {
 		expect(onPendingChange).not.toHaveBeenCalled();
 	});
 
-	it("offers a running read-only Codex no looser mode", async () => {
+	it.each([["sent", { readOnly: true }], ["saved by an earlier build", { approvalMode: "ask" as ApprovalMode }]])("offers a running read-only Codex no looser mode, as %s", async (_, settings) => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
-		render(<TurnSettingsBar harness="codex" models={[]} settings={{ readOnly: true }} onChange={onChange} />);
+		render(<TurnSettingsBar harness="codex" models={[]} settings={settings} onChange={onChange} />);
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
 		await user.click(screen.getByRole("menuitemradio"));

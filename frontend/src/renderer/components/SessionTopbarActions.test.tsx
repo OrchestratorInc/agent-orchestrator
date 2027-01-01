@@ -23,12 +23,14 @@ import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterface
 import { sessionInterfaceTransitionStatus } from "../test/interface-transition-fixtures";
 import { OrchestratorSpawnError } from "../lib/spawn-orchestrator";
 
-const { locationMock, modeMock, navigateMock, onKilledMock, paramsMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
+const { locationMock, modeMock, navigateMock, onKilledMock, paramsMock, guestMock, parentMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
 	locationMock: { pathname: "/" },
 	modeMock: { current: "v1" as "v1" | "v2" },
 	navigateMock: vi.fn(),
 	onKilledMock: vi.fn(),
 	paramsMock: { hostId: undefined as string | undefined, projectId: undefined as string | undefined, sessionId: undefined as string | undefined },
+	guestMock: { current: undefined as unknown },
+	parentMock: { current: undefined as unknown },
 	postMock: vi.fn(),
 	spawnMock: vi.fn(),
 	useWorkspaceQueryMock: vi.fn(),
@@ -59,6 +61,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 				hasWorkerSessions: project?.sessions.some((candidate: WorkspaceSession) => candidate.kind !== "orchestrator") ?? false,
 				session,
 				orchestrator: project?.sessions.find((candidate: WorkspaceSession) => candidate.kind === "orchestrator"),
+				parent: parentMock.current,
+				guestProject: guestMock.current,
 			},
 		};
 	},
@@ -259,6 +263,8 @@ async function clickKillDialogConfirm() {
 beforeEach(() => {
 	locationMock.pathname = "/";
 	modeMock.current = "v1";
+	guestMock.current = undefined;
+	parentMock.current = undefined;
 	navigateMock.mockReset();
 	onKilledMock.mockReset();
 	paramsMock.projectId = undefined;
@@ -527,6 +533,33 @@ describe("SessionTopbarActions orchestrator actions", () => {
 
 		expect(navigateMock).toHaveBeenCalledExactlyOnceWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: {} });
 		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("leaves the way back to the crumb while it shows, and the shortcut opens the same parent", () => {
+		parentMock.current = { project: { id: "home", identity: { name: "Nova", color: "blue", nameSet: true, setUp: true } } };
+		const { rerenderTopbar } = renderTopbarSessions([worker, orchestrator], worker.id);
+		expect(screen.getByRole("button", { name: "Open orchestrator" })).toBeInTheDocument();
+
+		modeMock.current = "v2";
+		rerenderTopbar();
+		expect(screen.queryByRole("button", { name: "Open orchestrator" })).not.toBeInTheDocument();
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(navigateMock).toHaveBeenCalledExactlyOnceWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "home" }, search: {} });
+	});
+
+	it("keeps the Orchestrator button in V2 for a worker with no known parent", () => {
+		modeMock.current = "v2";
+		renderTopbarSessions([worker, orchestrator], worker.id);
+		expect(screen.getByRole("button", { name: "Open orchestrator" })).toBeInTheDocument();
+	});
+
+	it("opens the shared project's orchestrator for a guest whose worker names no parent", async () => {
+		modeMock.current = "v2";
+		guestMock.current = { id: "shared-1" };
+		renderTopbarSessions([worker], "shared-worker");
+		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+		expect(navigateMock).toHaveBeenCalledExactlyOnceWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "shared-1" }, search: {} });
+		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
 	it("opens the board from a labeled Board button on orchestrator sessions", async () => {

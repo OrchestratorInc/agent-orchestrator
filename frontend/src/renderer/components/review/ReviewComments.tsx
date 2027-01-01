@@ -18,7 +18,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { RutoIllustration } from "../illustrations/RutoIllustration";
 import { PRAvatar } from "../PRComments";
 import { PRCommentComposer } from "../PRCommentComposer";
-import { PRMarkdown } from "../PRMarkdown";
+import { PRMarkdown, PRUrlContext } from "../PRMarkdown";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
@@ -664,7 +664,7 @@ function ReviewCommentRow({
 				<div className="flex min-w-0 flex-col gap-1.5 pt-1 pl-5.5" id={bodyId}>
 					{where ? <div className="flex min-w-0">{where}</div> : null}
 					<div className="min-w-0 cursor-text select-text text-muted-foreground">
-						<PRMarkdown body={comment.body} />
+						<PRUrlContext value={block.webUrl}><PRMarkdown body={comment.body} /></PRUrlContext>
 					</div>
 					{comment.replies.map((replyItem) => (
 						<div className="flex min-w-0 flex-col gap-1 border-l-2 border-border-strong pl-2.5" data-testid="review-comment-reply" key={replyItem.id}>
@@ -673,7 +673,7 @@ function ReviewCommentRow({
 								<span className="truncate font-medium text-foreground">{replyItem.author}</span>
 								{replyItem.createdAt ? <span className="text-caption tabular-nums text-passive">{formatTimeCompact(replyItem.createdAt)}</span> : null}
 							</span>
-							<div className="min-w-0 cursor-text select-text"><PRMarkdown body={replyItem.body} /></div>
+							<div className="min-w-0 cursor-text select-text"><PRUrlContext value={block.webUrl}><PRMarkdown body={replyItem.body} /></PRUrlContext></div>
 						</div>
 					))}
 					<div className="-ml-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">

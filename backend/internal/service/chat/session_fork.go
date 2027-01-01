@@ -133,7 +133,7 @@ func olderForkPoint(rows ConversationRows, turnID string) (turn, next domain.Con
 			return domain.ConversationTurn{}, domain.ConversationTurn{}, false
 		}
 		for _, later := range rows.Turns[i+1:] {
-			if later.RolledBackAt == nil {
+			if later.RolledBackAt == nil && later.State != domain.TurnStateCancelled {
 				return candidate, later, true
 			}
 		}

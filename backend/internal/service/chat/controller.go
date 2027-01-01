@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 const (
@@ -170,6 +171,7 @@ type Store interface {
 	AppendCommandOutput(ctx context.Context, conversationID, providerItemID, delta string, now time.Time) (bool, error)
 	SetTurnDiff(ctx context.Context, conversationID, providerTurnID string, diff domain.ConversationTurnDiff, now time.Time) (bool, error)
 	SetTurnArtifacts(ctx context.Context, conversationID, providerTurnID string, artifacts []domain.ConversationTurnArtifact) (bool, error)
+	SetTurnQuickReplies(ctx context.Context, conversationID, providerTurnID string, replies []quickreply.Reply) (bool, error)
 
 	// Streamed provider prose for an activity: reasoning summaries, terminal
 	// keystrokes, tool progress. Appended many times and then replaced by the

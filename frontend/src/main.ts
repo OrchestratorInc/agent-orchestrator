@@ -11,6 +11,7 @@ import { SideCloseController } from "./main/side-close-controller";
 import { SideLaunchRecovery } from "./main/side-launch-recovery";
 import { launchTriageInTerminal } from "./main/triage-launch";
 import { initializeDesktopLog } from "./main/desktop-log";
+import { localOnly, readLocalOnly, telemetryEnv } from "./main/local-only";
 import { syncMacWindowButtons } from "./main/window-chrome";
 import { MAC_INTERFACE_V2_EDGE_EXTRA, MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RADIUS } from "./shared/window-chrome";
 import { finishUpdateQuit } from "./main/update-quit";
@@ -151,7 +152,7 @@ import {
 	type AppShortcutId,
 	type KeybindingOverrides,
 } from "./shared/shortcuts";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, parseSlackReturnLink, type SlackReturn } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
@@ -282,6 +283,8 @@ import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
 import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
 import { LOCAL_FILE_SCHEME } from "./shared/local-file";
 import { createArtifactSnapshotRenderer } from "./main/artifact-snapshot-window";
+import { registerSlidePdfIpc } from "./main/slide-pdf-ipc";
+import { guardPresenterWindows, presenterWindowResponse } from "./main/presenter-window";
 import { pruneCloudArtifactFolders, registerCloudArtifactIpc } from "./main/cloud-artifact-ipc";
 import { BrowserProfileImportService } from "./main/browser-profile-import";
 import {
@@ -354,7 +357,7 @@ import { computerName, registerRemotesIpc, remotesFilePath } from "./main/remote
 import { startLentLinks } from "./main/lent-links";
 import { startLiveCopy } from "./main/browser-live-copy";
 import { sealSavedPasswords, setPasswordCipher, type RemoteEntry } from "./main/remotes-store";
-import { createLocalHostIdentity } from "./main/remote-request";
+import { createLocalHostIdentity, restrictRemotesToOwnNetwork } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
 import { createLoopbackTunnels } from "./main/loopback-tunnel";
@@ -674,7 +677,7 @@ function menuQuitWithTelemetry(fromShortcut: boolean): void {
 }
 /** Usage analytics on for the renderer: the same conditions that hand out its PostHog bootstrap. */
 function exitFeedbackAnalyticsOn(): boolean {
-	return telemetryPolicyController !== null && !telemetryIdentity.isOptedOut() && desktopPostHogEnabled(process.env, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync);
+	return telemetryPolicyController !== null && !telemetryIdentity.isOptedOut() && desktopPostHogEnabled(telemetryEnv, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync);
 }
 function decideExitFeedbackNow() {
 	if (systemSessionEnding || isUpdateRestartRequested() || browserQuitRequested) return null;
@@ -1210,6 +1213,7 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	if (nextStatus.state === "ready") void telemetryIdentity.flush();
 	else telemetryIdentity.invalidate();
 	getShellWebContents()?.send("daemon:status", daemonStatus);
+	if (becameReady && !localOnly && readLocalOnly({}, desktopDataDir)) relaunchApp();
 	if (becameReady) onDaemonReady?.();
 	if (nextStatus.state === "ready") {
 		establishBrowserRuntimeLink();
@@ -1540,7 +1544,10 @@ async function createWindowInternal(): Promise<void> {
 	// Harden navigation: never let renderer/terminal content open in-app windows or
 	// navigate the privileged window away from the app origin. External links go to
 	// the OS browser. Keep this in place before exposing any daemon output to the renderer.
-	shellWebContents.setWindowOpenHandler(({ url }) => {
+	guardPresenterWindows(shellWebContents);
+	shellWebContents.setWindowOpenHandler(({ frameName, url }) => {
+		const presenter = presenterWindowResponse({ frameName, url });
+		if (presenter) return presenter;
 		if (isAllowedAppExternalURL(url)) {
 			void shell.openExternal(url);
 		}
@@ -1924,15 +1931,14 @@ async function createWindowInternal(): Promise<void> {
 		artifactZoomEngaged = false;
 		artifactEscapeArmed = false;
 	});
-	shellWebContents.on("did-start-loading", () => {
+	// Main frame only: did-start-loading also fires when an artifact's iframe
+	// loads, which would empty the tray menu and disarm Escape and the shortcuts.
+	shellWebContents.on("did-navigate", () => {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
-		trayLifecycle.clear();
-	});
-	// Main frame only: did-start-loading also fires when an artifact's iframe
-	// loads, which would disarm Escape while its viewer or preview is open.
-	shellWebContents.on("did-navigate", () => {
+		// Not trayLifecycle.clear(): a tray click waiting for this page must survive.
+		trayController?.clear();
 		artifactEscapeArmed = false;
 		chatDraftFlushGate.abort();
 	});
@@ -4262,7 +4268,7 @@ async function daemonLifetimeSessions(): Promise<number | null> {
 }
 ipcMain.handle("telemetry:getBootstrap", async () => {
 	await telemetryPolicyReady;
-	if (!telemetryPolicyController || !desktopPostHogEnabled(process.env, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync)) return null;
+	if (!telemetryPolicyController || !desktopPostHogEnabled(telemetryEnv, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync)) return null;
 	// Opted out: no bootstrap, so the renderer never constructs a PostHog client.
 	if (telemetryIdentity.isOptedOut()) return null;
 	const runFile = runFilePath();
@@ -4549,13 +4555,18 @@ void app.whenReady().then(() => sealSavedPasswords(remotesFilePath())).catch((er
 const remotesLocalIdentity = createLocalHostIdentity(() => daemonStatus.state === "ready" && daemonStatus.port
 	? { port: daemonStatus.port, pid: daemonStatus.pid, generation: daemonAttachmentGeneration }
 	: null);
+restrictRemotesToOwnNetwork(localOnly);
 const remotesIpc = registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
 	registry: remoteRegistry,
 	requireAccount: async () => {
 		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
 	},
-	getAccountId: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? "",
+	getAccountId: async () => {
+		const id = (await getCloudSession(cloudDataDir()))?.user.id ?? "";
+		if (!id && isSavedSignInHidden(cloudDataDir())) throw new ExpectedIpcError("Your saved sign-in can't be read right now.");
+		return id;
+	},
 	cloudRequest: async (method, path, { body, signal, account } = {}) => {
 		const baseUrl = await cloudControlPlaneUrl();
 		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
@@ -4846,6 +4857,15 @@ app.once("will-quit", registerArtifactMediaIpc({
 	cloudControlPlaneUrl: () => cloudControlPlaneUrl(),
 	rendererOrigin: () => rendererOriginOf(rendererUrl()),
 }));
+registerSlidePdfIpc({
+	BrowserWindow,
+	ipcMain,
+	dialog,
+	daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+	downloadsDirectory: () => app.getPath("downloads"),
+	isTrustedSender: (sender) => trustedShellWebContents.get(sender.id) === sender,
+	prefersDark: () => nativeTheme.shouldUseDarkColors,
+});
 const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,
 	preload: preloadPath(),
@@ -4976,6 +4996,9 @@ ipcMain.on("appState:firstRunLaunch", (event) => {
 ipcMain.on("appState:sideBySide", (event) => {
 	event.returnValue = !cliShadowEnabled(process.env, app.isPackaged);
 });
+ipcMain.on("appState:localOnly", (event) => {
+	event.returnValue = localOnly;
+});
 ipcMain.handle("appState:getFirstRunProjectPrompt", async (): Promise<"pending" | "seen"> => {
 	const runFile = runFilePath();
 	return runFile ? readFirstRunProjectPrompt(path.dirname(runFile)) : "seen";
@@ -5067,11 +5090,14 @@ ipcMain.handle("updates:install", (_event, confirmedVersion?: string) => quitAnd
 // already off on the failed path, so quitting can't apply a half-prepared build.
 ipcMain.handle("updates:relaunch", () => {
 	recordUpdateDiagnostic("retry-relaunch-requested");
+	relaunchApp();
+});
+function relaunchApp(): void {
 	exitFeedbackGate.bypass();
 	preserveAgentsOnQuit = true;
 	app.relaunch();
 	desktopQuit.quitCompletely();
-});
+}
 
 // Whether THIS boot is a post-update relaunch, so the startup loader can show
 // "Updating / Restarting" copy instead of the normal "Connecting" phrases. The
@@ -5360,6 +5386,7 @@ function bindArtifactSnapshotsToCloudAccount(userId: string | null): void {
 	});
 }
 
+let signedOutNotified = false;
 function notifyRenderersOfCloudSession(
 	account: import("./shared/cloud-account").CloudAccount | null,
 	signIn?: import("./shared/cloud-account").CloudSignInContext,
@@ -5382,10 +5409,11 @@ function notifyRenderersOfCloudSession(
 	// being lost (a sign-out, or a refresh that failed for good), clears them.
 	bindArtifactSnapshotsToCloudAccount(account?.user.id ?? null);
 	if (!account) {
-		void remoteRegistry.disconnectAll();
+		if (!signedOutNotified) void remoteRegistry.disconnectAll();
 		void cloudAgentProxy.close();
 		void cloudDesktopProxy.close();
 	}
+	signedOutNotified = !account;
 	const contents = getShellWebContents();
 	if (!contents || contents.isDestroyed()) return;
 	contents.send("cloud:sessionChanged", account);
@@ -5522,6 +5550,14 @@ ipcMain.handle("cloud:openSharedArtifactWindow", (_event, viewerUrl: unknown) =>
 	if (typeof viewerUrl === "string") openSharedArtifact(viewerUrl);
 });
 
+// Slack's answer to connecting a workspace (ao-app://slack), held until the
+// renderer takes it. Any page can open that link, so one does not replace
+// another, and only the renderer knows which was asked for.
+const MAX_PENDING_SLACK_RETURNS = 5;
+const pendingSlackReturns: SlackReturn[] = [];
+
+ipcMain.handle("cloud:takePendingSlackReturn", () => pendingSlackReturns.shift() ?? null);
+
 function isShareDeepLink(raw: string): boolean {
 	try {
 		const url = new URL(raw);
@@ -5607,6 +5643,15 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		const contents = getShellWebContents();
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) contents.send("cloud:openShareLink", url);
 		else pendingShareLink = url;
+		return;
+	}
+	if (isSlackDeepLink(url)) {
+		const answer = parseSlackReturnLink(url);
+		if (!answer) return;
+		pendingSlackReturns.push(answer);
+		if (pendingSlackReturns.length > MAX_PENDING_SLACK_RETURNS) pendingSlackReturns.shift();
+		const contents = getShellWebContents();
+		if (contents && !contents.isDestroyed()) contents.send("cloud:slackReturn");
 		return;
 	}
 	// Stripe Checkout and the Customer Portal return here (via the control
@@ -5864,7 +5909,7 @@ void app.whenReady().then(async () => {
 	};
 	const policyController = new DesktopTelemetryController({
 		authority,
-		environmentAllowsEvents: rendererTelemetryEnabled(process.env, app.isPackaged),
+		environmentAllowsEvents: rendererTelemetryEnabled(telemetryEnv, app.isPackaged),
 		transportFactory: () => initMainSentry(app.getVersion(), desktopDataDir, app.getPath("userData"), isDev),
 		clearTransportCache: () => clearMainSentryCache(app.getPath("userData")),
 		clearRendererQueues: clearRendererTelemetryQueues,
@@ -6059,7 +6104,7 @@ void app.whenReady().then(async () => {
 	if (browserQuitRequested) return;
 	// Not awaited: launch must not wait on this network fetch (up to 10 s). It
 	// runs once the window exists so its dialogs attach to it.
-	if (app.isPackaged) {
+	if (app.isPackaged && !localOnly) {
 		void import("./main/desktop-version-floor")
 			.then(({ checkDesktopVersionFloor }) => checkDesktopVersionFloor({
 					parent: () => mainWindow,

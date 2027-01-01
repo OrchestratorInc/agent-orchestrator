@@ -1,3 +1,4 @@
+import type { PreparedSend } from "../../lib/cloud-sent-messages";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
@@ -59,14 +60,20 @@ const {
 	providerSwitchMock: vi.fn(),
 	workspacePathsState: { paths: [] as string[] },
 	conversationCommandState: {
+		resolve: vi.fn(),
+		resolveInput: vi.fn(),
 		busy: false,
 		resumingAgent: false,
 		send: vi.fn(),
 		restartAgent: vi.fn(),
 		chooseSettings: vi.fn(),
 		pendingAcceptedTurnId: undefined as string | undefined,
+		pendingAcceptedRequestId: undefined as string | undefined,
+		localEchos: undefined as { clientMessageId: string; turnId: string; text: string; createdAt: string }[] | undefined,
 		acknowledgeAcceptedTurn: vi.fn(),
+		acknowledgeLocalEcho: vi.fn(),
 		echoBeforeSend: vi.fn(),
+		previewSend: vi.fn(),
 		dropEcho: vi.fn(),
 		rollback: vi.fn(),
 		switchAndContinue: vi.fn().mockResolvedValue({ status: "ok" }),
@@ -80,6 +87,7 @@ const {
 		snapshot: { capabilities: [] } as
 			| (Partial<ConversationSnapshot> & { capabilities: string[] })
 			| undefined,
+		savedSnapshot: undefined as ConversationSnapshot | undefined,
 		isLoading: false,
 		unavailable: undefined as { message: string } | undefined,
 		error: undefined as string | undefined,
@@ -116,6 +124,7 @@ const sideMocks = vi.hoisted(() => ({
 	retryControl: undefined as { resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
+	shownSettings: undefined as unknown,
 	connectorRestart: undefined as ConnectorRestart | undefined,
 	connectorsMenu: undefined as ((fullscreenSurface: HTMLElement | null) => ReactNode) | undefined,
 	rollback: undefined as unknown,
@@ -123,6 +132,7 @@ const sideMocks = vi.hoisted(() => ({
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
+	prepareSend: undefined as undefined | ((clientMessageId: string, preview: PreparedSend) => (() => void) | undefined),
 	sentOutsideTranscript: Symbol("chat.sentOutsideTranscript"),
 }));
 const stageAttachmentsMock = vi.hoisted(() => vi.fn());
@@ -231,6 +241,7 @@ vi.mock("./ChatWorkspace", async () => {
 			shellTarget,
 			onAddToSideChat,
 			onSend,
+			onPrepareSend,
 			onStageAttachments,
 			settingsReady,
 			connectorDock,
@@ -244,8 +255,14 @@ vi.mock("./ChatWorkspace", async () => {
 			onPromoteQueuedTurn,
 			hostAway,
 			sendBlockedReason,
+			composerLockedPlaceholder,
+			onDecide,
+			onResolveInput,
 		}: {
+			onDecide?: unknown;
+			onResolveInput?: unknown;
 			sendBlockedReason?: string;
+			composerLockedPlaceholder?: string;
 			hostAway?: boolean;
 			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
@@ -254,6 +271,7 @@ vi.mock("./ChatWorkspace", async () => {
 			onPromoteQueuedTurn?: unknown;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
+			onPrepareSend?: typeof sideMocks.prepareSend;
 			onStageAttachments?: unknown;
 			settingsReady?: boolean;
 			onAddToSideChat?: typeof sideMocks.attach;
@@ -280,8 +298,10 @@ vi.mock("./ChatWorkspace", async () => {
 			shellTarget?: { handleId: string };
 		}) => {
 			sideMocks.workspaceSend = onSend;
+			sideMocks.prepareSend = onPrepareSend;
 			sideMocks.stageAttachments = onStageAttachments;
 			sideMocks.settingsReady = settingsReady;
+			sideMocks.shownSettings = snapshot.settings;
 			sideMocks.connectorRestart = connectorDock?.props.restart;
 			sideMocks.connectorsMenu = connectorsMenu;
 			sideMocks.attach = onAddToSideChat;
@@ -342,6 +362,8 @@ vi.mock("./ChatWorkspace", async () => {
 					</button>
 					{shellTarget ? <div data-testid="shell-target">{shellTarget.handleId}</div> : null}
 					<div data-testid="send-blocked">{sendBlockedReason}</div>
+					<div data-testid="composer-locked">{composerLockedPlaceholder}</div>
+					<div data-testid="can-answer">{`${Boolean(onDecide)} ${Boolean(onResolveInput)}`}</div>
 					<div data-testid="host-away">{String(Boolean(hostAway))}</div>
 				</div>
 			);
@@ -404,6 +426,7 @@ beforeEach(() => {
 	invalidateCatalogsMock.mockReset();
 	conversationState.models = [];
 	conversationState.snapshot = { capabilities: [] };
+	conversationState.savedSnapshot = undefined;
 	conversationState.isLoading = false;
 	conversationState.unavailable = undefined;
 	conversationState.error = undefined;
@@ -420,8 +443,11 @@ beforeEach(() => {
 	conversationCommandState.busy = false;
 	conversationCommandState.resumingAgent = false;
 	conversationCommandState.pendingAcceptedTurnId = undefined;
+	conversationCommandState.pendingAcceptedRequestId = undefined;
+	conversationCommandState.localEchos = undefined;
 	conversationCommandState.acknowledgeAcceptedTurn.mockReset();
 	conversationCommandState.echoBeforeSend.mockReset();
+	conversationCommandState.previewSend.mockReset();
 	conversationCommandState.dropEcho.mockReset();
 	conversationCommandArgs.length = 0;
 	goalState.supported = false;
@@ -461,12 +487,11 @@ describe("SessionChatSurface recovery", () => {
 		expect(sideMocks.stageAttachments).toEqual(expect.any(Function));
 	});
 
-	it("shows an archived chat's saved settings before a message restores it", () => {
+	it("shows a stopped chat's saved settings, archived or not", () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" }, settings: { model: "gpt-5" } };
 		const client = new QueryClient();
 		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
-		// A live session's stopped agent has no settings to show.
-		expect(sideMocks.settingsReady).toBe(false);
+		expect(sideMocks.settingsReady).toBe(true);
 		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, isTerminated: true }} /></Wrapper>);
 		expect(sideMocks.settingsReady).toBe(true);
 	});
@@ -1191,6 +1216,29 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(conversationCommandState.echoBeforeSend).not.toHaveBeenCalled();
 	});
 
+	it("shows a message with files at once, and takes it back when its send fails", async () => {
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		const drop = sideMocks.prepareSend?.("prepared-message", {
+			text: "Look at these",
+			files: [
+				{ id: "upload-1", name: "shot.png", mimeType: "image/png", file: new File(["png"], "shot.png", { type: "image/png" }) },
+				{ id: "staged-1", name: "notes.txt", mimeType: "text/plain", bytes: 5, stagedPath: ".ao/attachments/attachment-notes01.txt" },
+			],
+			steer: false,
+		});
+		expect(drop).toBeTypeOf("function");
+		expect(conversationCommandState.previewSend).toHaveBeenCalledWith(
+			"prepared-message",
+			"Look at these\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-pending-upload-1.png (name \"shot.png\")\n- .ao/attachments/attachment-notes01.txt",
+			false,
+		);
+		conversationCommandState.send.mockRejectedValueOnce(new Error("The daemon is not answering."));
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Look at these", undefined, "prepared-message")).rejects.toThrow("The daemon is not answering.");
+		});
+		expect(conversationCommandState.dropEcho).toHaveBeenCalledWith("prepared-message");
+	});
+
 	it("omits switchDisplay when switching before any message has been sent", async () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns: [], items: [] };
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
@@ -1888,6 +1936,41 @@ describe("SessionChatSurface prompt suggestions", () => {
 });
 
 describe("SessionChatSurface link routing", () => {
+	it.each(["a saved page", "no saved page"])("holds only sending while the conversation loads over %s", (page) => {
+		conversationState.snapshot = undefined;
+		conversationState.savedSnapshot = page === "a saved page" ? snapshotFor(session.id) : undefined;
+		conversationState.isLoading = true;
+		const tree = <Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>;
+		const view = render(tree);
+		const mounted = screen.getByText(`Mounted ${session.id}`);
+		expect(mounted.closest("[inert]")).toBeNull();
+		expect(screen.getByTestId("composer-locked")).toBeEmptyDOMElement();
+		expect(screen.getByTestId("send-blocked")).not.toBeEmptyDOMElement();
+		expect(screen.getByRole("status")).toHaveTextContent("Loading conversation");
+		if (page === "a saved page") expect(screen.getByTestId("can-answer")).toHaveTextContent("false false");
+
+		conversationState.snapshot = snapshotFor(session.id);
+		conversationState.isLoading = false;
+		view.rerender(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(screen.getByText(`Mounted ${session.id}`)).toBe(mounted);
+		expect(screen.getByTestId("send-blocked")).toBeEmptyDOMElement();
+		expect(screen.getByTestId("can-answer")).toHaveTextContent("true true");
+	});
+
+	it.each([
+		["its saved page", { model: "gpt-saved", reasoningEffort: "high" }, { model: "gpt-saved", reasoningEffort: "high" }, "gpt-listed"],
+		["the session list", undefined, { model: "gpt-listed", reasoningEffort: "high" }, "gpt-listed"],
+		["the agent's default", undefined, { model: undefined, reasoningEffort: "high" }, undefined],
+	])("names the agent, model and effort from %s while the conversation loads", (_source, saved, shown, listed) => {
+		conversationState.snapshot = undefined;
+		conversationState.savedSnapshot = saved ? { ...snapshotFor(session.id), settings: saved } : undefined;
+		conversationState.isLoading = true;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={{ ...session, model: listed, effort: "high" }} /></Wrapper>);
+		expect(sideMocks.settingsReady).toBe(true);
+		expect(sideMocks.agentSwitch).toBeDefined();
+		expect(sideMocks.shownSettings).toEqual(shown);
+	});
+
 	it("keeps orchestrator chat mounted until its conversation and provisioning are ready", () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const orchestrator = { ...session, kind: "orchestrator" as const, provisionState: "provisioning" as const };
@@ -2189,6 +2272,23 @@ describe("SessionChatSurface link routing", () => {
 				queuedTurnCount: 0,
 			});
 		});
+	});
+
+	it("takes a reaction that joined running work as delivered", async () => {
+		conversationState.snapshot = {
+			capabilities: [],
+			controller: { state: "ready" },
+			turns: [],
+			items: [{ kind: "activity", id: "reaction", turnId: "wake", sequence: 2, revision: 0, activityKind: "system", status: "completed", summary: "Steered: 👍", createdAt: "2026-08-11T10:01:00Z",
+				detail: { event: "steer", origin: "human", text: "👍", clientMessageId: "c1", content: [{ type: "excerpt", excerpt: { reference: { id: "bot-reaction:1" } } }] } }],
+		};
+		conversationCommandState.pendingAcceptedTurnId = "turn-reaction";
+		conversationCommandState.pendingAcceptedRequestId = "c1";
+		conversationCommandState.localEchos = [{ clientMessageId: "c1", turnId: "turn-reaction", text: "👍", createdAt: "2026-08-11T10:01:00Z" }];
+		render(<Wrapper client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><SessionChatSurface session={session} /></Wrapper>);
+
+		await waitFor(() => expect(conversationCommandState.acknowledgeAcceptedTurn).toHaveBeenCalledWith("turn-reaction"));
+		expect(conversationCommandState.acknowledgeLocalEcho).toHaveBeenCalledWith("turn-reaction");
 	});
 
 	it("reports an accepted local turn while the conversation snapshot is still stale", async () => {

@@ -12,6 +12,8 @@ import type {
 	DiffFile,
 	FileChange,
 	PlanStep,
+	QuickReply,
+	TurnQuickReplies,
 	CloudSession,
 	CloudClientEvent,
 	CloudAttachment,
@@ -22,6 +24,7 @@ import type {
 import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRIPT_STEP_EVENT, type ScriptRun } from "./script-runs";
 import { CLOUD_AGENT_NAMES } from "./agents";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../chat/pull-request-automation";
+import { isSlackMessageId, SLACK_NEEDED_EVENT, slackSentOf } from "../chat/slack";
 import { sameSentence, usageLimitSentence } from "../chat/usage-limit";
 import { cloudTurnFailureMessage } from "../chat/cloud-turn-failure";
 type Payload = Record<string, unknown>;
@@ -149,6 +152,13 @@ export function eventText(event: CloudClientEvent): string | undefined {
 	const text = eventPayload(event).text;
 	return typeof text === "string" && text.trim() !== "" ? text : undefined;
 }
+export function assistantDeltaText(payload: Payload, harness: string): string | undefined {
+	const text = payload.text;
+	if (typeof text !== "string" || !text) return;
+	// Older Cloud workers persisted this Codex CLI status as assistant text.
+	if (harness === "codex" && text.trim() === "Reading additional input from stdin...") return;
+	return text;
+}
 /** chat.turn_steer_requested, chat.turn_steered, chat.turn_steer_failed: the queued turn whose message the steer carries. */
 export function queuedSteerTurnID(event: CloudClientEvent): string | undefined {
 	if (event.type !== "chat.turn_steer_requested" && event.type !== "chat.turn_steered" && event.type !== "chat.turn_steer_failed") return undefined;
@@ -208,6 +218,16 @@ export function cloudPlan(detail: Record<string, unknown>): ConversationPlan | u
 		...(typeof plan.explanation === "string" && plan.explanation.trim() !== "" ? { explanation: plan.explanation } : {}),
 		...(plan.spansTurns === true ? { spansTurns: true } : {}),
 	};
+}
+/** The replies an orchestrator offered with its message, or undefined when there are not enough to pick from. */
+function cloudQuickReplies(detail: Record<string, unknown>, sequence: number): TurnQuickReplies | undefined {
+	if (!Array.isArray(detail.replies)) return undefined;
+	const replies = detail.replies.flatMap((value): QuickReply[] => {
+		const { label, text, recommended } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+		if (typeof label !== "string" || !label || typeof text !== "string" || !text) return [];
+		return [{ label, text, ...(recommended === true ? { recommended: true } : {}) }];
+	});
+	return replies.length < 2 ? undefined : { replies: replies.slice(0, 4), sequence };
 }
 /** What a V2 orchestrator told the user, or their "While you were away" summary, as the control plane recorded it. */
 function cloudOrchestratorMessage(raw: unknown): OrchestratorMessageDetail | undefined {
@@ -484,6 +504,14 @@ function eventContent(payload: Payload): ConversationContentSummary[] | undefine
 		return [];
 	});
 	return content.length > 0 ? content : undefined;
+}
+/** An empty typed text is not recorded, so a message with captures and no display text was only the captures, and one with neither only its files. */
+function shownMessageText(payload: Payload, text: string | undefined, automation: boolean, hasContent: boolean): string {
+	const displayText = typeof payload.displayText === "string" ? payload.displayText : undefined;
+	if (automation) return displayText ?? text ?? "";
+	if (hasContent) return displayText ?? "";
+	if (payload.content === undefined && displayText) return displayText;
+	return text ?? "";
 }
 /**
  * Whether the items show any of the conversation: a message, or a step of one
@@ -855,10 +883,8 @@ export function cloudConversationSnapshot(
 			if (epoch !== undefined) agentEpochs.add(epoch);
 		}
 		if (event.type === "chat.assistant_delta") {
-			const text = typeof payload.text === "string" && payload.text !== "" ? payload.text : undefined;
+			const text = assistantDeltaText(payload, session.harness);
 			if (!text) continue;
-			// Older Cloud workers persisted this Codex CLI status as assistant text.
-			if (session.harness === "codex" && text.trim() === "Reading additional input from stdin...") continue;
 			const { itemId: itemID, attempt } = payload;
 			const steered = turnID ? (steers.get(turnID) ?? 0) : 0;
 			const replyScope = turnID ?? `event-${event.sequence}`;
@@ -1063,11 +1089,12 @@ export function cloudConversationSnapshot(
 				activity.status = "resolved";
 				activity.inputResponse =
 					action === "accept" && content && typeof content === "object" && !Array.isArray(content) ? { action, content: content as Record<string, unknown> } : { action };
+				if (typeof payload.slackPlace === "string") activity.inputResponse.slackPlace = payload.slackPlace;
 				activity.revision += 1;
 			}
 			continue;
 		}
-		// What a V2 orchestrator told the user, what an orchestrator mentioned here answered, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
+		// What a V2 orchestrator told the user, what an orchestrator mentioned here answered, what it sent or could not send in Slack, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
 		if (event.type === "chat.activity") {
 			const value = (payload.activity ?? {}) as {
 				id?: unknown;
@@ -1076,6 +1103,7 @@ export function cloudConversationSnapshot(
 				detail?: {
 					event?: unknown;
 					orchestratorMessage?: unknown;
+					slackSent?: unknown;
 					botReply?: unknown;
 					action?: unknown;
 					subagent?: unknown;
@@ -1085,7 +1113,9 @@ export function cloudConversationSnapshot(
 			const told = value.kind === "system" && value.detail?.event === "orchestrator_message" ? cloudOrchestratorMessage(value.detail.orchestratorMessage) : undefined;
 			const switched = value.kind === "system" && (value.detail?.event === "orchestrator.v1" || value.detail?.event === "orchestrator.v2") ? value.detail.event : undefined;
 			const answered = value.kind === "system" && value.detail?.event === "bot_reply" ? cloudBotReply(value.detail.botReply) : undefined;
-			if ((told || answered || switched || started) && typeof value.id === "string") {
+			const slackSent = value.kind === "system" && value.detail?.event === "slack_sent" ? slackSentOf(value.detail.slackSent) : undefined;
+			const slackNeeded = value.kind === "system" && value.detail?.event === SLACK_NEEDED_EVENT ? value.detail.event : undefined;
+			if ((told || answered || switched || started || slackSent || slackNeeded) && typeof value.id === "string") {
 				const key = `${turnID ?? "session"}:${value.id}`;
 				if (activities.has(key)) continue;
 				const activity: ConversationActivity = {
@@ -1097,7 +1127,7 @@ export function cloudConversationSnapshot(
 					activityKind: started ? "ao_action" : "system",
 					status: "completed",
 					summary: told?.text ?? (typeof value.summary === "string" ? value.summary : ""),
-					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : answered ? { event: "bot_reply", botReply: answered } : started ? (value.detail as ConversationActivity["detail"]) : { event: switched },
+					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : answered ? { event: "bot_reply", botReply: answered } : slackSent ? { event: "slack_sent", slackSent } : started ? (value.detail as ConversationActivity["detail"]) : { event: switched ?? slackNeeded },
 					createdAt: event.createdAt,
 				};
 				activities.set(key, activity);
@@ -1112,6 +1142,10 @@ export function cloudConversationSnapshot(
 			if (typeof value.id !== "string" || typeof value.kind !== "string") continue;
 			const rawDetail = value.detail && typeof value.detail === "object" ? (value.detail as Record<string, unknown>) : {};
 			const detail: ActivityDetail = value.kind === "turn_plan" || value.kind === "usage" || value.kind === "turn_diff" ? rawDetail : safeDetail(rawDetail);
+			if (value.kind === "quick_replies") {
+				currentTurn!.quickReplies = cloudQuickReplies(rawDetail, event.sequence);
+				continue;
+			}
 			// The worker re-sends the whole plan as it changes; the turn keeps the newest.
 			if (value.kind === "turn_plan") {
 				const plan = cloudPlan(detail);
@@ -1332,23 +1366,15 @@ export function cloudConversationSnapshot(
 				role: "user",
 				origin: automation ? "automation" : "human",
 				authorName: automation ? undefined : promptAuthorName(payload, viewerUserId),
-				// An empty typed text is not recorded, so a message with captures and
-				// no display text was only the captures, and one with neither only its files.
-				text:
-					automation && typeof payload.displayText === "string"
-						? payload.displayText
-						: content
-							? typeof payload.displayText === "string"
-								? payload.displayText
-								: ""
-							: (text ?? ""),
+				text: shownMessageText(payload, text, automation, content !== undefined),
 				...(content ? { content } : {}),
 				senderLabel: automation && typeof payload.senderLabel === "string" ? payload.senderLabel : undefined,
 				senderSessionId,
 				senderProjectId,
 				senderDisplayName,
-				// The note that asks a new orchestrator to open its chat is known by this.
-				...(automation && typeof payload.clientMessageId === "string" ? { clientMessageId: payload.clientMessageId } : {}),
+				// The note that asks a new orchestrator to open its chat, and a message from Slack, are known by this.
+				...((automation || isSlackMessageId(payload.clientMessageId)) && typeof payload.clientMessageId === "string" ? { clientMessageId: payload.clientMessageId } : {}),
+				...(typeof payload.slackPlace === "string" ? { slackPlace: payload.slackPlace } : {}),
 				...(automation ? {} : mentionsOf(payload)),
 				...(automation ? {} : fromAsideItem(payload)),
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
@@ -1372,10 +1398,12 @@ export function cloudConversationSnapshot(
 			const steerMentions = mentionsOf(payload);
 			// A steer of only files names them in its text, for a client that shows text alone.
 			const queuedTurnID = queuedSteerTurnID(event);
-			// A queued message with quotes or captures reads as it did in the queue, not as the agent's text.
+			// A queued message reads as it did in the queue, not as the agent's text.
 			const quoted = queuedTurnID ? humanMessages.get(queuedTurnID) : undefined;
 			const quotedContent = quoted?.content?.length ? quoted.content : undefined;
-			const steerText = quotedContent ? quoted!.text : attachments.length > 0 && payload.displayText === "" ? "" : (text ?? "");
+			let steerText = text ?? "";
+			if (quoted) steerText = quoted.text;
+			else if (attachments.length > 0 && payload.displayText === "") steerText = "";
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
 			items.push({
 				kind: "activity",
@@ -1393,7 +1421,8 @@ export function cloudConversationSnapshot(
 					...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
 					...steerOrigin(payload),
 					authorName: promptAuthorName(payload, viewerUserId),
-					clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined,
+					clientMessageId: isSlackMessageId(quoted?.clientMessageId) ? quoted?.clientMessageId : typeof clientMessageID === "string" ? clientMessageID : undefined,
+					...(quoted?.slackPlace ? { slackPlace: quoted.slackPlace } : {}),
 					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
 					...steerMentions,
@@ -1468,7 +1497,7 @@ export function cloudConversationSnapshot(
 		const steerText = message ? message.text : (eventText(event) ?? "");
 		steering.push({
 			kind: "activity",
-			id: `cloud-steer-${message?.clientMessageId ?? key}`,
+			id: `cloud-steer-${isSlackMessageId(message?.clientMessageId) ? key : (message?.clientMessageId ?? key)}`,
 			turnId: turnID,
 			sequence: lastSequence + 0.5 + steering.length / 1000,
 			revision: 0,

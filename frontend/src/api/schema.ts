@@ -1634,6 +1634,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cloud-bot-mentions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List messages to orchestrators in Cloud that still wait for an answer */
+        get: operations["listCloudBotMentions"];
+        put?: never;
+        /** Record what became of a message sent to an orchestrator in Cloud */
+        post: operations["recordCloudBotMention"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cloud-spawns": {
         parameters: {
             query?: never;
@@ -5241,6 +5259,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/quick-replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer one-click replies under the message of the turn an orchestrator is running, without waiting for the user */
+        post: operations["suggestSessionConversationReplies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/settings": {
         parameters: {
             query?: never;
@@ -6951,6 +6986,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/slack-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a message in Slack as the orchestrator's bot, when its user asked for it (V2) */
+        post: operations["sendSlackMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/stop-turn": {
         parameters: {
             query?: never;
@@ -7733,6 +7785,40 @@ export interface paths {
         head?: never;
         /** Choose one harness's offered models and default model */
         patch: operations["updateHarnessDefault"];
+        trace?: never;
+    };
+    "/api/v1/settings/local-only": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Save whether the daemon keeps its own traffic off the internet from its next start */
+        patch: operations["updateLocalOnly"];
+        trace?: never;
+    };
+    "/api/v1/settings/more-artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Switch the More Artifacts preview, which edits slides in the artifact viewer */
+        patch: operations["updateMoreArtifacts"];
         trace?: never;
     };
     "/api/v1/settings/notifications-revamp": {
@@ -8895,6 +8981,7 @@ export interface components {
             allowCustom: boolean;
             binaryVersion?: string;
             configuredProviders?: string[];
+            customEndpoint?: boolean;
             /** @enum {string} */
             customModelEntry: "none" | "direct" | "configured";
             /** Format: date-time */
@@ -9724,6 +9811,17 @@ export interface components {
             signals?: components["schemas"]["CloudSuggestionSignals"];
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
+        };
+        CloudBotMentionView: {
+            clientMessageId: string;
+            cloudOrgId: string;
+            cloudSessionId: string;
+            /** Format: date-time */
+            createdAt: string;
+            projectId: string;
+            /** Format: int64 */
+            sequence: number;
+            sessionId: string;
         };
         CloudSpawnOrigin: {
             name: string;
@@ -11146,6 +11244,8 @@ export interface components {
             turnId?: string;
         };
         ConversationBotMentionRequest: {
+            cloudOrgId?: string;
+            cloudSessionId?: string;
             host?: string;
             name?: string;
             projectId: string;
@@ -11361,6 +11461,16 @@ export interface components {
             prompt: string;
             turnId: string;
         };
+        ConversationQuickRepliesResponse: {
+            replies: components["schemas"]["ConversationQuickReply"][];
+            /** Format: int64 */
+            sequence: number;
+        };
+        ConversationQuickReply: {
+            label: string;
+            recommended?: boolean;
+            text: string;
+        };
         ConversationRateLimitsPayload: {
             planLabel?: string;
             /** Format: int64 */
@@ -11420,6 +11530,7 @@ export interface components {
             conversationId: string;
             harness?: string;
             hasMoreBefore: boolean;
+            keepsSlackChannelsApart?: boolean;
             /** Format: int64 */
             latestSequence: number;
             mcpServers?: components["schemas"]["ConversationMCPServerPayload"][];
@@ -11471,6 +11582,7 @@ export interface components {
             model?: string;
             plan?: components["schemas"]["ConversationPlanResponse"];
             providerTurnId?: string;
+            quickReplies?: components["schemas"]["ConversationQuickRepliesResponse"];
             reasoningEffort?: string;
             requestedAt: string;
             resetContext?: boolean;
@@ -11859,6 +11971,25 @@ export interface components {
         };
         DomainDigestConfig: {
             enabled?: boolean;
+        };
+        DomainObjectiveReview: {
+            /** Format: date-time */
+            at: string;
+            from?: string;
+            /** Format: date-time */
+            sentAt?: string;
+            sentFrom?: string;
+            told?: boolean;
+        };
+        DomainObjectiveSetup: {
+            objective: string;
+            prWatch?: boolean;
+            routines?: components["schemas"]["OrchestratorRoutine"][];
+            routinesEnded?: boolean;
+            rules?: string;
+            template?: string;
+            /** Format: date-time */
+            watchesEndedAt?: string;
         };
         DomainRetentionConfig: {
             reportsDays?: number;
@@ -12370,6 +12501,9 @@ export interface components {
         };
         ListCatalogProvidersResponse: {
             providers: components["schemas"]["CatalogProvider"][];
+        };
+        ListCloudBotMentionsResponse: {
+            mentions: components["schemas"]["CloudBotMentionView"][];
         };
         ListCompactSessionUsageResponse: {
             sessions: components["schemas"]["CompactSessionUsageResponse"][];
@@ -12901,10 +13035,13 @@ export interface components {
             firstFocus?: string;
             name?: string;
             objective?: string;
+            objectiveReview?: components["schemas"]["DomainObjectiveReview"];
             objectiveRules?: string;
+            objectiveRulesFor?: string;
             objectiveTemplate?: string;
             prWatch?: boolean;
             prWatchLimit?: number;
+            previousSetup?: components["schemas"]["DomainObjectiveSetup"];
             setUp?: boolean;
             stoppedWork?: components["schemas"]["DomainStoppedOrchestratorWork"];
             v2Marked?: boolean;
@@ -12916,9 +13053,14 @@ export interface components {
             nameSet: boolean;
             objective?: string;
             objectiveRules?: string;
+            objectiveRulesStale?: boolean;
             objectiveTemplate?: string;
             orchestratorId?: string;
             prWatch?: boolean;
+            /**
+             * @deprecated
+             * @description Deprecated and never set. Any number of PRs can be watched.
+             */
             prWatchLimit?: number;
             setUp: boolean;
         };
@@ -13397,6 +13539,18 @@ export interface components {
         RecordAgentSignInResponse: {
             releasedKey?: string;
         };
+        RecordCloudBotMentionRequest: {
+            clientMessageId: string;
+            projectId: string;
+            /** @enum {string} */
+            reason?: "not_delivered" | "unconfirmed";
+            /** Format: int64 */
+            sequence?: number;
+            sessionId: string;
+            /** @enum {string} */
+            status: "working" | "needs_input" | "answered" | "failed";
+            text?: string;
+        };
         RecordSnapshotShareRequest: {
             /** @enum {string} */
             access?: "anyone" | "restricted";
@@ -13850,7 +14004,10 @@ export interface components {
             /** @enum {string} */
             runAs: "worker" | "orchestrator";
             schedule: string;
+            /** @description The schedule in words, such as Weekdays at 9:00 am, followed by its time zone in brackets when the routine names one. */
             scheduleText: string;
+            /** @description IANA time zone the schedule runs in: the routine's, or this machine's when it names none. Absent when the machine's has no known name. */
+            timezone?: string;
         };
         SaveMediaArtifactRequest: {
             /** @description Name for the file. Characters a file system refuses are replaced. */
@@ -13932,6 +14089,16 @@ export interface components {
             references?: components["schemas"]["ConversationExcerptReferenceRequest"][];
             resources?: components["schemas"]["ConversationResourceContentRequest"][];
             text: string;
+        };
+        SendSlackMessageRequest: {
+            /** @description The message. */
+            text: string;
+            /** @description A channel the orchestrator's Slack bot is in, by name or ID, or me for the user's own direct messages. */
+            to: string;
+        };
+        SendSlackMessageResponse: {
+            /** @description The channel as #name, or me for the user's own direct messages. */
+            to: string;
         };
         Session: {
             activity: components["schemas"]["DomainActivity"];
@@ -14690,6 +14857,10 @@ export interface components {
             objectiveRules?: null | string;
             objectiveTemplate?: null | string;
             prWatch?: null | boolean;
+            /**
+             * @deprecated
+             * @description Deprecated and ignored. Any number of PRs can be watched.
+             */
             prWatchLimit?: null | number;
             setUp?: null | boolean;
         };
@@ -14829,6 +15000,12 @@ export interface components {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
             localEnabled: boolean;
+            /** @description This daemon runs with Local only on: no analytics, error reports, Cloud, tunnel, phone push, price downloads or update checks of its own, and other devices reach it only over Tailscale. */
+            localOnly: boolean;
+            /** @description AO_LOCAL_ONLY turned Local only on, so the saved choice cannot turn it off. */
+            localOnlyForced: boolean;
+            /** @description Preview: slides are edited in the artifact viewer, and new sessions are told how to write them (Settings, General, in Developer mode). */
+            moreArtifacts: boolean;
             /** @description Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user. */
             notificationsRevamp: boolean;
             /**
@@ -15361,6 +15538,9 @@ export interface components {
             /** @description Review verdict: approved or changes_requested. */
             verdict: string;
         };
+        SuggestConversationRepliesRequest: {
+            replies: components["schemas"]["ConversationQuickReply"][];
+        };
         SuggestObjectiveRequest: {
             objective: string;
             prWatch?: boolean;
@@ -15603,12 +15783,18 @@ export interface components {
             /** @enum {null|string} */
             permissions?: "" | "default" | "accept-edits" | "auto" | "bypass-permissions" | null;
         };
+        UpdateLocalOnlyRequest: {
+            enabled: null | boolean;
+        };
         UpdateMemoryFileRequest: {
             content: string;
             expectedFileFingerprint: string;
             path: string;
             /** @description Opaque memory root identifier from workspace/resolve. */
             rootId?: string;
+        };
+        UpdateMoreArtifactsRequest: {
+            enabled: null | boolean;
         };
         UpdateNotificationsRevampRequest: {
             enabled: null | boolean;
@@ -22256,6 +22442,102 @@ export interface operations {
             };
         };
     };
+    listCloudBotMentions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListCloudBotMentionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    recordCloudBotMention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordCloudBotMentionRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     cloudSpawnSession: {
         parameters: {
             query?: never;
@@ -26795,6 +27077,13 @@ export interface operations {
                     "application/json": components["schemas"]["ListSessionsResponse"];
                 };
             };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
@@ -27070,6 +27359,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ListProjectsResponse"];
                 };
+            };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Internal Server Error */
             500: {
@@ -35982,6 +36278,76 @@ export interface operations {
             };
         };
     };
+    suggestSessionConversationReplies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestConversationRepliesRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     setSessionConversationTurnSettings: {
         parameters: {
             query?: never;
@@ -43544,6 +43910,96 @@ export interface operations {
             };
         };
     };
+    sendSlackMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendSlackMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendSlackMessageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     stopSessionTurn: {
         parameters: {
             query?: never;
@@ -46253,6 +46709,106 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateLocalOnly: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLocalOnlyRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateMoreArtifacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMoreArtifactsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
