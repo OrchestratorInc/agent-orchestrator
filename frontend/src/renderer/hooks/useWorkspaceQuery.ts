@@ -1,5 +1,5 @@
 import { forgetCloudPages } from "../lib/cloud-chat-cache";
-import { missingChats, missingShares } from "../../../../packages/shared/cloud/saved-chat";
+import { missingChats, missingShares, type ChatFilter } from "../../../../packages/shared/cloud/saved-chat";
 import { markApiError } from "../lib/reported-errors";
 import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
@@ -1087,8 +1087,12 @@ function queryResultsData<T>(results: { data?: T }[]): (T | undefined)[] {
 	return results.map((result) => result.data);
 }
 
+function forgetListedPages(baseUrl: string, userId: string, missing: ChatFilter) {
+	forgetCloudPages(scope => scope[0] === baseUrl && scope[1] === userId && missing(scope));
+}
+
 export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const { org } = useCloudOrg();
 	const orgId = org?.id;
 	const queryClient = useQueryClient();
@@ -1105,7 +1109,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 			const readStartedAt = renameReadStarted();
 			const keepFolders = cloudFoldersRead(queryClient, orgId);
 			const response = await client.listSessions(orgId, { limit: 100 });
-			if (response.page?.hasMore === false) forgetCloudPages(missingChats(orgId, response.items));
+			if (response.page?.hasMore === false) forgetListedPages(baseUrl, userId, missingChats(orgId, response.items));
 			keepFolders(response.folders);
 			// Sessions an earlier build started ahead of a brief and never used.
 			void cleanUpLegacyPreparedCloudSessions(client, orgId);
@@ -1303,7 +1307,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 					shared: share,
 				};
 			}));
-			forgetCloudPages(missingShares(workspaces.flatMap(w => w.sessions.map(s => ({ orgId: s.cloud!.orgId, id: s.id })))));
+			forgetListedPages(baseUrl, userId, missingShares(workspaces.flatMap(w => w.sessions.map(s => ({ orgId: s.cloud!.orgId, id: s.id })))));
 			rememberSharedSessions(baseUrl, userId, workspaces.flatMap((workspace) => workspace.sessions.map((session) => session.id)));
 			if (reads.length > 0) void Promise.all(reads).then(() => queryClient.invalidateQueries({ queryKey, exact: true }));
 			return workspaces;

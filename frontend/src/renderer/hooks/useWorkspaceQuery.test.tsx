@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, focusManager, useQueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import * as chatCache from "../lib/cloud-chat-cache";
 import { appI18n } from "../i18n";
 import type { WorkspaceSummary } from "../types/workspace";
 
@@ -141,6 +142,27 @@ describe("cloud sessions shared with this person", () => {
 		expect(result.current.data![0]!.sessions[0]!.artifactFiles).toBeUndefined();
 		answer({ artifacts: [artifact("plan.md")] });
 		await waitFor(() => expect(result.current.data![0]!.sessions[0]!.artifactFiles).toHaveLength(1));
+	});
+
+	it("limits delayed shared list cleanup to the requesting account and server", async () => {
+		const forget = vi.spyOn(chatCache, "forgetCloudPages");
+		try {
+			let finish!: () => void;
+			listSharedProjectSessionsMock.mockImplementationOnce(() => new Promise(resolve => {
+				finish = () => resolve({ sessions: [] });
+			}));
+			renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(finish).toBeDefined());
+			cloudState.userId = "another-user";
+			finish();
+			await waitFor(() => expect(forget).toHaveBeenCalled());
+			const removes = forget.mock.lastCall![0]!;
+			expect(removes(["https://cp.example.com", "guest-user", "org", "chat", true])).toBe(true);
+			expect(removes(["https://cp.example.com", "another-user", "org", "chat", true])).toBe(false);
+			expect(removes(["https://other.example.com", "guest-user", "org", "chat", true])).toBe(false);
+		} finally {
+			forget.mockRestore();
+		}
 	});
 
 	it("removes shared sessions when a project denies access", async () => {
