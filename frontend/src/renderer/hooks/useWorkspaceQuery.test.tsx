@@ -441,6 +441,39 @@ describe("cloud sessions shared with this person", () => {
 		expect(result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFiles?.[0]?.path).toBe("new.md");
 	});
 
+	it("ignores a cancelled background poll so manual Retry still reads artifact files", async () => {
+		const sessions = { sessions: [sharedSession("with-files", 1)] };
+		listSharedProjectSessionsMock.mockResolvedValue(sessions);
+		listSessionArtifactsMock.mockRejectedValue(new CloudCpError("Unavailable", { status: 503, code: "unavailable" }));
+		const { result } = renderHook(() => ({ ...useSharedCloudWorkspacesQuery(), client: useQueryClient() }), { wrapper });
+		await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBe(true));
+
+		let resolvePollProjects: (value: typeof sharedProjects) => void = () => undefined;
+		let resolveManualSessions: (value: typeof sessions) => void = () => undefined;
+		let sessionCalls = 0;
+		listSharedProjectsMock.mockClear().mockReturnValueOnce(new Promise((resolve) => { resolvePollProjects = resolve; }));
+		const poll = result.current.refetch();
+		await waitFor(() => expect(listSharedProjectsMock).toHaveBeenCalledTimes(1));
+
+		listSharedProjectsMock.mockResolvedValue(sharedProjects);
+		listSharedProjectSessionsMock.mockImplementation(() => {
+			sessionCalls += 1;
+			if (sessionCalls === 1) return new Promise((resolve) => { resolveManualSessions = resolve; });
+			return Promise.reject(new CloudCpError("Stale 503", { status: 503, code: "unavailable" }));
+		});
+		listSessionArtifactsMock.mockClear().mockResolvedValue({ artifacts: [artifact("manual.md")] });
+		act(() => {
+			void retryCloudArtifactFiles(result.current.client, "https://cp.example.com", "org-owner", "with-files", true, "guest-user");
+		});
+		await waitFor(() => expect(sessionCalls).toBe(1));
+
+		await act(async () => { resolvePollProjects(sharedProjects); });
+		await act(async () => { resolveManualSessions(sessions); await poll.catch(() => undefined); });
+		await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.artifactFiles?.[0]?.path).toBe("manual.md"));
+		expect(sessionCalls).toBe(1);
+		expect(listSessionArtifactsMock).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps a shared session's last files when a newer version can't be read", async () => {
 		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("with-files", 1)] });
 		listSessionArtifactsMock.mockResolvedValue({ artifacts: [artifact("plan.md")] });
