@@ -30,6 +30,7 @@ import {
 import type {
 	BrowserAnnotationDraft,
 	BrowserAnnotationSession,
+	BrowserAnnotationStatePayload,
 	BrowserAnnotationSubmitPayload,
 } from "../shared/browser-annotations";
 import { parseAgentBrowserJSON } from "./agent-browser-runtime";
@@ -4442,6 +4443,99 @@ describe("agent browser runtime", () => {
 		);
 	});
 
+	it("annotates the tab in front as tabs switch, and leaves the others when it ends", async () => {
+		const { invoke, sendFromTab, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "https://a.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://b.example.test/" });
+		await invoke("browser:openTab", { viewId });
+		const [a, b] = views.map((view) => view.webContents);
+		const modeSent = (page: typeof a) =>
+			page!.send.mock.calls.filter(([channel]) => channel === "browser:annotation:setMode").at(-1)?.[1]?.enabled;
+		const toolbar = () => {
+			const last = sent.filter(({ channel }) => /annotation:(state|canceled)/.test(channel)).at(-1)!;
+			return last.channel === "browser:annotation:state" && (last.payload as BrowserAnnotationStatePayload).enabled;
+		};
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		await invoke("browser:annotation:setMode", { viewId, enabled: true, theme: { accent: "red" } });
+
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		expect(b!.send).toHaveBeenLastCalledWith("browser:annotation:setMode", { enabled: true, theme: { accent: "red" } });
+		expect(toolbar()).toBe(true);
+
+		await invoke("browser:selectTab", { viewId, tabId: "t3" });
+		expect(toolbar()).toBe(false);
+
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		expect(toolbar()).toBe(true);
+		views[1]!.listeners.get("did-stop-loading")?.();
+		expect(b!.focus).not.toHaveBeenCalled();
+
+		sendFromTab("browser:annotation:cancel", a!.id, { reason: "escape" });
+		expect(modeSent(b)).toBe(false);
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		expect(modeSent(b)).toBe(false);
+		expect(toolbar()).toBe(false);
+	});
+
+	it("runs Chrome's element picker only while annotating with no comment open, never over the agent's clicks", async () => {
+		const { debuggerCommands, host, invoke, runtime, sendFromTab, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:4173/" });
+		const tab = views[0]!;
+		const picker = () => debuggerCommands.filter(({ method }) => method === "Overlay.setInspectMode").at(-1)?.params?.mode;
+		const reload = () => tab.listeners.get("did-stop-loading")?.();
+		reload();
+		expect(picker()).toBeUndefined();
+
+		await invoke("browser:annotation:setMode", { viewId, enabled: true });
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
+		sendFromTab("browser:annotation:state", tab.webContents.id, annotationSession());
+		expect(picker()).toBe("none");
+		const { draft: _closed, ...closed } = annotationSession();
+		sendFromTab("browser:annotation:state", tab.webContents.id, closed);
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
+
+		// A pick the page could not open a comment for leaves the picker on.
+		tab.emitDebugger("Overlay.inspectNodeRequested", { backendNodeId: 7 });
+		expect(picker()).toBe("none");
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
+
+		const agentPresses = async () => {
+			vi.mocked(runtime.runAction).mockImplementationOnce(async (_sessionId, _action, _args, provider) => {
+				await provider.listTargets()[0]!.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed" });
+				return {};
+			});
+			await host.execute("sess-1", "scroll", { direction: "down" });
+		};
+		sendFromTab("browser:annotation:state", tab.webContents.id, annotationSession());
+		await expect(agentPresses()).rejects.toThrow("writing a comment");
+		expect(debuggerCommands.some(({ params }) => params?.type === "mousePressed")).toBe(false);
+		sendFromTab("browser:annotation:state", tab.webContents.id, closed);
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
+
+		await agentPresses();
+		const press = debuggerCommands.findIndex(({ params }) => params?.type === "mousePressed");
+		expect(debuggerCommands.slice(0, press).filter(({ method }) => method === "Overlay.setInspectMode").at(-1)?.params?.mode).toBe("none");
+		await vi.waitFor(() => expect(picker()).toBe("searchForNode"));
+
+		sendFromTab("browser:annotation:cancel", tab.webContents.id, { reason: "escape" });
+		expect(picker()).toBe("none");
+		// Chrome turns the last mode it was sent back on when a crashed page reloads.
+		debuggerCommands.length = 0;
+		reload();
+		expect(picker()).toBe("none");
+	});
+
+	it("says annotate failed when the element picker cannot start", async () => {
+		const { invoke, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:4173/" });
+		views[0]!.webContents.debugger.attach = () => { throw new Error("Another debugger is attached"); };
+		await invoke("browser:annotation:setMode", { viewId, enabled: true });
+		await vi.waitFor(() => expect(sent).toContainEqual({ channel: "browser:annotation:canceled", payload: { viewId, reason: "failed" } }));
+	});
+
 	it("opens tabs beyond the former session cap", async () => {
 		const { host, mainContentView } = setupHost();
 		await host.execute("sess-1", "tabs");
@@ -4959,6 +5053,28 @@ describe("agent browser runtime", () => {
 		await vi.waitFor(async () =>
 			expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t3", panelTabId: "t2" }),
 		);
+	});
+
+	it("shows a popup its page opened blank, and keeps the empty state for AO's own blank tab", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://shop.example.test/" });
+		const shown = () => views.at(-1)!.setVisible.mock.calls.at(-1)?.[0];
+		const navState = () => invoke("browser:stop", viewId) as Promise<{ url: string }>;
+
+		views[0].webContents.openWindow("about:blank");
+		await vi.waitFor(async () => expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2" }));
+		expect(await navState()).toMatchObject({ url: "about:blank" });
+		expect(await invoke("browser:getTabs", viewId)).toMatchObject({ tabs: [{ id: "t1" }, { id: "t2", blankPopup: true }] });
+		expect(shown()).toBe(true);
+
+		await invoke("browser:clear", viewId);
+		expect(await navState()).toMatchObject({ url: "" });
+
+		await invoke("browser:openTab", { viewId });
+		expect(await navState()).toMatchObject({ url: "" });
+		expect(shown()).toBe(false);
 	});
 
 	it("refuses a human pointer action while the agent's tab is behind the person's", async () => {
@@ -7620,7 +7736,7 @@ describe("browser annotation IPC", () => {
 
 		expect(sent).toContainEqual({
 			channel: "browser:annotation:state",
-			payload: { viewId: "1:sess-1", count: 1, screenshotCount: 0, hasDraft: false },
+			payload: { viewId: "1:sess-1", enabled: false, count: 1, screenshotCount: 0, hasDraft: false },
 		});
 		const disablePayload = webContents.send.mock.calls.findLast(
 			([channel, payload]) => channel === "browser:annotation:setMode" && payload?.enabled === false,
@@ -7823,7 +7939,7 @@ describe("browser annotation IPC", () => {
 		views[1]!.listeners.get("did-stop-loading")?.();
 		expect(sent).toContainEqual({
 			channel: "browser:annotation:state",
-			payload: { viewId: ensured.viewId, count: 1, screenshotCount: 0, hasDraft: false },
+			payload: { viewId: ensured.viewId, enabled: true, count: 1, screenshotCount: 0, hasDraft: false },
 		});
 
 		sent.length = 0;
@@ -7831,7 +7947,7 @@ describe("browser annotation IPC", () => {
 		views[0]!.listeners.get("did-stop-loading")?.();
 		expect(sent).toContainEqual({
 			channel: "browser:annotation:state",
-			payload: { viewId: ensured.viewId, count: 0, screenshotCount: 0, hasDraft: false },
+			payload: { viewId: ensured.viewId, enabled: true, count: 0, screenshotCount: 0, hasDraft: false },
 		});
 	});
 
