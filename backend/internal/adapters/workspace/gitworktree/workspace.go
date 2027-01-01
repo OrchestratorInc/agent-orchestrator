@@ -1834,6 +1834,16 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		_, err := w.run(ctx, w.binary, append(args, path)...)
 		return "", err
 	}
+	if baseRef != "" && seedRef == "" {
+		// A restore's recorded base is gone once its remote or branch is, so resolve a fresh one.
+		exists, err := w.refExists(ctx, repo, baseRef)
+		if err != nil {
+			return "", err
+		}
+		if !exists {
+			baseRef = ""
+		}
+	}
 	if baseRef == "" {
 		refs, resolveErr := w.resolveWorktreeRefsWithBudget(ctx, repo, branch, baseBranch)
 		err = resolveErr

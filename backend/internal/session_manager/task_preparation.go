@@ -373,7 +373,10 @@ func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.S
 			return err
 		}
 	}
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return err
+	}
 	ws.BaseSHA = rec.Metadata.DiffBaseSHA
 	rows, err := m.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {

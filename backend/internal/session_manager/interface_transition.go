@@ -1611,7 +1611,10 @@ func (m *Manager) startTransitionTarget(
 	if err != nil {
 		return err
 	}
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return err
+	}
 	// A genuinely fresh target has nothing to replay. Every resumed TUI -> Chat
 	// handoff must import native history before activation; rollback and ordinary
 	// daemon restore deliberately use the normal context-resume policy.

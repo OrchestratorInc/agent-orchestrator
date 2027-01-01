@@ -15091,6 +15091,101 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	}
 }
 
+// An old single-repo session restores from its own repo after the project moved
+// onto an owned root with no origin, even when it is too old to have recorded
+// that repo, and its folder is never taken for a stray path of the new root.
+func TestRestoresAnOldSingleRepoSessionFromItsOwnRepoAfterTheMove(t *testing.T) {
+	for name, tc := range map[string]struct {
+		recordRepo, keepWorktree bool
+	}{
+		"ended, repo recorded":        {recordRepo: true, keepWorktree: true},
+		"cleaned up, no repo on file": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			physical := func(dir string) string {
+				resolved, err := filepath.EvalSymlinks(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return resolved
+			}
+			original, ownedRoot, managed := physical(newManagerGitRepo(t)), physical(newManagerGitRepo(t)), physical(t.TempDir())
+			runManagerGit(t, original, "update-ref", "refs/remotes/origin/main", "main")
+			gw, err := gitworktree.New(gitworktree.Options{ManagedRoot: managed, RepoResolver: gitworktree.StaticRepoResolver{"mer": ownedRoot}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := time.Now().Add(-time.Hour)
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: ownedRoot, Kind: domain.ProjectKindWorkspace, RootManaged: true, Config: testRoleAgents()}
+			st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{
+				{Name: "mer", RelativePath: "mer", SourcePath: original, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: created.Add(-time.Hour)},
+				{Name: "landing", RelativePath: "landing", SourcePath: newManagerGitRepo(t), Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+			}
+			path := filepath.Join(managed, "mer", "mer-1")
+			meta := domain.SessionMetadata{WorkspacePath: path, Branch: "ao/mer-1", DiffBaseRef: "refs/remotes/origin/main", AgentSessionID: "agent-x"}
+			if tc.recordRepo {
+				meta.WorkspaceRepoPath = original
+			}
+			marker := filepath.Join(path, "uncommitted.txt")
+			if tc.keepWorktree {
+				runManagerGit(t, original, "worktree", "add", "-b", meta.Branch, path, "main")
+				if err := os.WriteFile(marker, []byte("work\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", CreatedAt: created,
+				WorkspaceLayout: domain.SessionWorkspaceLayoutSingle, Metadata: meta, IsTerminated: true,
+				Activity: domain.Activity{State: domain.ActivityExited}}
+			m := New(Deps{Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: gw, Store: st, Messenger: &fakeMessenger{},
+				Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+
+			if _, err := m.RestoreWithMode(ctx, "mer-1"); err != nil {
+				t.Fatalf("restore: %v", err)
+			}
+			commonDir := strings.TrimSpace(runManagerGit(t, path, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+			if commonDir != filepath.Join(original, ".git") {
+				t.Fatalf("restored folder belongs to %s, want the session's own repo %s", commonDir, original)
+			}
+			if tc.keepWorktree {
+				if _, err := os.Stat(marker); err != nil {
+					t.Fatalf("uncommitted work left the restored folder: %v", err)
+				}
+			}
+			if list := runManagerGit(t, ownedRoot, "worktree", "list", "--porcelain"); strings.Contains(list, path) {
+				t.Fatalf("owned root registered the session's folder:\n%s", list)
+			}
+		})
+	}
+}
+
+// Killing an old single-repo session whose repo left the project still ends
+// it, and keeps its worktree instead of guessing another repo to remove it from.
+func TestKillEndsAnOldSingleRepoSessionWhoseRepoIsGone(t *testing.T) {
+	m, st, _, ws := newManager()
+	created := time.Now().Add(-time.Hour)
+	project := st.projects["mer"]
+	project.Path, project.Kind, project.RootManaged = "/data/projects/mer", domain.ProjectKindWorkspace, true
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{
+		{Name: "landing", RelativePath: "landing", SourcePath: "/code/landing", Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+	}
+	rec := mkLive("mer-1")
+	rec.CreatedAt, rec.WorkspaceLayout = created, domain.SessionWorkspaceLayoutSingle
+	rec.Metadata.Branch = "ao/mer-1"
+	st.sessions[rec.ID] = rec
+
+	if _, err := m.Kill(ctx, rec.ID); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if !st.sessions[rec.ID].IsTerminated {
+		t.Fatal("session is still live")
+	}
+	if ws.destroyed != 0 || slices.Contains(ws.calls, "ForceDestroy:mer-1") {
+		t.Fatalf("worktree was torn down without its repo: destroyed=%d calls=%v", ws.destroyed, ws.calls)
+	}
+}
+
 type settledChat struct {
 	ChatLauncher
 	settled map[domain.SessionID]bool
