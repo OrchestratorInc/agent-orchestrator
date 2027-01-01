@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
 import { NOT_REPORTED, turnSettingsRows } from "../chat/turnSettingsModel";
-import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
+import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatKey, retainedCloudChat } from "./chatHistory";
 import type { CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
 import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./queuedMessages";
@@ -131,11 +131,38 @@ it("reports a failed older page until a retry reads it", async () => {
 	expect(chat.snapshot).toMatchObject({ oldestSequence: 1, hasMoreBefore: false });
 });
 
+it("recovers a missing streamed word after a failed refresh", async () => {
+	const client = cloud(4);
+	client.listChatEvents.mockResolvedValueOnce(page([], { hasOlder: false }));
+	await open(client);
+	await settle();
+	act(() => streams.onEvents?.([event(1), event(2), event(4)]));
+	client.listChatEvents.mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { await chat.refresh(); });
+	expect(chat.snapshot?.items.at(-1)).toMatchObject({ role: "assistant", text: ".." });
+
+	await act(async () => { await chat.refresh(); });
+	expect(client.listChatEvents.mock.lastCall?.[2]).toMatchObject({ after: 2 });
+	expect(chat.snapshot?.items.at(-1)).toMatchObject({ role: "assistant", text: "..." });
+});
+
 it("drops streamed events below a page that lacks older history", async () => {
 	await open(cloud());
 	await settle();
 	act(() => streams.onEvents?.([event(100), event(451)]));
 	expect(chat.snapshot).toMatchObject({ oldestSequence: 201, latestSequence: 451 });
+});
+
+it("does not restore a closed chat after sign-out when its page arrives late", async () => {
+	const client = cloud();
+	let finish!: (value: CloudChatEventsPage) => void;
+	client.listChatEvents.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+	await open(client);
+	close();
+	forgetCloudAccountCaches();
+	await act(async () => { finish(page(range(1, 50), { hasOlder: false })); });
+
+	expect(retainedCloudChat(cloudChatKey(client.baseUrl, "org", "s1"))).toBeUndefined();
 });
 
 it("reopens a chat from what it held and reads only what is newer, until the account changes", async () => {

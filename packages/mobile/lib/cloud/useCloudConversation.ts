@@ -379,11 +379,13 @@ export function useCloudConversation(input: {
 	sessionKeyRef.current = `${orgId}/${sessionId}`;
 	const historyRef = useRef(history);
 	historyRef.current = history;
+	const confirmedThrough = useRef(0);
 	const loadingEvents = useRef(false);
 	const loadingOlderRef = useRef(false);
 	// Changes when the list starts over (another session, or the newest page
 	// again), so a read made for the earlier list is dropped.
 	const generation = useRef(0);
+	const invalidateHistoryReads = useCallback(() => { generation.current++; }, []);
 	const [streaming, setStreaming] = useState(false);
 	const streamingRef = useRef(false);
 	streamingRef.current = streaming;
@@ -409,13 +411,22 @@ export function useCloudConversation(input: {
 		historyRef.current = nextHistory;
 		setEvents(nextEvents);
 		setHistory(nextHistory);
-		if (key) retainCloudChat(key, nextEvents, nextHistory);
+		if (!key) return;
+		if (confirmedThrough.current === (nextEvents.at(-1)?.sequence ?? 0)) {
+			retainCloudChat(key, nextEvents, nextHistory);
+		} else {
+			const kept = retainedCloudChat(key);
+			if (!kept || (kept.events.at(-1)?.sequence ?? 0) !== confirmedThrough.current || kept.history !== nextHistory) {
+				retainCloudChat(key, nextEvents.filter((event) => event.sequence <= confirmedThrough.current), nextHistory);
+			}
+		}
 	}, []);
 
 	useEffect(() => {
 		const held = chatKey ? retainedCloudChat(chatKey) : undefined;
-		generation.current++;
+		invalidateHistoryReads();
 		eventsRef.current = held?.events ?? [];
+		confirmedThrough.current = eventsRef.current.at(-1)?.sequence ?? 0;
 		historyRef.current = held?.history;
 		setSession(initial ?? null);
 		setEvents(held?.events ?? []);
@@ -431,6 +442,7 @@ export function useCloudConversation(input: {
 		setTaken(undefined);
 		setUnshared(undefined);
 		setSettingsShareError(undefined);
+		return invalidateHistoryReads;
 		// Only the identity of the session resets the view.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [orgId, sessionId]);
@@ -496,27 +508,33 @@ export function useCloudConversation(input: {
 		lastPoll.current = Date.now();
 		const own = generation.current;
 		try {
-			const read = await readCloudChatEvents(client, orgId, sessionId, eventsRef.current);
+			const held = eventsRef.current;
+			const after = confirmedThrough.current;
+			const trusted = after === (held.at(-1)?.sequence ?? 0) ? held : held.filter((event) => event.sequence <= after);
+			const read = await readCloudChatEvents(client, orgId, sessionId, trusted);
 			if (own !== generation.current) return;
+			const previous = confirmedThrough.current;
+			confirmedThrough.current = Math.max(previous, read.events.at(-1)?.sequence ?? 0);
 			if (read.startOver) {
 				// A new list: an older read in flight was for the one it replaces. The
 				// stream may have added events while this read ran; those after it stay.
-				generation.current++;
+				invalidateHistoryReads();
 				hold(chatKey, appendCloudEvents(read.events, eventsRef.current), read.startOver.history);
 			} else {
 				// The stream may have added events while this page loaded.
-				const merged = mergeCloudEvents(eventsRef.current, read.events);
-				if (merged !== eventsRef.current) hold(chatKey, merged, historyRef.current);
+				const merged = mergeCloudEvents(eventsRef.current, read.events.slice(trusted.length));
+				if (merged !== eventsRef.current || confirmedThrough.current !== previous) hold(chatKey, merged, historyRef.current);
 			}
 			setEventsLoaded(true);
 			setHistoryRead(true);
 		} catch (cause) {
-			if (own === generation.current) setHistoryRead(true);
+			if (own !== generation.current) return;
+			setHistoryRead(true);
 			setError(cloudErrorMessage(cause));
 		} finally {
 			loadingEvents.current = false;
 		}
-	}, [chatKey, client, hold, orgId, sessionId]);
+	}, [chatKey, client, hold, invalidateHistoryReads, orgId, sessionId]);
 
 	const loadOlder = useCallback(async (recent = false) => {
 		const held = historyRef.current;
@@ -537,7 +555,8 @@ export function useCloudConversation(input: {
 				// The control plane stopped reading back (a rollback): the whole history, forward.
 				const whole = await readCloudChatEvents(client, orgId, sessionId, []);
 				if (own !== generation.current) return;
-				generation.current++;
+				invalidateHistoryReads();
+				confirmedThrough.current = Math.max(confirmedThrough.current, whole.events.at(-1)?.sequence ?? 0);
 				hold(chatKey, appendCloudEvents(whole.events, eventsRef.current), whole.startOver?.history);
 				return;
 			}
@@ -549,7 +568,7 @@ export function useCloudConversation(input: {
 			loadingOlderRef.current = false;
 			setLoadingOlder(false);
 		}
-	}, [chatKey, client, hold, orgId, sessionId]);
+	}, [chatKey, client, hold, invalidateHistoryReads, orgId, sessionId]);
 
 	// The half hour before the newest page, read right after it, so the chat
 	// opens on the recent exchange without reading the whole history. A read
@@ -589,11 +608,16 @@ export function useCloudConversation(input: {
 		if (!active || !orgId || !foreground || !eventsLoaded) return;
 		const stop = followCloudSessionEvents({
 			client, orgId, sessionId,
-			resumeAfter: () => eventsRef.current.at(-1)?.sequence ?? 0,
+			resumeAfter: () => confirmedThrough.current,
 			onEvents: (incoming) => {
 				// None below a list that lacks older history: the hole they would leave is never read.
-				const merged = mergeCloudEvents(eventsRef.current, streamedCloudChatEvents(eventsRef.current, historyRef.current, incoming));
-				if (merged === eventsRef.current) return;
+				const accepted = streamedCloudChatEvents(eventsRef.current, historyRef.current, incoming);
+				const merged = mergeCloudEvents(eventsRef.current, accepted);
+				const previous = confirmedThrough.current;
+				for (const event of accepted) {
+					if (event.sequence === confirmedThrough.current + 1) confirmedThrough.current++;
+				}
+				if (merged === eventsRef.current && confirmedThrough.current === previous) return;
 				hold(chatKey, merged, historyRef.current);
 			},
 			onOpenChange: setStreaming,
