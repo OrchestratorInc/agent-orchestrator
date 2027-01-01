@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { Image } from "@/components/app-icons";
 import { canonicalLanguage } from "../lib/code-highlight";
 import { commentPlugins, isDecorativeIcon, isGitHubImage, isReviewAsset } from "../lib/github-html";
+import { githubMath, remarkGitHubMath } from "../lib/github-math";
 import { useMainViewVisible } from "../lib/main-view-visibility";
 import { fenceOf } from "../lib/markdown-fence";
 import { mayLoadOutsideContent } from "../lib/mermaid-diagram";
@@ -14,6 +15,7 @@ import { AppBrowserLinkContext, AppLink } from "./AppLink";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./chat/ChatBox";
 import { CopyButton } from "./chat/CopyButton";
 import { HighlightedCode } from "./chat/HighlightedCode";
+import { MathFormula } from "./chat/MathFormula";
 import { MermaidBlock } from "./chat/MermaidBlock";
 import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
 import { linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
@@ -126,6 +128,8 @@ function GitHubVideo({ src, children }: { src: string; children?: ReactNode }) {
 	);
 }
 
+const REMARK_PLUGINS = [remarkGfm, remarkGitHubMath];
+
 // The body's own code styles would outrank a box's.
 const boxClass = cn(
 	"my-3 [&>*]:my-0",
@@ -169,6 +173,7 @@ function CodeFence({ code, language }: { code: string; language?: string }) {
  */
 export function GitHubMarkdown({ body, className }: { body: string; className?: string }) {
 	const theme = useResolvedTheme();
+	const source = useMemo(() => githubMath(body), [body]);
 	const [gallery, setGallery] = useState<{ images: DescriptionImage[]; index: number | null }>({ images: [], index: null });
 	const components = useMemo<Components>(() => {
 		const openImage = ({ currentTarget }: MouseEvent<HTMLButtonElement>) => {
@@ -189,11 +194,17 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 				return <PRDescriptionImage alt={alt} src={typeof src === "string" ? src : undefined} />;
 			},
 			details: ({ node: _node, ...props }) => <details {...props} onToggle={({ currentTarget }) => { if (!currentTarget.open) pauseVideos(currentTarget); }} />,
+			code: ({ node: _node, className, children, ...props }) => {
+				const text = typeof children === "string" ? children : "";
+				if (className === "language-math") return <MathFormula tex={text} />;
+				return <code className={className} {...props}>{children}</code>;
+			},
 			pre: ({ node, children, ...props }) => {
 				const fence = fenceOf(children);
 				const [only] = node?.children ?? [];
 				if (!fence || only?.type !== "element" || only.tagName !== "code" || only.children.some((child) => child.type !== "text")) return <pre {...props}>{children}</pre>;
 				const language = fence.language?.toLowerCase();
+				if (language === "math") return <MathFormula display tex={fence.code} />;
 				// Anyone can write a PR: a diagram that could load from another host stays source.
 				if (language === "mermaid" && !mayLoadOutsideContent(fence.code)) return <MermaidFence code={fence.code} />;
 				return <CodeFence code={fence.code} language={language} />;
@@ -203,7 +214,7 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 	}, []);
 	return (
 		<div className={className} data-github-markdown="">
-			<ReactMarkdown components={components} rehypePlugins={commentPlugins(theme)} remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
+			<ReactMarkdown components={components} rehypePlugins={commentPlugins(theme)} remarkPlugins={REMARK_PLUGINS}>{source}</ReactMarkdown>
 			<PRImageGallery images={gallery.images} index={gallery.index} onIndexChange={(index) => setGallery((current) => ({ ...current, index }))} />
 		</div>
 	);
