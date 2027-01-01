@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { forgetOnCloudAccountChange } from "./accountCaches";
-import { participantBatches } from "./shared";
+import { mapSharedReads, participantBatches, participantRole, sharingDenied, type SharedRead } from "./shared";
 import type { CloudClient } from "./client";
 import type { CloudSessionParticipant } from "./types";
 
@@ -24,6 +24,38 @@ export function peopleViewer(): string | undefined {
 }
 const listeners = new Map<string, Set<Listener>>();
 const pending = new Map<string, AbortController>();
+
+const observers = new Set<Listener>();
+function subscribe(listener: Listener) {
+	observers.add(listener);
+	return () => { observers.delete(listener); };
+}
+
+export function useSharedAccess(read: SharedRead | null, userId: string | undefined) {
+	const snapshot = useMemo(() => {
+		let access = read?.access ?? {};
+		let seen: typeof people | undefined;
+		return () => {
+			if (!read || !userId || seen === people) return access;
+			seen = people;
+			let next = access;
+			for (const [, ids] of read.active) for (const id of ids) {
+				const role = participantRole(people.get(id), userId);
+				if (access[id]?.role === role) continue;
+				if (next === access) next = { ...access };
+				next[id] = { ...access[id], role };
+			}
+			access = next;
+			return access;
+		};
+	}, [read, userId]);
+	return useSyncExternalStore(subscribe, snapshot);
+}
+
+export function forgetSessionPeople(ids: readonly string[]) {
+	for (const id of ids) pending.delete(id);
+	if (ids.length) setSessionPeople(ids, new Map());
+}
 
 export function needsLivePeople(sessionId: string): boolean {
 	return people.has(sessionId) || listeners.has(sessionId);
@@ -49,6 +81,7 @@ export function setSessionPeople(read: readonly string[], next: ReadonlyMap<stri
 	}
 	if (!changed.length) return;
 	people = updated;
+	observers.forEach((listener) => listener());
 	for (const id of changed) listeners.get(id)?.forEach((listener) => listener());
 }
 
@@ -58,6 +91,7 @@ export function clearSessionPeople(): void {
 	viewer = undefined;
 	const ids = [...people.keys()];
 	people = new Map();
+	observers.forEach((listener) => listener());
 	for (const id of ids) listeners.get(id)?.forEach((listener) => listener());
 }
 forgetOnCloudAccountChange(clearSessionPeople);
@@ -79,23 +113,29 @@ export function useSessionPeople(sessionId: string | undefined): readonly CloudS
 	);
 }
 
-/** Reads who is in these sessions, a request per organization and hundred sessions; a failed batch keeps what it had. */
+/** Reads who is in these sessions, a request per organization and hundred sessions; a transient failure keeps what it had. */
 export async function readSessionPeople(client: Pick<CloudClient, "listSessionParticipants">, byOrg: ReadonlyMap<string, readonly string[]>, options?: { skipPending?: boolean }): Promise<void> {
-	await Promise.all([...byOrg].flatMap(([orgId, ids]) => {
+	const reads = [...byOrg].flatMap(([orgId, ids]) => {
 		const unique = [...new Set(ids)];
 		const wanted = options?.skipPending ? unique.filter((id) => !pending.has(id)) : unique;
-		return participantBatches(wanted.sort()).map(async (batch) => {
+		return participantBatches(wanted.sort()).map((batch) => {
 			const controller = new AbortController();
 			for (const id of batch) pending.set(id, controller);
-			try {
-				const { sessions } = await client.listSessionParticipants(orgId, batch, controller.signal);
-				const current = batch.filter((id) => pending.get(id) === controller);
-				if (current.length) setSessionPeople(current, new Map(sessions.map((entry) => [entry.sessionId, entry.participants])));
-			} catch {
-				// Circles are a convenience: a failed read keeps the last ones.
-			} finally {
-				for (const id of batch) if (pending.get(id) === controller) pending.delete(id);
-			}
+			return { orgId, batch, controller };
 		});
-	}));
+	});
+	await mapSharedReads(reads, async ({ orgId, batch, controller }) => {
+		const owned = () => batch.filter((id) => pending.get(id) === controller);
+		const active = owned();
+		if (!active.length) return;
+		try {
+			const { sessions } = await client.listSessionParticipants(orgId, active, controller.signal);
+			const current = owned();
+			if (current.length) setSessionPeople(current, new Map(sessions.map((entry) => [entry.sessionId, entry.participants])));
+		} catch (cause) {
+			if (sharingDenied(cause)) forgetSessionPeople(owned());
+		} finally {
+			for (const id of batch) if (pending.get(id) === controller) pending.delete(id);
+		}
+	});
 }

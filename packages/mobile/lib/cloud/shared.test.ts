@@ -7,7 +7,7 @@ import {
 	listNames,
 	loadSharedProjects,
 	participantBatches,
-	participantRoles,
+	participantRole,
 	sharedAccessLabel,
 	sharedProjectLines,
 	sharedSessionVia,
@@ -70,7 +70,7 @@ describe("shared projects, as the desktop reads them", () => {
 			{ sessionId: "s2", participants: [{ userId: "me", name: "Me", role: "viewer", present: true, state: "idle" }] },
 			{ sessionId: "s3", participants: [{ userId: "owner", name: "O", role: "owner", present: false, state: "idle" }] },
 		];
-		expect([...participantRoles(sessions, "me")]).toEqual([["s1", "editor"], ["s2", "viewer"]]);
+		expect(sessions.map((session) => participantRole(session.participants, "me"))).toEqual(["editor", "viewer", undefined]);
 		expect(participantBatches(["a", "b", "c"], 2)).toEqual([["a", "b"], ["c"]]);
 	});
 });
@@ -81,44 +81,37 @@ describe("loadSharedProjects", () => {
 		listSharedProjectSessions: vi.fn(async (_orgId: string, projectId: string) => ({
 			sessions: projectId === "p1" ? [session("s1", "p1"), session("s2", "p1", { isTerminated: true })] : [session("s3", "p2", { updatedAt: "2026-12-03T00:00:00Z" })],
 		})),
-		listSessionParticipants: vi.fn(async (_orgId: string, ids: readonly string[]) => ({
-			sessions: ids.map((sessionId) => ({ sessionId, participants: [{ userId: "me", name: "Me", role: sessionId === "s1" ? "editor" as const : "viewer" as const, present: false, state: "idle" as const }] })),
-		})),
 		...overrides,
 	});
 
-	it("reads every shared project's sessions and roles, most recently active first", async () => {
+	it("reads every shared project's sessions, most recently active first", async () => {
 		const api = client();
-		const read = await loadSharedProjects(api, { activeOrgId: "org-a", userId: "me" });
+		const read = await loadSharedProjects(api, { activeOrgId: "org-a" });
 		expect(read.projects.map((item) => item.project.id)).toEqual(["p2", "p1"]);
-		expect(read.access).toEqual({ s1: { role: "editor" }, s2: {}, s3: { role: "viewer", via: "Platform" } });
-		// One read per organization; an archived session has no live role to read.
-		expect(api.listSessionParticipants).toHaveBeenCalledTimes(1);
-		expect(api.listSessionParticipants).toHaveBeenCalledWith("org-b", ["s1", "s3"]);
+		expect(read.access).toEqual({ s1: {}, s2: {}, s3: { via: "Platform" } });
+		expect(read.active).toEqual([["org-b", ["s1", "s3"]]]);
 	});
 
 	it("reads as nothing shared on a control plane from before sharing", async () => {
 		const api = client({ listSharedProjects: vi.fn(async () => { throw new CloudError("not found", { status: 404 }); }) });
-		await expect(loadSharedProjects(api, { activeOrgId: "org-a", userId: "me" })).resolves.toEqual({ projects: [], access: {} });
+		await expect(loadSharedProjects(api, { activeOrgId: "org-a" })).resolves.toEqual({ projects: [], active: [], access: {} });
 	});
 
-	it("keeps a project's last sessions and roles when they fail to read again", async () => {
-		const previous = await loadSharedProjects(client(), { activeOrgId: "org-a", userId: "me" });
+	it("keeps a project's last sessions when they fail to read again", async () => {
+		const previous = await loadSharedProjects(client(), { activeOrgId: "org-a" });
 		const failing = client({
 			listSharedProjectSessions: vi.fn(async (_orgId: string, projectId: string) => {
 				if (projectId === "p1") throw new CloudError("busy", { status: 503 });
 				return { sessions: [session("s3", "p2")] };
 			}),
-			listSessionParticipants: vi.fn(async () => { throw new CloudError("busy", { status: 503 }); }),
 		});
-		const read = await loadSharedProjects(failing, { activeOrgId: "org-a", userId: "me", previous });
+		const read = await loadSharedProjects(failing, { activeOrgId: "org-a", previous });
 		expect(read.projects.find((item) => item.project.id === "p1")?.sessions.map((item) => item.id)).toEqual(["s1", "s2"]);
-		expect(read.access.s1?.role).toBe("editor");
 	});
 
 	it("fails when a project it never read fails", async () => {
 		const api = client({ listSharedProjectSessions: vi.fn(async () => { throw new CloudError("busy", { status: 503 }); }) });
-		await expect(loadSharedProjects(api, { activeOrgId: "org-a", userId: "me" })).rejects.toThrow("busy");
+		await expect(loadSharedProjects(api, { activeOrgId: "org-a" })).rejects.toThrow("busy");
 	});
 });
 

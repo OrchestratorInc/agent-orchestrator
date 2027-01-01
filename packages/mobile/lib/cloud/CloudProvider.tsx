@@ -20,8 +20,8 @@ import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, registerCloudPushUntilTaken, unregisterCloudPush } from "./push";
 import { onPushPermissionGranted } from "../push";
-import { loadSharedProjects, type SharedCloudProject, type SharedRead, type SharedSessionAccess } from "./shared";
-import { needsLivePeople, readSessionPeople, setPeopleViewer } from "./peopleStore";
+import { loadSharedProjects, sharingDenied, type SharedCloudProject, type SharedRead, type SharedSessionAccess } from "./shared";
+import { forgetSessionPeople, needsLivePeople, readSessionPeople, setPeopleViewer, useSharedAccess } from "./peopleStore";
 import { CLOUD_HOST_ID } from "./mapping";
 import { useNotificationPreferences } from "../notificationPreferences";
 import { withDeadline } from "../request";
@@ -120,7 +120,6 @@ const IDLE_POLL_MS = 30_000;
 // The shared list costs a read per shared project, so the poll reads it at
 // most this often, as the desktop does.
 const SHARED_POLL_MS = 15_000;
-const NO_SHARED_ACCESS: Record<string, SharedSessionAccess> = {};
 const NO_SHARED_PROJECTS: SharedCloudProject[] = [];
 // How long sign-out lets a push registration still out land before removing it.
 // Bounded: the token comes from FCM/APNs, and Sign out is the person's action.
@@ -160,6 +159,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const [connectionsError, setConnectionsError] = useState<string | null>(null);
 	const [notificationsUnread, setNotificationsUnread] = useState(0);
 	const [shared, setShared] = useState<SharedRead | null>(null);
+	const sharedAccess = useSharedAccess(shared, me?.user.id);
 	const [sharedError, setSharedError] = useState<string | null>(null);
 	const [watchers, setWatchers] = useState(0);
 	const watching = watchers > 0;
@@ -424,26 +424,48 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		}
 	}, [client]);
 
-	// One read at a time: a poll that comes while one runs shares it.
-	const refreshShared = useCallback((): Promise<void> => {
+	const refreshShared = useCallback(async (reason: "refresh" | "live" | "idle" = "refresh") => {
 		const current = orgRef.current;
-		if (!current) return Promise.resolve();
-		if (sharedReading.current) return sharedReading.current;
+		if (!current) return;
 		const own = generation.current;
+		const previous = sharedRef.current ?? undefined;
+		setPeopleViewer(meRef.current?.user.id);
+		const active = previous?.active ?? [];
+		const presence = readSessionPeople(client, new Map(active), { skipPending: reason === "live" });
+		if (reason !== "refresh" && Date.now() - sharedReadAt.current < SHARED_POLL_MS) return presence;
+		if (sharedReading.current) {
+			await Promise.all([presence, sharedReading.current]);
+			return;
+		}
 		sharedReadAt.current = Date.now();
-		const reading = loadSharedProjects(client, { activeOrgId: current.id, userId: meRef.current?.user.id, previous: sharedRef.current ?? undefined })
+		let discoveredPeople: Promise<void> | undefined;
+		const reading = loadSharedProjects(client, { activeOrgId: current.id, previous, isCurrent: () => own === generation.current })
 			.then((read) => {
 				if (own !== generation.current) return;
+				const removed = new Set(active.flatMap(([, ids]) => ids));
+				const added = new Map<string, string[]>();
+				for (const [orgId, ids] of read.active) {
+					const discovered = ids.filter((id) => !removed.delete(id));
+					if (discovered.length) added.set(orgId, discovered);
+				}
+				forgetSessionPeople([...removed]);
 				sharedRef.current = keepUnchanged(sharedRef.current, read);
 				setShared(sharedRef.current);
 				setSharedError(null);
+				discoveredPeople = readSessionPeople(client, added, { skipPending: true });
 			}, (cause) => {
-				// The person's own workspace is fine: only this list says it failed.
-				if (own === generation.current) setSharedError(cloudErrorMessage(cause));
+				if (own !== generation.current) return;
+				if (sharingDenied(cause)) {
+					forgetSessionPeople(active.flatMap(([, ids]) => ids));
+					sharedRef.current = null;
+					setShared(null);
+				}
+				setSharedError(cloudErrorMessage(cause));
 			})
 			.finally(() => { if (sharedReading.current === reading) sharedReading.current = null; });
 		sharedReading.current = reading;
-		return reading;
+		await reading;
+		await Promise.all([presence, discoveredPeople]);
 	}, [client]);
 
 	const refreshPeople = useCallback((reason: "live" | "refresh" = "refresh") => {
@@ -452,18 +474,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const now = Date.now();
 		const scanAll = reason === "refresh" || now - peopleScanAt.current >= IDLE_POLL_MS || now < peopleScanAt.current;
 		if (scanAll) peopleScanAt.current = now;
-		const byOrg = new Map<string, string[]>();
-		const add = (orgId: string, id: string) => {
-			const ids = byOrg.get(orgId) ?? [];
-			ids.push(id);
-			byOrg.set(orgId, ids);
-		};
-		setPeopleViewer(meRef.current?.user.id);
+		const ids: string[] = [];
 		for (const session of sessionsRef.current) {
-			if (!session.isTerminated && (scanAll || needsLivePeople(session.id))) add(current.id, session.id);
+			if (!session.isTerminated && (scanAll || needsLivePeople(session.id))) ids.push(session.id);
 		}
-		for (const project of sharedRef.current?.projects ?? []) for (const session of project.sessions) if (!session.isTerminated) add(project.orgId, session.id);
-		return readSessionPeople(client, byOrg, { skipPending: reason === "live" });
+		return readSessionPeople(client, new Map([[current.id, ids]]), { skipPending: reason === "live" });
 	}, [client]);
 
 	const resolve = useCallback(async () => {
@@ -624,7 +639,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (resumed || !sessionRead.current) void refreshSessions();
 			void refreshNotifications();
 			void refreshPeople(watching && !resumed ? "live" : "refresh");
-			if (Date.now() - sharedReadAt.current >= SHARED_POLL_MS) void refreshShared();
+			void refreshShared(watching && !resumed ? "live" : "idle");
 		};
 		const start = () => {
 			if (timer) clearInterval(timer);
@@ -739,9 +754,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const value = useMemo<CloudState>(() => ({
 		status, account, me, org, error, client,
 		projects, projectsLoaded, projectsError, sessions, sessionsLoaded, sessionsError, connections, savedConnections, connectionsLoaded, connectionsError, notificationsUnread,
-		shared: shared?.projects ?? NO_SHARED_PROJECTS, sharedLoaded: shared !== null, sharedError, sharedAccess: shared?.access ?? NO_SHARED_ACCESS,
+		shared: shared?.projects ?? NO_SHARED_PROJECTS, sharedLoaded: shared !== null, sharedError, sharedAccess,
 		chatHarnesses: me?.chatHarnesses ?? NO_CHAT_HARNESSES,
 		signIn, signOut, refresh, refreshProjects, refreshSessions, refreshConnections, refreshNotifications, refreshShared, upsertSession, upsertProject, scoped, watch,
-	}), [account, client, connections, connectionsError, connectionsLoaded, error, me, notificationsUnread, org, projects, projectsError, projectsLoaded, refresh, refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared, savedConnections, scoped, sessions, sessionsError, sessionsLoaded, shared, sharedError, signIn, signOut, status, upsertProject, upsertSession, watch]);
+	}), [account, client, connections, connectionsError, connectionsLoaded, error, me, notificationsUnread, org, projects, projectsError, projectsLoaded, refresh, refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared, savedConnections, scoped, sessions, sessionsError, sessionsLoaded, shared, sharedAccess, sharedError, signIn, signOut, status, upsertProject, upsertSession, watch]);
 	return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;
 }

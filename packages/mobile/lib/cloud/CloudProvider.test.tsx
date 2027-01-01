@@ -205,6 +205,42 @@ describe("CloudProvider", () => {
 		expect(latest?.sessions).toEqual([{ id: "fresh" }]);
 	});
 
+	it("drops a removed shared session's people and role even if a participant read finishes later", async () => {
+		const people = { sessions: [{ sessionId: "remote", participants: [{ userId: "u1", role: "editor", name: "U", present: true, state: "idle" }] }] };
+		const shares = vi.fn(async () => ({ shared: [{ project: { ...project("p", "b"), updatedAt: "2026-12-01" } }] }));
+		const participants = vi.fn(async () => people);
+		Object.assign(fixtures.client, {
+			listSharedProjects: shares,
+			listSharedProjectSessions: async () => ({ sessions: [{ id: "remote", projectId: "p", updatedAt: "2026-12-01" }] }),
+			listSessionParticipants: participants,
+		});
+		let observer: ReactTestRenderer | undefined;
+		let displayed: ReturnType<typeof useSessionPeople>;
+		function Row() {
+			displayed = useSessionPeople("remote");
+			return null;
+		}
+		try {
+			await mount();
+			await act(async () => { observer = create(createElement(Row)); });
+			expect(latest?.sharedAccess.remote?.role).toBe("editor");
+			expect(displayed?.[0]?.userId).toBe("u1");
+			const delayed = Promise.withResolvers<typeof people>();
+			participants.mockImplementationOnce(() => delayed.promise);
+			shares.mockResolvedValueOnce({ shared: [] });
+			let refresh!: Promise<void>;
+			await act(async () => { refresh = latest!.refreshShared(); await flush(); });
+			expect(latest?.shared).toEqual([]);
+			expect(displayed?.length ?? 0).toBe(0);
+			await act(async () => { delayed.resolve(people); await refresh; });
+			expect(latest?.sharedAccess.remote).toBeUndefined();
+			expect(displayed?.length ?? 0).toBe(0);
+		} finally {
+			act(() => observer?.unmount());
+			clearSessionPeople();
+		}
+	});
+
 	it("keeps visible and shared sessions live while discovering new shares offscreen on the idle cadence", async () => {
 		vi.useFakeTimers();
 		const all = ["known", "other", "visible"];
