@@ -3019,6 +3019,7 @@ describe("ChatWorkspace timeline", () => {
 			add("turn_interrupted", "next", { reason: "steered" });
 		}
 		if (path === "queued") {
+			report("middle", "Checks finished");
 			add("assistant_delta", "early", { itemId: "status", text: "Build verified." });
 			add("turn_completed", "early");
 			add("turn_started", "next");
@@ -3027,7 +3028,7 @@ describe("ChatWorkspace timeline", () => {
 		const responding = path === "queued" ? "next" : "first";
 		add("assistant_delta", responding, { itemId: "reply", text: "Starting the tests." });
 		add("turn_completed", responding);
-		for (const id of path === "queued" ? ["late"] : ["early", "late"]) {
+		for (const id of path === "queued" ? ["middle", "late"] : ["early", "late"]) {
 			add("turn_started", id);
 			add("turn_completed", id);
 		}
@@ -3035,8 +3036,8 @@ describe("ChatWorkspace timeline", () => {
 		const card = screen.getByTestId("bot-question-answered");
 		const answers = screen.getAllByText("Tests").filter((row) => !card.contains(row));
 		expect(answers).toHaveLength(1);
-		const reports = screen.getAllByRole("button", { name: /^1 background update/ });
-		const rows = [card, ...(path === "queued" ? [screen.getByText("Check the build"), screen.getByText("Build verified.")] : [reports[0]!]), answers[0]!, screen.getByText("Starting the tests."), reports.at(-1)!];
+		const reports = screen.getAllByRole("button", { name: path === "queued" ? /^2 background updates/ : /^1 background update/ });
+		const rows = [card, ...(path === "queued" ? [screen.getByText("Check the build"), screen.getByText("Build verified.")] : [reports[0]!]), answers[0]!, screen.getByText("Starting the tests."), ...(path === "queued" ? reports : [reports.at(-1)!])];
 		for (const [index, row] of rows.slice(1).entries()) expect(rows[index]!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 

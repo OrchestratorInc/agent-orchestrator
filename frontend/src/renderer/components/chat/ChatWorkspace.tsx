@@ -11191,7 +11191,7 @@ function inDrawOrder(parts: TimelineGroup[], turns: readonly TimelineGroup[], by
 		.sort((a, b) => a.at - b.at);
 	for (let index = 1; index < ended.length; index += 1) ended[index]!.lastSoFar = Math.max(ended[index]!.last, ended[index - 1]!.lastSoFar);
 	const position = (part: TimelineGroup) => {
-		if (part.arrivedMidTurn || (part.items[0] && answeredQuestionRequestId(part.items[0]))) return part.anchor;
+		if (part.arrivedMidTurn || (part.items[0]?.kind === "activity" && answeredQuestionRequestId(part.items[0]))) return part.anchor;
 		const startedAt = time(part.turnId, "startedAt");
 		let low = 0;
 		let high = ended.length;
@@ -11208,10 +11208,18 @@ function inDrawOrder(parts: TimelineGroup[], turns: readonly TimelineGroup[], by
 		}
 		return before > part.anchor ? before + 0.001 : part.anchor;
 	};
-	return parts
-		.map((part) => ({ part, at: position(part) }))
-		.sort((a, b) => a.at - b.at)
-		.map(({ part }) => part);
+	const positioned = parts.map((part) => ({ part, at: position(part) }));
+	// A report recorded behind a queued answer waits with it when the prior turn
+	// finishes after both arrived. Keep their recorded order at that boundary.
+	const queuedAnswers = positioned.filter(({ part, at }) =>
+		at > part.anchor && part.items[0]?.kind === "message" && answeredQuestionRequestId(part.items[0]));
+	for (const row of positioned) {
+		if (!row.part.arrivedMidTurn) continue;
+		for (const answer of queuedAnswers) {
+			if (answer.part.anchor < row.part.anchor && row.at < answer.at) row.at = answer.at;
+		}
+	}
+	return positioned.sort((a, b) => a.at - b.at).map(({ part }) => part);
 }
 
 type ConversationSubagents = {
