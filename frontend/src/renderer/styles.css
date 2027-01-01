@@ -4802,9 +4802,9 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 
 /* The usage-limit row is plain text on the page: fade the chat only where the row sits, rounded at its left end. */
 [data-composer-placement][data-limit-row] .chat-scroll-viewport.edge-fade {
-	--limit-row-radius: 1.5rem;
+	--limit-row-radius: 1rem;
 	--limit-row-fade: calc(var(--limit-row-radius) + 1.25rem);
-	--limit-row-x: calc(var(--limit-row-width) + 0.75rem - var(--limit-row-radius));
+	--limit-row-x: calc(var(--limit-row-width) + 0.25rem - var(--limit-row-radius));
 	--limit-row-y: calc(var(--limit-row-height) - var(--limit-row-radius));
 	mask-image:
 		linear-gradient(to bottom, transparent, #000 var(--edge-fade-start), #000 calc(100% - var(--edge-fade-end)), transparent),
