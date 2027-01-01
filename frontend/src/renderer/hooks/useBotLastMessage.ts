@@ -14,7 +14,7 @@ import { useCloudCp } from "./useCloudCp";
 import { toSnapshot } from "./useConversation";
 import { machineIdQueryOptions } from "./useHostMove";
 import { useOrchestratorMode } from "./useOrchestratorMode";
-import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { cachedRemoteWorkspaces, cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 /** While nothing else says a chat changed: its machine's events are down, or it is a closed Cloud chat. */
 const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
@@ -78,12 +78,13 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
  * can still be cached. A shared bot's own organization is not that account's.
  */
 function sessionTitleOf(queryClient: QueryClient, source: string | undefined, cloud: { baseUrl: string; userId: string }): SessionTitleOf {
+	const listsOf = (machine?: string) => (machine ? cachedRemoteWorkspaces(queryClient, machine) : undefined)
+		?? queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(machine)) ?? [];
 	return (target) => {
 		const inCloud = (target.hostId ?? source) === CLOUD_LINK_HOST;
-		const keys = inCloud
-			? [[...sharedCloudWorkspacesQueryKey, cloud.baseUrl, cloud.userId]]
-			: target.hostId ? [workspaceQueryKeyForHost(), workspaceQueryKeyForHost(target.hostId)] : [workspaceQueryKeyForHost(source)];
-		const workspaces = keys.flatMap((queryKey) => queryClient.getQueryData<WorkspaceSummary[]>(queryKey) ?? []);
+		const workspaces = inCloud
+			? queryClient.getQueryData<WorkspaceSummary[]>([...sharedCloudWorkspacesQueryKey, cloud.baseUrl, cloud.userId]) ?? []
+			: target.hostId ? [...listsOf(), ...listsOf(target.hostId)] : listsOf(source);
 		const listed = listedSessions(target, workspaces, queryClient.getQueryData(machineIdQueryOptions.queryKey))[0]?.session;
 		if (listed || !inCloud) return listed?.title;
 		const org = queryClient.getQueryData<CloudCpOrganization>([...cloudOrgQueryKey, cloud.baseUrl, cloud.userId]);
