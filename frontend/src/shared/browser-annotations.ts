@@ -297,7 +297,7 @@ export function createBrowserAnnotationSession(url: string, title?: string): Bro
 	return { version: 1, page: { url, title }, annotations: [], screenshots: [] };
 }
 
-/** delivers: how far into each annotation's comment the message goes; Infinity when nothing of it is left. */
+/** delivers: how far into each annotation's comment and adjustments the message goes; Infinity when nothing of it is left. */
 export type BrowserAnnotationMessage = { text: string; delivers: Record<string, number> };
 type AnnotationBlock = { lines: string[]; version: string; end: number };
 
@@ -334,7 +334,7 @@ export function formatBrowserAnnotationMessages(
 			"</browser_annotations>",
 		].join("\n");
 	};
-	const fits = (blocks: AnnotationBlock[], last?: boolean) => byteLength(message(blocks, "continued, 10 of 10", last)) <= MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH;
+	const fits = (blocks: AnnotationBlock[], last?: boolean) => byteLength(message(blocks, "continued, 999999 of 999999", last)) <= MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH;
 	// The last message also lists the pictures; a very long list can't take the comments' room.
 	const withPictures = byteLength(screenshotPaths.join("\n")) < 1_000;
 	annotationBlocks = session.annotations.flatMap((annotation) =>
@@ -347,10 +347,13 @@ export function formatBrowserAnnotationMessages(
 		if (current.length > 0 && !fits([...current, block])) parts.push([block]);
 		else current.push(block);
 	}
-	return parts.map((blocks, index) => ({
-		text: limitMessage(message(blocks, [...(options?.continued ? ["continued"] : []), ...(parts.length > 1 ? [`${index + 1} of ${parts.length}`] : [])].join(", ")), MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH),
-		delivers: Object.fromEntries(blocks.map(({ version, end }) => [version, end])),
-	}));
+	if (screenshotPaths.length && !fits(parts.at(-1)!, true)) parts.push([]);
+	return parts.map((blocks, index) => {
+		const text = message(blocks, [...(options?.continued ? ["continued"] : []), ...(parts.length > 1 ? [`${index + 1} of ${parts.length}`] : [])].join(", "), index === parts.length - 1);
+		// Fail before dispatch so the queue keeps the draft intact.
+		if (byteLength(text) > MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH) throw new RangeError("Annotation message exceeds the byte limit");
+		return { text, delivers: Object.fromEntries(blocks.map(({ version, end }) => [version, end])) };
+	});
 }
 
 /** One block, or several under the same number: a comment is never cut. */
@@ -360,10 +363,14 @@ function annotationParts(annotation: BrowserSavedAnnotation, arrived: number, fi
 	const whole = annotation.body.replace(/\s+/g, " ").trim();
 	const comment = whole.slice(arrived);
 	const short = annotationLines(annotation, comment, SHORT_PAGE_DETAIL_LIMITS);
-	if (!comment || fits(short)) {
+	if (annotation.adjustments.length && (arrived > whole.length || !fits(annotationLines(annotation, "", SHORT_PAGE_DETAIL_LIMITS)))) {
+		return adjustmentParts(annotation, whole.length + 1, arrived, fits);
+	}
+	if (fits(short)) {
 		const full = annotationLines(annotation, comment, PAGE_DETAIL_LIMITS);
 		return [{ lines: fits(full) ? full : short, version, end: Infinity }];
 	}
+	if (!fits(annotationLines(annotation, "", SHORT_PAGE_DETAIL_LIMITS))) throw new RangeError("Annotation context exceeds the byte limit");
 	const parts: AnnotationBlock[] = [];
 	let chunk = "";
 	for (let rest = comment; rest !== ""; rest = rest.slice(chunk.length).trimStart()) {
@@ -372,11 +379,46 @@ function annotationParts(annotation: BrowserSavedAnnotation, arrived: number, fi
 			const cut = rest.slice(0, Math.floor(chunk.length * 0.9));
 			chunk = cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : cut.length).replace(/[\ud800-\udbff]$/, "");
 		}
+		if (!chunk) throw new RangeError("Annotation comment exceeds the byte limit");
 		parts.push({ lines: annotationLines(annotation, chunk), version, end: whole.length - rest.slice(chunk.length).trimStart().length });
 	}
 	const last = annotationLines(annotation, chunk, SHORT_PAGE_DETAIL_LIMITS);
 	if (fits(last)) parts.pop();
 	parts.push({ lines: fits(last) ? last : annotationLines(annotation, "", SHORT_PAGE_DETAIL_LIMITS), version, end: Infinity });
+	return parts;
+}
+
+function adjustmentParts(annotation: BrowserSavedAnnotation, offset: number, arrived: number, fits: (lines: string[]) => boolean): AnnotationBlock[] {
+	// Keep the target and comment first. Offsets after the comment count
+	// each value plus one separator, including empty replacements. A retry
+	// can then use a different byte budget without replaying earlier text.
+	const version = annotationVersion(annotation);
+	const parts = arrived < offset ? annotationParts({ ...annotation, adjustments: [] }, arrived, fits) : [];
+	if (parts.length) parts.at(-1)!.end = offset;
+	for (const { property, previousValue, value } of annotation.adjustments) {
+		for (const [label, text] of [["previous", previousValue], ["replacement", value]] as const) {
+			const end = offset + text.length + 1;
+			let start = Math.max(0, arrived - offset);
+			while (offset + start < end) {
+				const lines = (piece: string) => [
+					...annotationLines(annotation, ""),
+					"Join consecutive pieces of each value in order without separators.",
+					"Requested visual changes:",
+					`- ${ADJUSTMENT_LABELS[property]} ${label}: ${JSON.stringify(piece).replace(/</g, "\\u003c")}`,
+				];
+				let piece = text.slice(start, start + MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+				while (!fits(lines(piece))) {
+					piece = piece.slice(0, Math.floor(piece.length * 0.9)).replace(/[\ud800-\udbff]$/, "");
+					if (!piece) throw new RangeError("Annotation field exceeds the byte limit");
+				}
+				start += piece.length;
+				parts.push({ lines: lines(piece), version, end: start === text.length ? end : offset + start });
+				if (start === text.length) break;
+			}
+			offset = end;
+		}
+	}
+	parts.at(-1)!.end = Infinity;
 	return parts;
 }
 
@@ -579,15 +621,6 @@ function compactText(value: string, maxLength: number): string {
 	if (compact.length <= maxLength) return compact;
 	const suffix = " [truncated]";
 	return `${compact.slice(0, Math.max(0, maxLength - suffix.length)).trimEnd()}${suffix}`;
-}
-
-function limitMessage(message: string, maxBytes: number): string {
-	if (byteLength(message) <= maxBytes) return message;
-	const closingTag = "\n</browser_annotations>";
-	const suffix = `\n[truncated]${message.endsWith(closingTag) ? closingTag : ""}`;
-	const body = message.endsWith(closingTag) ? message.slice(0, -closingTag.length) : message;
-	const kept = new TextDecoder().decode(new TextEncoder().encode(body).slice(0, Math.max(0, maxBytes - byteLength(suffix))));
-	return `${kept.replace(/\uFFFD$/, "").trimEnd()}${suffix}`;
 }
 
 function cssEscape(value: string): string {

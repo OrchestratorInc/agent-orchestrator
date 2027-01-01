@@ -153,6 +153,38 @@ describe("formatBrowserAnnotationMessages", () => {
 		expect(message).toContain(".ao/attachments/example.png");
 	});
 
+	it.each(["REPLACEMENT", "文😀".repeat(1600) + "END"])("keeps oversized adjustment text through delivery and retry %#", (value) => {
+		const session = createBrowserAnnotationSession("https://example.com");
+		const previousValue = "文".repeat(1200);
+		session.annotations.push({
+			id: "note", number: 1, kind: "adjustment", body: "", target: { context: context() },
+			adjustments: [{ property: "textContent", previousValue, value }],
+			createdAt: "1", updatedAt: "1",
+		});
+		const payload = submitPayload(session);
+		const messages = formatBrowserAnnotationMessages(payload);
+		const version = annotationVersion(session.annotations[0]!);
+		const read = (parts: typeof messages, label: string) => parts.flatMap(({ text }) =>
+			parseBrowserAnnotationMessage(text)!.items.flatMap(({ changes }) => changes)
+				.filter(line => line.startsWith(label)).map(line => JSON.parse(line.slice(label.length)) as string),
+		).join("");
+		expect(read(messages, "Text replacement: ")).toBe(value);
+		expect(read(messages, "Text previous: ")).toBe(previousValue);
+		for (const { text } of messages) {
+			expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+		}
+		expect(messages.at(-1)!.delivers[version]).toBe(Infinity);
+		for (const [i, { delivers }] of messages.slice(0, -1).entries()) {
+			expect(delivers[version]).toBeLessThan(Infinity);
+			const retry = formatBrowserAnnotationMessages(payload, {
+				arrived: new Map(Object.entries(delivers)), continued: true, screenshotPaths: ["shot.png"],
+			});
+			const combined = [...messages.slice(0, i + 1), ...retry];
+			expect(read(combined, "Text previous: ")).toBe(previousValue);
+			expect(read(combined, "Text replacement: ")).toBe(value);
+		}
+	});
+
 	it("does not invent an empty note for an adjustment", () => {
 		const session = createBrowserAnnotationSession("http://localhost:5173/settings", "Settings");
 		session.annotations.push({
