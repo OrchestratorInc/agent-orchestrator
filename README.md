@@ -65,7 +65,7 @@ Whatever comes back on the PR, the agent picks it up and handles it, turn by tur
 
 ### Run in the cloud, from anywhere
 
-Hand work off your laptop and pick up the pull request when it is done.
+Hand work off your laptop and pick up the pull request when it is done. Local agents are free; cloud agents need a paid plan.
 
 - **No machines to manage**: we run the servers, you write the prompt
 - **Works while you're away**: close your laptop, agents keep going
