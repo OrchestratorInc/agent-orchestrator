@@ -634,6 +634,29 @@ describe("Cloud project settings", () => {
 		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
 	});
 
+	it("lets a member edit their own private orchestrator, and only read a shared one", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		const offering = { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] };
+		mocks.me.mockResolvedValue({ user: { id: "user", displayName: "Sam", email: "sam@example.com" }, organizations: [{ id: "org", displayName: "Org", role: "member", offering }], offering });
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		mount("general", vi.fn(), true);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		const instructions = screen.getByRole("textbox", { name: "Your instructions" });
+		await waitFor(() => expect(objective).toBeDisabled());
+		expect(instructions).toBeDisabled();
+		project = { ...project, privateOrchestrator: true };
+		await act(async () => { await queryClient.invalidateQueries(); });
+		await waitFor(() => expect(objective).toBeEnabled());
+		await userEvent.type(objective, "!");
+		await userEvent.type(instructions, "Be brief.");
+		await userEvent.click(document.body);
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledWith("org", "project", { objective: "Keep CI green.!" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { orchestratorRules: expect.stringContaining("Be brief.") } }));
+	});
+
 	it("keeps text put back during a save when settings are left without waiting", async () => {
 		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
 		let finish = () => {};

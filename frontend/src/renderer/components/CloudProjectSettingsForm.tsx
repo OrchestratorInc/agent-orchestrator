@@ -88,7 +88,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// poller); a project without a repository has no issues.
 	const intakeVisible = !standalone;
 	const { org } = useCloudOrg();
-	const instructionsReadOnly = org?.id === project.orgId && org.role !== undefined && !canManageBilling(org);
+	const instructionsReadOnly = org?.id === project.orgId && org.role !== undefined && !canManageBilling(org) && !project.privateOrchestrator;
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	if (section === "sandbox") return <CloudProjectSandboxSettings project={project} showDocker={usesCoder} />;
 	const publish = (updated: CloudCpProject) => {
