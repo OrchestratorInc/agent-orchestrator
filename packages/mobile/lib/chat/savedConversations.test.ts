@@ -491,3 +491,23 @@ it("round-trips long Cloud scopes and can remove just one account", async () => 
 	expect(await loadSavedConversation(key(first))).toBeNull();
 	expect(await loadSavedConversation(key(second))).toMatchObject({ items: [{ text: "second" }] });
 });
+
+it("still forgets paired pages when a long Cloud key cannot be decrypted", async () => {
+	vi.resetModules();
+	const fresh = await import("./savedConversations");
+	unreadableSecrets.add("ao.chat.savedPagesKey");
+	disk.set(fileOf("cloud-hash/" + "a".repeat(64)), { bytes: new Uint8Array(64), modified: Date.now() });
+	disk.set(fileOf("host.a/chat"), { bytes: new Uint8Array(64), modified: Date.now() });
+	await expect(fresh.createConversationSaver().forget(["host.a"])).rejects.toThrow("could not decrypt");
+	expect(disk.has(fileOf("host.a/chat"))).toBe(false);
+});
+
+it("removes long Cloud pages on sign-out even if secure storage is unavailable", async () => {
+	vi.resetModules();
+	const { forgetCloudPages } = await import("../cloud/savedChats");
+	unreadableSecrets.add("ao.chat.savedPagesKey");
+	disk.set(fileOf("cloud-hash/" + "a".repeat(64)), { bytes: new Uint8Array(64), modified: Date.now() });
+	disk.set(fileOf("host.a/chat"), { bytes: new Uint8Array(64), modified: Date.now() });
+	await forgetCloudPages();
+	expect(savedKeys()).toEqual(["host.a/chat"]);
+});

@@ -80,7 +80,7 @@ export function savedFileName(key: string): string | null {
 	return base.length + TMP_SUFFIX.length <= MAX_FILE_NAME ? base + FILE_SUFFIX : null;
 }
 
-const hashedPrefix = "cloud-hash/";
+export const hashedPrefix = "cloud-hash/";
 async function storageKey(key: string) {
 	if (!key.startsWith("cloud1/") || savedFileName(key)) return key;
 	return hashedPrefix + await digestStringAsync(CryptoDigestAlgorithm.SHA256, key);
@@ -354,13 +354,14 @@ async function removeSaved(matches: (key: string) => boolean, all: boolean): Pro
 		if (!(item instanceof File)) continue;
 		const key = savedFileKey(item.name);
 		if (key === null) continue;
-		if (key.startsWith(hashedPrefix)) {
-			const encryptionKey = await savedPagesKey(false);
-			const saved = encryptionKey && await readSavedFile(item, key, encryptionKey, Date.now());
-			if (saved?.scope && !matches(saved.scope)) continue;
-		} else if (!matches(key)) continue;
 		// One file that will not go does not keep the rest; the first failure is reported after.
 		try {
+			if (!matches(key)) {
+				if (!key.startsWith(hashedPrefix)) continue;
+				const encryptionKey = await savedPagesKey(false);
+				const saved = encryptionKey && await readSavedFile(item, key, encryptionKey, Date.now());
+				if (saved?.scope && !matches(saved.scope)) continue;
+			}
 			item.delete();
 		} catch (error) {
 			failures.push(error);

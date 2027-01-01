@@ -5,10 +5,11 @@ import type { ConversationSnapshot } from "../chat/types";
 let removal = Promise.resolve();
 const listeners = new Set<(filter: ChatFilter) => void>();
 
-export function forgetCloudPages(filter: ChatFilter = () => true) {
+const allChats = () => true;
+export function forgetCloudPages(filter: ChatFilter = allChats) {
 	for (const notify of listeners) notify(filter);
-	removal = import("../chat/savedConversations").then(({ conversationSaver }) =>
-		conversationSaver.removeWhere(key => matchesChat(key, filter))).catch(() => {});
+	removal = import("../chat/savedConversations").then(({ conversationSaver, hashedPrefix }) =>
+		conversationSaver.removeWhere(key => (filter === allChats && key.startsWith(hashedPrefix)) || matchesChat(key, filter))).catch(() => {});
 	return removal;
 }
 
