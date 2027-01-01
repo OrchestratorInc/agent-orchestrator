@@ -1,3 +1,4 @@
+import { CHAT_EVENTS_CACHE_MS } from "../../lib/cloud-chat-history";
 import { useMemo } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { CloudCpClient } from "../../lib/cloud-cp/client";
@@ -49,6 +50,7 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 	);
 	const branchesQuery = useQuery<CloudCpChatBranches>({
 		queryKey: ["cloud-chat-branches", orgId ?? "", sessionId, lastActivation],
+		gcTime: CHAT_EVENTS_CACHE_MS,
 		enabled: rerunOffered && lastActivation > 0,
 		staleTime: Number.POSITIVE_INFINITY,
 		refetchInterval: (query) => (query.state.status === "error" ? BRANCHES_RETRY_MS : false),

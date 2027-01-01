@@ -19,7 +19,7 @@ function setup(client: Partial<CloudCpClient>, events: CloudCpClientEvent[]) {
 		client: client as CloudCpClient, orgId: "o-1", sessionId: "s-1", features, disabled: false,
 		events: next, composerEpoch: () => undefined, refresh: () => {},
 	});
-	return renderHook(({ next }) => useCloudChatControls(input(next)), { wrapper, initialProps: { next: events } });
+	return { queryClient, ...renderHook(({ next }) => useCloudChatControls(input(next)), { wrapper, initialProps: { next: events } }) };
 }
 
 describe("useCloudChatControls", () => {
@@ -46,10 +46,11 @@ describe("useCloudChatControls", () => {
 
 	it("shows a branched chat once its branches are read", async () => {
 		const getChatBranches = vi.fn().mockResolvedValue({ activeBranchId: "b-1", hiddenTurnIds: ["t-2"], branchPoints: [] });
-		const { result } = setup({ getChatBranches }, [event(1, "chat.user_message"), event(5, "chat.branch_activated")]);
+		const { result, queryClient } = setup({ getChatBranches }, [event(1, "chat.user_message"), event(5, "chat.branch_activated")]);
 		await waitFor(() => expect(result.current.branchesUnknown).toBe(false));
 		expect(result.current.branches?.hiddenTurnIds.has("t-2")).toBe(true);
 		expect(result.current.editable).toBe(true);
+		expect(queryClient.getQueryCache().find({ queryKey: ["cloud-chat-branches", "o-1", "s-1", 5] })?.gcTime).toBe(60 * 60_000);
 	});
 
 	it("holds the chat again while another shown branch is read", async () => {
