@@ -995,10 +995,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		onSettled: async (_data, error, id) => {
 			const archived = apiErrorCode(error) === "SESSION_TERMINATED";
 			if (archived) await markSessionArchived(queryClient, id, hostId);
-			await Promise.all([
-				!archived && refreshWorkspaces(),
-				queryClient.invalidateQueries({ queryKey: conversationQueryKey(id, hostId) }),
-			]);
+			const chat = { queryKey: conversationQueryKey(id, hostId) };
+			const firstReadPredatesResume = queryClient.getQueryData(chat.queryKey) === undefined;
+			await Promise.all([!archived && refreshWorkspaces(), queryClient.invalidateQueries(chat)]);
+			if (firstReadPredatesResume) await queryClient.invalidateQueries(chat, { cancelRefetch: false });
 		},
 	});
 	// True while a background resume owns the chat surface: hide the stopped

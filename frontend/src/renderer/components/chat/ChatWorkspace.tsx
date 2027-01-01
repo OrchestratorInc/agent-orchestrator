@@ -2991,10 +2991,12 @@ function ChatWorkspaceContent({
 	// A bot's chat stays open while its agent is stopped: a send resumes it (sendCommand).
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
 		!terminated && !startupReconnecting && (session?.provisionState === "failed" || (!resumingAgent && !bot));
+	const agentLocksComposer = orchestratorBlocksComposer || stoppedLocksComposer;
+	const resumingLabel = sessionRole === "orchestrator" ? "Starting the orchestrator" : "Resuming agent";
+	const sendHeldReason = sendBlockedReason ?? (agentResuming && agentLocksComposer ? resumingLabel : undefined);
 	const composerDisabled = !queueEdit?.clientMessageId && (
-		orchestratorBlocksComposer ||
+		(agentLocksComposer && !agentResuming) ||
 		(openingStarting && !session && !followUpWhileOpening) ||
-		stoppedLocksComposer ||
 		Boolean(movedToLabel) ||
 		(controllerTransitioning && !accountMoveQueues) ||
 		(newWorkDisabled && sendBlockedReason === undefined) ||
@@ -3177,7 +3179,7 @@ function ChatWorkspaceContent({
 	const translateBotError = useChatDraftTranslation();
 	const v1BotEra = Boolean(useContext(BotEraLook));
 	const botActionsEnabled = Boolean(bot && !v1BotEra && onSend && excerptsEnabled && draftPersistenceAvailable &&
-		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && (!sendBlockedReason || hostAway));
+		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && (!sendHeldReason || hostAway));
 	const replying = (sourceEchos ?? []).some((echo) => echo.delivery !== "failed" && !sourceSnapshot.items.some((item) => echoMatchesItem(echo, item, backgroundWakeQueuedTurnIds)));
 	const offer = useStableValue(useMemo(
 		() => (quietWork && !v1BotEra && onSend ? offeredReplies(sourceSnapshot, wakeTurnIds ?? daemonTurnIds(sourceSnapshot)) : undefined),
@@ -3185,7 +3187,7 @@ function ChatWorkspaceContent({
 	));
 	const offerShown = offer && !hideComposer && !pendingUserInput && !replying && !pendingReaction && pendingSteerEchoes.length === 0 &&
 		!(repliedTo?.turnId === offer.turnId && repliedTo.sent) ? offer : undefined;
-	const offerDisabled = repliedTo?.turnId === offer?.turnId || Boolean(composerDisabled || newWorkDisabled || chatLogin.locked || sendBlockedReason);
+	const offerDisabled = repliedTo?.turnId === offer?.turnId || Boolean(composerDisabled || newWorkDisabled || chatLogin.locked || sendHeldReason);
 	// Every try of a pick goes under its own id, which the host takes once: a refusal says nothing of an earlier try.
 	const quickReplySends = useRef<{ messageId: string; ids: Map<number, string>; pending: boolean }>(undefined);
 	const pickQuickReply = useStableCallback(async (index: number) => {
@@ -3665,7 +3667,7 @@ function ChatWorkspaceContent({
 										starting={(quietWork ? startupState === "provisioning" : orchestratorStarting) || arrivingInChat || cloudStarting || composerStarting || restoring}
 										restoring={restoring}
 										disabled={composerDisabled}
-										sendBlockedReason={sendBlockedReason}
+										sendBlockedReason={sendHeldReason}
 										// Signed out: nothing typed could be sent until the login takes. The box
 										// keeps its look; the agent and model can still be changed.
 										typingLocked={chatLogin.locked}
@@ -3694,7 +3696,7 @@ function ChatWorkspaceContent({
 												: terminated
 												? t("chat.archived.placeholder")
 												: agentResuming
-													? (sessionRole === "orchestrator" ? "Starting the orchestrator" : "Resuming agent")
+													? resumingLabel
 													: signInRequired && snapshot.controller.state === "stopped"
 														? t("chat.reauth.composerPlaceholder")
 														: undefined

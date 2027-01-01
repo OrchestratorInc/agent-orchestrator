@@ -6991,7 +6991,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(document.querySelector(".cursor-chat-composer[data-starting]")).toBeNull();
 	});
 
-	it("keeps history readable while a stopped agent resumes after opening", () => {
+	it("holds only sending while a stopped agent resumes after opening", async () => {
+		const onSend = vi.fn();
 		render(
 			<ChatWorkspace
 				snapshot={{
@@ -6999,6 +7000,7 @@ describe("ChatWorkspace timeline", () => {
 					controller: { state: "stopped" },
 				}}
 				agentResuming
+				onSend={onSend}
 				onResumeAgent={vi.fn()}
 				onOpenShell={vi.fn()}
 			/>,
@@ -7007,7 +7009,12 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByTestId("chat-conversation-panel")).not.toHaveAttribute("inert");
 		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
 		expect(screen.getByText("Resuming agent")).toBeInTheDocument();
-		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAttribute("contenteditable", "false");
+		const editor = screen.getByRole("combobox", { name: "Message the agent" });
+		await typeInLexicalEditor(editor, "Typed during the resume");
+		fireEvent.keyDown(editor, { key: "Enter" });
+		expect(await screen.findByText("Resuming agent")).toBeVisible();
+		expect(editor).toHaveTextContent("Typed during the resume");
+		expect(onSend).not.toHaveBeenCalled();
 	});
 
 	it("announces thread failures", () => {
