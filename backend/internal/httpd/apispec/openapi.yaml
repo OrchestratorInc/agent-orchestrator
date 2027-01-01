@@ -34752,6 +34752,8 @@ components:
           type: string
         from:
           type: string
+        told:
+          type: boolean
       required:
       - at
       type: object

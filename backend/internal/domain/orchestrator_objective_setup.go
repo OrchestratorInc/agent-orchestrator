@@ -28,11 +28,20 @@ type ObjectiveReview struct {
 	From string `json:"from,omitempty"`
 	// At is the latest edit, so several quick ones are told once.
 	At time.Time `json:"at"`
+	// Told means the note was sent. It is kept until its turn is over, in case that fails.
+	Told bool `json:"told,omitempty"`
 }
 
 // PendingObjectiveReview is the change of objective to tell the orchestrator of, if any. A cleared objective leaves nothing to look at.
 func (i *OrchestratorIdentity) PendingObjectiveReview() *ObjectiveReview {
 	if i == nil || strings.TrimSpace(i.Objective) == "" {
+		return nil
+	}
+	return i.untoldReview()
+}
+
+func (i *OrchestratorIdentity) untoldReview() *ObjectiveReview {
+	if i.ObjectiveReview == nil || i.ObjectiveReview.Told {
 		return nil
 	}
 	return i.ObjectiveReview
@@ -41,15 +50,31 @@ func (i *OrchestratorIdentity) PendingObjectiveReview() *ObjectiveReview {
 // ObjectiveReviewTold records that the orchestrator was told of an objective. An edit made since then, also one back to
 // what it knew before, is still to be told.
 func (i *OrchestratorIdentity) ObjectiveReviewTold(objective string, now time.Time) {
+	untold := i.untoldReview()
 	if i.Objective == objective {
-		i.ObjectiveReview = nil
+		if untold != nil {
+			i.ObjectiveReview = &ObjectiveReview{From: untold.From, At: untold.At, Told: true}
+		}
 		return
 	}
 	at := now.UTC()
-	if i.ObjectiveReview != nil {
-		at = i.ObjectiveReview.At
+	if untold != nil {
+		at = untold.At
 	}
 	i.ObjectiveReview = &ObjectiveReview{From: objective, At: at}
+}
+
+// ObjectiveReviewSettled records how the turn of the note about the change made at a time ended. After a failed one the
+// orchestrator still has to be told.
+func (i *OrchestratorIdentity) ObjectiveReviewSettled(at time.Time, failed bool) {
+	review := i.ObjectiveReview
+	if review == nil || !review.Told || !review.At.Equal(at) {
+		return
+	}
+	i.ObjectiveReview = nil
+	if failed {
+		i.ObjectiveReview = &ObjectiveReview{From: review.From, At: review.At}
+	}
 }
 
 // OrchestratorIdentityEdit changes the fields of an orchestrator's identity that are set.
@@ -179,8 +204,8 @@ func (cfg *ProjectConfig) changeObjective(objective, template string, now time.T
 
 func (i *OrchestratorIdentity) noteObjectiveChange(before string, now time.Time) {
 	from := before
-	if i.ObjectiveReview != nil {
-		from = i.ObjectiveReview.From
+	if untold := i.untoldReview(); untold != nil {
+		from = untold.From
 	}
 	if from == i.Objective {
 		i.ObjectiveReview = nil
@@ -194,6 +219,10 @@ func (i *OrchestratorIdentity) noteObjectiveChange(before string, now time.Time)
 func (i *OrchestratorIdentity) saveObjectiveRules(rules string, withObjective bool) {
 	i.ObjectiveRules, i.ObjectiveRulesFor = rules, ""
 	if rules == "" || withObjective || i.ObjectiveReview == nil {
+		return
+	}
+	if i.ObjectiveReview.Told {
+		i.ObjectiveReview = nil
 		return
 	}
 	i.ObjectiveRulesFor = i.ObjectiveReview.From

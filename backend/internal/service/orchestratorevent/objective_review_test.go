@@ -18,10 +18,12 @@ type objectiveRig struct {
 	keys    map[string]bool
 	refuse  error
 	asks    bool
+	// sent is what became of the last note.
+	sent domain.OpeningQuestion
 }
 
 func newObjectiveRig(t *testing.T) *objectiveRig {
-	r := &objectiveRig{flow: newFlow(t), keys: map[string]bool{}}
+	r := &objectiveRig{flow: newFlow(t), keys: map[string]bool{}, sent: domain.OpeningQuestion{Sent: true}}
 	r.editConfig(func(c *domain.ProjectConfig) {
 		c.Identity = &domain.OrchestratorIdentity{SetUp: true, Objective: "Review PRs", ObjectiveRules: "- review"}
 	})
@@ -33,6 +35,8 @@ func newObjectiveRig(t *testing.T) *objectiveRig {
 			r.keys[key], r.notes = true, append(r.notes, text)
 		}
 		return nil
+	}, Sent: func(context.Context, domain.ProjectID, domain.SessionID, string) (domain.OpeningQuestion, error) {
+		return r.sent, nil
 	}, AsksBetweenTurns: func(domain.SessionID) bool { return r.asks }})
 	return r
 }
@@ -164,4 +168,27 @@ func TestANoteWhoseTurnFailedIsTriedAgainLater(t *testing.T) {
 	r.refuse = nil
 	r.objective("Cut cloud costs")
 	r.tick(time.Hour, 2, "a newer edit")
+}
+
+func TestANoteWhoseTurnFailsLaterIsSentAgain(t *testing.T) {
+	r := newObjectiveRig(t)
+	r.sent = domain.OpeningQuestion{Sent: true, Running: true}
+	r.objective("Merge green PRs")
+	r.tick(time.Minute, 1, "sent")
+	r.tick(2*time.Minute, 1, "its turn runs")
+	r.keys = map[string]bool{}
+	r.sent = domain.OpeningQuestion{Lost: true}
+	r.tick(3*time.Minute, 1, "its turn failed")
+	r.tick(4*time.Minute, 1, "right after")
+	r.tick(3*time.Minute+objectiveFailedRetry, 2, "later")
+	r.lastNoteSays("It was: Review PRs", "It is now: Merge green PRs")
+	// It fails again, so the next wait is longer.
+	r.keys = map[string]bool{}
+	r.tick(20*time.Minute, 2, "its turn failed again")
+	r.tick(20*time.Minute+objectiveFailedRetry, 2, "after the first wait")
+	r.sent = domain.OpeningQuestion{Sent: true}
+	r.tick(20*time.Minute+2*objectiveFailedRetry, 3, "after twice that")
+	r.tick(2*time.Hour, 3, "its turn ended well")
+	r.sent = domain.OpeningQuestion{Lost: true}
+	r.tick(24*time.Hour, 3, "nothing left to tell")
 }

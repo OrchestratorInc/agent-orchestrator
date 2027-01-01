@@ -346,7 +346,12 @@ func TestPRWatchBudgetAndPagination(t *testing.T) {
 	if baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits); err != nil || !strings.Contains(baseline, `"head":"a"`) {
 		t.Fatalf("baseline beyond budget = %q, %v; want the PR read all the same", baseline, err)
 	}
-	if len(f.provider.batches) != 2 || f.provider.threadReads != 1 || f.matched != 0 {
+	f.provider.threads[key] = ports.WatchedThreads{Read: 1, Total: 1, Mine: 1}
+	if baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchAddressed); err != nil || !strings.Contains(baseline, `"sawOpen":true`) {
+		t.Fatalf("baseline of an open comment beyond budget = %q, %v", baseline, err)
+	}
+	f.provider.threads[key] = ports.WatchedThreads{Read: 100, Total: 101, Partial: true, Before: "cursor", Mine: 1, Resolved: 1}
+	if len(f.provider.batches) != 3 || f.provider.threadReads != 2 || f.matched != 0 {
 		t.Fatal("budget exceeded or partial result matched")
 	}
 	f.provider.allowance.Limit = 5000

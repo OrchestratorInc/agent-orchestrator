@@ -184,14 +184,14 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event dom
 		return "", errors.New("GitHub did not return the PR head")
 	}
 	base := seen{Looked: true, Head: pr.HeadSHA, ReviewRequest: pr.ReviewRequestID}
-	if event == domain.PRWatchAddressed && w.allowed(ctx, now, 1) {
-		// Without this read the watch still works: it waits until a poll sees an unanswered thread.
-		if threads, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, ""); err != nil {
+	if event == domain.PRWatchAddressed {
+		threads, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, "")
+		if err != nil {
 			w.pause(err, now)
-		} else {
-			w.count(cost, now)
-			base.SawOpen = threads[ref.Key()].Open() > 0
+			return "", err
 		}
+		w.count(cost, now)
+		base.SawOpen = threads[ref.Key()].Open() > 0
 	}
 	data, err := json.Marshal(base)
 	return string(data), err

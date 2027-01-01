@@ -279,7 +279,7 @@ func (s *Service) SendObjectiveReview(ctx context.Context, project domain.Projec
 	if _, greeting := s.greeting.Load(string(project)); greeting {
 		return errors.New("its first greeting is on the way")
 	}
-	messageID := OrchestratorGreetingMessagePrefix + string(project) + ":objective:" + key
+	messageID := objectiveReviewMessageID(project, key)
 	note, err := s.openingNote(ctx, id, messageID)
 	if err != nil || note.Sent {
 		return err
@@ -292,6 +292,19 @@ func (s *Service) SendObjectiveReview(ctx context.Context, project domain.Projec
 		return errors.Errorf("%w: %w", domain.ErrNoteTurnFailed, err)
 	}
 	return err
+}
+
+// ObjectiveReviewNote tells how the note about a change of objective fared: its own one, or the first greeting that covered it.
+func (s *Service) ObjectiveReviewNote(ctx context.Context, project domain.ProjectID, id domain.SessionID, key string) (domain.OpeningQuestion, error) {
+	note, err := s.openingNote(ctx, id, objectiveReviewMessageID(project, key))
+	if err != nil || note.Sent || note.Lost {
+		return note, err
+	}
+	return s.openingNote(ctx, id, OrchestratorGreetingMessagePrefix+string(project))
+}
+
+func objectiveReviewMessageID(project domain.ProjectID, key string) string {
+	return OrchestratorGreetingMessagePrefix + string(project) + ":objective:" + key
 }
 
 // sendOrchestratorNote sends a hidden note in the background, once the orchestrator's chat is up, and tells then, if any,

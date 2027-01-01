@@ -225,6 +225,15 @@ func (s *Store) ObjectiveReviewTold(ctx context.Context, id, objective string) e
 	return err
 }
 
+// ObjectiveReviewSettled records how the turn of the note about a change of objective ended.
+func (s *Store) ObjectiveReviewSettled(ctx context.Context, id string, at time.Time, failed bool) error {
+	_, err := s.updateProjectIdentity(ctx, id, "settle objective review", func(config *domain.ProjectConfig) (bool, error) {
+		config.Identity.ObjectiveReviewSettled(at, failed)
+		return false, nil
+	})
+	return err
+}
+
 // updateProjectIdentity edits a project's config, with its identity never nil, against the one stored at the time of the
 // write. edit reports whether the orchestrator's prompt changed, which bumps its identity revision.
 func (s *Store) updateProjectIdentity(ctx context.Context, id, what string, edit func(*domain.ProjectConfig) (bool, error)) (bool, error) {

@@ -1010,7 +1010,7 @@ func (q *Queries) RearmOrchestratorPRWatch(ctx context.Context, id string) (int6
 
 const reopenOrchestratorPRWatchesCanceledAt = `-- name: ReopenOrchestratorPRWatchesCanceledAt :execrows
 UPDATE orchestrator_follow_ups
-SET status = 'open', closed_at = NULL, due_at = NULL, outcome = ''
+SET status = 'open', closed_at = NULL
 WHERE orchestrator_follow_ups.project_id = ?1 AND orchestrator_follow_ups.status = 'canceled' AND orchestrator_follow_ups.target_kind = 'pr' AND orchestrator_follow_ups.requested_by = 'orchestrator'
   AND orchestrator_follow_ups.closed_at = ?2
   AND NOT EXISTS (
@@ -1027,6 +1027,7 @@ type ReopenOrchestratorPRWatchesCanceledAtParams struct {
 }
 
 // The watches CancelOpenOrchestratorPRWatchesByProject canceled at one time, unless the PR is watched for that event again.
+// One that had matched is still due, so its news is told.
 func (q *Queries) ReopenOrchestratorPRWatchesCanceledAt(ctx context.Context, arg ReopenOrchestratorPRWatchesCanceledAtParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, reopenOrchestratorPRWatchesCanceledAt, arg.ProjectID, arg.CanceledAt)
 	if err != nil {

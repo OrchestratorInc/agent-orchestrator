@@ -643,6 +643,10 @@ func TestAnObjectivesWatchesEndWithItAndComeBack(t *testing.T) {
 		}
 	}
 	set("Cut cloud costs", domain.FollowUpOpen)
+	merged := watch("acme/web#4", "closed", domain.FollowUpRequestedByOrchestrator)
+	if ok, err := f.store.MatchPRWatch(f.ctx, merged, "It was merged.", "", f.now); err != nil || !ok {
+		t.Fatalf("match = %v, %v", ok, err)
+	}
 	set("", domain.FollowUpCanceled)
 	if open, err := f.store.ListOpenPRWatches(f.ctx); err != nil || len(open) != 1 || open[0].ID != users {
 		t.Fatalf("looked at without an objective: %+v, %v; want the user's watch", open, err)
@@ -656,6 +660,9 @@ func TestAnObjectivesWatchesEndWithItAndComeBack(t *testing.T) {
 	set("Review PRs", domain.FollowUpOpen)
 	if got := f.followUp(needs).Status; got != domain.FollowUpOpen {
 		t.Fatalf("its own follow-up on a PR the user asked about is %s", got)
+	}
+	if got := f.followUp(merged); got.Status != domain.FollowUpOpen || got.Outcome == "" || got.DueAt.IsZero() {
+		t.Fatalf("news that waited when the objective was cleared is lost: %+v", got)
 	}
 }
 
