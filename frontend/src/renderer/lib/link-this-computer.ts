@@ -58,7 +58,7 @@ export async function linkThisComputer(
 	options: { url?: string; label?: string; ifListed?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ hostId: string; added: boolean }> {
 	const startedAt = signOuts;
-	const directory = await readAccountHostDirectory(cloudBaseUrl);
+	const directory = await readAccountHostDirectory(cloudBaseUrl, accountId);
 	const listedHost = directory.hosts.find((host) => host.hostId === hostId);
 	const listed = listedHost !== undefined;
 	if (options.url === undefined && !options.label && !directory.fixedAddresses) return { hostId: "", added: false };
