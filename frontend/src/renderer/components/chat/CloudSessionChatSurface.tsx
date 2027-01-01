@@ -79,7 +79,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { cloudCatalogModel, cloudCatalogOffers, sameCloudModel } from "../../lib/cloud-model-catalog";
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
-import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
+import { useCloudNextAccount, useCloudSessionAccountSwitch } from "../SessionAccountSummary";
 import { ComposerErrorNotice, switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
@@ -2534,6 +2534,8 @@ export function CloudSessionChatSurface({
 	const cloudSwitch = useCloudAgentSwitch(session);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
 	const pendingSwitch = chosenSwitch?.harness !== session.provider ? chosenSwitch : undefined;
+	const nextAccount = useCloudNextAccount(session, pendingSwitch?.harness, accountSwitch);
+	const accountError = accountSwitch.error || nextAccount.error;
 	// A pick whose agent the session now runs is done; one is dropped when another tab
 	// comes forward, so a message typed on coming back cannot go to an agent no longer meant.
 	useEffect(() => {
@@ -3127,7 +3129,8 @@ export function CloudSessionChatSurface({
 		harnessView: "cloud",
 		pendingPermissionModes: sessionApprovalModes,
 		account,
-	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
+		pendingAccount: newWorkDisabled ? undefined : nextAccount.choice,
+	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, newWorkDisabled, nextAccount.choice, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
 	const pickerModels = useMemo(() => [
 		...listedModels,
 		...(fallbackCatalog ? unavailableCloudModels(session.provider, fallbackCatalog) : [])
@@ -3637,11 +3640,11 @@ export function CloudSessionChatSurface({
 							message={apiErrorMessage(switchError)}
 							onDismiss={() => setSwitchError(undefined)}
 						/>
-					) : accountSwitch.error ? (
+					) : accountError ? (
 						<ComposerErrorNotice
 							title={appI18n.t("settings.agentAccounts.switchFailed")}
-							message={accountSwitch.error}
-							onDismiss={accountSwitch.clearError}
+							message={accountError}
+							onDismiss={accountSwitch.error ? accountSwitch.clearError : nextAccount.clearError}
 						/>
 					) : showHeldQueueNotice && heldQueueNotice ? (
 						<>
