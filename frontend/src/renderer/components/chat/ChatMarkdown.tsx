@@ -1509,7 +1509,7 @@ const COMPONENTS: Components = {
 	// Wide tables scroll inside their own container so the conversation column
 	// never scrolls sideways.
 	table: ({ children }) => (
-		<div data-no-swipe-nav="" className="my-2.5 overflow-x-auto rounded-lg border border-border">
+		<div data-markdown="table-scroller" data-no-swipe-nav="" className="my-2.5 overflow-x-auto rounded-panel border border-border">
 			<table className="w-full border-collapse text-xs">{children}</table>
 		</div>
 	),
