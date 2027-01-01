@@ -16,6 +16,8 @@ export interface SharedComposerStripProps {
 	people: readonly SharedPerson[];
 	collaboration: CloudCpCollaboration;
 	canWrite: boolean;
+	/** They may already edit once they have a seat, so there is no write access to ask for. */
+	seatRequired?: boolean;
 	/** This person has text in their own composer, and whether they keep it to themselves. */
 	writing: boolean;
 	hidden: boolean;
@@ -38,7 +40,7 @@ export interface SharedComposerStripProps {
  * person's own, and requests to write.
  */
 export function SharedComposerStrip(props: SharedComposerStripProps) {
-	const { people, collaboration, canWrite, waitingFor, onDecide, decidingId, error } = props;
+	const { people, collaboration, canWrite, seatRequired, waitingFor, onDecide, decidingId, error } = props;
 	const { t } = useTranslation();
 	return (
 		<div
@@ -68,7 +70,7 @@ export function SharedComposerStrip(props: SharedComposerStripProps) {
 				<div className="flex min-h-10 min-w-0 items-center gap-2 py-1.5 pr-1.5 pl-3">
 					<Presence people={people} />
 					<span className="ml-auto flex shrink-0 items-center gap-0.5">
-						{canWrite ? <WriterControls {...props} /> : <AskToWrite {...props} />}
+						{canWrite ? <WriterControls {...props} /> : seatRequired ? null : <AskToWrite {...props} />}
 					</span>
 				</div>
 			) : null}

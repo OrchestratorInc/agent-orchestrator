@@ -113,6 +113,7 @@ import { SharedComposerStrip, SharedDraftReader } from "./SharedComposerStrip";
 import { useSharedComposer } from "./useSharedComposer";
 import type { SharedPerson } from "../../lib/person-color";
 import { flushSync } from "react-dom";
+import { SeatRequiredNotice } from "./SeatRequiredNotice";
 import { MentionTintContext, type MentionTint } from "./MentionChip";
 import type { ComposerMentionSource } from "./ChatComposer";
 import type { ComposerBot } from "./botMentions";
@@ -2743,6 +2744,7 @@ export function CloudSessionChatSurface({
 			people={together.people}
 			collaboration={collaboration}
 			canWrite={!readOnly}
+			seatRequired={live.youSeatRequired === true}
 			waitingFor={waitingFor}
 			writing={together.draft.writing}
 			hidden={together.draft.hidden}
@@ -3651,14 +3653,20 @@ export function CloudSessionChatSurface({
 									type="button"
 									variant="link"
 									className="mt-1"
-									disabled={retryStart.isPending || startRequestInFlight || newWorkDisabled}
+									disabled={retryStart.isPending || startRequestInFlight || newWorkDisabled || live?.youSeatRequired === true}
 									onClick={() => { if (!retryStart.isPending && !newWorkDisabled) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id, failureKey }); }}
 								>
 									{appI18n.t(retryStart.isPending || startRequestInFlight ? "chat.startup.retrying" : "chat.controller.retry")}
 								</Button>
 							)}
 						/>
+						{live?.youSeatRequired && cloud ? <SeatRequiredNotice orgId={cloud.orgId} /> : null}
 						{sharedNotice}
+						</>
+					) : live?.youSeatRequired && cloud ? (
+						<>
+							<SeatRequiredNotice orgId={cloud.orgId} />
+							{sharedNotice}
 						</>
 					) : planRefusal?.key === refusalKey || sharedNotice ? (
 						<>
@@ -3680,6 +3688,8 @@ export function CloudSessionChatSurface({
 				? appI18n.t("chat.shared.archived")
 				: session.isTerminated === true && restoreInFlight
 				? appI18n.t("shell.restoringSession")
+				: readOnly && live?.youSeatRequired
+				? appI18n.t("chat.seat.placeholder")
 				: readOnly
 				? appI18n.t(myRole === "viewer" ? "chat.shared.viewOnly" : "chat.shared.checkingAccess")
 				// The attached notice already names the writer and the place in line.

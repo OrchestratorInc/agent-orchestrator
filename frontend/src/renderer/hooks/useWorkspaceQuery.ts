@@ -1166,6 +1166,7 @@ export function workspaceShareOf(items: CloudCpSharedProject[]): WorkspaceShare 
 		viaTeamName: first.viaTeamName || undefined,
 		...(whole ? { wholeProject: source(whole) } : {}),
 		sessions,
+		...(items.some((item) => item.seat?.required) ? { seatRequired: true } : {}),
 	};
 }
 
