@@ -20425,6 +20425,14 @@ components:
         ownerName:
           type: string
           description: The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it.
+        parentSessionId:
+          type: string
+          format: uuid
+          description: >-
+            The orchestrator session this one belongs to, always in the same
+            project: the one that started it, or the project's orchestrator
+            that adopted it when it was created. Omitted for a session
+            without one, and by older control planes.
         outputType:
           $ref: "#/components/schemas/SessionOutputType"
         artifactCount:

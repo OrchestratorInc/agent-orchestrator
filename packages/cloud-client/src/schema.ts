@@ -9810,6 +9810,11 @@ export interface components {
             };
             /** @description The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it. */
             ownerName?: string;
+            /**
+             * Format: uuid
+             * @description The orchestrator session this one belongs to, always in the same project: the one that started it, or the project's orchestrator that adopted it when it was created. Omitted for a session without one, and by older control planes.
+             */
+            parentSessionId?: string;
             outputType?: components["schemas"]["SessionOutputType"];
             /** @description How many committed artifact files the session has, on the session read and list routes while the deployment keeps artifacts. */
             artifactCount?: number;

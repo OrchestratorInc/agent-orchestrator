@@ -51,6 +51,7 @@ import {
 	type SessionArtifact,
 	toAgentProvider,
 	isWorkerTarget,
+	parentOrchestratorProject,
 	toKanbanColumn,
 	toProjectKind,
 	toSessionActivity,
@@ -863,6 +864,7 @@ export function toCloudWorkspaceSession(
 		autoInjectReview: session.autoInjectReview ?? true,
 		terminateOnPrMerge: session.terminateOnPrMerge ?? true,
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
 		runtimeConnected: session.runtimeConnected,
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -1791,11 +1793,27 @@ export function useRemoteSessionProject(sessionId: string, hostId?: string) {
 	}).data;
 }
 
+export type ParentOrchestrator = {
+	project: Pick<WorkspaceSummary, "id" | "hostId" | "cloudOrchestratorMode"> & { identity: NonNullable<WorkspaceSummary["identity"]> };
+	orchestrator?: WorkspaceSession;
+};
+
+function selectParentOrchestrator(workspaces: WorkspaceSummary[], session: WorkspaceSession | undefined): ParentOrchestrator | undefined {
+	const project = parentOrchestratorProject(session, workspaces);
+	if (!project?.identity) return undefined;
+	return {
+		project: { id: project.id, hostId: project.hostId, cloudOrchestratorMode: project.cloudOrchestratorMode, identity: project.identity },
+		orchestrator: newestActiveOrchestrator(project.sessions),
+	};
+}
+
 export type WorkspaceScope = {
 	project?: Pick<WorkspaceSummary, "id" | "kind" | "name" | "orchestratorAgent" | "standaloneAgent" | "identity" | "shared" | "cloudOrchestratorMode">;
 	hasWorkerSessions: boolean;
 	session?: WorkspaceSession;
 	orchestrator?: WorkspaceSession;
+	/** The orchestrator that started the routed session, whichever project it is in. */
+	parent?: ParentOrchestrator;
 	/** The terminal orchestrator the routed Chat one took over from. */
 	terminalOrchestratorId?: string;
 	/** The Chat orchestrator that took over from the routed terminal one. */
@@ -1832,6 +1850,7 @@ function selectWorkspaceScope(
 		session,
 		hasWorkerSessions: workspace ? workerSessions(workspace.sessions).length > 0 : false,
 		orchestrator: workspace ? newestActiveOrchestrator(workspace.sessions) : undefined,
+		parent: selectParentOrchestrator(workspaces, session),
 		terminalOrchestratorId: workspace && session ? earlierTerminalOrchestrator(workspace.sessions, session)?.id : undefined,
 		chatOrchestratorId: workspace && session ? newerChatOrchestrator(workspace.sessions, session)?.id : undefined,
 	};
@@ -1852,17 +1871,23 @@ export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId
 	const needsCloudLookup = !hostId && !(local.data?.project || local.data?.session);
 	const cloud = useCloudProjectsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
 	const cloudSessions = useCloudSessionsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
+	const shared = useSharedCloudWorkspacesQuery({ enabled: needsCloudLookup && Boolean(sessionId), subscribed: needsCloudLookup });
 	const { org, ready } = useCloudOrg();
 	const cloudScope = useMemo(() => {
 		if (!ready || !org?.id || !cloud.data) return undefined;
 		const workspaces = cloud.data.map((project) => toCloudWorkspace(project, cloudSessions.data ?? [], org.id));
 		return selectWorkspaceScope(workspaces, projectId, sessionId);
 	}, [cloud.data, cloudSessions.data, org?.id, projectId, ready, sessionId]);
+	const sharedParent = useMemo(
+		() => sessionId && shared.data ? selectWorkspaceScope(shared.data, undefined, sessionId).parent : undefined,
+		[sessionId, shared.data],
+	);
 	// Match useWorkspaceQuery's local-first semantics: do not reveal cloud
 	// records before the local workspace query has resolved successfully.
-	const data = local.data?.project || local.data?.session || !local.isSuccess
+	const own = local.data?.project || local.data?.session || !local.isSuccess
 		? local.data
 		: cloudScope ?? local.data;
+	const data = useMemo(() => own && !own.session && sharedParent ? { ...own, parent: sharedParent } : own, [own, sharedParent]);
 	return hostId ? remote : withQueryFields(local, { data });
 }
 

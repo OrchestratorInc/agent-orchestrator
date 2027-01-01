@@ -1065,6 +1065,61 @@ describe("useWorkspaceScope board presentation", () => {
 	});
 });
 
+describe("useWorkspaceScope parent orchestrator", () => {
+	const identity = { name: "Nova", color: "blue", nameSet: true, setUp: true };
+	const daemonLists = {
+		projects: [{ id: "home", name: "Home", path: "/home", identity }, { id: "other", name: "Other", path: "/other", identity: { ...identity, name: "Juno" } }],
+		sessions: [
+			{ id: "nova", projectId: "home", kind: "orchestrator", status: "working" },
+			{ id: "juno", projectId: "other", kind: "orchestrator", status: "working" },
+			{ id: "worker", projectId: "other", kind: "worker", status: "working", parentSessionId: "nova" },
+			{ id: "own", projectId: "other", kind: "worker", status: "working" },
+		],
+	};
+	const cloudProject = { id: "cloud-1", displayName: "Cloud project", identity, orchestratorMode: "v2" };
+	const cloudWorker = { id: "cloud-worker", projectId: "cloud-1", kind: "worker", status: "working", parentSessionId: "cloud-home" };
+	const cloudHome = { id: "cloud-home", projectId: "cloud-1", kind: "orchestrator", status: "working" };
+
+	it("finds a local worker's parent in another project, and none for a worker without one", async () => {
+		respondWith({ projects: { data: { projects: daemonLists.projects } }, sessions: { data: { sessions: daemonLists.sessions } } });
+		const { result } = renderHook(() => ({ child: useWorkspaceScope(undefined, "worker").data, own: useWorkspaceScope(undefined, "own").data }), { wrapper });
+		await waitFor(() => expect(result.current.child?.parent).toMatchObject({ project: { id: "home", identity: { name: "Nova" } }, orchestrator: { id: "nova" } }));
+		expect(result.current.own?.session?.id).toBe("own");
+		expect(result.current.own?.parent).toBeUndefined();
+	});
+
+	it("keeps the host of a remote worker's parent", async () => {
+		remoteGetMock.mockImplementation(async (path: string) => ({ data: path.endsWith("/projects") ? { projects: daemonLists.projects } : { sessions: daemonLists.sessions } }));
+		const { result } = renderHook(() => useWorkspaceScope(undefined, "worker", "box-a"), { wrapper });
+		await waitFor(() => expect(result.current.data?.parent).toMatchObject({ project: { id: "home", hostId: "box-a" }, orchestrator: { id: "nova" } }));
+	});
+
+	it.each([
+		{ name: "listed", sessions: [cloudWorker, cloudHome], orchestrator: "cloud-home" },
+		{ name: "past the list's newest sessions", sessions: [cloudWorker], orchestrator: undefined },
+	])("finds a Cloud worker's parent $name", async ({ sessions, orchestrator }) => {
+		cloudState.ready = true;
+		cloudState.org = { id: "org-1" };
+		respondWith({});
+		listProjectsMock.mockResolvedValue({ items: [cloudProject] });
+		listSessionsMock.mockResolvedValue({ items: sessions });
+		const { result } = renderHook(() => useWorkspaceScope(undefined, "cloud-worker"), { wrapper });
+		await waitFor(() => expect(result.current.data?.parent?.project).toMatchObject({ id: "cloud-1", identity: { name: "Nova" } }));
+		expect(result.current.data?.parent?.orchestrator?.id).toBe(orchestrator);
+	});
+
+	it("finds the parent of a worker in a Cloud project shared with this person", async () => {
+		cloudState.ready = true;
+		cloudState.org = { id: "org-1" };
+		respondWith({});
+		listProjectsMock.mockResolvedValue({ items: [] });
+		listSharedProjectsMock.mockResolvedValue({ shared: [{ grant: { id: "g", role: "editor" }, project: { ...cloudProject, orgId: "org-owner" }, sharedByName: "Owner" }] });
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [cloudWorker, cloudHome] });
+		const { result } = renderHook(() => useWorkspaceScope(undefined, "cloud-worker"), { wrapper });
+		await waitFor(() => expect(result.current.data?.parent).toMatchObject({ project: { id: "cloud-1" }, orchestrator: { id: "cloud-home" } }));
+	});
+});
+
 describe("useWorkspacePolling", () => {
 	it("polls once per interval however many components subscribe", async () => {
 		vi.useFakeTimers();

@@ -3567,6 +3567,7 @@
 	"shell.earlierTerminalChat": "Прежний чат в терминале",
 	"shell.newerChat": "Более новый чат",
 	"shell.openOrchestrator": "Открыть оркестратор",
+	"shell.openNamedOrchestrator": "Открыть {{name}}",
 	"shell.orchestrator": "Оркестратор",
 	"shell.orchestratorPreview.thisComputer": "Этот компьютер",
 	"shell.orchestratorNewReply": "Новый ответ",

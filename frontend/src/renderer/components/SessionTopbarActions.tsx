@@ -7,6 +7,8 @@ import type { OpenTargetId } from "../../shared/editor-handoff";
 import { useSettings } from "../hooks/useSettings";
 import { useSavedTerminal } from "../hooks/useSavedTerminal";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { shownParentOrchestrator } from "../hooks/useParentOrchestrator";
 import { useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { useUiStore } from "../stores/ui-store";
@@ -40,6 +42,7 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
+import { projectBotTarget } from "./projectbots/ProjectBotsSidebar";
 import { FreeCloudChip } from "./FreeCloud";
 
 const newerChatKey = (chatId: string) => `ao.newerChat.${chatId}`;
@@ -83,6 +86,7 @@ export function SessionTopbarActions({
 	const { settings } = useSettings(undefined, false);
 	const orchestrator = workspaceScope?.orchestrator;
 	const inV2 = settings?.orchestratorMode === "v2";
+	const parent = shownParentOrchestrator(workspaceScope, useOrchestratorMode());
 	const terminalOrchestratorId = inV2 ? undefined : workspaceScope?.terminalOrchestratorId;
 	const chatOrchestratorId = inV2 ? undefined : workspaceScope?.chatOrchestratorId;
 	const opensTerminal = settings && currentSessionId && routeParams.sessionId === currentSessionId && terminalOrchestratorId && window.localStorage.getItem(newerChatKey(currentSessionId)) === null ? terminalOrchestratorId : undefined;
@@ -109,15 +113,19 @@ export function SessionTopbarActions({
 		orchestrator: supportsProjectActions ? orchestrator : undefined,
 		viewing: isOrchestrator,
 	});
-	// ⌘⇧O / Ctrl+Shift+G does what the Orchestrator button does for the
-	// project in scope: open, resume, or spawn. The board registers the same
+	// ⌘⇧O / Ctrl+Shift+G does what the orchestrator crumb does, or without one
+	// the Orchestrator button for the project in scope: open, resume, or spawn. The board registers the same
 	// shortcut, but a session page and the board are never mounted together,
 	// so it fires once. No-op without a project (root board).
 	useSessionShortcut("open-orchestrator", () => {
+		if (parent) {
+			void navigate(projectBotTarget(parent.project));
+			return;
+		}
 		if (!supportsProjectActions || startingOrchestrator) return;
 		openOrchestrator();
 	});
-	useSessionMenuAvailable("open-orchestrator", !isOrchestrator && supportsProjectActions && !isSpawning && !isProjectRestarting && !isProvisioning);
+	useSessionMenuAvailable("open-orchestrator", Boolean(parent) || (!isOrchestrator && supportsProjectActions && !isSpawning && !isProjectRestarting && !isProvisioning));
 	const orchestratorTooltip = isProjectRestarting ? t("shell.restarting") : isSpawning
 		? t("shell.spawning") : orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestrator");
 	const orchestratorTooltipShortcut = !isProjectRestarting && !isSpawning && orchestrator ? "open-orchestrator" : undefined;
@@ -143,8 +151,8 @@ export function SessionTopbarActions({
 			{/* While the org runs on the free hour, the minutes it has left. */}
 			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
-			{/* A worker's way back to its orchestrator leads the row. */}
-			{!isOrchestrator && supportsProjectActions && settings?.orchestratorMode !== "v2" ? (
+			{/* A worker's way back to its orchestrator, unless the crumb before its tab is one. */}
+			{!isOrchestrator && supportsProjectActions && !parent && (!inV2 || session) ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<span className="inline-flex" style={noDragStyle}>
