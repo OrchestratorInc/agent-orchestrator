@@ -368,10 +368,14 @@ describe("VideoPlayer", () => {
 		expect(play).toHaveBeenCalledTimes(1);
 	});
 
-	it("reports a failed load", () => {
+	it("reports a failed load once reloading has failed too", async () => {
 		const onError = vi.fn();
 		const video = renderPlayer({ onError });
 		fireEvent.error(video);
+		await act(async () => {});
+		expect(onError).not.toHaveBeenCalled();
+		fireEvent.error(video);
+		await act(async () => {});
 		expect(onError).toHaveBeenCalledTimes(1);
 	});
 
