@@ -278,3 +278,13 @@ it("holds a short form back until its required fields are filled", async () => {
 	await act(async () => byLabel("Send").props.onPress());
 	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", { db: "ao_test" });
 });
+
+it("leaves a blank optional number out of a short form's answer", async () => {
+	const fields: RequestDockModel["fields"] = [
+		{ name: "mode", property: { type: "string", default: "fast" }, required: true },
+		{ name: "limit", property: { type: "integer" }, required: false },
+	];
+	const props = render({ model: model({ pages: [page({ question: "Set up", options: [], propertyName: undefined })], fields }) });
+	await act(async () => byLabel("Send").props.onPress());
+	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", { mode: "fast" });
+});
