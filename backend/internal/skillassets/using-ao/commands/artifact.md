@@ -50,6 +50,20 @@ Before/after pictures and recordings for a PR go on the PR, not here:
 A chart, table, or diagram that answers a question in a chat goes in the thread
 (`html_render`), not here.
 
+## Videos
+
+Save a video as MP4 (H.264 and AAC) with its index first and a keyframe every 2
+seconds, so it starts and seeks quickly for everyone who opens it:
+
+```bash
+ffmpeg -i in.mov -vf "scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p" \
+  -c:v libx264 -crf 20 -maxrate 6M -bufsize 12M -force_key_frames "expr:gte(t,n_forced*2)" \
+  -c:a aac -b:a 128k -movflags +faststart out.mp4
+```
+
+With Remotion, render with `--gop=60 --max-rate=6M --buffer-size=12M`. Skip this
+when there is no `ffmpeg`: do not install it for this. The video still plays.
+
 ## What registering does
 
 Only registered files are listed as the session's artifacts. Other files stay in
