@@ -323,6 +323,31 @@ it("picks up a permission mode switched elsewhere", async () => {
 	expect(modeShown()).toBe("dontAsk");
 });
 
+it("picks up a mode changed during an opening options read without downloading the transcript again", async () => {
+	fixture.options = [modeOption("default")];
+	await open("opening-options-overlap");
+	await act(async () => { await conversation.loadTurnOptions(); });
+	fixture.request.mockClear();
+	const readTranscript = () => paths().includes("");
+	let release!: () => void;
+	fixture.readGate = new Promise((resolve) => { release = resolve; });
+	vi.useFakeTimers();
+	try {
+		await act(async () => { conversation.syncTurnSettings("optionsOnly"); });
+		fixture.options = [modeOption("dontAsk")];
+		await act(async () => { conversation.syncTurnSettings("optionsOnly"); });
+		await act(async () => { release(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+		expect(modeShown()).toBe("dontAsk");
+		expect(readTranscript()).toBe(false);
+		await act(async () => { conversation.syncTurnSettings(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+		expect(readTranscript()).toBe(true);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it("reads nothing while a pick of its own is being saved", async () => {
 	fixture.options = [modeOption("default")];
 	await open("synced-while-saving");

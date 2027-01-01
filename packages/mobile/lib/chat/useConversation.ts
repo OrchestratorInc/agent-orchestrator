@@ -192,7 +192,7 @@ export type MobileConversation = {
 	 * neither, so an open chat asks (see TURN_SETTINGS_POLL_MS). Skipped while a
 	 * pick of this phone's is being saved, and an answer that crossed one is dropped.
 	 */
-	syncTurnSettings(): void;
+	syncTurnSettings(mode?: "optionsOnly"): void;
 	/**
 	 * With `providerSwitch`, the chat switches to that agent and sends to it in
 	 * one request. `id` is the send's `clientMessageId` when the caller needs it
@@ -794,7 +794,7 @@ export function useMobileConversation(
 	}, [cacheKey, cfg, hasConversation, sessionId, skills, unavailable]);
 
 	// The newest syncTurnSettings, for the event stream's listener (defined below).
-	const syncTurnSettingsRef = useRef<() => void>(() => {});
+	const syncTurnSettingsRef = useRef<MobileConversation["syncTurnSettings"]>(() => {});
 	// A pushed frame goes on the newest pages, or asks for a read where it cannot
 	// be applied safely (see applyConversationRows).
 	applyRows.current = (frame, prior) => {
@@ -1420,10 +1420,10 @@ export function useMobileConversation(
 		[withConnection, runAction, sessionId],
 	);
 
-	const syncTurnSettings = useCallback(() => {
+	const syncTurnSettings = useCallback((mode?: "optionsOnly") => {
 		const writes = settingsWrites.current;
 		if (!cfg || unavailable || !hasConversation || writes.open) return;
-		scheduleRefresh();
+		if (mode !== "optionsOnly") scheduleRefresh();
 		// The agent's options: only once this chat has a catalog of its own (the
 		// screen's load owns the first one), and only for the agent it was read for.
 		if (!turnOptionsLoaded.current) return;
@@ -1446,7 +1446,7 @@ export function useMobileConversation(
 			rememberTurnOptions(cacheKey, { models, configOptions: options }, harness);
 		}, () => {}).finally(() => {
 			if (turnOptionsSyncing.current === syncing) turnOptionsSyncing.current = undefined;
-			if (syncing.again && mounted.current) syncTurnSettingsRef.current();
+			if (syncing.again && mounted.current) syncTurnSettingsRef.current("optionsOnly");
 		});
 	}, [cacheKey, cfg, hasConversation, models, scheduleRefresh, sessionId, unavailable]);
 	syncTurnSettingsRef.current = syncTurnSettings;
