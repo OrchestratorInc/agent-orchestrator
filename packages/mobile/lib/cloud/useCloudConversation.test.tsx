@@ -97,6 +97,30 @@ afterEach(() => {
 	storage.removeItem = async () => undefined;
 });
 
+it("keeps a shared chat through an outage, drops it on refusal and recovers from a fresh page", async () => {
+	const client = cloud();
+	await open(client);
+	await settle();
+	client.listChatEvents.mockRejectedValueOnce(new CloudError("Try later", { status: 503 }));
+	await act(async () => { await chat.refresh(); });
+	expect(chat.snapshot?.latestSequence).toBe(450);
+	expect(chat.accessDenied).toBe(false);
+	client.listChatEvents.mockRejectedValueOnce(new CloudError("No access", { status: 403 }));
+	await act(async () => { await chat.refresh(); });
+	expect(chat.snapshot).toBeNull();
+	expect(chat.error).toBe("No access");
+	expect(chat.accessDenied).toBe(true);
+	client.listChatEvents.mockRejectedValueOnce(new CloudError("Try later", { status: 503 }));
+	await act(async () => { await chat.refresh(); });
+	expect(chat.session).toBeNull();
+	expect(chat.accessDenied).toBe(true);
+	await act(async () => { await chat.refresh(); });
+	await settle();
+	expect(chat.accessDenied).toBe(false);
+	expect(chat.snapshot?.latestSequence).toBe(450);
+	expect(chat.error).toBeNull();
+});
+
 // Seen on the desktop: a long Cloud chat showed nothing for seconds while its
 // whole history was read from the start, though each read took milliseconds.
 it("opens a long chat on its newest page and the half hour before it, and reads older pages on request", async () => {
