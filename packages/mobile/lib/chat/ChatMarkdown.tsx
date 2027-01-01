@@ -412,16 +412,23 @@ function tableColumnWidth(cells: string[]): number {
 	return Math.min(TABLE_COLUMN_MAX, Math.max(TABLE_COLUMN_MIN, Math.ceil(chars * TABLE_CHAR_WIDTH) + space.sm * 2));
 }
 
+const MarkdownTableRow = memo(function MarkdownTableRow({ cells, widths, align, header, growing, selectionColor }: { cells: string[]; widths: number[]; align: TableAlign[]; header: boolean; growing: boolean; selectionColor: string }) {
+	const styles = useThemedStyles(makeStyles);
+	return <View style={header ? [styles.tableRow, styles.tableHeader] : styles.tableRow}>
+		{widths.map((width, column) => <View key={column} style={[styles.tableCell, column === 0 && styles.tableFirstCell, { width, flexGrow: width }]}>
+			<SelectableInlineText value={cells[column] ?? ""} growing={growing} selectionColor={selectionColor} style={[header ? styles.tableHeaderText : styles.tableText, align[column] && { textAlign: align[column] }]} styles={styles} codeStyle={styles.tableCode} />
+		</View>)}
+	</View>;
+}, sameJson);
+
 const MarkdownTable = memo(function MarkdownTable({ headers, align, rows, growing, selectionColor, nestedScroll }: { headers: string[]; align: TableAlign[]; rows: string[][]; growing: boolean; selectionColor: string; nestedScroll: boolean }) {
 	const styles = useThemedStyles(makeStyles);
 	const widths = headers.map((header, column) => tableColumnWidth([header, ...rows.map((row) => row[column] ?? "")]));
-	const row = (cells: string[], header: boolean) => headers.map((_, column) => <View key={column} style={[styles.tableCell, column === 0 && styles.tableFirstCell, { width: widths[column], flexGrow: widths[column] }]}>
-		<SelectableInlineText value={cells[column] ?? ""} growing={growing} selectionColor={selectionColor} style={[header ? styles.tableHeaderText : styles.tableText, align[column] && { textAlign: align[column] }]} styles={styles} codeStyle={styles.tableCode} />
-	</View>);
+	const columns = { widths, align, growing, selectionColor };
 	return <ScrollView horizontal nestedScrollEnabled={nestedScroll} contentContainerStyle={styles.tableScroll}>
 		<View style={styles.table}>
-			<View style={[styles.tableRow, styles.tableHeader]}>{row(headers, true)}</View>
-			{rows.map((cells, index) => <View key={index} style={styles.tableRow}>{row(cells, false)}</View>)}
+			<MarkdownTableRow cells={headers} header {...columns} />
+			{rows.map((cells, index) => <MarkdownTableRow key={index} cells={cells} header={false} {...columns} />)}
 		</View>
 	</ScrollView>;
 });

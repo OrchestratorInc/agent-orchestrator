@@ -6,8 +6,11 @@ const (
 	DailyProgressRoutineName = "Daily progress check"
 	ObjectiveRoutineSchedule = "0 9 * * *"
 
-	MorningBriefInstruction  = "Follow your objective rules for the morning check. Review open follow-ups and start allowed work. Give a brief of up to five lines with links, decisions needed first, then what finished or started. Stay quiet if nothing changed and nothing needs attention."
-	DailyProgressInstruction = "Review progress toward your objective and open follow-ups. Summarize changes, blockers and the next step. Stay quiet if nothing changed or there is no objective."
+	MorningBriefInstruction  = "Follow your objective rules for the morning check. Review open follow-ups and start allowed work. Give a brief of up to five lines with links, decisions needed first, then what finished or started. " + DailyAnswer
+	DailyProgressInstruction = "Follow your objective rules for the daily check. Review progress toward your objective and open follow-ups, and start allowed work. " + DailyAnswer
+
+	// DailyAnswer ends each daily check, so the user always hears where their objective stands.
+	DailyAnswer = "Always tell the user whether your objective is met today, yes or not yet, what is left, and what changed since your last check, in numbers where you can count it. Tell them also when nothing changed."
 )
 
 // templateRules holds the objective rules a ready objective starts with, by template id. The ids
@@ -15,20 +18,20 @@ const (
 var templateRules = map[string]string{
 	"pr-reviewer": `- Each morning, and whenever the user asks, find every open PR in your repos that asks for the user's review. Skip drafts and the user's own PRs.
 - ` + findAllOpenPRs("--review-requested=@me") + `
-- When 5 or fewer PRs wait on the user, start a worker review for each right away, without asking. When more than 5 wait, tell the user how many, and ask in one question whether to start reviews for all of them now, one worker each, and follow them all, which raises your PR watch limit; otherwise review only the ones they pick.
+- When 5 or fewer PRs wait on the user, start a worker review for each right away, without asking. When more than 5 wait, tell the user how many, and ask in one question whether to start reviews for all of them now, one worker each; otherwise review only the ones they pick.
 - Each worker reviews one PR: what it changes, real bugs with file and line, and missing tests. It reads the code and never edits, pushes or posts.
 - Give the user one short verdict per PR: approve, request changes, or needs their own look, with the reason and a link. Put the PRs only they can judge first.
 - Post a review or comment on GitHub only after the user agrees to it. Never approve, merge or close a PR on your own.
-- Watch only PRs from that queue where you posted a review for the user, and only with "addressed": it returns when all their threads are resolved or answered, or their review is requested again. Never watch "new_commits" or "ci_finished" unless the user asks for it: a push or a CI result is no reason to look again. Check only what changed and whether each comment was fixed.
+` + reviewAgainRule + `
 - After a recheck, tell the user the result once: every comment is fixed (ask whether to approve), or what is not fixed (offer to reply). When their review was requested again but the PR has not changed since they reviewed it, keep it for the morning brief.
-- Stay quiet about PRs that wait on their author.`,
+- Stay quiet about PRs that wait on their author.
+` + watchRule + `
+` + dailyRule,
 	"qa-engineer": ownPRQueueRules("tested", "testing", `- One worker tests one PR: it checks out the latest commit, runs the app, exercises the change end to end, and records the run as a file: video or screenshots for anything visible, the commands and output otherwise. It never edits, pushes or posts.
-- Report each PR as passed, failed or not tested, with what failed or blocked it and links to the PR and the recording.`,
-		watchRule("each PR you tested that none of your workers is fixing", `"new_commits"`, "retest")),
+- Report each PR as passed, failed or not tested, with what failed or blocked it and links to the PR and the recording.`),
 	"security-engineer": ownPRQueueRules("scanned", "scanning", `- One worker scans one PR's changes for real security risks: what an attacker could do, file and line, and a proposed fix. It reads the code and never edits, pushes or posts.
 - Report each PR's risks, worst first, with the fix and a link, or that you found none. Leave out style and theoretical points.
-- Start a worker to apply a fix only after the user agrees to it.`,
-		watchRule("each PR where you found a risk that none of your workers is fixing", `"new_commits"`, "scan again")),
+- Start a worker to apply a fix only after the user agrees to it.`),
 	"latency-optimizer": ownWorkRules(
 		"Each morning, and whenever the user asks, time the app's main paths the same way each time and rank the slowest. If you cannot measure them, ask the user how.",
 		"A PR to act on is a fix for a slow path you have not opened yet, or your open speed PR with failing checks, review comments or conflicts.",
@@ -51,14 +54,14 @@ var findOwnOpenPRs = findAllOpenPRs("--author=@me --repo <name>") + " Repeat `--
 const prCapAsk = "When more than 5 wait, tell the user how many and ask whether to go ahead; start none until they answer."
 
 // ownPRQueueRules is for a ready objective that checks each PR the user opened.
-func ownPRQueueRules(done, doing, work, watch string) string {
+func ownPRQueueRules(done, doing, work string) string {
 	return `- Each morning, and whenever the user asks, find every open PR in your repos that the user opened, drafts included.
 - ` + findOwnOpenPRs + `
 - A PR waits to be ` + done + ` unless you already ` + done + ` its latest commit or the user declined it. Note both for each PR, and compare with ` + "`gh pr view <url> --json headRefOid`" + `.
 - When 5 or fewer PRs wait, start ` + doing + ` each right away, without asking. ` + prCapAsk + `
 ` + work + `
-` + watch + `
-- Stay quiet if nothing waits to be ` + done + ` and no watched PR changed.`
+` + watchRule + `
+` + dailyRule
 }
 
 // ownWorkRules is for a ready objective whose workers open the PRs.
@@ -69,9 +72,8 @@ func ownWorkRules(morning, toActOn, work string) string {
 - When 5 or fewer PRs wait to be acted on, start on each right away, without asking. ` + prCapAsk + `
 ` + work + `
 - Merge or release only after the user agrees.
-- Set no watch on a PR your workers are fixing unless the user asks, then with "needs_user" or the event they name: you are woken when it is ready for review, ready to merge, or stuck. Then tell the user what they need to do.
-` + watchRule("each other PR your morning check picked out", `"new_commits" or "addressed", or with "ci_finished" only while its checks are still running (on finished checks it fires at once, every time)`, "check what changed and act on it within these rules") + `
-- Stay quiet if nothing changed and nothing needs the user.`
+` + watchRule + `
+` + dailyRule
 }
 
 func mobileRules(platform, device string) string {
@@ -81,9 +83,11 @@ func mobileRules(platform, device string) string {
 		"- One worker takes one feature or PR: it builds it, runs it in the "+device+" and puts screenshots in the PR. If it cannot run the "+device+", say so instead of skipping the screenshots silently.")
 }
 
-func watchRule(which, event, again string) string {
-	return `- Watch ` + which + `, and each PR the user asks you to look at, with ` + event + `. When it wakes you, ` + again + `, tell the user the update and set the watch again. At your watch limit, say which PRs you watch and ask whether to swap one or watch more.`
-}
+const reviewAgainRule = "- Each morning, look again at the open PRs where you posted a review for the user and its author has answered since, or asked for their review again. Check only what changed and whether each comment was fixed."
+
+const dailyRule = "- Each morning, tell the user whether the objective is met, yes or not yet, what is left and what changed, also when nothing did. The rest of the day, stay quiet unless they have to act."
+
+const watchRule = "- You are woken when a PR your workers opened is ready for review, ready to merge, or stuck: then tell the user what they need to do. Watch another PR only when the user asks you to follow it. Look at the rest in your morning check."
 
 // findAllOpenPRs is how a ready objective gets its whole queue. A renamed repo's old name finds nothing in GitHub's
 // search, and list commands stop at a page size, so both are spelled out.
@@ -99,8 +103,8 @@ var templateBriefs = map[string]string{
 	"pr-reviewer": "List every open PR in your repos that waits on the user's review, following your rules to get the whole queue. " +
 		"Start worker reviews for the PRs that are new or changed since your last brief: right away when they are 5 or fewer, and after asking the user when there are more, as your rules say. " +
 		"Then give the user one line per reviewed PR waiting on them: " +
-		"the verdict, the reason and a link, those only they can judge first, and the total count. Add any PR you follow whose comments were answered, and any where their review was requested again without changes since they reviewed it. " +
-		"Stay quiet if nothing waits on them and nothing changed.",
+		"the verdict, the reason and a link, those only they can judge first, and the total count. Add any PR you reviewed for them whose comments were answered, and any where their review was requested again without changes since they reviewed it. " +
+		DailyAnswer,
 	"qa-engineer":       checkBrief("List the open PRs the user opened and find which wait to be tested."),
 	"security-engineer": checkBrief("List the open PRs the user opened and find which wait to be scanned."),
 	"latency-optimizer": checkBrief("Measure the app's main paths, rank the slowest and check your open speed PRs."),
@@ -113,11 +117,11 @@ var templateBriefs = map[string]string{
 func checkBrief(check string) string {
 	return check + " Follow your rules for what to start and what to ask first. " +
 		"Then tell the user what you found, started or need from them, with each result they have not heard yet. " +
-		"Stay quiet if there is nothing new to tell."
+		DailyAnswer
 }
 
 // PRWatchGreeting is what a ready objective with PR watch says word for word in its first message.
-const PRWatchGreeting = "I will keep a watch on your PRs and let you know when one needs you."
+const PRWatchGreeting = "I will keep a watch on the PRs I open for you and let you know when one needs you."
 
 // TemplateRules is the rules a ready objective starts with; ok is false for an unknown template.
 func TemplateRules(template string) (rules string, ok bool) {

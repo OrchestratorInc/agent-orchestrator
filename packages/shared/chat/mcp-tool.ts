@@ -128,6 +128,7 @@ export function aoToolView(activity: StepActivity): AOToolView | undefined {
 
 	if (tool === "html_preview") return pageCheckView(state, texts, error);
 	if (tool === "html_render") return pageShowView(state, texts, error);
+	if (tool === "suggest_replies") return suggestRepliesView(state, error);
 	if (tool === "media_post") return mediaPostView(state, texts, error);
 	if (tool.startsWith("canvas_")) return canvasView(tool, state, args, texts, error);
 
@@ -287,6 +288,12 @@ function pageShowView(state: AOToolState, texts: string[], error: string | undef
 		hidden: state === "completed",
 		error: state === "failed" ? error : undefined,
 	};
+}
+
+/** suggest_replies. The replies show under the orchestrator's message, so the call needs no row. */
+function suggestRepliesView(state: AOToolState, error: string | undefined): AOToolView {
+	const copy = { running: "Suggesting replies", done: "Suggested replies", failed: "Couldn't suggest replies" };
+	return { label: labelFor(copy, state), state, hidden: state === "completed", error: state === "failed" ? error : undefined };
 }
 
 /**

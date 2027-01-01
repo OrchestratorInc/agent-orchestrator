@@ -108,6 +108,7 @@ import {
 	inspectChatDraftScope,
 	chatDraftScopeKey,
 	chatQueuedAttachmentScopeKey,
+	clearChatElicitationDraft,
 	loadChatSessionDraft,
 	readChatSessionDraft,
 	getChatComposerMutation,
@@ -220,6 +221,7 @@ import {
 	type QueuedPromptAction,
 } from "./ChatTimelineItems";
 import { FollowUpFiredLabel, TurnFollowUpLines, useTurnFollowUps } from "../bots/OrchestratorFollowUpLine";
+import { QuickReplies } from "./QuickReplyStrip";
 import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { drawnAsMessage, TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
@@ -273,7 +275,7 @@ import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motio
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredAutomation, steeredAutomationOf, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
-import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
+import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, offeredReplies, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider, ChatSubagentLinks, ComposerLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
@@ -709,6 +711,10 @@ export interface ChatWorkspaceProps {
 	busy?: boolean;
 	/** The provider's model catalog. Empty hides the model control. */
 	models?: ChatModel[];
+	/** Catalog provenance; configured gateways may omit model effort capabilities. */
+	catalogSource?: string;
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	customEndpointCatalog?: boolean;
 	/** Makes the model control one picker for agent, model and effort. */
 	agentSwitch?: AgentSwitchProps;
 	/** A line above the chat box, such as a switch waiting for the next message. */
@@ -1184,6 +1190,8 @@ function ChatWorkspaceContent({
 	onPullRequestOpen,
 	busy,
 	models,
+	catalogSource,
+	customEndpointCatalog,
 	agentSwitch,
 	composerNotice,
 	composerLockedPlaceholder,
@@ -1959,6 +1967,9 @@ function ChatWorkspaceContent({
 			// The message still goes; a question that could not be cancelled stays as it was.
 		}
 	});
+	// The turn whose quick replies a message answers: they are locked while it is sent, and gone once it is.
+	const [repliedTo, setRepliedTo] = useState<{ turnId: string; sent: boolean }>();
+	const offeredTurnId = useStableCallback(() => offer?.turnId);
 	const sendWithRoute = useStableCallback(
 		async (
 			capturedQueueEdit: typeof queueEdit,
@@ -2033,6 +2044,8 @@ function ChatWorkspaceContent({
 			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
 			let sent: unknown;
 			const openQuestion = openQuestionRequestId();
+			const answeredTurnId = offeredTurnId();
+			if (answeredTurnId) setRepliedTo({ turnId: answeredTurnId, sent: false });
 			try {
 				// A refused send throws past the count.
 				sent = resetContext
@@ -2042,9 +2055,11 @@ function ChatWorkspaceContent({
 				// A first attempt the daemon refused was never delivered; any other failure may have been.
 				const refused = !retry && (SEND_REJECTION_CODES as readonly string[]).includes(apiErrorCode(error) ?? "");
 				if (carried) settleCarried(clientMessageId, carried, refused ? "refused" : "unknown");
+				setRepliedTo(undefined);
 				throw error;
 			}
 			if (carried) settleCarried(clientMessageId, carried, "accepted");
+			if (answeredTurnId) setRepliedTo(sent === SENT_OUTSIDE_TRANSCRIPT ? undefined : { turnId: answeredTurnId, sent: true });
 			// A /btw question goes to a side chat; the bot's question stays open for it.
 			if (sent !== SENT_OUTSIDE_TRANSCRIPT) {
 				if (!sentMessageIds && !sourceEchos) setComposerSends((count) => count + 1);
@@ -2569,11 +2584,63 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
+	const currentPendingRequestIdRef = useRef<string | undefined>(undefined);
+	currentPendingRequestIdRef.current = stablePendingUserInput?.requestId;
+	const hasSavedElicitationDraftsRef = useRef<boolean | null>(null);
+	useEffect(() => {
+		hasSavedElicitationDraftsRef.current = null;
+	}, [draftPersistenceAvailable, draftScopeKey]);
+	useEffect(() => {
+		if (!draftPersistenceAvailable || savedCopy) return;
+		if (stablePendingUserInput) {
+			hasSavedElicitationDraftsRef.current = true;
+		} else if (hasSavedElicitationDraftsRef.current === false) {
+			return;
+		}
+		const savedIds = Object.keys(readChatSessionDraft(draftScope).elicitations ?? {});
+		if (savedIds.length === 0) {
+			hasSavedElicitationDraftsRef.current = Boolean(stablePendingUserInput);
+			return;
+		}
+		const turnRunning = turn?.state === "running";
+		const authoritativeHistory = !loadingQuietly && !hasOlder && settingsReady && snapshot.turns.length > 0;
+		let remaining = savedIds.length;
+		for (const savedRequestId of savedIds) {
+			const resolved = snapshot.items.some(
+				(item) =>
+					item.kind === "activity" &&
+					item.requestId === savedRequestId &&
+					item.status !== "running" &&
+					item.status !== "pending",
+			);
+			const stillPending = snapshot.items.some(
+				(item) =>
+					item.kind === "activity" &&
+					item.activityKind === "user_input" &&
+					item.status === "pending" &&
+					item.requestId === savedRequestId,
+			);
+			if (resolved || (authoritativeHistory && !stillPending && !turnRunning)) {
+				if (clearChatElicitationDraft(draftScope, savedRequestId).cleared) {
+					remaining -= 1;
+				}
+			}
+		}
+		hasSavedElicitationDraftsRef.current = remaining > 0;
+	}, [draftPersistenceAvailable, draftScope, hasOlder, loadingQuietly, savedCopy, settingsReady, snapshot.items, snapshot.turns.length, stablePendingUserInput, turn?.state]);
 	// A review offer, and a bot's choice question, is a card in the timeline, not in the dock.
 	const questionInChat = stablePendingUserInput && asksInTimeline(stablePendingUserInput, snapshot.harness, bubbleChat) ? stablePendingUserInput : undefined;
 	const botQuestion = useMemo(
-		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, onResolve: onResolveInput } : undefined),
-		[questionInChat, snapshot.harness, onResolveInput],
+		() =>
+			questionInChat
+				? {
+						id: questionInChat.id,
+						harness: snapshot.harness,
+						draftScope: draftPersistenceAvailable ? draftScope : undefined,
+						onResolve: onResolveInput,
+					}
+				: undefined,
+		[draftPersistenceAvailable, draftScope, questionInChat, snapshot.harness, onResolveInput],
 	);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const hasTurn = Boolean(turn);
@@ -2587,6 +2654,8 @@ function ChatWorkspaceContent({
 					modelsLoading={settingsLoading && allowDeviceCatalog}
 					lastModel={lastModel}
 					models={models ?? []}
+					catalogSource={catalogSource}
+					customEndpointCatalog={customEndpointCatalog}
 					settings={stableSettings}
 					onRememberPermissions={onRememberPermissions}
 					rememberPermissionsPending={rememberPermissionsPending}
@@ -2723,10 +2792,17 @@ function ChatWorkspaceContent({
 		() =>
 			stablePendingUserInput && !questionInChat ? (
 				<ComposerLinkProvider>
-					<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+					<ElicitationDock
+						key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${stablePendingUserInput.id}`}
+						activity={stablePendingUserInput}
+						harness={snapshot.harness}
+						draftScope={draftPersistenceAvailable ? draftScope : undefined}
+						currentPendingRequestIdRef={currentPendingRequestIdRef}
+						onResolve={onResolveInput}
+					/>
 				</ComposerLinkProvider>
 			) : undefined,
-		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
+		[draftPersistenceAvailable, draftScope, draftScopeKey, onResolveInput, questionInChat, snapshot.harness, stablePendingUserInput],
 	);
 	const workingPastQuestion =
 		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);
@@ -2735,9 +2811,9 @@ function ChatWorkspaceContent({
 			stablePendingApproval
 				? approvalAnnouncement(stablePendingApproval)
 				: stablePendingUserInput && !workingPastQuestion
-					? questionAnnouncement(stablePendingUserInput, snapshot.harness)
+					? questionAnnouncement(stablePendingUserInput, snapshot.harness, draftPersistenceAvailable ? draftScope : undefined)
 					: undefined,
-		[snapshot.harness, stablePendingApproval, stablePendingUserInput, workingPastQuestion],
+		[draftPersistenceAvailable, draftScope, snapshot.harness, stablePendingApproval, stablePendingUserInput, workingPastQuestion],
 	);
 	const canSteerQueuedMessage =
 		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
@@ -3096,6 +3172,38 @@ function ChatWorkspaceContent({
 	const v1BotEra = Boolean(useContext(BotEraLook));
 	const botActionsEnabled = Boolean(bot && !v1BotEra && onSend && excerptsEnabled && draftPersistenceAvailable &&
 		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && (!sendBlockedReason || hostAway));
+	const replying = (sourceEchos ?? []).some((echo) => echo.delivery !== "failed" && !sourceSnapshot.items.some((item) => echoMatchesItem(echo, item, backgroundWakeQueuedTurnIds)));
+	const offer = useStableValue(useMemo(
+		() => (quietWork && !v1BotEra && onSend ? offeredReplies(sourceSnapshot, wakeTurnIds ?? daemonTurnIds(sourceSnapshot)) : undefined),
+		[onSend, quietWork, sourceSnapshot, v1BotEra, wakeTurnIds],
+	));
+	const offerShown = offer && !hideComposer && !pendingUserInput && !replying && !pendingReaction && pendingSteerEchoes.length === 0 &&
+		!(repliedTo?.turnId === offer.turnId && repliedTo.sent) ? offer : undefined;
+	const offerDisabled = repliedTo?.turnId === offer?.turnId || Boolean(composerDisabled || newWorkDisabled || chatLogin.locked || sendBlockedReason);
+	// Every try of a pick goes under its own id, which the host takes once: a refusal says nothing of an earlier try.
+	const quickReplySends = useRef<{ messageId: string; ids: Map<number, string>; pending: boolean }>(undefined);
+	const pickQuickReply = useStableCallback(async (index: number) => {
+		const reply = offerShown?.replies[index];
+		if (!offerShown || !reply || offerDisabled || quickReplySends.current?.pending) return;
+		const { messageId } = offerShown;
+		const sends = quickReplySends.current?.messageId === messageId ? quickReplySends.current : { messageId, ids: new Map<number, string>(), pending: false };
+		const id = sends.ids.get(index) ?? crypto.randomUUID();
+		sends.ids.set(index, id);
+		sends.pending = true;
+		quickReplySends.current = sends;
+		setBotActionError(undefined);
+		try {
+			await sendWithRoute(undefined, reply.text, undefined, id, undefined, undefined, undefined, undefined, undefined, undefined, true);
+		} catch {
+			setBotActionError(t("chat.login.sendFailed"));
+		} finally {
+			sends.pending = false;
+		}
+	});
+	const quickReplies = useMemo(
+		() => (offerShown ? { messageId: offerShown.messageId, replies: offerShown.replies, disabled: offerDisabled, onPick: pickQuickReply } : undefined),
+		[offerDisabled, offerShown, pickQuickReply],
+	);
 	const actOnBotMessage = useStableCallback(async ({ message, text, start }: BotMessageTarget, emoji?: string) => {
 		if (!botActionsEnabled || !onSend || message.streaming || !text.trim()) return;
 		const source = snapshot.items.find(item => item.id === message.id);
@@ -3315,6 +3423,7 @@ function ChatWorkspaceContent({
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<QueuedPromptActions.Provider value={queuedPromptActions}>
 								<BotQuestion.Provider value={botQuestion}>
+								<QuickReplies.Provider value={quickReplies}>
 								<QueuedAnswers.Provider value={queuedAnswers}>
 								<ChatProject.Provider value={session?.workspaceId}>
 								<OpeningBriefTitle.Provider value={briefTitle}>
@@ -3400,6 +3509,7 @@ function ChatWorkspaceContent({
 								</OpeningBriefTitle.Provider>
 								</ChatProject.Provider>
 								</QueuedAnswers.Provider>
+								</QuickReplies.Provider>
 								</BotQuestion.Provider>
 								</QueuedPromptActions.Provider>
 							</ChatReviewerProvider>
@@ -4182,7 +4292,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
-			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
+			leading={<SessionOwnerCrumb ownerName={session?.ownerName} session={session} />}
 			fullscreen={fullscreen}
 			actions={headerActions}
 			clearanceClassName={cn(isMac && "session-topbar-titlebar-clearance-mac")}
@@ -6083,7 +6193,8 @@ export function Timeline({
 		[subagentPanelEnabled, subagentTurns, unloaded],
 	);
 	const readsSubagentSessions = hasSubagentSpawns || (Boolean(hasOlder) && subagentPanelEnabled);
-	const entriesKnown = subagentsInTabs && (!readsSubagentSessions || readSubagentSessions !== undefined);
+	const subagentsKnown = !timelineHistoryPending && (!readsSubagentSessions || readSubagentSessions !== undefined);
+	const entriesKnown = subagentsInTabs && subagentsKnown;
 	const entries = useStableValue(useMemo(() => entriesKnown ? subagentEntries(subagents, snapshot.harness) : undefined, [entriesKnown, snapshot.harness, subagents]));
 	const onSubagentEntries = subagentTabs?.onChange;
 	useEffect(() => {
@@ -6099,9 +6210,9 @@ export function Timeline({
 	const reportSubagents = subagentPanel?.onAvailableChange;
 	useEffect(() => {
 		if (!reportSubagents) return;
-		reportSubagents(hasSubagents);
-		return () => reportSubagents(false);
-	}, [hasSubagents, reportSubagents]);
+		reportSubagents(hasSubagents || (subagentsKnown ? false : undefined));
+		return () => reportSubagents(undefined);
+	}, [hasSubagents, reportSubagents, subagentsKnown]);
 	const revealSubagents = subagentPanel?.reveal;
 	const openSubagentTab = subagentTabs?.open;
 	const subagentLaunch = useLatestCallback((launchId: string) => subagents.find((ref) => ref.launch.id === launchId)?.launch);
@@ -9429,7 +9540,7 @@ function PendingBotQuestion({ activity }: { activity: ConversationActivity }) {
 	if (question?.id !== activity.id) return null;
 	const offer = reviewOffer(activity);
 	if (offer) return <ReviewQuestionCard key={activity.id} activity={activity} offer={offer} onResolve={question.onResolve} />;
-	return <BotQuestionCard key={activity.id} activity={activity} harness={question.harness} onResolve={question.onResolve} />;
+	return <BotQuestionCard key={activity.id} activity={activity} harness={question.harness} draftScope={question.draftScope} onResolve={question.onResolve} />;
 }
 
 /**
