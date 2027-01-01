@@ -33,8 +33,9 @@ export function heldBotChat(queryClient: QueryClient, sessionId: string, hostId?
 	const query = queryClient.getQueryCache().get<InfiniteData<ConversationSnapshot>>(hashKey(conversationQueryKey(sessionId, hostId)));
 	const page = query?.state.data?.pages[0];
 	if (!query || !page || isSeededConversationSnapshot(page)) return undefined;
-	const { status, isInvalidated, fetchStatus } = query.state;
-	if (status === "error" || (isInvalidated && fetchStatus === "idle")) return undefined;
+	const { status, isInvalidated, fetchStatus, fetchMeta } = query.state;
+	const olderPageFailed = status === "error" && fetchMeta?.fetchMore?.direction === "forward";
+	if (isInvalidated && fetchStatus === "idle" && !olderPageFailed) return undefined;
 	if (query.isActive()) return page;
 	const events = rowEvents.get(queryClient);
 	return !isInvalidated && events?.delivering(hostId) && events.pushesChat(sessionId, hostId) ? page : undefined;
