@@ -610,6 +610,19 @@ describe("cloud render activity", () => {
 		expect(access).not.toHaveBeenCalled();
 	});
 
+	it("drops the loaded document and its access path when accounts change", async () => {
+		const { access } = renderCloud(grants(600_000));
+		await waitFor(() => expect(srcOf(frame())).toContain("token-1"));
+		fireEvent.load(frame());
+		cloudCp.override = () => ({ client: { createSessionRenderAccess: access }, ready: true, baseUrl: "https://cloud.example/", userId: "u-2" });
+		act(() => cloudCp.update());
+		expect(document.querySelector("iframe")).toBeNull();
+		await waitFor(() => expect(srcOf(frame())).toContain("token-2"));
+		cloudCp.override = () => ({ ready: false, baseUrl: "https://cloud.example/", userId: "" });
+		act(() => cloudCp.update());
+		expect(document.querySelector("iframe")).toBeNull();
+	});
+
 	it("does not frame an expired path a remounted row finds in the cache, but asks for a new one", async () => {
 		const { access, client } = renderCloud(grants(600_000));
 		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));

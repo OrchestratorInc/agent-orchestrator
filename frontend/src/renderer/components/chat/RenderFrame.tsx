@@ -287,9 +287,9 @@ function cloudRenderAccessFreshFor(access: CloudRenderAccess | undefined, now = 
  */
 function useCloudRenderUrl(path: string): CloudRenderUrl {
 	const target = cloudRenderTarget(path);
-	const { client, ready, loading, baseUrl } = useCloudCp(target !== undefined);
+	const { client, ready, loading, baseUrl, userId } = useCloudCp(target !== undefined, { bindAccount: true });
 	const queryClient = useQueryClient();
-	const queryKey = ["cloud-render-access", baseUrl, target?.orgId, target?.sessionId, target?.renderId];
+	const queryKey = ["cloud-render-access", baseUrl, userId, target?.orgId, target?.sessionId, target?.renderId];
 	const queryFn = async ({ signal }: { signal?: AbortSignal }): Promise<CloudRenderAccess> => {
 		const sentAt = Date.now();
 		const access = await client.createSessionRenderAccess(target!.orgId, target!.sessionId, target!.renderId, { signal });
@@ -331,7 +331,7 @@ function useCloudRenderUrl(path: string): CloudRenderUrl {
 		};
 		// queryKey is rebuilt each render; these name it.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [hasAccess, refetch, queryClient, baseUrl, target?.orgId, target?.sessionId, target?.renderId]);
+	}, [hasAccess, refetch, queryClient, baseUrl, userId, target?.orgId, target?.sessionId, target?.renderId]);
 	const fresh = async (): Promise<string> => (await queryClient.fetchQuery({ queryKey, queryFn, staleTime })).url;
 	// A path a remounted row finds in the cache may have expired: it is not
 	// framed first, and the stale query asks for a new one on mount. A row
@@ -344,7 +344,7 @@ function useCloudRenderUrl(path: string): CloudRenderUrl {
 			: query.isError
 				? "error"
 				: "loading";
-	return { url: usable?.url, state, fresh, retry: () => void query.refetch() };
+	return { scope: JSON.stringify(queryKey), url: usable?.url, state, fresh, retry: () => void query.refetch() };
 }
 
 /**
@@ -353,6 +353,7 @@ function useCloudRenderUrl(path: string): CloudRenderUrl {
  * not expired, for an action taken now.
  */
 type CloudRenderUrl = {
+	scope: string;
 	url?: string;
 	state: "loading" | "ready" | "signedOut" | "error";
 	fresh: () => Promise<string>;
@@ -425,7 +426,8 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 
 /** A cloud session's render, framed from its control plane. */
 function CloudRenderFrame({ render }: { render: RenderRef }) {
-	return <RenderFrameView render={render} cloudRender={useCloudRenderUrl(render.path)} />;
+	const cloudRender = useCloudRenderUrl(render.path);
+	return <RenderFrameView key={cloudRender.scope} render={render} cloudRender={cloudRender} />;
 }
 
 function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRender?: CloudRenderUrl }) {
