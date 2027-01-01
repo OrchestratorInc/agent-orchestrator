@@ -198,4 +198,74 @@ describe("FileMediaPreview", () => {
 		act(() => { useArtifactCommentsStore.getState().addThread(key, { sessionId: "session-1", path: "shot.png", name: "shot.png" }, { place: { kind: "media", anchor: imageCommentAnchor({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }) }, body: "Crop this" }); });
 		expect(controller.hasTarget()).toBe(false);
 	});
+
+	it("opens web PDF links externally, jumps internal links to page top, and scales link targets with zoom", async () => {
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([37, 80, 68, 70]))));
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(private readonly callback: ResizeObserverCallback) {}
+			observe() {
+				this.callback([{ contentRect: { width: 600, height: 500 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+			}
+			disconnect() {}
+		});
+		const pageTwoRef = { num: 2, gen: 0 };
+		const page = (index: number) => ({
+			getViewport: ({ scale }: { scale: number }) => ({
+				width: 600 * scale,
+				height: 800 * scale,
+				convertToViewportPoint: (x: number, y: number) => [x * scale, (800 - y) * scale],
+			}),
+			getAnnotations: async () => index === 0 ? [
+				{ id: "web", subtype: "Link", rect: [100, 700, 260, 720], url: "https://example.com/docs" },
+				{ id: "bad", subtype: "Link", rect: [100, 650, 260, 670], url: "javascript:alert(1)" },
+				{ id: "broken", subtype: "Link", rect: [100, 625, 260, 640], dest: "broken-dest" },
+				{ id: "toc", subtype: "Link", rect: [50, 600, 200, 620], dest: "chapter-2" },
+				{ id: "fit", subtype: "Link", rect: [50, 560, 200, 580], dest: [1, { name: "Fit" }] },
+			] : [],
+			render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
+			streamTextContent: () => null,
+			cleanup: () => true,
+		});
+		vi.mocked(getDocument).mockReturnValueOnce({
+			promise: Promise.resolve({
+				numPages: 2,
+				getPage: async (number: number) => page(number - 1),
+				getDestination: async (name: string) => {
+					if (name === "broken-dest") throw new Error("malformed destination");
+					return name === "chapter-2" ? [pageTwoRef] : null;
+				},
+				getPageIndex: async (ref: unknown) => ref === pageTwoRef ? 1 : 0,
+			}),
+			destroy: async () => {},
+		} as unknown as ReturnType<typeof getDocument>);
+		const controller = new ArtifactZoomController();
+
+		render(
+			<ArtifactZoomContext.Provider value={controller}>
+				<FileMediaPreview kind="pdf" path="linked.pdf" sessionId="session-1" source={{ kind: "artifact", rawUrl: "http://ao-preview-artifact.abc.localhost/linked.pdf?raw=true" }} version={1} />
+			</ArtifactZoomContext.Provider>,
+		);
+
+		const webLink = await screen.findByRole("link", { name: "https://example.com/docs" });
+		const internalLinks = await screen.findAllByRole("button", { name: "Page 2" });
+		expect(internalLinks).toHaveLength(2);
+		expect(screen.queryByRole("link", { name: /javascript:/i })).not.toBeInTheDocument();
+		expect(webLink).toHaveStyle({ left: "100px", top: "80px", width: "160px", height: "20px" });
+
+		fireEvent.click(webLink);
+		expect(openExternal).toHaveBeenCalledWith("https://example.com/docs");
+
+		const scroller = document.querySelector<HTMLDivElement>("[data-pdf-document]")!;
+		const pageTwo = document.querySelector<HTMLDivElement>('[data-page-number="2"]')!;
+		vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({ top: 100 } as DOMRect);
+		vi.spyOn(pageTwo, "getBoundingClientRect").mockReturnValue({ top: 912 } as DOMRect);
+		fireEvent.click(internalLinks[0]);
+		expect(scroller.scrollTop).toBe(812);
+		expect(pageTwo).toHaveFocus();
+
+		act(() => { controller.setZoom(2); });
+		await waitFor(() => expect(webLink).toHaveStyle({ left: "200px", top: "160px", width: "320px", height: "40px" }));
+		openExternal.mockRestore();
+	});
 });

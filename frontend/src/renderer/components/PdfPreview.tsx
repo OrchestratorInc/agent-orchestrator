@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
+import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { registerPdfDocumentText } from "../lib/pdf-document-text";
 import { formatBytes } from "./ReadOnlyFileView";
 import { PanelMessage } from "./WorkspaceDiffView";
+import { Pressable } from "./ui/pressable";
 import { usePdfArtifactFind } from "../hooks/usePdfArtifactFind";
 
 type Pdfjs = typeof import("pdfjs-dist");
@@ -180,6 +182,17 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 		};
 	}, []);
 
+	const navigateToPage = useCallback((pageNumber: number) => {
+		const container = scrollRef.current;
+		const target = container?.querySelector<HTMLElement>(`[data-page-number="${pageNumber}"]`);
+		if (!container || !target) return;
+		const containerRect = container.getBoundingClientRect();
+		const targetRect = target.getBoundingClientRect();
+		container.scrollTop += targetRect.top - containerRect.top;
+		target.focus({ preventScroll: true });
+		target.dispatchEvent(new Event("artifact-find-reveal"));
+	}, []);
+
 	if (cover) {
 		if (tooLarge !== null) return null;
 		const page = loaded?.sizes[0];
@@ -201,7 +214,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 				// w-max keeps pages wider than the pane scrollable from their left edge.
 				<div className="mx-auto flex w-max min-w-full flex-col items-center" data-selection-feedback="" style={{ gap: PAGE_GAP }}>
 					{loaded.sizes.map((size, index) => (
-						<PdfPage key={index} pageNumber={index + 1} pdf={loaded.pdf} pdfjs={loaded.pdfjs} root={scrollRef} scale={Math.min(width / size.width, MAX_SCALE) * zoom} size={size} />
+						<PdfPage key={index} onNavigateToPage={navigateToPage} pageNumber={index + 1} pdf={loaded.pdf} pdfjs={loaded.pdfjs} root={scrollRef} scale={Math.min(width / size.width, MAX_SCALE) * zoom} size={size} />
 					))}
 				</div>
 			) : null}
@@ -229,7 +242,67 @@ async function readPdf(src: string): Promise<Uint8Array> {
 	return new Uint8Array(await response.arrayBuffer());
 }
 
-function PdfPage({ pageNumber, pdf, pdfjs, root, scale, size }: {
+type PdfLinkRect = { left: number; top: number; width: number; height: number };
+type PdfLinkTarget =
+	| { id: string; kind: "web"; rect: PdfLinkRect; url: string }
+	| { id: string; kind: "page"; rect: PdfLinkRect; pageNumber: number };
+type PdfLinkAnnotation = {
+	id?: unknown;
+	subtype?: unknown;
+	rect?: unknown;
+	url?: unknown;
+	dest?: unknown;
+};
+
+async function readPdfPageLinks(pdf: PDFDocumentProxy, pageNumber: number): Promise<PdfLinkTarget[]> {
+	const page = await pdf.getPage(pageNumber);
+	const annotations = (await page.getAnnotations({ intent: "display" })) as PdfLinkAnnotation[];
+	if (!annotations.length) return [];
+	const viewport = page.getViewport({ scale: 1 });
+	const links: PdfLinkTarget[] = [];
+	for (let index = 0; index < annotations.length; index++) {
+		const annotation = annotations[index];
+		if (annotation.subtype !== "Link" || !Array.isArray(annotation.rect) || annotation.rect.length < 4) continue;
+		const rectCoords = annotation.rect.slice(0, 4);
+		if (!rectCoords.every((value): value is number => typeof value === "number" && Number.isFinite(value))) continue;
+		const [x1, y1] = viewport.convertToViewportPoint(rectCoords[0], rectCoords[1]) as [number, number];
+		const [x2, y2] = viewport.convertToViewportPoint(rectCoords[2], rectCoords[3]) as [number, number];
+		const rect: PdfLinkRect = {
+			left: Math.min(x1, x2),
+			top: Math.min(y1, y2),
+			width: Math.max(0, Math.abs(x2 - x1)),
+			height: Math.max(0, Math.abs(y2 - y1)),
+		};
+		if (rect.width <= 0 || rect.height <= 0) continue;
+		const id = typeof annotation.id === "string" && annotation.id ? annotation.id : `${pageNumber}-${index}`;
+		if (typeof annotation.url === "string" && isWebLink(annotation.url)) {
+			links.push({ id, kind: "web", rect, url: annotation.url });
+			continue;
+		}
+		if (annotation.dest == null) continue;
+		try {
+			const resolved = typeof annotation.dest === "string"
+				? await pdf.getDestination(annotation.dest)
+				: annotation.dest;
+			if (!Array.isArray(resolved) || resolved.length === 0 || resolved[0] == null) continue;
+			const targetIndex = typeof resolved[0] === "number" && Number.isInteger(resolved[0])
+				? resolved[0]
+				: typeof resolved[0] === "object"
+					? await pdf.getPageIndex(resolved[0] as Parameters<PDFDocumentProxy["getPageIndex"]>[0])
+					: -1;
+			const targetPage = targetIndex + 1;
+			if (targetPage >= 1 && targetPage <= pdf.numPages) {
+				links.push({ id, kind: "page", rect, pageNumber: targetPage });
+			}
+		} catch {
+			// Skip unresolved internal destinations.
+		}
+	}
+	return links;
+}
+
+function PdfPage({ onNavigateToPage, pageNumber, pdf, pdfjs, root, scale, size }: {
+	onNavigateToPage?: (pageNumber: number) => void;
 	pageNumber: number;
 	pdf: PDFDocumentProxy;
 	pdfjs: Pdfjs;
@@ -237,10 +310,12 @@ function PdfPage({ pageNumber, pdf, pdfjs, root, scale, size }: {
 	scale: number;
 	size: PageSize;
 }) {
+	const { t } = useTranslation();
 	const pageRef = useRef<HTMLDivElement>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const textRef = useRef<HTMLDivElement>(null);
 	const [near, setNear] = useState(false);
+	const [links, setLinks] = useState<PdfLinkTarget[]>([]);
 	const drawnRef = useRef(false);
 	useEffect(() => {
 		const page = pageRef.current;
@@ -339,6 +414,24 @@ function PdfPage({ pageNumber, pdf, pdfjs, root, scale, size }: {
 		};
 	}, [drawScale, near, pageNumber, pdf, pdfjs]);
 
+	useEffect(() => {
+		if (!near || !onNavigateToPage) {
+			setLinks([]);
+			return;
+		}
+		let cancelled = false;
+		void readPdfPageLinks(pdf, pageNumber)
+			.then((next) => {
+				if (!cancelled) setLinks(next);
+			})
+			.catch(() => {
+				if (!cancelled) setLinks([]);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [near, onNavigateToPage, pageNumber, pdf]);
+
 	const width = Math.floor(size.width * scale);
 	const height = Math.floor(size.height * scale);
 	return (
@@ -347,9 +440,45 @@ function PdfPage({ pageNumber, pdf, pdfjs, root, scale, size }: {
 			data-page-number={pageNumber}
 			ref={pageRef}
 			style={{ height, width, "--total-scale-factor": scale, "--scale-round-x": "1px", "--scale-round-y": "1px" } as CSSProperties}
+			tabIndex={-1}
 		>
 			<canvas aria-hidden="true" className="absolute inset-0 size-full" ref={canvasRef} />
 			<div className="pdf-text-layer textLayer" ref={textRef} />
+			{links.length > 0 && onNavigateToPage ? (
+				<div className="pointer-events-none absolute inset-0" data-pdf-link-layer="">
+					{links.map((link) => {
+						const style: CSSProperties = {
+							left: link.rect.left * scale,
+							top: link.rect.top * scale,
+							width: link.rect.width * scale,
+							height: link.rect.height * scale,
+						};
+						return link.kind === "web" ? (
+							<a
+								aria-label={link.url}
+								className="pointer-events-auto absolute block rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
+								href={link.url}
+								key={link.id}
+								onClick={(event) => {
+									event.preventDefault();
+									void openLinkInSystemBrowser(link.url);
+								}}
+								rel="noopener noreferrer"
+								style={style}
+								target="_blank"
+							/>
+						) : (
+							<Pressable
+								aria-label={t("files.pdf.page", { page: link.pageNumber })}
+								className="pointer-events-auto absolute block rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
+								key={link.id}
+								onClick={() => onNavigateToPage(link.pageNumber)}
+								style={style}
+							/>
+						);
+					})}
+				</div>
+			) : null}
 		</div>
 	);
 }
