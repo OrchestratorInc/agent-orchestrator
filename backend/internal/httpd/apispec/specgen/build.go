@@ -326,6 +326,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersResolveConversationApprovalRequest":        "ResolveConversationApprovalRequest",
 	"ControllersResolveConversationInputRequest":           "ResolveConversationInputRequest",
 	"ControllersSuggestObjectiveRequest":                   "SuggestObjectiveRequest",
+	"ControllersSuggestConversationRepliesRequest":         "SuggestConversationRepliesRequest",
+	"ControllersConversationQuickRepliesResponse":          "ConversationQuickRepliesResponse",
+	"ControllersConversationQuickReply":                    "ConversationQuickReply",
 	"ControllersAskConversationQuestionsRequest":           "AskConversationQuestionsRequest",
 	"ControllersAskConversationQuestion":                   "AskConversationQuestion",
 	"ControllersAskConversationQuestionOption":             "AskConversationQuestionOption",
@@ -3015,6 +3018,20 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/quick-replies", id: "suggestSessionConversationReplies", tag: "conversations",
+			summary:    "Offer one-click replies under the message of the turn an orchestrator is running, without waiting for the user",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SuggestConversationRepliesRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/objective-suggestion", id: "suggestOrchestratorObjective", tag: "conversations",
 			summary:    "Ask the user, in an orchestrator's chat, whether to make a suggested objective its own",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -5043,6 +5060,7 @@ func projectOperations() []operation {
 			summary: "List all registered projects (active + degraded)",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListProjectsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
@@ -6966,6 +6984,7 @@ func sessionOperations() []operation {
 			summary: "List orchestrator sessions across projects",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListSessionsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},

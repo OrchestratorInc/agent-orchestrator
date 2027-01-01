@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // Limits and defaults of a published page, as `ao render` and html_render
@@ -85,7 +86,7 @@ func ServeMCP(ctx context.Context, in io.Reader, out io.Writer, publish Publishe
 	if publish == nil {
 		return errors.New("chatrender: a publisher is required")
 	}
-	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish}, version, true, false)
+	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish}, version, true, false, false)
 }
 
 // Asker shows an agent's questions in the chat of session sessionID and waits
@@ -99,14 +100,35 @@ func ServeMCPWithAsk(ctx context.Context, in io.Reader, out io.Writer, publish P
 	if ask == nil {
 		return errors.New("chatrender: an asker is required")
 	}
-	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish, ask: ask}, version, publish != nil, true)
+	return ServeTools(ctx, in, out, Tools{Publish: publish, Ask: ask}, version)
 }
 
-// publisherDaemon is the daemon API html_render and ask_user call, answered by
-// a Publisher and an Asker.
+// Suggester records the quick replies the orchestrator of session sessionID
+// offers with its next message, as the daemon's POST
+// /api/v1/sessions/{sessionId}/conversation/quick-replies does.
+type Suggester func(ctx context.Context, sessionID string, req quickreply.Request) error
+
+// Tools answers the tools ServeTools offers; one left nil is not offered, and
+// Suggest is offered only beside Ask.
+type Tools struct {
+	Publish Publisher
+	Ask     Asker
+	Suggest Suggester
+}
+
+// ServeTools answers MCP messages from in on out until in ends, offering
+// html_render, ask_user and suggest_replies as tools has them.
+func ServeTools(ctx context.Context, in io.Reader, out io.Writer, tools Tools, version string) error {
+	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: tools.Publish, ask: tools.Ask, suggest: tools.Suggest}, version,
+		tools.Publish != nil, tools.Ask != nil, tools.Suggest != nil)
+}
+
+// publisherDaemon is the daemon API html_render, ask_user and suggest_replies
+// call, answered by a Publisher, an Asker and a Suggester.
 type publisherDaemon struct {
 	publish Publisher
 	ask     Asker
+	suggest Suggester
 }
 
 func sessionRoute(path, suffix string) (string, bool) {
@@ -120,6 +142,13 @@ func sessionRoute(path, suffix string) (string, bool) {
 }
 
 func (d publisherDaemon) PostJSON(ctx context.Context, path string, body, out any) error {
+	if sessionID, ok := sessionRoute(path, "/conversation/quick-replies"); ok && d.suggest != nil {
+		req, ok := body.(quickreply.Request)
+		if !ok {
+			return fmt.Errorf("chatrender: unexpected request %T", body)
+		}
+		return d.suggest(ctx, sessionID, req)
+	}
 	var resp any
 	if sessionID, ok := sessionRoute(path, "/conversation/questions"); ok && d.ask != nil {
 		req, ok := body.(askuser.Request)

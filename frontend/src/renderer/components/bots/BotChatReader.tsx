@@ -53,6 +53,8 @@ export type BotChatReaderProps = {
 	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	/** Opens a web link in the rail's Browser tab. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
+	/** Browser takeover handoff control rendered above the local composer. */
+	browserHandoff?: ReactNode;
 };
 
 /**
@@ -61,7 +63,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, arrival, movedAt, covered = false, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, subagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
+export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, arrival, movedAt, covered = false, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, subagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser, browserHandoff }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	const chatPROwners = useChatPROwners(home, ops.prSessions ?? ops.sessions.data);
@@ -122,6 +124,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 								pullRequestPanelSessions={ops.prSessions ?? ops.sessions.data}
 								connectorsContainer={connectorsContainer}
 								subagentTabs={subagentTabs}
+								browserHandoff={browserHandoff}
 							/>
 						)}
 						</ChatPROwners.Provider>
