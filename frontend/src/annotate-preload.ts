@@ -206,7 +206,7 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 		if (input?.saveDraft) keepDraft();
 		clearOpenDraft();
 	}
-	heldSession = nextEnabled && remote && remotePage.url === "" ? (input?.session ?? null) : null;
+	heldSession = nextEnabled && remote && remotePage.url === "" && input?.session ? { batch: input.session, submit: false } : null;
 	if (input?.session && samePage(input.session.page.url, pageUrl())) session = input.session;
 	else if (!samePage(session.page.url, pageUrl())) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	if (!nextEnabled && session.draft) {
@@ -221,7 +221,7 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 ipcRenderer.on("browser:annotation:action", (_event, action: string, batch?: { pageUrl: string }) => {
 	if (!enabled) return;
 	// The person chose this for the batch the toolbar showed, which may not be the one here.
-	if (batch && !samePage(batch.pageUrl, (heldSession ?? session).page.url)) return;
+	if (batch && !samePage(batch.pageUrl, (heldSession?.batch ?? session).page.url)) return;
 	if (action === "capture") void captureScreenshot();
 	else if (action === "preview-original") setOriginalPreview(true);
 	else if (action === "restore-preview") setOriginalPreview(false);
@@ -396,11 +396,13 @@ function saveDraft(): boolean {
 	const now = new Date().toISOString();
 	const existing = draft.id ? session.annotations.find((item) => item.id === draft.id) : undefined;
 	if (existing) {
+		// Opening and closing an unchanged note must keep its delivery identity.
+		if (existing.kind !== draft.kind || existing.body !== draft.body.trim() ||
+			JSON.stringify(existing.adjustments) !== JSON.stringify(draft.adjustments)) existing.updatedAt = now;
 		existing.kind = draft.kind;
 		existing.body = draft.body.trim();
 		existing.target = draft.target;
 		existing.adjustments = draft.adjustments.map((item) => ({ ...item }));
-		existing.updatedAt = now;
 	} else {
 		session.annotations.push({
 			id: localId("annotation"),
@@ -428,6 +430,10 @@ function keepDraft(): void {
 }
 
 async function submitBatch(): Promise<void> {
+	if (heldSession) {
+		heldSession.submit = true;
+		return;
+	}
 	if (!saveDraft() || session.annotations.length === 0) return;
 	const root = ensureOverlay();
 	// The agent's page can move during these waits and annotating start again there.
@@ -470,7 +476,7 @@ function discardAll(): void {
 		if (element) restoreAdjustments(element, annotation.adjustments);
 	}
 	if (selectedElement && session.draft) restoreAdjustments(selectedElement, session.draft.adjustments);
-	const discardedUrl = heldSession?.page.url ?? session.page.url;
+	const discardedUrl = heldSession?.batch.page.url ?? session.page.url;
 	discardedSessions.add(session);
 	session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	heldSession = null;
@@ -2023,7 +2029,7 @@ let relocateAsked = 0;
 /** By locator, the latest question whose answer was used. */
 const relocateUsed = new Map<string, number>();
 /** The stored session after a viewer reload, until the viewer reports its page. */
-let heldSession: BrowserAnnotationSession | null = null;
+let heldSession: { batch: BrowserAnnotationSession; submit: boolean } | null = null;
 /** Discarded batches, so a send still waiting for paint drops it. */
 const discardedSessions = new WeakSet<BrowserAnnotationSession>();
 /** The page main took the held session from. */
@@ -2092,17 +2098,19 @@ function notePage(value: unknown): void {
 }
 
 function startRemotePage(): void {
-	const held = heldSession;
+	const held = heldSession?.batch;
+	const submit = heldSession?.submit;
 	heldSession = null;
-	if (heldPageUrl !== null && !samePage(heldPageUrl, remotePage.url)) {
+	if ((heldPageUrl !== null && !samePage(heldPageUrl, remotePage.url)) || (held && !samePage(held.page.url, remotePage.url))) {
 		if (held) session = held;
 		return setEnabled(false, "navigation");
 	}
-	if (held && samePage(held.page.url, remotePage.url)) session = held;
+	if (held) session = held;
 	else if (!samePage(session.page.url, remotePage.url)) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	sanitizeSessionAdjustments();
 	renderAll();
 	relocate();
+	if (submit) void submitBatch();
 }
 
 function remoteRect(value: unknown): RemoteRect | null {

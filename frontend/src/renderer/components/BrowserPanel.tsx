@@ -238,6 +238,7 @@ export function useBrowserAnnotationQueue({
 		queuedCount: 0,
 	});
 	const annotationQueueRef = useRef<BrowserAnnotationSubmitPayload[]>([]);
+	const failedRef = useRef<BrowserAnnotationSubmitPayload | null>(null);
 	const deliveriesRef = useRef(new Map<string, AnnotationDelivery>());
 	const annotationSendingRef = useRef(false);
 	const sessionIdRef = useRef(sessionId ?? "");
@@ -252,6 +253,7 @@ export function useBrowserAnnotationQueue({
 		if (sentTimerRef.current !== null) window.clearTimeout(sentTimerRef.current);
 		sentTimerRef.current = null;
 		annotationQueueRef.current = [];
+		failedRef.current = null;
 		annotationSendingRef.current = false;
 		setState({ status: "idle", error: "", queuedCount: 0 });
 	}, []);
@@ -375,11 +377,11 @@ export function useBrowserAnnotationQueue({
 				if (sendGeneration !== generationRef.current || sendSessionId !== sessionIdRef.current) return;
 				annotationSendingRef.current = false;
 				if (!sent) {
-					annotationQueueRef.current.unshift(payload);
+					failedRef.current = payload;
 					setState({
 						status: "error",
 						error: failureMessage,
-						queuedCount: annotationQueueRef.current.length,
+						queuedCount: annotationQueueRef.current.length + 1,
 					});
 					return;
 				}
@@ -442,7 +444,9 @@ export function useBrowserAnnotationQueue({
 
 	const enqueue = useCallback(
 		(payload: BrowserAnnotationSubmitPayload) => {
-			// A failed batch sent again, perhaps with more in it, replaces the one waiting for a retry.
+			// A failed copy may since have been edited or discarded. Only Retry
+			// may resend it. The host retains each page’s current annotations.
+			failedRef.current = null;
 			annotationQueueRef.current = annotationQueueRef.current.filter((queued) => !isSameAnnotationBatch(payload, queued));
 			annotationQueueRef.current.push(payload);
 			setState({ status: "queued", error: "", queuedCount: annotationQueueRef.current.length });
@@ -452,6 +456,10 @@ export function useBrowserAnnotationQueue({
 	);
 
 	const retryQueued = useCallback(() => {
+		if (failedRef.current) {
+			annotationQueueRef.current.unshift(failedRef.current);
+			failedRef.current = null;
+		}
 		if (annotationQueueRef.current.length === 0) return;
 		setState({ status: "queued", error: "", queuedCount: annotationQueueRef.current.length });
 		drainAnnotationQueue();

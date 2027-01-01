@@ -1309,9 +1309,30 @@ describe("annotation on an agent tab's viewer", () => {
 		expect(overlayRoot().querySelector<HTMLElement>(".marker")?.style.top).toBe(`${320 - 9}px`);
 	});
 
-	it("keeps the stored annotations when a reloaded viewer reports its page after annotating resumes", async () => {
+	it.each(["match", "changed", "discard"])("handles Send before the reloaded viewer confirms its page: %s", async (scenario) => {
 		const stored = createBrowserAnnotationSession(page.url, page.title);
 		stored.annotations.push({ id: "a1", number: 1, kind: "comment", body: "Saved", target: { context: { ...context, locator } }, adjustments: [] } as unknown as (typeof stored.annotations)[number]);
+		setRemoteMode(false);
+		fromViewer({ aoAnnotatePage: { url: "about:blank", title: "" } });
+		electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, session: stored, pageUrl: page.url });
+		electronMocks.invoke.mockClear();
+		const action = electronMocks.listeners.get("browser:annotation:action")!;
+		action({}, "submit", { pageUrl: page.url });
+		action({}, "submit", { pageUrl: page.url });
+		if (scenario === "discard") action({}, "discard-all", { pageUrl: page.url });
+		const sent = () => electronMocks.invoke.mock.calls.filter(([name]) => name === "browser:annotation:submit");
+		await new Promise(resolve => setTimeout(resolve, 80));
+		expect(sent()).toHaveLength(0);
+		fromViewer({ aoAnnotatePage: scenario === "changed" ? { ...page, url: page.url + "#other" } : page });
+		fromViewer({ aoAnnotatePage: page });
+		await new Promise(resolve => setTimeout(resolve, 100));
+		expect(sent()).toHaveLength(scenario === "match" ? 1 : 0);
+		if (scenario === "match") expect(sent()[0]![1]).toMatchObject({ session: stored });
+	});
+
+	it("keeps the stored annotations when a reloaded viewer reports its page after annotating resumes", async () => {
+		const stored = createBrowserAnnotationSession(page.url, page.title);
+		stored.annotations.push({ id: "a1", updatedAt: "original", number: 1, kind: "comment", body: "Saved", target: { context: { ...context, locator } }, adjustments: [] } as unknown as (typeof stored.annotations)[number]);
 		setRemoteMode(false);
 		// A reloaded preload does not know the agent's page yet.
 		fromViewer({ aoAnnotatePage: { url: "about:blank", title: "" } });
@@ -1322,6 +1343,10 @@ describe("annotation on an agent tab's viewer", () => {
 		await vi.waitFor(() => expect(overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")?.value).toBe("Saved"));
 		expect(latestSession().page.url).toBe(page.url);
 		expect(latestSession().annotations).toHaveLength(1);
+		const savedVersion = stored.annotations[0]!.updatedAt;
+		electronMocks.listeners.get("browser:annotation:action")!({}, "submit");
+		expect(latestSession().annotations[0]!.updatedAt).toBe(savedVersion);
+		await new Promise(resolve => setTimeout(resolve, 100));
 	});
 
 	it("does not send a batch discarded while its send waits for paint", async () => {

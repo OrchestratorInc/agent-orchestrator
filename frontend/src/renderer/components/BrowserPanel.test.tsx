@@ -2306,6 +2306,18 @@ describe("BrowserPanel", () => {
 		expect(calls[1][3].idempotencyKey).not.toBe(calls[0][3].idempotencyKey);
 	});
 
+	it("does not retry a discarded failed batch when a new one is submitted", async () => {
+		postMock.mockResolvedValueOnce({ error: { message: "Away." } }).mockResolvedValue({ data: {} });
+		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", navUrl: "http://localhost:5173/" }));
+		act(() => result.current.enqueue(annotationPayload("Discard this.")));
+		await waitFor(() => expect(result.current.status).toBe("error"));
+		act(() => result.current.beginPicking());
+		act(() => result.current.enqueue(annotationPayload("Only this.")));
+		await waitFor(() => expect(result.current.status).toBe("sent"));
+		expect(postMock).toHaveBeenCalledTimes(2);
+		expect(postMock.mock.calls[1][1].body.message).toContain("Only this.");
+	});
+
 	it("replaces a failed batch that is submitted again", async () => {
 		postMock.mockResolvedValueOnce({ error: { message: "Away." } }).mockResolvedValue({ data: {} });
 		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", navUrl: "http://localhost:5173/" }));
