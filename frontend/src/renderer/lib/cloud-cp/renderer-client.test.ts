@@ -113,6 +113,10 @@ describe("cloudCpFetch", () => {
 			expect(request).toHaveBeenLastCalledWith(expect.objectContaining({
 				method: "GET", path: "/api/cloud/v1/me/agent-accounts/token-usage", account: "first",
 			}));
+			await expect(first.listAgentAccountLimits()).rejects.toMatchObject({ status: 409 });
+			expect(request).toHaveBeenLastCalledWith(expect.objectContaining({
+				method: "GET", path: "/api/cloud/v1/me/agent-accounts/limits?windowObservations=true", account: "first",
+			}));
 		} finally {
 			w.ao = before;
 		}

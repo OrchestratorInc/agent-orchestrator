@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
 import { formatCountdown, groupAccounts, limitWindowPace, limitWindowState, staleReading, usedPercent, type LimitPace } from "../../lib/usage-limits";
+import { observationLabel, type LimitObservation } from "../../lib/limit-observation";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -115,7 +116,8 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 	);
 }
 
-export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
+export function LimitWindowBar({ label, percent, used, usedAtReset, harness, observation }: {
+	observation?: string;
 	label: string;
 	percent: string;
 	used: number;
@@ -127,6 +129,7 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	return (
 		<div
 			role="progressbar"
+			aria-description={observation}
 			aria-label={t("usage.limits.barLabel", { window: label, value: percent })}
 			aria-valuemin={0}
 			aria-valuemax={100}
@@ -156,7 +159,7 @@ function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; usedAtRe
 }
 
 export function LimitWindowRow({ window, label, observedAt, harness, now, resets, resetTitle }: {
-	window: Pick<AgentAccountLimitWindow, "usedPercent" | "resetsAt" | "durationMinutes">;
+	window: LimitObservation & Pick<AgentAccountLimitWindow, "usedPercent" | "resetsAt" | "durationMinutes">;
 	label: string;
 	observedAt?: string;
 	harness: string;
@@ -171,7 +174,8 @@ export function LimitWindowRow({ window, label, observedAt, harness, now, resets
 		<span className="col-span-3 text-xs text-muted-foreground">{t(state === "reset" ? "usage.cloudLimits.resetSince" : "activity.unknown")}</span>
 	</>;
 	const used = Math.round(usedPercent(window.usedPercent));
-	const pace = observedAt ? limitWindowPace(window, observedAt) : null;
+	const observation = observationLabel(window, now, t, i18n.language);
+	const pace = observedAt && !observation ? limitWindowPace(window, observedAt) : null;
 	const usedAtReset = pace ? Math.min(100, pace.atReset) : null;
 	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
 	return (
@@ -181,10 +185,11 @@ export function LimitWindowRow({ window, label, observedAt, harness, now, resets
 				<span className="text-heading-sm tabular-nums text-foreground">{percent}</span>
 				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
 			</span>
-			<LimitWindowBar label={label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
+			<LimitWindowBar observation={observation} label={label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
 			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground" title={resetTitle}>
 				{resets || t("usage.limits.unknownReset")}
 			</span>
+			{observation ? <span className="col-span-full -mt-2 text-xs text-warning">{observation}</span> : null}
 			{pace ? <LimitWindowPace pace={pace} usedAtReset={usedAtReset} now={now} /> : null}
 		</>
 	);

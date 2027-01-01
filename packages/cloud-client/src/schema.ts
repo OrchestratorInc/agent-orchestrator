@@ -12957,6 +12957,11 @@ export interface components {
             /** @description The window's display name, such as "Session (5h)" or "Weekly". */
             label: string;
             usedPercent: number;
+            /**
+             * Format: date-time
+             * @description When this percentage was measured. It can predate the account reading if a later response omitted the window. Only returned with windowObservations=true and absent for older data with unknown age.
+             */
+            observedAt?: string;
             /** Format: date-time */
             resetsAt?: string;
             /** @description The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say. */
@@ -14046,6 +14051,8 @@ export interface operations {
             query?: {
                 /** @description Ask the vendor first for every account it can answer for (a Codex ChatGPT login), at most once a minute per account. A request the vendor fails, or one asked too soon, leaves the account's last reading. A Claude login is never asked: its readings come only from its sessions. */
                 refresh?: boolean;
+                /** @description Include measurement times for individual usage windows when known. */
+                windowObservations?: boolean;
             };
             header?: never;
             path?: never;

@@ -82,7 +82,7 @@ describe("CloudUsageLimits", () => {
 		// Codex first, as the local Limits view orders them.
 		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Codex", "Claude Code"]);
 		expect(screen.getByText("claude@example.com")).toBeInTheDocument();
-		expect(screen.getByText(/^Max plan · Default for new tasks · Usage last reported/)).toBeInTheDocument();
+		expect(screen.getByText(/^Max plan · Default for new tasks · Last account report/)).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: "5-hour: 42% used" })).toHaveAttribute("aria-valuenow", "42");
 		expect(screen.getByRole("progressbar", { name: "Weekly: 18% used" })).toHaveAttribute("aria-valuenow", "18");
 		expect(screen.getByText(resets("2026-11-30T15:10:00Z"))).toBeInTheDocument();
@@ -111,7 +111,7 @@ describe("CloudUsageLimits", () => {
 
 		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code", "AGY"]);
 		expect(screen.getByText("agy@example.com")).toBeInTheDocument();
-		expect(screen.getByText(/^Google AI Pro plan · Usage last reported/)).toBeInTheDocument();
+		expect(screen.getByText(/^Google AI Pro plan · Last account report/)).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Hydrogen: 25% used/ })).toHaveAttribute("aria-valuenow", "25");
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Neon: 40% used/ })).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Argon: 60% used/ })).toBeInTheDocument();
@@ -146,7 +146,7 @@ describe("CloudUsageLimits", () => {
 			] })]}
 		/>);
 		expect(screen.getByText("No usage reported yet.")).toBeInTheDocument();
-		expect(screen.getByText(/Usage last reported 3 hours ago · May be out of date/)).toBeInTheDocument();
+		expect(screen.getByText(/Last account report 3 hours ago · May be out of date/)).toBeInTheDocument();
 	});
 
 	it("does not invent zero usage after a reset", () => {
@@ -185,7 +185,7 @@ describe("CloudUsageLimits", () => {
 				{ id: "seven_day", label: "Weekly", usedPercent: 30, durationMinutes: 10080, resetsAt: "2026-12-03T09:00:00Z" },
 			] })]}
 		/>);
-		expect(screen.getByText(/^Signed out · Showing numbers from/)).toBeInTheDocument();
+		expect(screen.getByText(/^Signed out · Last account report/)).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: "Weekly: 30% used" })).toBeInTheDocument();
 	});
 
@@ -204,8 +204,8 @@ describe("CloudUsageLimits", () => {
 			now={now}
 			accounts={[account({ email: "claude@example.com" })]}
 			limits={[reading({ observedAt: "2026-11-30T11:55:00Z", windows: [
-				{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T14:55:00Z" },
-				{ id: "seven_day", label: "Weekly", usedPercent: 25, durationMinutes: 10080, resetsAt: "2026-12-04T00:00:00Z" },
+				{ id: "five_hour", label: "Session (5h)", observedAt: "2026-11-30T11:55:00Z", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T14:55:00Z" },
+				{ id: "seven_day", label: "Weekly", observedAt: "2026-11-30T11:55:00Z", usedPercent: 25, durationMinutes: 10080, resetsAt: "2026-12-04T00:00:00Z" },
 			] })]}
 		/>);
 		expect(screen.getByText("At this pace it runs out in 1h 55m")).toBeInTheDocument();
@@ -242,4 +242,26 @@ describe("CloudUsageLimits", () => {
 		/>);
 		expect(screen.queryByText(/At this pace/)).not.toBeInTheDocument();
 	});
+});
+
+it("dates a retained model measurement independently and retires it at reset or login replacement", () => {
+	const t0 = "2026-11-30T03:58:00Z";
+	const t1 = "2026-11-30T11:58:00Z";
+	const resetsAt = "2026-11-30T12:58:00Z";
+	const weekly = { id: "seven_day", label: "Weekly", observedAt: t1, usedPercent: 20 };
+	const fable = { id: "model:scope-a", label: "Weekly · Fable", observedAt: t0, usedPercent: 89, resetsAt };
+	const page = (model: CloudCpAgentAccountLimits["windows"][number], time = now, validatedAt?: string) =>
+		<CloudUsageLimits now={time} accounts={[account({ validatedAt })]} limits={[reading({ observedAt: t1, windows: [weekly, model] })]} />;
+	const { rerender } = render(page(fable));
+	expect(screen.getByText(/Last account report 2 minutes ago/)).toBeInTheDocument();
+	const bar = () => screen.getByRole("progressbar", { name: "Weekly · Fable: 89% used" });
+	expect(bar()).toHaveAccessibleDescription(/Showing numbers from 8 hours ago · May be out of date/);
+	rerender(page({ ...fable, observedAt: undefined }));
+	expect(bar()).toHaveAccessibleDescription(/Last known value · measurement time unknown/);
+	rerender(page(fable, now, "2026-11-30T09:00:00Z"));
+	expect(screen.queryByText(/Fable/)).toBeNull();
+	rerender(page(fable, new Date(resetsAt)));
+	expect(screen.getByText("Reset since this reading")).toBeInTheDocument();
+	expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20");
+	expect(screen.queryByText(/8 hours ago/)).toBeNull();
 });

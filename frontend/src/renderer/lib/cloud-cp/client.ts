@@ -1932,7 +1932,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		listTokenUsageHours: (query, o) =>
 			requestJson("GET", "/me/token-usage/hours", { query: { since: query.since, until: query.until }, signal: o?.signal }),
 		listAgentAccountLimits: (query, o) =>
-			requestJson("GET", "/me/agent-accounts/limits", { query: query?.refresh ? { refresh: "true" } : undefined, signal: o?.signal }),
+			requestJson("GET", "/me/agent-accounts/limits", { query: { windowObservations: "true", refresh: query?.refresh ? "true" : undefined }, signal: o?.signal }),
 		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
 		updateAgentAccount: (accountId, change, o) =>
 			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: change, signal: o?.signal }),

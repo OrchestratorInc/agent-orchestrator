@@ -1,5 +1,6 @@
 import { accountBadges, HarnessAccounts, useAccountOperation } from "./harness/HarnessAccounts";
 import { useNow } from "../../hooks/useNow";
+import { observationLabel, type LimitObservation } from "../../lib/limit-observation";
 import { limitWindowState, staleReading } from "../../lib/usage-limits";
 import { Info, RotateCcw, TriangleAlert, X } from "@/components/app-icons";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -519,7 +520,7 @@ function AccountHandoffRow() {
 	</>;
 }
 
-type LimitWindow = Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt" | "durationMinutes">;
+type LimitWindow = LimitObservation & Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt" | "durationMinutes">;
 
 /** The account's limit meters, shared by the Harness Account tab and the session summary. */
 export function AccountLimits({ account }: { account: AgentAccount }) {
@@ -592,14 +593,17 @@ function LimitRow({ window, locale, now }: { window: LimitWindow; locale: string
 		<p className="col-span-3 text-muted-foreground">{t(state === "reset" ? "usage.cloudLimits.resetSince" : "activity.unknown")}</p>
 	</>;
 	const used = Math.round(Math.max(0, Math.min(100, window.usedPercent)));
+	const observation = observationLabel(window, now, t, locale);
 	const value = formatPercentage(used, locale);
 	const reset = formatResetTime(window.resetsAt, locale, now);
+	const resetLabel = reset ? t("settings.codexAccounts.capacityResets", { value: reset.visible }) : t("usage.limits.unknownReset");
 	const fill = used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : "bg-foreground/80";
 	return <>
 		<p className="wrap-anywhere text-foreground">{window.label}</p>
-		<p className="min-w-0 wrap-anywhere text-muted-foreground" title={reset?.full}>{reset ? t("settings.codexAccounts.capacityResets", { value: reset.visible }) : t("usage.limits.unknownReset")}</p>
-		<div role="progressbar" aria-label={t("settings.codexAccounts.usedForLimit", { label: window.label, value })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} className="h-1.5 w-full overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full ${fill}`} style={{ width: `${used}%` }} /></div>
+		<p className="min-w-0 wrap-anywhere text-muted-foreground" title={reset?.full}>{resetLabel}</p>
+		<div role="progressbar" aria-description={observation ? `${observation} · ${resetLabel}` : undefined} aria-label={t("settings.codexAccounts.usedForLimit", { label: window.label, value })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} className="h-1.5 w-full overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full ${fill}`} style={{ width: `${used}%` }} /></div>
 		<p className="whitespace-nowrap text-right tabular-nums text-muted-foreground">{t("settings.codexAccounts.percentUsed", { value })}</p>
+		{observation ? <p className="col-span-full -mt-1 text-warning">{observation}</p> : null}
 	</>;
 }
 

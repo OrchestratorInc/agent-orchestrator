@@ -772,6 +772,13 @@ paths:
             vendor fails, or one asked too soon, leaves the account's last
             reading. A Claude login is never asked: its readings come only
             from its sessions.
+        - name: windowObservations
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: Include measurement times for individual usage windows when known.
       responses:
         "200":
           description: The latest limits reading of each account that has one.
@@ -26908,6 +26915,13 @@ components:
           type: number
           minimum: 0
           maximum: 100
+        observedAt:
+          type: string
+          format: date-time
+          description: >-
+            When this percentage was measured. It can predate the account reading
+            if a later response omitted the window. Only returned with
+            windowObservations=true and absent for older data with unknown age.
         resetsAt:
           type: string
           format: date-time

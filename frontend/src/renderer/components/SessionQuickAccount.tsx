@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronsUpDown, LoaderCircle } from "@/components/app-icons";
 import { agentAccountProviderFor, useAgentAccounts } from "../hooks/useAgentAccounts";
 import { useNow } from "../hooks/useNow";
+import { observationLabel, type LimitObservation } from "../lib/limit-observation";
 import { limitWindowState, staleReading } from "../lib/usage-limits";
 import { formatRelativeTime } from "../lib/usage-format";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -26,7 +27,7 @@ import {
 import { Pressable } from "./ui/pressable";
 
 type AccountOption = AccountChoice["options"][number];
-type LimitWindow = { id: string; label: string; usedPercent: number; resetsAt?: string | null };
+type LimitWindow = LimitObservation & { id: string; label: string; usedPercent: number; resetsAt?: string | null };
 
 function mostUsed(windows: readonly LimitWindow[]) {
 	return windows.reduce<LimitWindow | undefined>((top, window) => (!top || window.usedPercent > top.usedPercent ? window : top), undefined);
@@ -83,14 +84,16 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 		if (state !== "reported") return `${window.label}: ${t(state === "reset" ? "usage.cloudLimits.resetSince" : "activity.unknown")}`;
 		const reset = resetText(window.resetsAt, i18n.language);
 		const used = t("settings.codexAccounts.percentUsed", { value: `${Math.round(window.usedPercent)}%` });
-		return reset ? `${window.label}: ${used} · ${t("settings.codexAccounts.capacityResets", { value: reset })}` : `${window.label}: ${used} · ${t("usage.limits.unknownReset")}`;
+		const resetLabel = reset ? t("settings.codexAccounts.capacityResets", { value: reset }) : t("usage.limits.unknownReset");
+		return [`${window.label}: ${used}`, resetLabel, observationLabel(window, now, t, i18n.language)].filter(Boolean).join(" · ");
 	}).join("\n");
 	const limits = current ? limitsFor(current.id) : undefined;
 	const windows = limits?.windows ?? [];
 	const previous = windows.length ? age(limits?.observedAt) : undefined;
 	const description = windows.length ? [previous, usageTitle(windows)].filter(Boolean).join("\n") : undefined;
 	const rowLabel = current ? current.name || current.label : t("quickDetails.accountUnavailable");
-	const top = mostUsed(windows.filter((window) => limitWindowState(window, now) === "reported"));
+	const reported: LimitWindow[] = windows.filter((window) => limitWindowState(window, now) === "reported");
+	const top = mostUsed(reported.filter((window) => window.previousObservation === undefined));
 	// Only a name the user gave the account earns its letters; an unnamed one shows the agent's logo and its email.
 	const badge = (option: AccountOption) => option.name ? (
 		<AccountBadge
@@ -122,7 +125,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 						</span>
 						<span className="flex shrink-0 items-center gap-1.5">
 							{accountSwitch.moving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin text-muted-foreground" /> : null}
-							{previous ? <span className="text-xs text-warning">{t("usage.cloudLimits.stale")}</span> : top ? <span className={`text-xs tabular-nums ${usageClass(top.usedPercent)}`}>{`${top.label} ${Math.round(top.usedPercent)}%`}</span> : null}
+							{previous || (!top && reported.length > 0) ? <span className="text-xs text-warning">{t("usage.cloudLimits.stale")}</span> : top ? <span className={`text-xs tabular-nums ${usageClass(top.usedPercent)}`}>{`${top.label} ${Math.round(top.usedPercent)}%`}</span> : null}
 							<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
 						</span>
 					</Pressable>

@@ -102,7 +102,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		cloud.getSessionAgentAccount.mockResolvedValue({ agent, accountId: current.id });
 		const window = claude ? { id: "weekly", label: "Weekly", usedPercent: 89 } : { id: "codex:Limit", label: "Limit", usedPercent: 0 };
 		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [
-			{ agent, accountId: current.id, observedAt, windows: [window] },
+			{ agent, accountId: current.id, observedAt, windows: [{ ...window, observedAt }] },
 			{ agent, accountId: other.id, observedAt: validatedAt, windows: [{ ...window, usedPercent: 23 }] },
 		] });
 		const value = session({ provider: agent });
@@ -127,6 +127,39 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		await user.click(trigger);
 		const menu = within(screen.getByRole("menu"));
 		expect(menu.getAllByRole("progressbar").map((bar) => bar.getAttribute("aria-valuenow"))).toEqual(claude ? ["23"] : ["0", "23"]);
+	});
+
+	it("ranks a fresh zero above a retained or undated model reading in both Cloud pickers", async () => {
+		const user = userEvent.setup();
+		const agent = "claude-code";
+		const login = { ...account("a-1", "work@example.test"), agent, credentialType: "oauth_token" };
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [login] });
+		cloud.getSessionAgentAccount.mockResolvedValue({ agent, accountId: login.id });
+		const now = Date.now();
+		const observedAt = new Date(now - 120000).toISOString();
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
+			agent, accountId: login.id, source: "response_headers", observedAt, windows: [
+				{ id: "model:test", label: "Weekly · Fable", usedPercent: 89, observedAt: new Date(now - 482 * 60000).toISOString() },
+				{ id: "model:other", label: "Weekly · Other", usedPercent: 96 },
+				{ id: "seven_day", label: "Weekly", usedPercent: 0, observedAt },
+			],
+		}] });
+		const value = session({ provider: agent });
+		render(<QueryClientProvider client={new QueryClient()}>
+			<QuickAccountRow session={value} />
+			<SessionAccountSummary session={value} />
+		</QueryClientProvider>);
+		const trigger = await screen.findByTestId("quick-details-account-row");
+		await waitFor(() => expect(trigger).toHaveTextContent("Weekly 0%"));
+		expect(trigger).not.toHaveTextContent(/89%|96%/);
+		expect(trigger).toHaveAccessibleDescription(/89% used.*8 hours ago/);
+		expect(trigger.title).toMatch(/96% used.*measurement time unknown/);
+		const summary = screen.getByTestId("session-account-summary");
+		await user.click(trigger);
+		for (const container of [summary, screen.getByRole("menu")]) {
+			expect(within(container).getByRole("progressbar", { name: /Fable/ })).toHaveAccessibleDescription(/8 hours ago/);
+			expect(within(container).getByRole("progressbar", { name: /Other/ })).toHaveAccessibleDescription(/measurement time unknown/);
+		}
 	});
 
 	it("omits expired and malformed windows from the quick percentage and exposes their status in the menu", async () => {

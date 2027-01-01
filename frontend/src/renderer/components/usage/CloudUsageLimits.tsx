@@ -29,11 +29,19 @@ export function cloudReadingFor(account: CloudCpAgentAccount, reading?: CloudCpA
 	if (!Number.isFinite(observed)) return;
 	// A setup token is replaced on sign-in. Renewable providers can advance
 	// validatedAt without changing logins, so their readings remain applicable.
-	if (account.agent === "claude-code" && account.credentialType === "oauth_token" && account.validatedAt != null) {
-		const validated = Date.parse(account.validatedAt);
-		if (!Number.isFinite(validated) || observed < validated) return;
-	}
-	return reading;
+	const login = account.agent === "claude-code" && account.credentialType === "oauth_token" && account.validatedAt != null
+		? Date.parse(account.validatedAt) : undefined;
+	if (login !== undefined && (!Number.isFinite(login) || observed < login)) return;
+	const windows = reading.windows.flatMap((window) => {
+		// A usage endpoint returns the whole snapshot. Response headers can
+		// omit windows, so the report time cannot date a legacy measurement.
+		const at = window.observedAt ?? (reading.source === "usage_endpoint" ? reading.observedAt : undefined);
+		const measured = at ? Date.parse(at) : NaN;
+		if (login !== undefined && measured < login) return [];
+		const previousObservation = measured === observed ? undefined : measured < observed ? at : null;
+		return [{ ...window, previousObservation }];
+	});
+	return { ...reading, windows };
 }
 
 /** Keep a missing observation in the snapshot so another login cannot stand in for it. */
@@ -50,11 +58,26 @@ export function cloudReadingTimes(accounts: readonly CloudCpAgentAccount[], limi
 export function cloudRefreshMessage(accounts: readonly CloudCpAgentAccount[], before: readonly CloudCpAgentAccountLimits[] | null | undefined, after: readonly CloudCpAgentAccountLimits[] | null | undefined, t: TFunction) {
 	if (after === undefined) return;
 	if (after === null) return t("usage.cloudLimits.unavailable.title");
-	const prior = cloudReadingTimes(accounts, before);
-	const newer = Array.from(cloudReadingTimes(accounts, after)).some(([id, observed]) => {
-		const previous = prior.get(id);
-		return observed && (!previous || Date.parse(observed) > Date.parse(previous));
-	});
+	const prior = new Map(before?.map((row) => [row.accountId, row]));
+	const current = new Map(after.map((row) => [row.accountId, row]));
+	let newer = false;
+	for (const account of accounts) {
+		if (account.validationState === "invalid" || !isCloudLimitAgent(account.agent)) continue;
+		const next = cloudReadingFor(account, current.get(account.id));
+		if (!next) continue;
+		const old = cloudReadingFor(account, prior.get(account.id));
+		if (old && Date.parse(next.observedAt) < Date.parse(old.observedAt)) continue;
+		const advanced = !old || Date.parse(next.observedAt) > Date.parse(old.observedAt);
+		if (!advanced && !next.windows.some((window) => {
+			if (!window.observedAt) return false;
+			const previous = old.windows.find((item) => item.id === window.id)?.observedAt;
+			return !previous || Date.parse(window.observedAt) > Date.parse(previous);
+		})) continue;
+		if (!next.windows.length || next.windows.some((window) => window.previousObservation !== undefined)) {
+			return t("usage.cloudLimits.reportUpdated");
+		}
+		newer = true;
+	}
 	return t(newer ? "usage.limits.newReading" : "usage.limits.unchanged");
 }
 
@@ -107,7 +130,7 @@ export function CloudUsageLimits({ accounts, limits, now, className, illustratio
 
 function CloudAccountLimitRows({ account, reading, first, now }: {
 	account: CloudCpAgentAccount;
-	reading: CloudCpAgentAccountLimits | undefined;
+	reading: ReturnType<typeof cloudReadingFor>;
 	first: boolean;
 	now: Date;
 }) {
@@ -151,7 +174,7 @@ export function cloudReadingStatus(reading: CloudCpAgentAccountLimits | undefine
 	let issue: string | null = null;
 	if (signedOut) {
 		issue = observedAt && (reading?.windows ?? []).length > 0
-			? `${t("usage.limits.signedOut")} · ${t("usage.limits.staleFrom", { value: formatRelativeTime(observedAt, now, language) })}`
+			? `${t("usage.limits.signedOut")} · ${t("usage.cloudLimits.observed", { value: formatRelativeTime(observedAt, now, language) })}`
 			: t("usage.limits.signedOut");
 	} else if (limited && !(limited === true && stale)) {
 		const until = limited === true ? null : formatResetTime(limited, now, language);

@@ -94,7 +94,7 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly, 21% used" })).toBeInTheDocument();
 		expect(within(row("a-2")).queryByRole("progressbar")).toBeNull();
 		// A reading from days ago says so, as Usage → Cloud does.
-		expect(within(row("a-1")).getByText(/Usage last reported .* · May be out of date/)).toHaveClass("text-warning");
+		expect(within(row("a-1")).getByText(/Last account report .* · May be out of date/)).toHaveClass("text-warning");
 		// Refresh asks the vendors for fresh readings and plans, then reloads the accounts.
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
 		await waitFor(() => expect(cloud.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true }, expect.objectContaining({ signal: expect.any(AbortSignal) })));
@@ -124,10 +124,10 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(row("a-1")).toHaveAccessibleName("WO · Work · work@example.test");
 		expect(await within(row("a-1")).findByText(/^3K tokens/)).toBeInTheDocument();
 		expect(within(row("a-1")).getAllByText(/work@example\.test/)).toHaveLength(1);
-		expect(within(row("a-1")).getByText("Usage last reported 16 minutes ago")).toHaveClass("text-muted-foreground");
+		expect(within(row("a-1")).getByText("Last account report 16 minutes ago")).toHaveClass("text-muted-foreground");
 		expect(within(row("a-1")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
 		expect(row("a-2")).toHaveTextContent("Email unavailable");
-		expect(within(row("a-2")).getByText("Usage last reported 8 hours ago · May be out of date")).toHaveClass("text-warning");
+		expect(within(row("a-2")).getByText("Last account report 8 hours ago · May be out of date")).toHaveClass("text-warning");
 		expect(row("a-2")).toHaveTextContent("Reset since this reading");
 		expect(row("a-2")).not.toHaveTextContent(/Signed out|tokens/);
 		expect(within(row("a-2")).queryByRole("progressbar")).toBeNull();
@@ -144,11 +144,41 @@ describe("CloudAgentAccountsPanel", () => {
 		cloud.listAgentAccountLimits.mockRejectedValueOnce(new Error("offline"));
 		await user.click(refresh);
 		expect(await screen.findByRole("alert")).toHaveTextContent("offline");
-		cloud.listAgentAccountLimits.mockResolvedValueOnce({ agentAccountLimits: [current, { ...old, observedAt: time(0), windows: [{ ...old.windows[0], usedPercent: 7, resetsAt: time(-200) }] }] });
+		const observedAt = time(0);
+		cloud.listAgentAccountLimits.mockResolvedValueOnce({ agentAccountLimits: [current, { ...old, observedAt, windows: [{ ...old.windows[0], observedAt, usedPercent: 7, resetsAt: time(-200) }] }] });
 		await user.click(refresh);
 		expect(await screen.findByText("New usage readings received.")).toHaveAttribute("role", "status");
 		expect(within(row("a-2")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "7");
 		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("distinguishes partial, unchanged and late measurements even with the same report time", async () => {
+		const user = userEvent.setup();
+		const agent = "claude-code";
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [account({ agent, credentialType: "oauth_token" })] });
+		const now = Date.now();
+		const t0 = new Date(now - 482 * 60000).toISOString();
+		const t1 = new Date(now - 2 * 60000).toISOString();
+		const model = { id: "model:test", label: "Weekly · Fable", usedPercent: 89, observedAt: t0, resetsAt: new Date(now + 3600000).toISOString() };
+		const weekly = { id: "seven_day", label: "Weekly", usedPercent: 20, observedAt: t1 };
+		const result = (observedAt: string, windows: typeof weekly[]) => ({ agentAccountLimits: [
+			{ agent, accountId: "a-1", source: "response_headers", observedAt, windows },
+		] });
+		const partial = result(t1, [weekly, model]);
+		cloud.listAgentAccountLimits.mockResolvedValueOnce(result(t0, [model])).mockResolvedValueOnce(partial)
+			.mockResolvedValueOnce(partial).mockResolvedValueOnce(result(t1, [weekly])).mockResolvedValueOnce(partial);
+		renderPanel(false, agent);
+		await screen.findByText(/Last account report 8 hours ago/);
+		const refresh = () => user.click(screen.getByRole("button", { name: "Refresh" }));
+		await refresh();
+		expect(await screen.findByText(/Saved limits updated/)).toHaveAttribute("role", "status");
+		expect(screen.getByRole("progressbar", { name: "Weekly · Fable, 89% used" })).toHaveAccessibleDescription(/8 hours ago/);
+		await refresh();
+		expect(await screen.findByText("No newer usage readings.")).toBeInTheDocument();
+		await refresh();
+		await waitFor(() => expect(screen.queryByText(/Fable/)).toBeNull());
+		await refresh();
+		expect(await screen.findByText(/Saved limits updated/)).toHaveAttribute("role", "status");
 	});
 
 	it("shows an email once and keeps each Claude login's own fallback when identity is missing", async () => {
