@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isMacPlatform } from "../lib/platform";
+import { cn } from "../lib/utils";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
@@ -65,6 +66,7 @@ export function TitlebarNav({
   onBack,
   historyLocked = false,
   isFullScreen = false,
+  isMaximized = false,
   zoomFactor = 1,
 }: {
   inlineSidebarToggle?: boolean;
@@ -72,6 +74,7 @@ export function TitlebarNav({
   onBack?: () => void;
   historyLocked?: boolean;
   isFullScreen?: boolean;
+  isMaximized?: boolean;
   zoomFactor?: number;
 }) {
   const { t } = useTranslation();
@@ -83,6 +86,7 @@ export function TitlebarNav({
   // The brand and the arrows swap instantly with the sidebar toggle.
   const showBrand = isSidebarOpen && !sidebarV2;
   const splitControls = sidebarV2 && isSidebarOpen;
+  const brandVisible = showBrand || (splitControls && !isFullScreen && !isMaximized);
   // The sidebar's minimum width is measured from the brand label. Nudge the
   // sidebar's resize re-clamp so a stored or default width narrower than the
   // label grows to fit it. The label stays mounted while the sidebar is shut,
@@ -174,15 +178,15 @@ export function TitlebarNav({
       {/* The brand and the history arrows trade places instantly with the sidebar.
           The hidden side collapses to width 0 and is inert, so it never leaves an
           invisible no-drag hole in the window-drag region. */}
-      <div className="flex min-w-0 items-center">
+      <div className={cn("flex min-w-0 items-center", splitControls && "flex-1")}>
         <div
-          aria-hidden={showBrand ? undefined : true}
+          aria-hidden={brandVisible ? undefined : true}
           className="overflow-hidden"
           data-slot="titlebar-brand"
-          inert={!showBrand}
-          style={{ width: showBrand ? "auto" : "0px", opacity: showBrand ? 1 : 0 }}
+          inert={!brandVisible}
+          style={{ width: brandVisible ? "auto" : "0px", opacity: brandVisible ? 1 : 0 }}
         >
-          {!sidebarV2 && <TitlebarBrand brandRef={brandRef} />}
+          <TitlebarBrand brandRef={brandRef} />
         </div>
         <div
           aria-hidden={arrowsVisible ? undefined : true}

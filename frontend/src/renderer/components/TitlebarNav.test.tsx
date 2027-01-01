@@ -52,16 +52,34 @@ describe("TitlebarNav", () => {
 		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
 	});
 
-	it("keeps only the V2 toggle in the traffic-light row and restores history when collapsed", () => {
+	it("shows the brand and the V2 toggle in the traffic-light row and restores history when collapsed", () => {
 		const { container } = render(<TitlebarNav sidebarV2 />);
 		const nav = screen.getByRole("navigation", { name: "Window navigation" });
+		const brand = container.querySelector('[data-slot="titlebar-brand"]');
 		expect(nav).toHaveClass("left-titlebar-cluster-left", "h-traffic-light-clearance");
 		expect(within(nav).getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Collapse sidebar" })]);
-		expect(nav).not.toHaveTextContent("Orchestrator");
+		expect(brand).not.toHaveAttribute("inert");
+		expect(brand).toHaveTextContent("Orchestrator");
+		expect(nav.lastElementChild).toContainElement(screen.getByRole("button", { name: "Collapse sidebar" }));
 
 		fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-		expect(container.querySelector('[data-slot="titlebar-brand"]')).toHaveAttribute("inert");
+		expect(brand).toHaveAttribute("inert");
 		expect(screen.getByRole("button", { name: "Go back" })).toBeInTheDocument();
+	});
+
+	it.each([
+		["maximized", { isMaximized: true }],
+		["fullscreen", { isFullScreen: true }],
+	])("hides the V2 brand while the window is %s and keeps the toggle", (_state, windowState) => {
+		const { container, rerender } = render(<TitlebarNav sidebarV2 {...windowState} />);
+		const brand = container.querySelector('[data-slot="titlebar-brand"]');
+		expect(brand).toHaveAttribute("inert");
+		expect(brand).toHaveAttribute("aria-hidden", "true");
+		expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
+
+		rerender(<TooltipProvider><TitlebarNav sidebarV2 /></TooltipProvider>);
+		expect(brand).not.toHaveAttribute("inert");
+		expect(brand).not.toHaveAttribute("aria-hidden");
 	});
 
 	it("nudges the sidebar re-clamp when fullscreen or zoom moves the brand", () => {
