@@ -3528,7 +3528,6 @@
 	"files.openComments_many": "{{count}} commentaires ouverts",
 	"files.openComments_other": "{{count}} commentaires ouverts",
 	"files.commentNotInView": "Absent de cette vue",
-	"files.changedFiles": "Fichiers modifiés",
 	"files.threadOn": "Commentaire de revue sur {{location}}",
 	"files.showFoldedLines": "Afficher plus de lignes inchangées",
 	"files.threadShow": "Afficher le commentaire de {{name}} sur {{location}}",

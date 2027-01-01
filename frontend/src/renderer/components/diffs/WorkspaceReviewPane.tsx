@@ -8,7 +8,7 @@ import { fileReferenceSource } from "../../lib/file-reference-source";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { parsePatchFiles, type CodeViewItem, type FileDiffMetadata } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
-import { ChevronLeft, ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
+import { ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	fetchWorkspaceFileRevision,
@@ -282,7 +282,6 @@ export function WorkspaceReviewPane({
 	const ignoreWhitespace = viewOptions.ignoreWhitespace;
 	const [pendingThread, setPendingThread] = useState<DiffThread | null>(null);
 	const [highlightedThread, setHighlightedThread] = useState<string | null>(null);
-	const [fileListOpen, setFileListOpen] = useState(false);
 	const threads = useDiffThreads({ hostId, prUrl, session, showResolved: viewOptions.resolvedComments, target });
 	const gutterHover = usePersistentGutterUtility(reviewRef);
 	const onPostRender = useLatestCallback((host: HTMLElement) => { prepareFoldedLineButtons(host, t("files.showFoldedLines")); gutterHover.restoreAfterRender(); });
@@ -884,24 +883,8 @@ export function WorkspaceReviewPane({
 	const summary = allFiles.length > 0 ? (
 		<ReviewSummaryBar
 			files={filteredFiles}
-			listOpen={fileListOpen}
-			onListOpenChange={setFileListOpen}
-			onPickFile={revealPath}
 			onPickThread={pickThread}
-			onToggleViewed={(file, checked) => markViewed(file, checked)}
 			elsewhere={threadElsewhere}
-			pager={pageCount > 1 ? (
-				<nav aria-label={t("files.reviewPages")} className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
-					<HeaderActionTooltip label={t("files.previousPage")}>
-						<Button aria-label={t("files.previousPage")} disabled={pageIndex === 0} onClick={() => setPage({ key: pageKey, index: pageIndex - 1 })} size="icon-xs" type="button" variant="quiet"><ChevronLeft aria-hidden="true" className="size-icon-sm" /></Button>
-					</HeaderActionTooltip>
-					<span className="whitespace-nowrap tabular-nums" role="status">{t("files.pageRange", { start: pageStart + 1, end: pageStart + files.length, total: filteredFiles.length })}</span>
-					<HeaderActionTooltip label={t("files.nextPage")}>
-						<Button aria-label={t("files.nextPage")} disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="icon-xs" type="button" variant="quiet"><ChevronRight aria-hidden="true" className="size-icon-sm" /></Button>
-					</HeaderActionTooltip>
-				</nav>
-			) : undefined}
-			placed={(entry) => threads.onCommit.some((shown) => shown.key === entry.key) && !threadElsewhere(entry)}
 			rail={Boolean(summaryHost)}
 			threads={threads.open}
 			trailing={summaryHost ? undefined : summaryTrailing}
@@ -988,6 +971,13 @@ export function WorkspaceReviewPane({
 					</div>
 				);
 			})}
+			{pageCount > 1 ? (
+				<nav aria-label={t("files.reviewPages")} className="flex items-center justify-between gap-2 px-1 py-3 text-xs text-muted-foreground">
+					<Button disabled={pageIndex === 0} onClick={() => setPage({ key: pageKey, index: pageIndex - 1 })} size="sm" type="button" variant="secondary">{t("files.previousPage")}</Button>
+					<span className="whitespace-nowrap tabular-nums" role="status">{t("files.pageRange", { start: pageStart + 1, end: pageStart + files.length, total: filteredFiles.length })}</span>
+					<Button disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="sm" type="button" variant="secondary">{t("files.nextPage")}</Button>
+				</nav>
+			) : null}
 		</>
 	);
 

@@ -3447,7 +3447,6 @@
 	"files.openComments_one": "열린 댓글 {{count}}개",
 	"files.openComments_other": "열린 댓글 {{count}}개",
 	"files.commentNotInView": "이 보기에 없음",
-	"files.changedFiles": "변경된 파일",
 	"files.threadOn": "{{location}}의 리뷰 댓글",
 	"files.showFoldedLines": "변경되지 않은 줄 더 보기",
 	"files.threadShow": "{{location}}에 대한 {{name}}의 댓글 보기",

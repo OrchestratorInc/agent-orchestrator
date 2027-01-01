@@ -293,15 +293,12 @@ describe("WorkspaceReviewPane PR threads and view options", () => {
 		await waitFor(() => expect(screen.queryByText("Only whitespace changed.")).toBeNull());
 	});
 
-	it("counts viewed files and opens a list of them", async () => {
+	it("counts viewed files on a line with no list or checkbox of its own", async () => {
 		show();
 		const bar = within(await screen.findByTestId("review-summary"));
-		await userEvent.click(bar.getByRole("button", { name: "0 of 1 viewed" }));
-		const list = within(screen.getByRole("list", { name: "Changed files" }));
-		await userEvent.click(list.getByRole("checkbox"));
-		expect(bar.getByRole("button", { name: "1 of 1 viewed" })).toBeInTheDocument();
-		await userEvent.click(list.getByTitle("main.go"));
-		await waitFor(() => expect(scrollToMock).toHaveBeenCalledWith(expect.objectContaining({ type: "item" })));
+		expect(bar.getByText("0 of 1 viewed")).toBeInTheDocument();
+		expect(bar.queryByRole("button", { name: "0 of 1 viewed" })).not.toBeInTheDocument();
+		expect(bar.queryByRole("checkbox")).not.toBeInTheDocument();
 	});
 
 	it("folds a file's actions into one menu", async () => {
