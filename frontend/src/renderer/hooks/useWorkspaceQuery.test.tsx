@@ -165,6 +165,25 @@ describe("cloud sessions shared with this person", () => {
 		}
 	});
 
+	it("clears only a denied project's pages even when another read fails", async () => {
+		const forget = vi.spyOn(chatCache, "forgetCloudPages");
+		try {
+			listSharedProjectsMock.mockResolvedValue({ shared: ["denied", "offline"].map(id => ({
+				grant: { role: "viewer" }, project: { ...sharedProject, id },
+			})) });
+			listSharedProjectSessionsMock.mockImplementation(async (_org, project) => {
+				throw new CloudCpError("Unavailable", { status: project === "denied" ? 403 : 503 });
+			});
+			renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(forget).toHaveBeenCalled());
+			const removes = forget.mock.calls[0]![0]!;
+			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "denied"])).toBe(true);
+			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "offline"])).toBe(false);
+		} finally {
+			forget.mockRestore();
+		}
+	});
+
 	it("removes shared sessions when a project denies access", async () => {
 		listSharedProjectSessionsMock.mockRejectedValue(new CloudCpError("Denied", { status: 403 }));
 		const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });

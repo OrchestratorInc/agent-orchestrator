@@ -198,7 +198,7 @@ export type SharedRead = {
  */
 export async function loadSharedProjects(
 	client: Pick<CloudClient, "listSharedProjects" | "listSharedProjectSessions" | "listSessionParticipants">,
-	options: { activeOrgId: string | undefined; userId: string | undefined; previous?: SharedRead },
+	options: { activeOrgId: string | undefined; userId: string | undefined; previous?: SharedRead; onDenied?: (org: string, project: string) => void },
 ): Promise<SharedRead> {
 	let items: CloudSharedProject[];
 	try {
@@ -216,7 +216,10 @@ export async function loadSharedProjects(
 		try {
 			({ sessions } = await client.listSharedProjectSessions(project.orgId, project.id));
 		} catch (cause) {
-			if (cause instanceof CloudError && cause.status === 403) return { key, orgId: project.orgId, project, share: cloudShareOf(group), sessions: [] };
+			if (cause instanceof CloudError && cause.status === 403) {
+				options.onDenied?.(project.orgId, project.id);
+				return { key, orgId: project.orgId, project, share: cloudShareOf(group), sessions: [] };
+			}
 			const known = previous.get(key);
 			if (!known) throw cause;
 			sessions = known.sessions;

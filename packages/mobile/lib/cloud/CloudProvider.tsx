@@ -7,7 +7,7 @@ import { clearAccountHosts, syncAccountHosts } from "../accountHosts";
 import { shouldPoll } from "../appStatePoll";
 import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
-import { missingChats, missingShares } from "../../../shared/cloud/saved-chat";
+import { deniedProject, missingChats, missingShares } from "../../../shared/cloud/saved-chat";
 import { forgetCloudPages } from "./savedChats";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import { cloudAgentOffered } from "./agents";
@@ -444,7 +444,15 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		if (sharedReading.current) return sharedReading.current;
 		const own = generation.current;
 		sharedReadAt.current = Date.now();
-		const reading = loadSharedProjects(client, { activeOrgId: current.id, userId: meRef.current?.user.id, previous: sharedRef.current ?? undefined })
+		const userId = adopted.current?.id;
+		const reading = loadSharedProjects(client, {
+			activeOrgId: current.id, userId: meRef.current?.user.id, previous: sharedRef.current ?? undefined,
+			onDenied(org, project) {
+				if (own !== generation.current) return;
+				const denied = deniedProject(org, project);
+				forgetCloudPages(scope => scope[0] === client.baseUrl && scope[1] === userId && denied(scope));
+			},
+		})
 			.then((read) => {
 				if (own !== generation.current) return;
 				forgetCloudPages(missingShares(read.projects.flatMap(project => project.sessions.map(s => ({ orgId: project.orgId, id: s.id })))));

@@ -2609,7 +2609,7 @@ export function CloudSessionChatSurface({
 		if (arrival) return { ...steerable, items: [] };
 		return shownItems === snapshot.items ? steerable : { ...steerable, items: shownItems };
 	}, [arrival, queuedSteerOffered, shownItems, snapshot]);
-	const pageKey = userId && cloud && !session.isTerminated && !arrival && !mentionFocus ? chatPageKey(baseUrl, userId, cloud.orgId, session.id, Boolean(cloud.shared)) : undefined;
+	const pageKey = userId && cloud && !session.isTerminated && !arrival && !mentionFocus ? chatPageKey(baseUrl, userId, cloud.orgId, session.id, Boolean(cloud.shared), session.workspaceId) : undefined;
 	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
 	const saved = useSavedCloudChat(pageKey, session.id,
 		!quietPage && eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && !chatControls.branchesUnknown && !sends.length ? shownSnapshot : undefined,

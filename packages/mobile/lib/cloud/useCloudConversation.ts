@@ -287,7 +287,7 @@ export function useCloudConversation(input: {
 	const { client, orgId, sessionId, initial, active, entitled = false } = input;
 	const [session, setSession] = useState<CloudSession | null>(initial ?? null);
 	const chatKey = orgId ? cloudChatKey(client.baseUrl, orgId, sessionId, input.accountId) : undefined;
-	const pageKey = orgId && input.accountId && !session?.isTerminated ? chatPageKey(client.baseUrl, input.accountId, orgId, sessionId, Boolean(input.shared)) : undefined;
+	const pageKey = orgId && input.accountId && !session?.isTerminated ? chatPageKey(client.baseUrl, input.accountId, orgId, sessionId, Boolean(input.shared), session?.projectId) : undefined;
 	const [confirmed, setConfirmed] = useState<number>();
 	const [loadedKey, setLoadedKey] = useState(chatKey);
 	const deny = useCallback((error: unknown) => {

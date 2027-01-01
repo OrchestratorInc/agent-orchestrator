@@ -1,5 +1,5 @@
 import { forgetCloudPages } from "../lib/cloud-chat-cache";
-import { missingChats, missingShares, type ChatFilter } from "../../../../packages/shared/cloud/saved-chat";
+import { deniedProject, missingChats, missingShares, type ChatFilter } from "../../../../packages/shared/cloud/saved-chat";
 import { markApiError } from "../lib/reported-errors";
 import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
@@ -1289,7 +1289,10 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			const workspaces = await Promise.all([...byProject.values()].map(async (items) => {
 				const item = items[0]!;
 				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id).catch((error: unknown) => {
-					if (error instanceof CloudCpError && error.status === 403) return { sessions: [] };
+					if (error instanceof CloudCpError && error.status === 403) {
+						forgetListedPages(baseUrl, userId, deniedProject(item.project.orgId, item.project.id));
+						return { sessions: [] };
+					}
 					throw error;
 				});
 				const files = sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, session));

@@ -56,20 +56,20 @@ let generation = 0;
 export const chatAccessGeneration = () => generation;
 export const invalidateChatAccess = () => ++generation;
 
-export type ChatScope = [baseUrl: string, account: string, org: string, session: string, shared: boolean];
+export type ChatScope = [baseUrl: string, account: string, org: string, session: string, shared: boolean, project?: string];
 export type ChatFilter = (scope: ChatScope) => boolean;
 
 const PREFIX = "cloud1/";
 
 export function chatPageKey(...scope: ChatScope) {
-	return PREFIX + JSON.stringify(scope);
+	return PREFIX + JSON.stringify(scope[4] && scope[5] ? scope : scope.slice(0, 5));
 }
 
 export function matchesChat(key: string, filter: ChatFilter) {
 	if (!key.startsWith(PREFIX)) return false;
 	try {
 		const scope = JSON.parse(key.slice(PREFIX.length));
-		return Array.isArray(scope) && scope.length === 5 && filter(scope as ChatScope);
+		return Array.isArray(scope) && (scope.length === 5 || scope.length === 6) && filter(scope as ChatScope);
 	} catch {
 		return false;
 	}
@@ -78,6 +78,10 @@ export function matchesChat(key: string, filter: ChatFilter) {
 export function missingChats(org: string, sessions: readonly { id: string; isTerminated?: boolean }[]): ChatFilter {
 	const kept = new Set(sessions.filter(s => !s.isTerminated).map(session => session.id));
 	return ([, , owner, id, shared]) => !shared && owner === org && !kept.has(id);
+}
+
+export function deniedProject(orgId: string, projectId: string): ChatFilter {
+	return ([, , org, , shared, project]) => shared && org === orgId && project === projectId;
 }
 
 export function missingShares(sessions: readonly { orgId: string; id: string }[]): ChatFilter {

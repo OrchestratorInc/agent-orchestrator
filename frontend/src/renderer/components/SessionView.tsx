@@ -1282,7 +1282,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			!cloudCpBaseUrl || lostChatAccess(cloudRouteSession.error) || (savedRow !== "pending" && savedRow !== "unreachable")) return;
 		const sidebar = readSidebarSnapshot(sidebarScope(cloudCpBaseUrl, cloudCpUserId));
 		const row = sidebar?.workspaces.find(w => w.kind === "cloud" && w.id === projectId)?.sessions.find(s => s.id === sessionId);
-		if (row?.cloud?.orgId && row.mode === "chat") return chatPageKey(cloudCpBaseUrl, cloudCpUserId, row.cloud.orgId, sessionId, Boolean(row.cloud.shared));
+		if (row?.cloud?.orgId && row.mode === "chat") return chatPageKey(cloudCpBaseUrl, cloudCpUserId, row.cloud.orgId, sessionId, Boolean(row.cloud.shared), projectId);
 		return undefined;
 	}, [session, hostId, projectId, linkScope, ambiguousRoute, cloudCpUserId, cloudCpBaseUrl, cloudRouteSession.error, savedRow, sessionId]);
 	const offlineChat = useSavedCloudChat(savedKey, sessionId, undefined, true);
