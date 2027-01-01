@@ -6674,6 +6674,7 @@ const selectReservedConversationTurnForPromotion = `-- name: SelectReservedConve
 SELECT conversation_turns.id,
        conversation_messages.text,
        conversation_messages.client_message_id,
+       conversation_messages.revision,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
@@ -6701,6 +6702,7 @@ type SelectReservedConversationTurnForPromotionRow struct {
 	ID                  string
 	Text                string
 	ClientMessageID     string
+	Revision            int64
 	Origin              domain.MessageOrigin
 	AuthoredByUser      int64
 	DeliveryContentJson string
@@ -6719,6 +6721,7 @@ func (q *Queries) SelectReservedConversationTurnForPromotion(ctx context.Context
 		&i.ID,
 		&i.Text,
 		&i.ClientMessageID,
+		&i.Revision,
 		&i.Origin,
 		&i.AuthoredByUser,
 		&i.DeliveryContentJson,

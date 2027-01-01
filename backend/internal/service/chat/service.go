@@ -2008,8 +2008,13 @@ func (s *Service) Send(
 		return domain.ConversationTurn{}, err
 	}
 	orchestratorNote, heard := s.heardUser(ctx, record, msg)
+	// A channel's message brings nothing from elsewhere into its reply.
+	inChannel := domain.FromSlackChannel(msg.ClientMessageID)
+	if inChannel {
+		orchestratorNote = ""
+	}
 	var reports reportsvc.PreparedBatch
-	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation && !s.steersIntoRunningTurn(ctx, id) {
+	if s.reports != nil && !inChannel && msg.Origin != domain.MessageOriginAutomation && !s.steersIntoRunningTurn(ctx, id) {
 		var err error
 		reports, err = s.reports.PreparePiggyback(ctx, id)
 		if err != nil {
@@ -2065,7 +2070,7 @@ func (s *Service) Send(
 		}
 		return turn, err
 	}
-	heard(turn.ID != "")
+	heard(turn.ID != "" && !inChannel)
 	if s.reports != nil {
 		if turn.ID == "" {
 			// A retried client message did not record the newly claimed reports.

@@ -1009,6 +1009,37 @@ func TestPromoteQueuedTurnWithNothingRunningSendsItAsTheNextTurn(t *testing.T) {
 	})
 }
 
+// AO Cloud keeps the reply to a Slack message edited in the app out of its channel.
+func TestPromoteQueuedTurnTellsWhetherItWasEdited(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	for _, edited := range []bool{false, true} {
+		queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "news?", ClientMessageID: fmt.Sprintf("slack-message:bot:C1:1:%t", edited), Origin: domain.MessageOriginHuman,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if edited {
+			if err := h.svc.EditQueuedTurn(ctx, testSession, queued.ID, chatsvc.QueuedMessageEdit{Text: "changed"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		promoted, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(snapshot.Activities, func(a domain.ConversationActivity) bool { return a.ID == promoted.ActivityID })
+		if i < 0 || strings.Contains(string(snapshot.Activities[i].Detail), `"edited":true`) != edited {
+			t.Fatalf("edited %t, activities = %+v", edited, snapshot.Activities)
+		}
+	}
+}
+
 // Starting the queue sends its earliest message, so a later one cannot jump it.
 func TestPromoteQueuedTurnWithNothingRunningRefusesALaterMessage(t *testing.T) {
 	h, provider := steerHarness(t)

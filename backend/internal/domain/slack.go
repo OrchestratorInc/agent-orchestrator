@@ -31,15 +31,22 @@ const slackMessagePrefix = "slack-message:"
 // SlackMessageNote tells an orchestrator that a user's message came from
 // Slack. It is empty for any other message.
 func SlackMessageNote(clientMessageID string) string {
-	key, ok := strings.CutPrefix(clientMessageID, slackMessagePrefix)
-	if !ok {
+	if !strings.HasPrefix(clientMessageID, slackMessagePrefix) {
 		return ""
 	}
 	place := slackDirectMessage
-	if parts := strings.Split(key, ":"); len(parts) > 1 && !strings.HasPrefix(parts[1], "D") {
+	if FromSlackChannel(clientMessageID) {
 		place = slackChannel
 	}
 	return slackSentNote + place + slackReplyPosted
+}
+
+// FromSlackChannel reports whether a message came from a Slack channel, whose
+// members see the reply.
+func FromSlackChannel(clientMessageID string) bool {
+	key, ok := strings.CutPrefix(clientMessageID, slackMessagePrefix)
+	parts := strings.Split(key, ":")
+	return ok && len(parts) > 1 && !strings.HasPrefix(parts[1], "D")
 }
 
 const (
