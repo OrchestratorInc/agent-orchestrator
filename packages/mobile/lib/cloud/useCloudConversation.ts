@@ -774,7 +774,7 @@ export function useCloudConversation(input: {
 		// (modelsRetryDelay).
 		void readSessionCatalog(async () => {
 			const account = catalogAccount();
-			return { account, catalog: await client.listChatModels(orgId, sessionId) };
+			return { account, catalog: await client.listChatModels(orgId, sessionId, controller.signal) };
 		}, controller.signal).then((answer) => {
 			if (!answer || controller.signal.aborted) return;
 			rememberSessionCatalog(catalogKey, answer.catalog, answer.account);
