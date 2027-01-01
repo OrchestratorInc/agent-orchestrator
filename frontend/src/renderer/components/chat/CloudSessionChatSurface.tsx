@@ -2614,6 +2614,15 @@ export function CloudSessionChatSurface({
 	const saved = useSavedCloudChat(pageKey, session.id,
 		!quietPage && eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && !chatControls.branchesUnknown && !sends.length ? shownSnapshot : undefined,
 		quietPage || eventsQuery.data === undefined || chatControls.branchesUnknown, confirmed);
+	const displayed = useMemo(() => {
+		if (!saved) return shownSnapshot;
+		if (!sends.length) return saved;
+		const pending = shownSnapshot.items.filter(item => item.kind === "message" && item.turnId && log.sentIds.has(item.turnId)
+			&& !saved.items.some(previous => previous.id === item.id || previous.turnId === item.turnId));
+		if (!pending.length) return saved;
+		const turns = shownSnapshot.turns.filter(turn => pending.some(item => item.turnId === turn.id));
+		return { ...saved, items: [...saved.items, ...pending], turns: [...saved.turns, ...turns] };
+	}, [saved, shownSnapshot, sends, log.sentIds]);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
 	const failedLogin = latestFailedTurn && ownLogin && ready
 		? JSON.stringify([baseUrl, userId, cloud?.orgId, session.id, session.provider, latestFailedTurn, agentAccounts]) : undefined;
@@ -3528,7 +3537,7 @@ export function CloudSessionChatSurface({
 		<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
 		<ShowMessageAuthors.Provider value={shared}>
 		<ChatWorkspace
-			snapshot={saved ?? shownSnapshot}
+			snapshot={displayed}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
 			// session says nothing of its messages, so it opens as one that has some.

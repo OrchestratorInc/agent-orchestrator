@@ -1075,6 +1075,13 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(snapshot().items).toHaveLength(2));
 		expect(snapshot().controller.state).toBe("ready");
 		expect(snapshot().turns[0].state).toBe("recovered");
+		const { recordCloudSend, settleCloudSend } = await import("../../lib/cloud-sent-messages");
+		await act(async () => recordCloudSend(client, "org-1", session.id, {
+			clientMessageId: "pending", kind: "message", payload: { text: "Just sent" }, createdAt: session.updatedAt,
+		}));
+		await waitFor(() => expect(snapshot().items).toMatchObject([{ text: "Old prompt" }, { text: "Old answer" }, { text: "Just sent" }]));
+		await act(async () => settleCloudSend(client, "org-1", session.id, "pending"));
+		await waitFor(() => expect(snapshot().items).toHaveLength(2));
 		await act(async () => answer({ ...page, events: [{ ...events[0]!, payload: { turnId: "turn-1", text: "Edited" } }] }));
 		await waitFor(() => expect(snapshot().items).toMatchObject([{ text: "Edited" }]));
 		const { cloudChatHistoryKey, cloudChatEventsKey } = await import("../../lib/cloud-chat-history");
