@@ -153,6 +153,8 @@ export function toWorkspaceSession(
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		roleAgent: session.roleAgent ? toAgentProvider(session.roleAgent) : undefined,
+		model: session.model,
+		effort: session.effort,
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		reviewerConfig: session.reviewerConfig
 			? {
@@ -298,6 +300,8 @@ export function toLocalWorkspaceSession(
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		roleAgent: session.roleAgent ? toAgentProvider(session.roleAgent) : undefined,
+		model: session.model,
+		effort: session.effort,
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		reviewerConfig: session.reviewerConfig
 			? {

@@ -282,6 +282,7 @@ export function AgentModelPicker({
 	loading,
 	loadingModels,
 	savedModel,
+	savedEffort,
 	title,
 	lockedReason,
 	mark,
@@ -310,6 +311,7 @@ export function AgentModelPicker({
 	loadingModels?: boolean;
 	/** The model the session last ran, named while its current models load. */
 	savedModel?: string;
+	savedEffort?: string;
 	title?: string;
 	lockedReason?: string;
 	/** A flag on the trigger, such as a substituted model. */
@@ -409,7 +411,7 @@ export function AgentModelPicker({
 		? otherAgentSource(
 			currentHarness,
 			offeredCatalogModels(savedCatalog, hostSettings?.harnessDefaults?.[currentHarness]?.disabledModels, [savedModel]),
-			savedModel ? { harness: currentHarness, model: savedModel } : undefined,
+			savedModel ? { harness: currentHarness, model: savedModel, effort: savedEffort } : undefined,
 			() => {},
 			t,
 		)
@@ -481,9 +483,9 @@ export function AgentModelPicker({
 		: source.models.length ? "ready" : "empty";
 	const modelsProblem = modelState === "error";
 	const defaultModel = savedCatalog?.models?.find((model) => model.isDefault);
-	const savedLabel = !loadingModels || !savedCatalog ? undefined
+	const savedLabel = !savedCatalog || !(loadingModels || (disabled && !current.modelId)) ? undefined
 		: savedModel && savedModel !== "default" ? recordedModelName(currentHarness, savedModel, savedCatalog.models ?? [])
-		: defaultModel ? agentModelDisplayLabel(currentHarness, defaultModel.label) : undefined;
+		: loadingModels && defaultModel ? agentModelDisplayLabel(currentHarness, defaultModel.label) : undefined;
 	// A bare agent pick starts on that agent's default model and effort, so those are named.
 	const pendingDefault = pending && !pending.model && !source.modelId ? source.models.find((model) => model.hint === "default") : undefined;
 	const checkedId = pendingDefault?.id ?? source.modelId;
@@ -493,7 +495,8 @@ export function AgentModelPicker({
 	const pendingEffort = pending?.effort ?? pending?.shownEffort ?? (pending ? source.effort : undefined);
 	const shownEffort = pending
 		? pendingEffort ? source.efforts.find((effort) => effort.value === pendingEffort)?.label ?? formatEffortLabel(pendingEffort, t) : undefined
-		: currentSource.efforts.find((effort) => effort.value === currentSource.effort)?.label;
+		: currentSource.efforts.find((effort) => effort.value === currentSource.effort)?.label
+			?? (disabled && savedEffort && savedEffort !== "default" ? formatEffortLabel(savedEffort, t) : undefined);
 	const ultraEffort = isUltraEffort(pending ? pendingEffort : currentSource.effort);
 	const shownUltracode = pending ? Boolean(pending.ultracode && source.ultracode !== undefined) : Boolean(currentSource.ultracode);
 	const shownUltra = ultraEffort || shownUltracode;
