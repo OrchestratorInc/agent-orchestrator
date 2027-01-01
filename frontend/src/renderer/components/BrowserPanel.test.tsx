@@ -2400,7 +2400,10 @@ describe("BrowserPanel", () => {
 		expect(sendSessionMessage.mock.calls[1][2]).toMatchObject({ attachmentIds: ["screenshot"], text: expect.stringContaining("capture.png") });
 	});
 
-	it("recovers from a host disconnect while the next annotation is queued", async () => {
+	it.each([
+		{ url: "https://example.com/orders/42", expected: "https://example.com/orders/42" },
+		{ url: `https://ao-preview-${"a".repeat(32)}.localhost:4321/second`, expected: "(unknown)" },
+	])("recovers from a host disconnect while the next annotation is queued for $url", async ({ url, expected }) => {
 		let finish!: () => void;
 		postMock.mockImplementationOnce(() => new Promise(done => { finish = () => done({ data: {} }); }))
 			.mockResolvedValue({ data: {} });
@@ -2408,7 +2411,11 @@ describe("BrowserPanel", () => {
 		const hook = mount();
 		act(() => hook.result.current.enqueue(annotationPayload("First")));
 		await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
-		act(() => hook.result.current.enqueue(annotationPayload("Second")));
+		const second = annotationPayload("Second");
+		second.session.page.url = url;
+		const resolve = vi.spyOn(aoBridge.remotes, "resolvePreviewUrl").mockRejectedValueOnce(new Error("Host disconnected"));
+		act(() => hook.result.current.enqueue(second));
+		resolve.mockRestore();
 		hostClient.mockImplementationOnce(() => { throw new Error("Host disconnected"); });
 		act(() => finish());
 		await waitFor(() => expect(hook.result.current.status).toBe("error"));
@@ -2418,7 +2425,10 @@ describe("BrowserPanel", () => {
 		await waitFor(() => expect(restored.result.current.status).toBe("sent"));
 		expect(postMock).toHaveBeenCalledTimes(2);
 		expect(postMock.mock.calls[0][1].body.message).toContain("First");
-		expect(postMock.mock.calls[1][1].body.message).toContain("Second");
+		const message = postMock.mock.calls[1][1].body.message;
+		expect(message).toContain("Second");
+		expect(message).toContain(`URL: ${expected}`);
+		expect(message).not.toContain("ao-preview-");
 	});
 
 	it("resolves a queued remote preview even when preview settings change before Retry", async () => {

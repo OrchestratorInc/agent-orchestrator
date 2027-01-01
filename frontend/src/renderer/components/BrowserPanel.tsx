@@ -94,6 +94,7 @@ import {
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
 import type { CloudAnnotationTarget } from "../hooks/useCloudAnnotationTarget";
 import type { BrowserProfile } from "../../shared/browser-profiles";
+import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -226,7 +227,7 @@ async function annotationPageUrl(hostId: string, sessionId: string, viewed: stri
 	try {
 		return await aoBridge.remotes.resolvePreviewUrl(hostId, sessionId, viewed);
 	} catch {
-		return "";
+		return canOpenInUserBrowser(viewed) ? viewed : "";
 	}
 }
 
