@@ -4,6 +4,7 @@ import { LoaderCircle, Pencil, Server, Trash2 } from "@/components/app-icons";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { accountHostsQuery } from "../../lib/account-hosts-query";
 import { setAccountHostCloudAccess, type AccountRemoteHost, type CloudAccessLevel } from "../../lib/account-remote-hosts";
 import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
@@ -11,7 +12,7 @@ import { parsePairingLink } from "../../lib/pairing-payload";
 import { hostConnectionState, hostStatusText } from "../../lib/remote-host-offline";
 import { useShellMaybe } from "../../lib/shell-context";
 import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
-import { accountHostsKey, useAccountHosts } from "../../hooks/useAccountHosts";
+import { useAccountHosts } from "../../hooks/useAccountHosts";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
 import { compareVersions, hostUpdateAction, hostUpdateError, startHostUpdate, useHostUpdateStore } from "../../hooks/useHostUpdates";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
@@ -98,18 +99,20 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const setShareSkills = useUiStore((state) => state.setShareSkillsWithRemoteHosts);
 	const skillSharing = useShareSkillsWithHosts();
 	const leftOut = shareSkills ? leftOutSkills(skillSharing) : [];
-	const { configured, status, signIn } = useCloudSession();
+	const { configured, session, status, signIn } = useCloudSession();
 	const { settings } = useSettings();
 	const signedIn = status === "authenticated";
 	const cloudBaseUrl = signedIn ? settings?.cloudControlPlaneUrl ?? "" : "";
+	const accountId = session?.user.id ?? "";
 	const queryClient = useQueryClient();
-	const accountHosts = useAccountHosts(cloudBaseUrl, cloudBaseUrl !== "");
+	const accountHosts = useAccountHosts(cloudBaseUrl, accountId, cloudBaseUrl !== "");
+	const accountHostsKey = accountHostsQuery(cloudBaseUrl, accountId).queryKey;
 	const cloudAccess = useMutation({
 		mutationFn: ({ hostId, level }: { hostId: string; level: CloudAccessLevel }) => setAccountHostCloudAccess(cloudBaseUrl, hostId, level),
 		onSuccess: (_saved, { hostId, level }) => {
-			queryClient.setQueryData<Omit<AccountRemoteHost, "url">[]>(accountHostsKey(cloudBaseUrl), (hosts) => hosts?.map((listed) => (listed.hostId === hostId ? { ...listed, cloudAccess: level } : listed)));
+			queryClient.setQueryData<Omit<AccountRemoteHost, "url">[]>(accountHostsKey, (hosts) => hosts?.map((listed) => (listed.hostId === hostId ? { ...listed, cloudAccess: level } : listed)));
 		},
-		onSettled: () => queryClient.invalidateQueries({ queryKey: accountHostsKey(cloudBaseUrl) }),
+		onSettled: () => queryClient.invalidateQueries({ queryKey: accountHostsKey }),
 	});
 	const { available: localAuthAvailable } = useCloudLocalAuth();
 	const openLocalSignIn = useLocalSignInDialogStore((state) => state.openDialog);
