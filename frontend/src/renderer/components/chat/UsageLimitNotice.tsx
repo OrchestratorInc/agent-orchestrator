@@ -75,7 +75,7 @@ export function UsageLimitNotice({
 			aria-busy={pending || undefined}
 			className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1", className)}
 		>
-			{scheduled ? null : hint}
+			{showAutoResume && !scheduled ? hint : null}
 			{scheduled ? (
 				<span role="status" className="text-pretty text-xs text-muted-foreground">
 					{ready ? t("chat.usageLimit.waiting") : resetTime ? t("chat.usageLimit.scheduledAt", { time: resetTime }) : t("chat.usageLimit.scheduled")}

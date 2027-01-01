@@ -164,6 +164,7 @@ export interface AccountChoice {
 	value?: string;
 	onPick: (id: string) => void;
 	progress?: string;
+	switching?: { fromId?: string };
 	disabled?: boolean;
 }
 
@@ -1168,17 +1169,29 @@ function AccountSwitcher({ account, provider, onAdd }: { account: AccountChoice;
 	const extraEmail = (option: AccountChoice["options"][number]) => (option.email && !option.label.includes(option.email) ? option.email : undefined);
 	const chosenEmail = chosen ? extraEmail(chosen) : undefined;
 	const chosenLabel = chosen?.label ?? (account.value ? t("quickDetails.accountUnavailable") : undefined);
+	const switching = Boolean(account.switching);
+	const from = chosen && account.options.find((option) => option.id === account.switching?.fromId && option.id !== chosen.id);
+	const label = from ? `${from.label} → ${chosenLabel}` : chosenLabel;
+	const title = chosenEmail ? `${label} · ${chosenEmail}` : label;
 	return (
-		<OptionMenuSub closeOnSelect>
+		<OptionMenuSub closeOnSelect open={switching ? false : undefined}>
 			<OptionMenuSubTrigger
-				aria-label={chosenLabel ? `${t("settings.agentAccounts.sessionAccount")}: ${chosenLabel}` : t("settings.agentAccounts.sessionAccount")}
-				title={chosenEmail ? `${chosenLabel} · ${chosenEmail}` : chosenLabel}
+				disabled={switching}
+				aria-busy={switching || undefined}
+				aria-description={switching ? account.progress : undefined}
+				aria-label={label ? `${t("settings.agentAccounts.sessionAccount")}: ${label}` : t("settings.agentAccounts.sessionAccount")}
+				title={switching ? [title, account.progress].filter(Boolean).join(" · ") : title}
 				className="h-7 w-auto shrink-0 justify-start gap-0.5 py-0 pr-1 pl-0.5"
 			>
 				{/* Letters only: the row also holds fast mode and auto-compact. The name is in the tooltip and the side menu. */}
+				{from ? <>
+					<AccountChip compact provider={provider} name={from.name} email={from.email} color={from.color} letters={from.letters} label={from.label} />
+					<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
+				</> : null}
 				{chosen ? <AccountChip compact provider={provider} name={chosen.name} email={chosen.email} color={chosen.color} letters={chosen.letters} label={chosen.label} />
 					: <ProviderMark provider={provider} className="size-icon-sm" />}
-				<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+				{switching ? <Loader2 aria-hidden="true" className="ml-1 size-icon-sm shrink-0 animate-spin" />
+					: <ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />}
 			</OptionMenuSubTrigger>
 			<OptionMenuSubContent scrollable className={cn(SUB_CLASS, "flex flex-col")}>
 				<div className="model-menu-scroll min-h-0 overflow-y-auto overscroll-contain">
