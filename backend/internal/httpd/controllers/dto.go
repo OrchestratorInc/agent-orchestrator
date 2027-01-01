@@ -2863,18 +2863,21 @@ type UsageCloudReportRequest struct {
 
 // UsageCloudHour is one hour of one Cloud session's usage of one model, as the control plane counts it.
 type UsageCloudHour struct {
-	Hour                     time.Time `json:"hour" required:"true"`
-	SessionID                string    `json:"sessionId" required:"true"`
-	SessionTitle             string    `json:"sessionTitle,omitempty"`
-	Harness                  string    `json:"harness,omitempty"`
-	ProjectID                string    `json:"projectId,omitempty"`
-	Upstream                 string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
-	Model                    string    `json:"model" required:"true"`
-	Requests                 int64     `json:"requests" minimum:"0"`
-	InputTokens              int64     `json:"inputTokens" minimum:"0" description:"Uncached input."`
-	CacheCreationInputTokens int64     `json:"cacheCreationInputTokens" minimum:"0"`
-	CacheReadInputTokens     int64     `json:"cacheReadInputTokens" minimum:"0"`
-	OutputTokens             int64     `json:"outputTokens" minimum:"0"`
+	Hour                       time.Time `json:"hour" required:"true"`
+	SessionID                  string    `json:"sessionId" required:"true"`
+	SessionTitle               string    `json:"sessionTitle,omitempty"`
+	Harness                    string    `json:"harness,omitempty"`
+	ProjectID                  string    `json:"projectId,omitempty"`
+	Upstream                   string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
+	Model                      string    `json:"model" required:"true"`
+	Requests                   int64     `json:"requests" minimum:"0"`
+	InputTokens                int64     `json:"inputTokens" minimum:"0" description:"Uncached input."`
+	CacheCreationInputTokens   int64     `json:"cacheCreationInputTokens" minimum:"0"`
+	CacheCreation1hInputTokens int64     `json:"cacheCreation1hInputTokens,omitempty" minimum:"0" description:"The part of cacheCreationInputTokens written with a one-hour lifetime."`
+	CacheReadInputTokens       int64     `json:"cacheReadInputTokens" minimum:"0"`
+	OutputTokens               int64     `json:"outputTokens" minimum:"0"`
+	ServiceTier                string    `json:"serviceTier,omitempty" description:"The speed tier the requests ran at, such as fast or priority; empty is standard."`
+	RequestInputAboveTokens    int64     `json:"requestInputAboveTokens,omitempty" minimum:"0" description:"A size every request's whole input was larger than, for long-context prices."`
 }
 
 // UsageReportResponse is token and estimated-cost usage over a window, by day or by hour in the requested time zone.
@@ -4836,6 +4839,7 @@ type AskConversationQuestionsRequest struct {
 type AskConversationQuestion struct {
 	Question    string                          `json:"question"`
 	Header      string                          `json:"header,omitempty"`
+	Context     string                          `json:"context,omitempty" description:"A sentence or two of background, shown quieter under the question."`
 	Options     []AskConversationQuestionOption `json:"options,omitempty"`
 	MultiSelect bool                            `json:"multiSelect,omitempty"`
 	ReviewPR    string                          `json:"reviewPr,omitempty" description:"Makes this the question whether to review that pull request. The card offers the agents and models, and is shown only to users who usually review their pull requests."`
@@ -4855,6 +4859,12 @@ type AskConversationQuestionsResponse struct {
 	Status    string                          `json:"status" enum:"answered,skipped,pending,not_asked"`
 	RequestID string                          `json:"requestId,omitempty"`
 	Answers   []AskConversationQuestionAnswer `json:"answers,omitempty"`
+}
+
+// SuggestConversationRepliesRequest is an orchestrator's suggest_replies call: 2
+// to 4 one-click replies to show under the message of the turn it is running.
+type SuggestConversationRepliesRequest struct {
+	Replies []ConversationQuickReply `json:"replies"`
 }
 
 // SuggestObjectiveRequest is an objective an orchestrator suggests for itself. The user's answer in the chat decides
@@ -4945,6 +4955,24 @@ type ConversationTurnResponse struct {
 	// rather than a history of one: the earlier versions are the same plan with fewer
 	// steps ticked off.
 	Plan *ConversationPlanResponse `json:"plan,omitempty"`
+	// QuickReplies are the one-click replies an orchestrator offered with this
+	// turn's message. Absent when it offered none.
+	QuickReplies *ConversationQuickRepliesResponse `json:"quickReplies,omitempty"`
+}
+
+// ConversationQuickRepliesResponse are the one-click replies offered with a turn's message.
+type ConversationQuickRepliesResponse struct {
+	Replies []ConversationQuickReply `json:"replies"`
+	// Sequence is where the conversation was when they were offered. A message of
+	// the user's after it makes them stale.
+	Sequence int64 `json:"sequence"`
+}
+
+// ConversationQuickReply is one suggested reply: the button's words and the message it sends.
+type ConversationQuickReply struct {
+	Label       string `json:"label"`
+	Text        string `json:"text"`
+	Recommended bool   `json:"recommended,omitempty"`
 }
 
 // ConversationUsageLimitResponse separates a quota pause from other failures.
@@ -5598,6 +5626,8 @@ type SettingsResponse struct {
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate, so a client can
 	// avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool `json:"trackerIntakeEnabled"`
+	LocalOnly            bool `json:"localOnly" description:"This daemon runs with Local only on: no analytics, error reports, Cloud, tunnel, phone push, price downloads or update checks of its own, and other devices reach it only over Tailscale."`
+	LocalOnlyForced      bool `json:"localOnlyForced" description:"AO_LOCAL_ONLY turned Local only on, so the saved choice cannot turn it off."`
 }
 
 // AgentInstallerCatalogResponse is the body of GET /api/v1/agents/installers.
@@ -5647,6 +5677,11 @@ type UpdateSessionRetentionRequest struct {
 
 // UpdateComputerUseRequest flips whether new chat sessions get the computer-use tools.
 type UpdateComputerUseRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// UpdateLocalOnlyRequest saves the Local only choice for the next start.
+type UpdateLocalOnlyRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
@@ -5718,6 +5753,36 @@ type LocalSkillsResponse struct {
 	Device     string                 `json:"device" description:"This computer's id for the skills it uploads."`
 	Skills     []LocalSkillResponse   `json:"skills"`
 	Unreadable []UnreadableLocalSkill `json:"unreadable" description:"Skill folders that exist but could not be read; keep their Cloud copies."`
+}
+
+// ReceivedSkillsDeviceParam names the computer that sent skills to this one.
+type ReceivedSkillsDeviceParam struct {
+	Device string `path:"device" description:"The sending computer's id, as /settings/cloud-skills/local gives it."`
+}
+
+// ReceivedSkillParam names one skill another computer sent.
+type ReceivedSkillParam struct {
+	Device string `path:"device" description:"The sending computer's id, as /settings/cloud-skills/local gives it."`
+	Folder string `path:"folder" description:"The skill's folder name."`
+}
+
+// ReceivedSkillHashParam carries the hash of the skill in the body.
+type ReceivedSkillHashParam struct {
+	Hash string `header:"X-AO-Skill-SHA256" required:"true" description:"SHA-256 over the skill's files, as its bundle route gives it."`
+}
+
+// ReceivedSkillResponse is one skill another computer sent.
+type ReceivedSkillResponse struct {
+	Folder     string `json:"folder"`
+	Name       string `json:"name"`
+	Hash       string `json:"hash" description:"Empty when the last write did not finish; send the skill again."`
+	Bytes      int64  `json:"bytes"`
+	Overridden bool   `json:"overridden" description:"A different skill of this name is installed on this computer, and its sessions use that one."`
+}
+
+// ReceivedSkillsResponse lists the skills one computer sent.
+type ReceivedSkillsResponse struct {
+	Skills []ReceivedSkillResponse `json:"skills"`
 }
 
 // PackSkillRequest names a skill folder or .zip the person picked to add to Cloud.

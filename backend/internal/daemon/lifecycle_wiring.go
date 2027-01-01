@@ -884,6 +884,7 @@ var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
 var _ sessionmanager.ChatSettler = chatLauncher{}
+var _ sessionmanager.ChatMergeArchiveFreezer = chatLauncher{}
 var _ sessionmanager.ChatMover = chatLauncher{}
 var _ sessionmanager.ChatSendHolder = chatLauncher{}
 var _ interface {
@@ -1025,6 +1026,14 @@ func (c chatLauncher) OpenChats() []domain.SessionID {
 
 func (c chatLauncher) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.ChatSettled(ctx, id)
+}
+
+func (c chatLauncher) BeginMergeArchive(
+	ctx context.Context,
+	id domain.SessionID,
+	check func(context.Context) (bool, error),
+) (func(), bool, error) {
+	return c.svc.BeginMergeArchive(ctx, id, check)
 }
 
 func (c chatLauncher) ChatMidTurn(ctx context.Context, id domain.SessionID) (bool, error) {

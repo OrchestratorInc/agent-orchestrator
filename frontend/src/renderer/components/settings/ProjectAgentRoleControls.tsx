@@ -230,8 +230,11 @@ export function AgentModelField({
 		// Cloud runs the worker's own CLI, so this computer's version limits do not apply.
 		...(!followCatalogDefaults ? { isDefault: false, defaultEffort: undefined, requiresVersion: undefined, unavailableReason: undefined } : {}),
 	}));
+	const effortModels = [...models];
 	if (supportedEfforts && isConcreteModelID(model) && !models.some((item) => item.id === model)) {
-		models.push({ id: model, label: model, efforts: [...supportedEfforts] });
+		const supportedModel = { id: model, label: model, efforts: [...supportedEfforts] };
+		models.push(supportedModel);
+		effortModels.push(supportedModel);
 	} else if (followCatalogDefaults && catalog) {
 		// A pinned model the account's list lacks stays a row, noted, rather than
 		// a bare id with nothing to re-pick (#5679). The saved pin stays too until
@@ -283,6 +286,10 @@ export function AgentModelField({
 				aria-label={label}
 				value={model}
 				models={models}
+				effortModels={effortModels}
+				catalogLoaded={catalog !== undefined}
+				catalogSource={catalog?.source}
+				catalogCustomEndpoint={catalog?.customEndpoint}
 				emptyLabel={unsetLabel}
 				allowCustom={catalog?.allowCustom}
 				customModelEntry={customModelEntry}
@@ -364,12 +371,14 @@ export function ProjectCoAuthorCommitsToggle({ checked, onCheckedChange }: { che
 }
 
 /** The Orchestrator attribution beta's per-project switches. Both are on by default. */
-export function ProjectAttributionToggles({ commitTrailer, prFooter, onChange }: { commitTrailer: boolean; prFooter: boolean; onChange: (values: { attributionCommitTrailer?: boolean; attributionPRFooter?: boolean }) => void }) {
+export function ProjectAttributionCommitTrailerToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
-	return <>
-		<ProjectToggleRow id="project-attribution-commit-trailer" label={t("settings.project.attributionCommitTrailer")} description={t("settings.project.attributionCommitTrailerDescription")} checked={commitTrailer} onCheckedChange={(attributionCommitTrailer) => onChange({ attributionCommitTrailer })} />
-		<ProjectToggleRow id="project-attribution-pr-footer" label={t("settings.project.attributionPRFooter")} description={t("settings.project.attributionPRFooterDescription")} checked={prFooter} onCheckedChange={(attributionPRFooter) => onChange({ attributionPRFooter })} />
-	</>;
+	return <ProjectToggleRow id="project-attribution-commit-trailer" label={t("settings.project.attributionCommitTrailer")} description={t("settings.project.attributionCommitTrailerDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
+export function ProjectAttributionPRFooterToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="project-attribution-pr-footer" label={t("settings.project.attributionPRFooter")} description={t("settings.project.attributionPRFooterDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
 function ProjectToggleRow({ id, label, description, checked, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {

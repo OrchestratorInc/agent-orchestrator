@@ -242,6 +242,7 @@ export function wireNavEvents(
   syncTabs: () => void,
   recordHistory: (url: string, title: string, incrementVisit: boolean) => void,
   resetFind: () => void,
+  hideFailedPage: () => void,
 ): void {
   const update = () => {
     syncTabs();
@@ -342,7 +343,7 @@ export function wireNavEvents(
       entry.navigatingUrl = undefined;
       if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
       cancelAnnotation(options, entry, "navigation");
-      if (isActive()) entry.view.setVisible?.(false);
+      if (isActive()) hideFailedPage();
       syncTabs();
       entry.state = {
         ...readNavState(entry),
