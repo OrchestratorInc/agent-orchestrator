@@ -19,6 +19,7 @@ import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
 import { CHARACTER_NAMES, COLOR_NAMES, objectiveRulesTooLong, objectiveTooLong } from "./objectives";
 import type { OrchestratorIdentity, OrchestratorPresentation } from "./identity";
+import { OrchestratorFollowUps } from "./OrchestratorFollowUps";
 import { OrchestratorRepos } from "./OrchestratorRepos";
 import { OrchestratorRoutines } from "./OrchestratorRoutines";
 
@@ -190,6 +191,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 			{savedObjective && !objectiveDirty && !readOnly ? <Button title="Clear objective" variant="danger" disabled={saving} onPress={clearObjective} /> : null}
 
 			<OrchestratorRoutines backend={backend} projectId={projectId} revision={routinesRevision} readOnly={readOnly} />
+			<OrchestratorFollowUps backend={backend} projectId={projectId} workers={workers} readOnly={readOnly} />
 
 			<Text style={styles.section}>{workers.length ? `Workers · ${workers.length}` : "Workers"}</Text>
 			{workers.length === 0 ? <Text style={styles.empty}>None yet</Text> : null}

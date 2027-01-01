@@ -6,6 +6,8 @@
 // than guessed; the control plane may send more, and nothing here validates
 // responses strictly (its contract lags the server in places).
 
+import type { FollowUp } from "../orchestrator/followUps";
+
 export type CloudPageInfo = { hasMore: boolean; nextCursor?: string };
 export type CloudPage<T> = { items: T[]; page: CloudPageInfo };
 
@@ -86,6 +88,9 @@ export type CloudProject = {
 
 /** One of a project's repositories, its main one first. */
 export type CloudProjectRepository = { name: string; url: string; fullName?: string; githubRepositoryId?: string };
+
+/** A reminder or watch a Cloud orchestrator set up; `match` is the event a watch waits for. */
+export type CloudFollowUp = Omit<FollowUp, "event"> & { match?: string };
 
 export type CloudProjectRoutine = {
 	id: string;

@@ -225,6 +225,7 @@ vi.mock("./TurnArtifacts", async () => {
 // A named host for the recovery context, so tests read the Resume the notice calls.
 vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: await host("TurnRecoveryProvider") } }));
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
+vi.mock("../orchestrator/backend", () => ({ machineOrchestrators: () => ({}) }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
 import { Alert } from "react-native";
