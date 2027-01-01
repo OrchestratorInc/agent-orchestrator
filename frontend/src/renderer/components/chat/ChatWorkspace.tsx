@@ -3545,6 +3545,9 @@ function ChatWorkspaceContent({
 							>
 								{botActionError ? <p role="alert" className="text-xs text-destructive">{botActionError === "remote.notConnected" ? t(botActionError) : translateBotError(botActionError)}</p> : null}
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
+								{limitedTurn?.usageLimit && agentSwitch?.account?.progress ? (
+									<p role="status" className="text-right text-xs text-muted-foreground">{agentSwitch.account.progress}</p>
+								) : null}
 								{limitedTurn?.usageLimit && retryControl ? (
 									<UsageLimitNotice
 										key={limitedTurn.id}
@@ -3558,12 +3561,12 @@ function ChatWorkspaceContent({
 										pending={retryControl.pending || retryControl.autoResumePending}
 										// Resume on a picked agent is a send, which the daemon takes behind queued messages
 										// (a failed turn holds them). Only a plain retry needs every turn closed.
-										disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming)}
+										disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
 										error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
 											(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
 										// Until an agent is picked, say that picking one is a way on. A Cloud
 										// chat's agents are the account's, which this computer's readiness does not cover.
-										hint={agentSwitch && !agentSwitch.disabled && !agentSwitch.pending && !agentSwitch.cloudOrgId
+										hint={agentSwitch && !agentSwitch.account?.progress && !agentSwitch.disabled && !agentSwitch.pending && !agentSwitch.cloudOrgId
 											? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} />
 											: undefined}
 									/>

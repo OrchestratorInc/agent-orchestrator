@@ -160,9 +160,10 @@ export interface AgentSwitchProps {
 
 export interface AccountChoice {
 	/** `name`, `email`, `color` and `letters` feed the account's badge. `letters` comes from accountLetters, so no two accounts show the same ones. */
-	options: Array<{ id: string; label: string; disabled?: boolean; name?: string; email?: string; color?: AccountColor; letters?: string }>;
+	options: Array<{ id: string; label: string; disabled?: boolean; disabledReason?: string; name?: string; email?: string; color?: AccountColor; letters?: string }>;
 	value?: string;
 	onPick: (id: string) => void;
+	progress?: string;
 	disabled?: boolean;
 }
 
@@ -1178,18 +1179,21 @@ function AccountSwitcher({ account, provider, onAdd }: { account: AccountChoice;
 			</OptionMenuSubTrigger>
 			<OptionMenuSubContent scrollable className={cn(SUB_CLASS, "flex flex-col")}>
 				<div className="model-menu-scroll min-h-0 overflow-y-auto overscroll-contain">
+					{account.progress ? <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{account.progress}</p> : null}
 					{account.options.map((option) => (
 						<OptionMenuItem
 							key={option.id}
 							active={option.id === account.value}
 							radio
 							disabled={option.disabled || (account.disabled && option.id !== account.value)}
+							aria-description={option.id !== account.value && !option.disabled ? account.progress : undefined}
 							// Typeahead matches the account's name, not the badge letters before it.
 							textValue={option.label}
 							onSelect={() => { if (option.id !== account.value) account.onPick(option.id); }}
 							className="text-xs text-foreground"
 						>
 							<AccountChip provider={provider} name={option.name} email={option.email} color={option.color} letters={option.letters} label={option.label} className="max-w-44" />
+							{option.disabledReason ? <span className="text-muted-foreground">{option.disabledReason}</span> : null}
 							{extraEmail(option) ? <span className="min-w-0 truncate text-muted-foreground">{extraEmail(option)}</span> : null}
 						</OptionMenuItem>
 					))}

@@ -17,7 +17,7 @@ interface SwitchRequest {
  * A chat on Codex whose last turn failed on a usage limit, with a message queued behind it.
  * Nothing is running: the failed turn holds the queue. Returns the switch requests sent.
  */
-async function installLimitedChat(page: Page, resetsAt?: string) {
+async function installLimitedChat(page: Page, resetsAt?: string, setupAccounts?: () => Promise<void>) {
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await installFakeAgent(page, {
 		projectId,
@@ -120,6 +120,7 @@ async function installLimitedChat(page: Page, resetsAt?: string) {
 		}
 		await route.fulfill({ json: { status: "ok" } });
 	});
+	await setupAccounts?.();
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionId}`);
 	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible({ timeout: 15_000 });
 	return { requests, retries, picks };
@@ -171,5 +172,56 @@ test("Resume goes to the agent picked in the composer, not the one that hit the 
 	// Not a stopped-task continuation: the daemon refuses one for a turn that failed.
 	expect(requests[0]!.message?.continuation).toBeUndefined();
 	// It did not retry the failed prompt on Codex, which has no quota left.
+	expect(retries).toEqual([]);
+});
+
+test("the Codex account picker unlocks after verifying a completed move at a usage limit @P0", async ({ page }) => {
+	const submitted: string[] = [];
+	const accept = Promise.withResolvers<void>();
+	const verify = Promise.withResolvers<void>();
+	const transition = { id: "move", sessionId, sourceAccountId: "work", targetAccountId: "home", targetMode: "chat", phase: "completed", updatedAt: now };
+	let reads = 0;
+	const { retries } = await installLimitedChat(page, new Date(Date.now() + 300_000).toISOString(), async () => {
+		await page.route("**/api/v1/agents/accounts?*", (route) => route.fulfill({ json: {
+			accounts: ["work", "home", "old"].map((id) => ({ id, provider: "codex", email: `${id}@example.com`, signedIn: id !== "old" })),
+		} }));
+		await page.route(`**/agents/accounts/sessions/${sessionId}`, async (route) => {
+			if (route.request().method() === "PUT") {
+				submitted.push(route.request().postDataJSON().accountId);
+				await accept.promise;
+				return route.fulfill({ json: { transition } });
+			}
+			if (submitted.length) {
+				reads++;
+				await verify.promise;
+			}
+			return route.fulfill({ json: { codex: submitted.length ? "home" : "work" } });
+		});
+		await page.route(`**/sessions/${sessionId}/interface-transition`, (route) =>
+			route.fulfill({ json: { supported: true, targetMode: "chat", transition: submitted.length ? transition : undefined } }));
+	});
+	const openAccounts = async (name: string) => {
+		await picker(page).click();
+		await page.getByRole("menuitem", { name: `Account: ${name}@example.com` }).click();
+	};
+	await openAccounts("work");
+	await capture(page, "accounts");
+	await expect(page.getByRole("menuitemradio", { name: /old@example.com.*Signed out/ })).toBeDisabled();
+	await page.getByRole("menuitemradio", { name: /home@example.com/ }).click();
+	await expect.poll(() => submitted).toEqual(["home"]);
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("status").filter({ hasText: "Switching account" })).toBeVisible();
+	await capture(page, "submitted");
+	accept.resolve();
+	await expect.poll(() => reads).toBe(1);
+	await openAccounts("home");
+	const work = page.getByRole("menuitemradio", { name: /work@example.com/ });
+	await expect(work).toBeDisabled();
+	await expect(work).toHaveAccessibleDescription(/Checking your account/);
+	await capture(page, "checking");
+	verify.resolve();
+	await expect(work).toBeEnabled();
+	expect(reads).toBe(1);
+	expect(submitted).toEqual(["home"]);
 	expect(retries).toEqual([]);
 });
