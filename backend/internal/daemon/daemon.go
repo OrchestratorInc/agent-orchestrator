@@ -1186,7 +1186,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Post: func(ctx context.Context, projectID domain.ProjectID, message domain.SlackSent) (string, error) {
 			to, err := sendSlackMessage(ctx, slackSendClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, mobilebridge.Path(cfg.DataDir), projectID, message)
 			var refused *apierr.Error
-			if errors.As(err, &refused) && refused.Code == "SLACK_UNAVAILABLE" {
+			if errors.As(err, &refused) && (refused.Code == "SLACK_UNAVAILABLE" || refused.Code == "SLACK_COMPUTER_NOT_LINKED") {
 				if err := slack.note(false); err != nil {
 					log.Warn("remember that AO Cloud does not offer Slack", "err", err)
 				}
@@ -1232,6 +1232,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	botMentionsDone := botMentions.Start(ctx)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
+	healthLoop.AddTickHook(orchestratorevent.NewObjectiveReviews(orchestratorevent.ObjectiveReviewDeps{Store: store, Send: sessionSvc.SendObjectiveReview, Sent: sessionSvc.ObjectiveReviewNote, AsksBetweenTurns: chatSvc.AsksBetweenTurns, Logger: log}))
+	projectSvc.OnObjectiveChange(healthLoop.Poke)
+	sessionSvc.OnObjectiveReviewReady(healthLoop.Poke)
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	needsYou := orchestratorevent.NewNeedsYou(store, settingsSvc.OrchestratorMode, nil)
 	needsYou.SetConnectorRequests(connectorSvc.OpenProposals)

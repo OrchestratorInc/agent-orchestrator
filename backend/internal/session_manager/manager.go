@@ -2770,9 +2770,10 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	if resolved.Effort == "" {
 		return resolved, nil
 	}
-	if selected == nil {
-		// The saved catalog does not list the model, so the CLI owns its
-		// capabilities, including its default model when none was selected.
+	if selected == nil || (len(selected.Efforts) == 0 && (catalog.CustomEndpoint || catalog.Source == "configured")) {
+		// The saved catalog does not list the model (or is an endpoint catalog
+		// with no effort metadata for it), so the CLI owns its capabilities,
+		// including its default model when none was selected.
 		// Terminals preserve inherited effort for the CLI to validate.
 		// A level no Claude model accepts is still certain.
 		if clearUnconfirmedInheritedEffort {
@@ -4296,11 +4297,16 @@ func (m *Manager) kill(
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
-	ws := workspaceInfo(rec)
+	var removedRepoErr error
+	ws, err := m.workspaceFor(ctx, rec)
+	if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		ws, removedRepoErr = workspaceInfo(rec), err
+	} else if err != nil {
+		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
+	}
 
 	var workspaceProjectRows []ports.WorkspaceRepoInfo
 	workspaceProject := false
-	var removedRepoErr error
 	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); errors.Is(rowErr, ports.ErrWorkspaceRepoUnavailable) {
 		removedRepoErr = rowErr
 		workspaceProject = true
@@ -4547,7 +4553,10 @@ func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID,
 		return m.retireWorkspaceProjectForReplacement(ctx, rec, rows)
 	}
 
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return errors.Errorf("retire replacement %s: %w", id, err)
+	}
 	staleWorkspace := false
 	if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
 		if !errors.Is(err, ports.ErrWorkspaceStale) {
@@ -6046,7 +6055,10 @@ func (m *Manager) saveAndTeardownOne(ctx context.Context, rec domain.SessionReco
 	}
 
 	// 1. Capture uncommitted work (ref may be "" for clean worktrees).
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return errors.Errorf("save %s: %w", rec.ID, err)
+	}
 	ref, err := m.workspace.StashUncommitted(ctx, ws)
 	if err != nil {
 		return errors.Errorf("save %s: stash: %w", rec.ID, err)
@@ -6155,7 +6167,7 @@ func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) e
 	var ws ports.WorkspaceInfo
 	var restoreErr error
 	if legacyScratch {
-		ws = workspaceInfo(rec)
+		ws, restoreErr = m.workspaceFor(ctx, rec)
 	} else {
 		ws, restoreErr = m.restoreSessionWorkspace(ctx, project, rec)
 	}
@@ -6673,18 +6685,21 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 		}
 		ws = workspaceInfoFromRepoInfo(root)
 	} else {
-		var restoreErr error
-		ws, restoreErr = m.workspace.Restore(ctx, ports.WorkspaceConfig{
-			ProjectID:     rec.ProjectID,
-			SessionID:     rec.ID,
-			Kind:          rec.Kind,
-			SessionPrefix: sessionPrefix(project),
-			Branch:        rec.Metadata.Branch,
-			LastBranch:    lastCheckedOutBranch(rec),
-			BaseBranch:    project.Config.WorktreeBaseBranch(),
-			BaseRef:       rec.Metadata.DiffBaseRef,
-			Path:          rec.Metadata.WorkspacePath,
-		})
+		repoPath, restoreErr := m.sessionRepoPath(ctx, rec)
+		if restoreErr == nil {
+			ws, restoreErr = m.workspace.Restore(ctx, ports.WorkspaceConfig{
+				ProjectID:     rec.ProjectID,
+				SessionID:     rec.ID,
+				Kind:          rec.Kind,
+				SessionPrefix: sessionPrefix(project),
+				Branch:        rec.Metadata.Branch,
+				LastBranch:    lastCheckedOutBranch(rec),
+				BaseBranch:    project.Config.WorktreeBaseBranch(),
+				BaseRef:       rec.Metadata.DiffBaseRef,
+				RepoPath:      repoPath,
+				Path:          rec.Metadata.WorkspacePath,
+			})
+		}
 		if restoreErr != nil {
 			m.logger.Error("restore-all: workspace restore failed", "sessionID", rec.ID, "error", restoreErr)
 			captureBackgroundFault(ctx, restoreErr, "boot_restore", "restore_workspace")
@@ -6845,6 +6860,10 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 				return ports.WorkspaceInfo{}, err
 			}
 		}
+		repoPath, err := m.sessionRepoPath(ctx, rec)
+		if err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
 		ws, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID:     rec.ProjectID,
 			SessionID:     rec.ID,
@@ -6855,6 +6874,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 			MergedHeads:   mergedHeads,
 			BaseBranch:    project.Config.WorktreeBaseBranch(),
 			BaseRef:       rec.Metadata.DiffBaseRef,
+			RepoPath:      repoPath,
 			Path:          rec.Metadata.WorkspacePath,
 		})
 		if err != nil {
@@ -8223,7 +8243,13 @@ func (m *Manager) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 		if !rec.IsTerminated || settled[rec.ID] {
 			continue
 		}
-		ws := workspaceInfo(rec)
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			m.logger.Error("cleanup: resolve session repo", "sessionID", rec.ID, "error", err)
+			refusal := cleanupRefusalFor(err)
+			result.Skipped = append(result.Skipped, CleanupSkip{SessionID: rec.ID, Code: refusal.code, Reason: refusal.reason})
+			continue
+		}
 		if ws.Path == "" {
 			m.cleanupAgentWorkspace(ctx, rec, "")
 			m.cleanupSystemPromptDir(rec.ID)
@@ -8762,7 +8788,10 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 // agent runs as a chat session, the only mode with the html tools and ao render.
 // requestedOutput is the deliverable requested at spawn.
 func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, chat bool) (string, error) {
-	project, err := m.loadProject(ctx, projectID)
+	if kind != domain.KindOrchestrator && kind != domain.KindWorker && kind != domain.KindSubagent {
+		return "", nil
+	}
+	project, err := m.promptProject(ctx, projectID, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -8836,7 +8865,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 
 	if projectID != "" {
-		workspacePrompt, repoNames, err := m.workspaceProjectPrompt(ctx, kind, projectID)
+		workspacePrompt, repoNames, err := m.workspaceProjectPrompt(ctx, kind, project)
 		if err != nil {
 			return "", err
 		}
@@ -8982,15 +9011,11 @@ func (m *Manager) orchestratorV2SkillPointer(chat, browserRun bool) string {
 	return pointer + "\n\n" + chatPagesSection
 }
 
-func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (prompt string, repoNames []string, err error) {
-	project, err := m.loadProject(ctx, projectID)
-	if err != nil {
-		return "", nil, err
-	}
+func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, project domain.ProjectRecord) (prompt string, repoNames []string, err error) {
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
 		return "", nil, nil
 	}
-	repos, err := m.store.ListWorkspaceRepos(ctx, string(projectID))
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
 		return "", nil, errors.Errorf("list workspace repos for prompt: %w", err)
 	}

@@ -26,7 +26,7 @@ import { CLOUD_HOST_ID } from "./mapping";
 import { useNotificationPreferences } from "../notificationPreferences";
 import { withDeadline } from "../request";
 import { keepUnchanged } from "../keepUnchanged";
-import type { CloudMe, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession } from "./types";
+import type { CloudMe, CloudOrganization, CloudPage, CloudProject, CloudProviderConnection, CloudSession } from "./types";
 
 export type CloudStatus = "loading" | "signed-out" | "connecting" | "ready" | "error";
 
@@ -153,6 +153,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const [sessions, setSessions] = useState<CloudSession[]>([]);
 	const sessionsRef = useRef<CloudSession[]>([]);
 	const sessionRead = useRef<{ controller: AbortController; updates: CloudSession[] } | null>(null);
+	const sessionPages = useRef(new Map<string | undefined, CloudPage<CloudSession>>());
 	const [sessionsLoaded, setSessionsLoaded] = useState(false);
 	const [sessionsError, setSessionsError] = useState<string | null>(null);
 	const [savedConnections, setConnections] = useState<CloudProviderConnection[]>([]);
@@ -259,6 +260,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		generation.current++;
 		sessionRead.current?.controller.abort();
 		sessionRead.current = null;
+		sessionPages.current.clear();
 		forgetCloudAccountCaches();
 		upsertedProjects.current.clear();
 		projectsRef.current = null;
@@ -345,8 +347,15 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const read = { controller, updates };
 		sessionRead.current = read;
 		try {
-			const listedSessions = await collectPages((cursor) => client.listSessions(current.id, { cursor, signal: controller.signal }), 5);
+			const previous = sessionPages.current;
+			const pages = new Map<string | undefined, CloudPage<CloudSession>>();
+			const listedSessions = await collectPages(async (cursor) => {
+				const page = await client.listSessions(current.id, { cursor, signal: controller.signal, previous: previous.get(cursor) });
+				pages.set(cursor, page);
+				return page;
+			}, 5);
 			if (controller.signal.aborted || own !== generation.current) return;
+			sessionPages.current = pages;
 			const items = updates.reduce(withSession, listedSessions);
 			sessionsRef.current = live.current.sessions ? keepUnchanged(sessionsRef.current, items) : items;
 			live.current.sessions = true;
@@ -370,6 +379,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setError(null);
 		} catch (cause) {
 			if (controller.signal.aborted || own !== generation.current) return;
+			sessionPages.current.clear();
 			setSessionsError(cloudErrorMessage(cause));
 			fail(cause, own);
 		} finally {
@@ -481,6 +491,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			// what was loaded for the old one goes, and its loads still out are dropped.
 			if (orgRef.current && orgRef.current.id !== nextOrg.id) {
 				own = ++generation.current;
+				sessionPages.current.clear();
 				forgetCloudAccountCaches();
 				peopleScanAt.current = 0;
 				upsertedProjects.current.clear();

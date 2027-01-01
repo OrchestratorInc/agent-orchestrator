@@ -200,7 +200,7 @@ func TestProvisioningSendPiggybacksReportsOnlyOnRecordedTurn(t *testing.T) {
 		!strings.Contains(snapshot.Messages[0].Text, "first-report") {
 		t.Fatalf("queued message missing piggyback: %+v", snapshot.Messages)
 	}
-	// A Slack channel would read the reply, so reports come on their own.
+	// A Slack channel would read the reply, so reports wait.
 	createReport("channel-report")
 	for _, channel := range []string{"C1", "D1"} {
 		if _, err := svc.Send(ctx, orchestrator.ID, ports.ChatUserMessage{Text: "from " + channel, Origin: domain.MessageOriginHuman,

@@ -196,7 +196,7 @@ import {
 	commandBinaryLabel,
 	isNonzeroCommandExit,
 } from "./activity-command";
-import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
+import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, webSearchActionFromOutput, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetails, describeConversationActivity, isSpawnFailure } from "./activity-action";
 import { ActionWorkerRow, ChatProject, SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -4628,12 +4628,28 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	);
 }
 
+function toolBodyContent(detail: ConversationActivity["detail"] | undefined): unknown {
+	if (present(detail?.content)) return detail?.content;
+	if (
+		present(detail?.result) ||
+		detail?.outputTruncated ||
+		typeof detail?.output !== "string" ||
+		!detail.output.trim() ||
+		(detail.toolKind !== "fetch" && detail.providerToolName !== "WebSearch" && detail.providerToolName !== "web_search")
+	) {
+		return undefined;
+	}
+	const ws = webSearchActionFromOutput(detail.output);
+	if (ws && ws.urls.length > 0) return ws.urls.join("\n");
+	return undefined;
+}
+
 function mcpToolHasBody(activity: ConversationActivity): boolean {
 	const detail = activity.detail;
 	return Boolean(
 		present(mcpToolArguments(activity)) ||
 		present(detail?.result) ||
-		present(detail?.content) ||
+		present(toolBodyContent(detail)) ||
 		detail?.outputSource === "tool" ||
 		detail?.error ||
 		detail?.progress,
@@ -4675,8 +4691,9 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 function McpToolPayloads({ activity, args }: { activity: ConversationActivity; args: unknown }) {
 	const { t } = useTranslation();
 	const detail = activity.detail;
+	const bodyContent = toolBodyContent(detail);
 	const result = useMemo(() => splitToolImages(detail?.result), [detail?.result]);
-	const content = useMemo(() => splitToolImages(detail?.content), [detail?.content]);
+	const content = useMemo(() => splitToolImages(bodyContent), [bodyContent]);
 	const unshown = [...result.images, ...content.images].filter((image) => !image.src).map((image) => toolImageLabel(image, t));
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
@@ -4696,7 +4713,7 @@ function McpToolPayloads({ activity, args }: { activity: ConversationActivity; a
 			) : null}
 			{present(detail?.result) ? <ToolContent result split={result} namedAbove={present(args)} /> : null}
 			{detail?.outputSource === "tool" ? <StoredToolOutput activity={activity} /> : null}
-			{present(detail?.content) ? <ToolContent split={content} namedAbove={present(args)} /> : null}
+			{present(bodyContent) ? <ToolContent split={content} namedAbove={present(args)} /> : null}
 			{detail?.progress ? (
 				<StepBox data-tool-box="progress">
 					<ChatBoxHeader
