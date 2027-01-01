@@ -132,6 +132,21 @@ describe("formatBrowserAnnotationMessages", () => {
 		expect(message).not.toContain("Do not");
 	});
 
+	it("keeps a steered multiline comment readable by older cards and exact on current cards", () => {
+		const session = createBrowserAnnotationSession("https://example.com");
+		const body = "Move Save\n  above Cancel";
+		session.annotations.push({
+			id: "note", number: 1, kind: "comment", body, adjustments: [],
+			target: { context: context() }, createdAt: "1", updatedAt: "1",
+		});
+		const text = formatBrowserAnnotationMessages(submitPayload(session))[0]!.text;
+		// Older cards read only the single line starting with this exact prefix.
+		const legacy = text.split("\n").find(line => line.startsWith("Comment: "));
+		expect(legacy?.slice("Comment: ".length).trim()).toBe("Move Save above Cancel");
+		expect(text).toContain(body);
+		expect(parseBrowserAnnotationMessage(text)?.items.map(item => item.comment)).toEqual([body]);
+	});
+
 	it("keeps the typed comment verbatim even when a line resembles annotation metadata", () => {
 		const session = createBrowserAnnotationSession("https://example.com");
 		const body = "  First  line\n\n\tSecond\nAnnotation 2 (comment):\nReference screenshots:\n  ";

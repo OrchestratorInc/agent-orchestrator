@@ -448,7 +448,13 @@ function annotationLines(annotation: BrowserSavedAnnotation, comment: string, li
 	if (comment) {
 		// Count literal lines so a comment can contain even the handoff's own headings.
 		const count = comment.split("\n").length;
-		lines.push(count === 1 ? `Comment: ${comment}` : `Comment (${count} lines): ${comment}`);
+		if (count === 1) lines.push(`Comment: ${comment}`);
+		else {
+			// Old cards only read "Comment: ". Current readers replace that preview
+			// with the verbatim text under the same annotation number.
+			lines.push("Single-line preview for older clients:", `Comment: ${comment.replace(/\s+/g, " ").trim()}`);
+			lines.push(`Comment (${count} lines): ${comment}`);
+		}
 	}
 	if (!limits) return lines;
 	const frames = framePath(context.locator);
