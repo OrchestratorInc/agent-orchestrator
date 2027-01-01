@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { botLookToken, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
@@ -88,15 +88,17 @@ export function OrchestratorLookSheet({ name: initialName, look: initialLook, ch
 				style={styles.name}
 			/>
 			{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-			<LookPicker
-				color={parsed.color as BotColor}
-				character={parsed.character}
-				onChange={(next) => {
-					const token = botLookToken(next.color, next.character);
-					setLook(token);
-					void push({ color: token });
-				}}
-			/>
+			<View style={styles.picker}>
+				<LookPicker
+					color={parsed.color as BotColor}
+					character={parsed.character}
+					onChange={(next) => {
+						const token = botLookToken(next.color, next.character);
+						setLook(token);
+						void push({ color: token });
+					}}
+				/>
+			</View>
 		</SheetScreen>
 	);
 }
@@ -104,5 +106,6 @@ export function OrchestratorLookSheet({ name: initialName, look: initialLook, ch
 const makeStyles = (t: Theme) => StyleSheet.create({
 	face: { alignItems: "center", paddingTop: space.sm },
 	name: { minHeight: touchTarget, marginVertical: space.md, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.md, backgroundColor: t.bgElevated, textAlign: "center", fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.headline.fontSize },
+	picker: { paddingBottom: Platform.OS === "android" ? space.lg : 0 },
 	error: { marginBottom: space.sm, textAlign: "center", fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });
