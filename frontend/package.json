@@ -1,6 +1,7 @@
 {
 	"name": "agent-orchestrator",
 	"productName": "Orchestrator",
+	"desktopName": "agent-orchestrator.desktop",
 	"version": "0.16.2",
 	"private": true,
 	"description": "Run and manage a fleet of AI coding agents",
@@ -141,6 +142,7 @@
 		"echarts": "6.1.0",
 		"electron-updater": "^6.8.12",
 		"exceljs": "4.4.0",
+		"gemoji": "^8.1.0",
 		"github-markdown-css": "^5.9.0",
 		"i18next": "^26.3.6",
 		"ipaddr.js": "^2.5.0",

@@ -587,7 +587,7 @@ export interface ChatWorkspaceProps {
 	/** The handoff is an account move: the chat stays as it is, with no arrival chrome. */
 	accountMoving?: boolean;
 	accountMoveQueues?: boolean;
-	/** The conversation is still being read on a plain open or navigation; hold the composer without the startup shimmer. */
+	/** The conversation is still being read on a plain open or navigation: no startup shimmer. */
 	loadingQuietly?: boolean;
 	/** The history hasn't been read yet and may hold messages: arrive as in a chat that has some, never greet it as a new one. */
 	historyPending?: boolean;
@@ -608,6 +608,7 @@ export interface ChatWorkspaceProps {
 	settingsReady?: boolean;
 	/** The agent's own settings have not arrived; the bar shows the saved ones, disabled. */
 	settingsLoading?: boolean;
+	settingsHeld?: boolean;
 	allowDeviceCatalog?: boolean;
 	/** The model this chat's agent last reported running, named while its settings load. */
 	lastModel?: string;
@@ -1138,6 +1139,7 @@ function ChatWorkspaceContent({
 	startingSteps,
 	settingsReady = true,
 	settingsLoading = false,
+	settingsHeld = false,
 	allowDeviceCatalog = false,
 	lastModel,
 	agentInputDisabled = false,
@@ -2655,7 +2657,9 @@ function ChatWorkspaceContent({
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
-					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
+					beforePicker={!agentSwitch ? undefined : settingsHeld && !stableUsage && snapshot.controller.state !== "stopped"
+						? <span className="size-7 shrink-0" />
+						: <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} />}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading && allowDeviceCatalog}
 					lastModel={lastModel}
@@ -2670,7 +2674,7 @@ function ChatWorkspaceContent({
 					appPermissionMode={appPermissionMode}
 					onRememberForAllProjects={onRememberForAllProjects}
 					harness={snapshot.harness}
-					showApprovalMode={showApprovalMode ?? !session?.cloud}
+					showApprovalMode={(showApprovalMode ?? !session?.cloud) && !(settingsHeld && !stableSettings?.approvalMode)}
 					permissionsFixed={permissionsFixed}
 					approvalModes={approvalModes}
 					approvalModeLimits={approvalModeLimits}
@@ -2701,6 +2705,7 @@ function ChatWorkspaceContent({
 			settingsLocked,
 			settingsLockedReason,
 			settingsLoading,
+			settingsHeld,
 			allowDeviceCatalog,
 			lastModel,
 			configOptionError,
@@ -2746,7 +2751,7 @@ function ChatWorkspaceContent({
 	// or a switch in progress) and, where the chat names its agents, with another one to pick.
 	const switchPossible = Boolean(agentSwitch) && !agentSwitch?.disabled &&
 		(agentSwitch?.agents === undefined || agentSwitch.agents.filter((agent) => !agent.unavailable).length > 1);
-	const showSwitchCoachmark = switchPossible && !draftSettings && !terminated && !inspectorScoped;
+	const showSwitchCoachmark = switchPossible && !draftSettings && !terminated && !settingsHeld && !inspectorScoped;
 	const switchCoachmarkBusy = Boolean(turn) || snapshot.controller.state === "busy";
 	const composerSettingsSlot = useMemo(
 		() =>
@@ -2754,15 +2759,15 @@ function ChatWorkspaceContent({
 				<>
 					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} />}
 					{/* Shown so the chat reads as itself, but nothing runs its picks until it is restored. */}
-					{terminated && composerSettings ? <div inert className="contents">{composerSettings}</div> : composerSettings}
+					{composerSettings ? <div inert={terminated || settingsHeld || undefined} className="contents">{composerSettings}</div> : null}
 					{showSwitchCoachmark ? <AgentSwitchCoachmark sessionId={snapshot.sessionId} busy={switchCoachmarkBusy} /> : null}
 				</>
 			),
-		[draftSettings, agentSwitch, stableUsage, compactsAt, meterCompact, meterCompactBlocked, composerSettings, terminated, showSwitchCoachmark, snapshot.sessionId, switchCoachmarkBusy],
+		[draftSettings, agentSwitch, stableUsage, compactsAt, meterCompact, meterCompactBlocked, composerSettings, terminated, settingsHeld, showSwitchCoachmark, snapshot.sessionId, switchCoachmarkBusy],
 	);
 	const composerAddMenuItems = useMemo(
 		() =>
-			agentSwitch && !terminated ? (
+			agentSwitch && !terminated && !settingsHeld ? (
 				<ComposerModeItems
 					configOptions={configOptions ?? []}
 					settings={stableSettings}
@@ -2773,7 +2778,7 @@ function ChatWorkspaceContent({
 					lockedReason={settingsLockedReason}
 				/>
 			) : undefined,
-		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning, settingsLocked, settingsLockedReason],
+		[agentSwitch, terminated, settingsHeld, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning, settingsLocked, settingsLockedReason],
 	);
 	const composerContextChip = useMemo(
 		() => (artifactNotes.length > 0 ? <ArtifactNotesCards entries={artifactNotes} onOpen={openArtifactNote} /> : undefined),
@@ -2787,12 +2792,12 @@ function ChatWorkspaceContent({
 						activity={stablePendingApproval}
 						onDecide={onDecide}
 						busy={busy || !onDecide}
-						lockedReason={onDecide ? undefined : composerLockedPlaceholder}
+						lockedReason={onDecide ? undefined : composerLockedPlaceholder ?? (savedCopy ? "Loading conversation" : undefined)}
 						embedded
 					/>
 				</ComposerLinkProvider>
 			) : undefined,
-		[busy, composerLockedPlaceholder, onDecide, stablePendingApproval],
+		[busy, composerLockedPlaceholder, onDecide, savedCopy, stablePendingApproval],
 	);
 	const composerElicitation = useMemo(
 		() =>
@@ -2991,11 +2996,12 @@ function ChatWorkspaceContent({
 	// A bot's chat stays open while its agent is stopped: a send resumes it (sendCommand).
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
 		!terminated && !startupReconnecting && (session?.provisionState === "failed" || (!resumingAgent && !bot));
+	const agentLocksComposer = orchestratorBlocksComposer || stoppedLocksComposer;
+	const resumingLabel = sessionRole === "orchestrator" ? "Starting the orchestrator" : "Resuming agent";
+	const sendHeldReason = sendBlockedReason ?? (agentResuming && agentLocksComposer ? resumingLabel : undefined);
 	const composerDisabled = !queueEdit?.clientMessageId && (
-		orchestratorBlocksComposer ||
+		(agentLocksComposer && !agentResuming) ||
 		(openingStarting && !session && !followUpWhileOpening) ||
-		loadingQuietly ||
-		stoppedLocksComposer ||
 		Boolean(movedToLabel) ||
 		(controllerTransitioning && !accountMoveQueues) ||
 		(newWorkDisabled && sendBlockedReason === undefined) ||
@@ -3092,7 +3098,7 @@ function ChatWorkspaceContent({
 
 	const controllerInput: ControllerNoticeInput = {
 		controller: snapshot.controller,
-		quietConnect: Boolean(openingStartedAt) && !firstTurnSettled(snapshot),
+		quietConnect: loadingQuietly || (Boolean(openingStartedAt) && !firstTurnSettled(snapshot)),
 		provisionState: orchestratorStarting ? "provisioning" : session?.provisionState,
 		needsResume: session?.needsResume,
 		transitioning: controllerTransitioning || agentResuming,
@@ -3180,7 +3186,7 @@ function ChatWorkspaceContent({
 	const translateBotError = useChatDraftTranslation();
 	const v1BotEra = Boolean(useContext(BotEraLook));
 	const botActionsEnabled = Boolean(bot && !v1BotEra && onSend && excerptsEnabled && draftPersistenceAvailable &&
-		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && (!sendBlockedReason || hostAway));
+		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && (!sendHeldReason || hostAway));
 	const replying = (sourceEchos ?? []).some((echo) => echo.delivery !== "failed" && !sourceSnapshot.items.some((item) => echoMatchesItem(echo, item, backgroundWakeQueuedTurnIds)));
 	const offer = useStableValue(useMemo(
 		() => (quietWork && !v1BotEra && onSend ? offeredReplies(sourceSnapshot, wakeTurnIds ?? daemonTurnIds(sourceSnapshot)) : undefined),
@@ -3188,7 +3194,7 @@ function ChatWorkspaceContent({
 	));
 	const offerShown = offer && !hideComposer && !pendingUserInput && !replying && !pendingReaction && pendingSteerEchoes.length === 0 &&
 		!(repliedTo?.turnId === offer.turnId && repliedTo.sent) ? offer : undefined;
-	const offerDisabled = repliedTo?.turnId === offer?.turnId || Boolean(composerDisabled || newWorkDisabled || chatLogin.locked || sendBlockedReason);
+	const offerDisabled = repliedTo?.turnId === offer?.turnId || Boolean(composerDisabled || newWorkDisabled || chatLogin.locked || sendHeldReason);
 	// Every try of a pick goes under its own id, which the host takes once: a refusal says nothing of an earlier try.
 	const quickReplySends = useRef<{ messageId: string; ids: Map<number, string>; pending: boolean }>(undefined);
 	const pickQuickReply = useStableCallback(async (index: number) => {
@@ -3669,7 +3675,7 @@ function ChatWorkspaceContent({
 										starting={(quietWork ? startupState === "provisioning" : orchestratorStarting) || arrivingInChat || cloudStarting || composerStarting || restoring}
 										restoring={restoring}
 										disabled={composerDisabled}
-										sendBlockedReason={sendBlockedReason}
+										sendBlockedReason={sendHeldReason}
 										// Signed out: nothing typed could be sent until the login takes. The box
 										// keeps its look; the agent and model can still be changed.
 										typingLocked={chatLogin.locked}
@@ -3698,7 +3704,7 @@ function ChatWorkspaceContent({
 												: terminated
 												? t("chat.archived.placeholder")
 												: agentResuming
-													? (sessionRole === "orchestrator" ? "Starting the orchestrator" : "Resuming agent")
+													? resumingLabel
 													: signInRequired && snapshot.controller.state === "stopped"
 														? t("chat.reauth.composerPlaceholder")
 														: undefined
@@ -3715,7 +3721,7 @@ function ChatWorkspaceContent({
 										filePathsTruncated={filePathsTruncated}
 										filePathsLoading={filePathsLoading}
 										onFileQuery={onFileQuery}
-										onStageAttachments={newWorkDisabled ? undefined : onStageAttachments}
+										onStageAttachments={newWorkDisabled && sendBlockedReason === undefined ? undefined : onStageAttachments}
 										onUpdateAttachmentLeases={onUpdateAttachmentLeases}
 										cloudAttachments={cloudAttachments}
 										holdAttachments={newWorkDisabled ? undefined : holdAttachments}

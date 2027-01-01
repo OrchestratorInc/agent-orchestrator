@@ -1238,6 +1238,29 @@ async function run(): Promise<void> {
 					`clearing explicit-viewport restores 0.5x (got ${agentContents.getZoomFactor()})`,
 				);
 
+				const agentTurn = (turn: boolean) =>
+					ipcHandlers.get("browser:agentTurns")!({ sender: shellWebContents }, [{ sessionId: replSessionId, turn, composer: true }]);
+				const settlesAt = async (width: number, message: string) => {
+					let now = await readInnerWidth();
+					for (const until = Date.now() + 5_000; now !== width && Date.now() < until; now = await readInnerWidth())
+						await new Promise((resolve) => setTimeout(resolve, 20));
+					assert.equal(now, width, message);
+				};
+				await agentTurn(true);
+				const vpLeft = (await replHost.execute(replSessionId, "run", {
+					code: "await globalThis.__agentPage.setViewportSize({ width: 1440, height: 900 });",
+				})) as { ok: boolean };
+				assert.equal(vpLeft.ok, true, `vpLeft failed: ${JSON.stringify(vpLeft)}`);
+				await settlesAt(1440, "the size stays pinned during the turn");
+				await agentTurn(false);
+				await settlesAt(1280, "turn end must release the pinned size");
+				const vpAfter = (await replHost.execute(replSessionId, "run", {
+					code: "console.log(JSON.stringify(globalThis.__agentPage.viewportSize()));",
+				})) as { ok: boolean; output: string };
+				assert.equal(vpAfter.ok, true, `vpAfter failed: ${JSON.stringify(vpAfter)}`);
+				assert.deepEqual(JSON.parse(vpAfter.output), { width: 1280, height: 960 }, "the engine must report the panel's size again");
+				process.stdout.write("REPL page size released at turn end passed\n");
+
 				windowContentWidth = 1100;
 				window.setContentSize(1100, 600);
 				setBounds({ sender: shellWebContents }, {
@@ -1247,6 +1270,7 @@ async function run(): Promise<void> {
 					visible: true,
 				});
 				assert.ok(Math.abs(agentContents.getZoomFactor() - 1) < 0.02, "panel >= 960px must reconcile to 1.0x");
+				await settlesAt(1000, "a released page must follow the panel's new width");
 
 				// Manual user zoom -> user-override survives panel resize.
 				agentContents.setZoomFactor(1.25);

@@ -634,6 +634,7 @@ export function TurnSettingsBar({
 								loading={configPending && !nativeModelMenu}
 								loadingModels={modelsLoading && !keptSource}
 								savedModel={settings.model || lastModel}
+								savedEffort={settings.reasoningEffort}
 								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
 								lockedReason={lockedReason}
 								extras={pickerExtras}

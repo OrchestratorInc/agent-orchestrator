@@ -2697,6 +2697,11 @@ function liveStepParts(activity: ConversationActivity): LiveStepParts {
 	return { verb: label, site, target: path, targetTitle: pathTitle, extraCount, icon };
 }
 
+export function activityWorkingPhrase(activity: ConversationActivity) {
+	const { icon, verb } = liveStepParts(activity);
+	return workingPhrase({ kind: activity.activityKind, icon, verb }, undefined) ?? "working";
+}
+
 /**
  * What the live row says the agent is doing right now, in the words its own row
  * uses: "Reading" while the step is in progress, and "Read" for the moment a

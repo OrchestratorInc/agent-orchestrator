@@ -549,18 +549,21 @@ WITH RECURSIVE active_path(branch_id, max_sequence, depth) AS (
     ORDER BY path.depth
     LIMIT 1
 )
-SELECT CAST(COALESCE(MIN(message.sequence), 0) AS INTEGER)
-FROM conversation_messages AS message
-JOIN conversation_turns AS turn ON turn.id = message.turn_id
-JOIN active_path AS path ON path.branch_id = message.branch_id
-CROSS JOIN active_opaque_scope_floor
-WHERE message.conversation_id = sqlc.arg(conversation_id)
-  AND message.role = 'user'
-  AND message.origin = 'human'
-  AND message.sequence > active_opaque_scope_floor.fork_after_sequence
-  AND turn.provider_turn_id <> ''
-  AND turn.rolled_back_at IS NULL
-  AND (path.max_sequence IS NULL OR message.sequence <= path.max_sequence);
+SELECT CAST(COALESCE((
+    SELECT message.sequence
+    FROM conversation_messages AS message
+    CROSS JOIN conversation_turns AS turn ON turn.id = message.turn_id
+    CROSS JOIN active_path AS path ON path.branch_id = message.branch_id
+    WHERE message.conversation_id = sqlc.arg(conversation_id)
+      AND message.role = 'user'
+      AND message.origin = 'human'
+      AND message.sequence > (SELECT fork_after_sequence FROM active_opaque_scope_floor)
+      AND turn.provider_turn_id <> ''
+      AND turn.rolled_back_at IS NULL
+      AND (path.max_sequence IS NULL OR message.sequence <= path.max_sequence)
+    ORDER BY message.sequence
+    LIMIT 1
+), 0) AS INTEGER);
 
 -- name: UpdateConversationBranchReplacement :execrows
 UPDATE conversation_branches
@@ -2379,7 +2382,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_activities.* FROM conversation_activities
+SELECT conversation_activities.* FROM conversation_activities INDEXED BY idx_conversation_activities_pending
 JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
 WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
   AND conversation_activities.kind = 'user_input'
