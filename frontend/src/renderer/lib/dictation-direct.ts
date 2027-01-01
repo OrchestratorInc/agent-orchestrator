@@ -20,7 +20,7 @@ export type DirectDictation = {
 };
 
 /** How long the provider may take to answer before the control plane relays instead. */
-const OPEN_MS = 3000;
+const OPEN_MS = 4000;
 /** How long after the last settled segment another may follow: a pause can settle one just as the recording stops. */
 const SETTLE_MS = 400;
 /** How long the final words may take. */

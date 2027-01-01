@@ -134,7 +134,7 @@ it.each(["refuses", "never answers"])("relays through the control plane when the
 	server.open();
 	server.receive({ type: "ready" });
 	if (how === "refuses") provider.close();
-	else await vi.advanceTimersByTimeAsync(3000);
+	else await vi.advanceTimersByTimeAsync(4000);
 	// One recording at a time: the first is given up before the relay asks for its ticket.
 	expect(server.sent).toEqual([{ type: "cancel" }]);
 	expect(relay).not.toHaveBeenCalled();
