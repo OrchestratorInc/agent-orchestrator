@@ -104,7 +104,9 @@ function typedIn(changes: readonly SheetChange[]): string {
 		for (const { after, before, row } of edits) {
 			if (!after?.input || after.input === before?.input) continue;
 			const key = `${tab}\n${row}`;
-			rows.set(key, [...rows.get(key) ?? [], after.input]);
+			const line = rows.get(key);
+			if (line) line.push(after.input);
+			else rows.set(key, [after.input]);
 		}
 	}
 	return writeTsv([...rows.values()]);

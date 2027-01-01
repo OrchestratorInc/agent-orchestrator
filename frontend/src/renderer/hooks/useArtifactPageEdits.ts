@@ -198,7 +198,10 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	}, []);
 
 	const file = `${sessionId}\n${path}`;
+	// Counts each time the person is told what was lost, or an edit is dropped: the file's own warning is not needed for it then.
+	const dealtWith = useRef(0);
 	const discardUnsaved = useCallback(() => {
+		dealtWith.current += 1;
 		unsavedFiles.get(file)?.();
 		unsavedFiles.delete(file);
 	}, [file]);
@@ -208,15 +211,17 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 
 	/** Says an edit did not reach the file. With text, it can be copied from the message, and the window asks until it is copied or dismissed. */
 	const tellLost = useCallback((title: string, body?: string, text = "") => {
+		dealtWith.current += 1;
 		if (!text.trim()) return useUiStore.getState().showGlobalToast(title, body, "error");
-		keepUnsaved();
+		// Its own, which no other message or save lets go.
+		const release = holdWindowChatDraftRisk("unsaved-artifact-edits");
 		useUiStore.getState().showGlobalToast(title, body, {
-			action: { label: t("artifacts.docs.copyText"), run: () => void aoBridge.clipboard.writeText(text).then(discardUnsaved) },
+			action: { label: t("artifacts.docs.copyText"), run: () => void aoBridge.clipboard.writeText(text).then(release) },
 			durationMs: 0,
-			onDismiss: discardUnsaved,
+			onDismiss: release,
 			tone: "error",
 		});
-	}, [discardUnsaved, keepUnsaved, t]);
+	}, [t]);
 
 	const change = useCallback(({ apply, shown: isShown, onPage, rebase, onSaved, onRefused, onFailed, quiet, typed }: ArtifactPageChange) => {
 		const from = generation.current;
@@ -224,10 +229,15 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		const older = (nextSeen.current === null ? known.current : pageContent.current) ?? "";
 		const handed = handingOver > 0;
 		let done = false;
-		const refuse = () => {
+		const tell = (say: () => void) => {
+			const before = dealtWith.current;
+			say();
+			if (dealtWith.current !== before) done = true;
+		};
+		const refuse = () => tell(() => {
 			onFailed?.();
 			tellLost(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), typed);
-		};
+		});
 		const attempt = async (retry: boolean): Promise<void> => {
 			const outdated = () => (onPage && rebase !== "reload" && from !== generation.current) || (nextSeen.current !== null && !rebase);
 			if (outdated()) return refuse();
@@ -256,7 +266,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			// Made on a page older than the file: it goes into the newer file only where it cannot land on another element.
 			const moved = onPage && rebase === "reload" && (nextSeen.current !== null || from !== generation.current);
 			const next = apply(source.content, moved ? older : undefined);
-			if (next === null) return moved ? refuse() : onRefused();
+			if (next === null) return moved ? refuse() : tell(onRefused);
 			try {
 				await write(source, next);
 			} catch (error) {
@@ -276,10 +286,10 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			onSaved?.();
 		};
 		const failed = (error: unknown) => {
-			onFailed?.(error);
+			tell(() => onFailed?.(error));
 			if (quiet) return;
 			if (!typed) throw error;
-			tellLost(t("artifacts.editText.failed"), error instanceof Error ? error.message : undefined, typed);
+			tell(() => tellLost(t("artifacts.editText.failed"), error instanceof Error ? error.message : undefined, typed));
 		};
 		const opted = mine.current.size > 0;
 		// Kept before the change's own hold goes, so a waiting close never sees the window clear in between.
@@ -292,8 +302,8 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			const source = { content: known.current, fingerprint: seen.current };
 			const next = apply(source.content);
 			if (next === null) {
-				settle()();
-				return onRefused();
+				tell(onRefused);
+				return settle()();
 			}
 			const sending = saveSessionArtifactFileNow({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
 			// The daemon may still refuse it, as for a file just rewritten, so the window asks until it has answered.

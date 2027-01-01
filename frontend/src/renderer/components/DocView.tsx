@@ -122,7 +122,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		onLost: (text) => {
 			const { discardUnsaved: discard, t: say, tellLost: tell } = latest.current;
 			if (text) tell(say("artifacts.editText.failed"), say("artifacts.docs.lostDetail"), text);
-			else discard();
+			discard();
 		},
 		onState: setState,
 		onBothKept: () => useUiStore.getState().showGlobalToast(latest.current.t("artifacts.docs.bothKept"), latest.current.t("artifacts.docs.bothKeptDetail")),
