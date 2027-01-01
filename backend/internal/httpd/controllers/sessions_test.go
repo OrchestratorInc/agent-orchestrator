@@ -542,6 +542,8 @@ func (f *fakeSessionService) SendWithDeliveryState(ctx context.Context, id domai
 	return f.deliveryState, nil
 }
 
+func (f *fakeSessionService) CheckFolder(context.Context, ports.SpawnConfig) error { return nil }
+
 func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error) {
 	f.delegationInput = in
 	if f.delegationErr != nil {

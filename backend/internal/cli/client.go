@@ -270,6 +270,8 @@ type accessCheckResponse struct {
 		Project string `json:"project"`
 	} `json:"target"`
 	Allowed bool   `json:"allowed"`
+	Reason  string `json:"reason"`
+	Code    string `json:"code"`
 	Message string `json:"message"`
 }
 
@@ -322,7 +324,9 @@ func (c *commandContext) reportVerdict(method, path string, verdict accessCheckR
 	if verdict.Level != "" {
 		_, _ = fmt.Fprintf(c.deps.Out, "  needs    %s\n", verdict.Level)
 	}
-	_, _ = fmt.Fprintf(c.deps.Out, "  you have %s\n", cmp.Or(verdict.Grant, "no limit"))
+	if verdict.Allowed || verdict.Grant != "" {
+		_, _ = fmt.Fprintf(c.deps.Out, "  you have %s\n", cmp.Or(verdict.Grant, "no limit"))
+	}
 	outcome, nothing := "Refused.", "Nothing was changed."
 	if verdict.Allowed {
 		outcome = "Allowed."

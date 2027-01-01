@@ -293,6 +293,31 @@ func (c *ProjectsController) remove(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, result)
 }
 
+// CallerRefusal says why this caller may not make the request, or nil, without running it.
+func (c *ProjectsController) CallerRefusal(r *http.Request) error {
+	if c.Mgr == nil {
+		return nil
+	}
+	switch r.Method + " " + chi.RouteContext(r.Context()).RoutePattern() {
+	case "PUT /api/v1/projects/{id}":
+		var in projectsvc.UpdateSettingsInput
+		if decodeJSONStrict(r, &in) == nil {
+			return c.Mgr.CheckConfig(r.Context(), projectID(r), in.Config)
+		}
+	case "PUT /api/v1/projects/{id}/config":
+		var in projectsvc.SetConfigInput
+		if decodeJSONStrict(r, &in) == nil {
+			return c.Mgr.CheckConfig(r.Context(), projectID(r), in.Config)
+		}
+	case "PATCH /api/v1/projects/{id}/reviews":
+		var in projectsvc.SetReviewsInput
+		if decodeJSONStrict(r, &in) == nil {
+			return c.Mgr.CheckReviews(r.Context(), projectID(r), in)
+		}
+	}
+	return nil
+}
+
 func projectID(r *http.Request) domain.ProjectID {
 	return domain.ProjectID(chi.URLParam(r, "id"))
 }

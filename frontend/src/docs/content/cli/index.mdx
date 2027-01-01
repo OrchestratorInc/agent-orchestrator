@@ -424,7 +424,7 @@ Only `read` is a hard limit. A token that can start or message a session can hav
 
 Inside a session, `AO_TOKEN` is not used: the session is the caller, so a token exported in your shell profile does not change the sessions the app starts.
 
-Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage or an unknown action, `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the limit or the token. `ao setup` also exits `10` when a person must act first (read `next_actions`); the daemon and `ao import` exit `65` for a database a newer Orchestrator already migrated, and the daemon exits `75` when another Orchestrator process holds the data directory lock. A wait on a session that was terminated exits `1`.
+Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage or an unknown action, `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the limit, the token, or because agents may not run the command. `ao setup` also exits `10` when a person must act first (read `next_actions`); the daemon and `ao import` exit `65` for a database a newer Orchestrator already migrated, and the daemon exits `75` when another Orchestrator process holds the data directory lock. A wait on a session that was terminated exits `1`.
 
 The limit covers calls to the daemon. It does not confine a process that runs as your OS user, and an agent's permission mode stays separate.
 

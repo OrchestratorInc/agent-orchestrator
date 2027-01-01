@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,11 +22,19 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfolder"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
@@ -822,5 +831,212 @@ func TestMessageFilesRejectInvalidCallerBeforeReadingManifest(t *testing.T) {
 		if w.Code != tc.status || body.Len() != len(invalid) {
 			t.Fatalf("%s: %d, unread %d: %s", tc.path, w.Code, body.Len(), w.Body.String())
 		}
+	}
+}
+
+// readOnlySessions answers what the caller rules read; any other session call panics into a 500.
+type readOnlySessions struct {
+	controllers.SessionService
+	reads *sessionsvc.Service
+}
+
+func (s readOnlySessions) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	return s.reads.Get(ctx, id)
+}
+
+func (s readOnlySessions) GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	return s.reads.GetRecord(ctx, id)
+}
+
+func (s readOnlySessions) List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error) {
+	return s.reads.List(ctx, filter)
+}
+
+func (s readOnlySessions) CheckFolder(ctx context.Context, cfg ports.SpawnConfig) error {
+	return s.reads.CheckFolder(ctx, cfg)
+}
+
+func (s readOnlySessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	if cfg.Folder == "" {
+		return s.SessionService.Spawn(ctx, cfg)
+	}
+	return s.reads.Spawn(ctx, cfg)
+}
+
+func (s readOnlySessions) DelegateTask(ctx context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error) {
+	if in.Folder == "" {
+		return s.SessionService.DelegateTask(ctx, in)
+	}
+	return s.reads.DelegateTask(ctx, in)
+}
+
+func callerRulesRouter(t *testing.T, mode domain.OrchestratorMode) (http.Handler, *store.Store) {
+	t.Helper()
+	db, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx, now := context.Background(), time.Now().UTC()
+	for _, id := range []string{"alpha", "beta"} {
+		if err := db.UpsertProject(ctx, domain.ProjectRecord{ID: id, Path: filepath.Join(t.TempDir(), id), DisplayName: id, RegisteredAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rec := range []domain.SessionRecord{
+		{ID: "alpha-1", ProjectID: "alpha", Kind: domain.KindOrchestrator},
+		{ID: "alpha-2", ProjectID: "alpha", Kind: domain.KindWorker, ParentSessionID: "alpha-1"},
+		{ID: "beta-1", ProjectID: "beta", Kind: domain.KindWorker},
+	} {
+		rec.Harness, rec.CreatedAt, rec.UpdatedAt = domain.HarnessClaudeCode, now, now
+		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
+		if made, err := db.CreateSession(ctx, rec); err != nil || made.ID != rec.ID {
+			t.Fatalf("create session %s: %q %v", rec.ID, made.ID, err)
+		}
+	}
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(context.Context) (domain.OrchestratorMode, error) { return mode, nil }
+	sessions := sessionsvc.New(&sessionmanager.Manager{}, db)
+	sessions.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+	return NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{
+		Access: registry, Sessions: readOnlySessions{reads: sessions}, SessionFolders: sessionfolder.New(db), Webhook: &fakeWebhooks{},
+		Projects:         projectsvc.NewWithDeps(projectsvc.Deps{Store: db, OrchestratorMode: load}),
+		OrchestratorMode: func(context.Context) domain.OrchestratorMode { return mode }, LoadOrchestratorMode: load,
+		Conversations: struct {
+			controllers.ConversationService
+		}{}, BotMentions: struct{ controllers.BotMentioner }{},
+	}, ControlDeps{}), db
+}
+
+type callerVerdict struct {
+	Allowed               bool
+	Reason, Code, Message string
+}
+
+func callAs(h http.Handler, method, path, session, body string) (int, callerVerdict) {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if session != "" {
+		req.Header.Set(caller.Header, session)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	var out callerVerdict
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+func checkAs(t *testing.T, h http.Handler, method, path, session, body string) callerVerdict {
+	t.Helper()
+	status, out := callAs(h, http.MethodPost, "/api/v1/access/check", session, fmt.Sprintf(`{"method":%q,"path":%q,"body":%s}`, method, path, body))
+	if status != http.StatusOK {
+		t.Fatalf("check %s %s as %q: %d %+v", method, path, session, status, out)
+	}
+	return out
+}
+
+func TestCheckAndActionListAgreeWithTheRealAnswerForEveryCaller(t *testing.T) {
+	parameter := regexp.MustCompile(`\{[^}]+\}`)
+	for _, mode := range []domain.OrchestratorMode{domain.OrchestratorModeV1, domain.OrchestratorModeV2} {
+		for name, session := range map[string]string{"orchestrator": "alpha-1", "worker": "alpha-2", "standalone": "beta-1"} {
+			router, _ := callerRulesRouter(t, mode)
+			w := httptest.NewRecorder()
+			list := httptest.NewRequest(http.MethodGet, "/api/v1/access/actions", http.NoBody)
+			list.Header.Set(caller.Header, session)
+			router.ServeHTTP(w, list)
+			var listed struct {
+				Actions []struct {
+					ID      string
+					Allowed bool
+				}
+			}
+			if json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed.Actions) != len(access.Catalog()) {
+				t.Fatalf("%s %s: action list: %d %s", mode, name, w.Code, w.Body)
+			}
+			refused := 0
+			for i, action := range access.Catalog() {
+				path := parameter.ReplaceAllString(action.Path, "x")
+				verdict := checkAs(t, router, action.Method, path, session, "{}")
+				status, actual := callAs(router, action.Method, path, session, "{}")
+				if verdict.Allowed == (status == http.StatusForbidden) || !verdict.Allowed && (verdict.Reason != access.ReasonCaller || verdict.Code != actual.Code || verdict.Message != actual.Message) {
+					t.Errorf("%s %s %s: check says %+v, the call got %d %+v", mode, name, action.ID, verdict, status, actual)
+				}
+				if !verdict.Allowed {
+					refused++
+				}
+				if !listed.Actions[i].Allowed && verdict.Allowed {
+					t.Errorf("%s %s %s: the list says no and the check says yes", mode, name, action.ID)
+				}
+				if listed.Actions[i].Allowed && !verdict.Allowed && action.ID != "session.spawn" {
+					t.Errorf("%s %s %s: the list says yes and every call is refused", mode, name, action.ID)
+				}
+			}
+			if refused == 0 {
+				t.Errorf("%s %s: no action was refused, so nothing was compared", mode, name)
+			}
+		}
+		router, _ := callerRulesRouter(t, mode)
+		for _, action := range access.Catalog() {
+			if verdict := checkAs(t, router, action.Method, parameter.ReplaceAllString(action.Path, "x"), "", "{}"); !verdict.Allowed {
+				t.Errorf("%s user %s: %+v", mode, action.ID, verdict)
+			}
+		}
+	}
+}
+
+func TestCheckReadsWhatACallAsksForAndChangesNothing(t *testing.T) {
+	router, db := callerRulesRouter(t, domain.OrchestratorModeV2)
+	for _, tc := range []struct{ session, method, path, body, code string }{
+		{"alpha-2", "POST", "/api/v1/sessions", `{"projectId":"alpha","kind":"worker"}`, "ORCHESTRATOR_ONLY"},
+		{"alpha-2", "POST", "/api/v1/sessions/alpha-2/provider-switch", `{"targetHarness":"claude-code","permissionMode":"bypass-permissions"}`, "SWITCH_PERMISSION_USER_ONLY"},
+		{"alpha-2", "POST", "/api/v1/sessions/beta-1/provider-switch", `{"targetHarness":"claude-code"}`, "NOT_YOUR_WORKER"},
+		{"alpha-2", "PUT", "/api/v1/projects/alpha/config", `{"config":{"env":{"A":"b"}}}`, "ORCHESTRATOR_ACCESS_USER_ONLY"},
+		{"alpha-2", "PUT", "/api/v1/projects/alpha", `{"displayName":"alpha","config":{"postCreate":["true"]}}`, "ORCHESTRATOR_ACCESS_USER_ONLY"},
+		{"alpha-2", "PATCH", "/api/v1/projects/alpha/reviews", `{"reviewer":{"harness":"claude-code","agentConfig":{"permissions":"bypass-permissions"}}}`, "ORCHESTRATOR_ACCESS_USER_ONLY"},
+		{"alpha-2", "POST", "/api/v1/projects/beta/session-folders", `{"name":"mine"}`, "SESSION_FOLDER_OTHER_PROJECT"},
+		{"beta-1", "POST", "/api/v1/sessions", `{"projectId":"alpha","folder":"mine"}`, "SESSION_FOLDER_OTHER_PROJECT"},
+		{"beta-1", "POST", "/api/v1/orchestrators/delegate", `{"projectId":"alpha","brief":"hi","folder":"mine"}`, "SESSION_FOLDER_OTHER_PROJECT"},
+		{"alpha-2", "POST", "/api/v1/sessions/alpha-1/conversation/messages", `{"clientMessageId":"m1","text":"hi","botMentions":[{"projectId":"beta"}]}`, "BOT_MENTIONS_USER_ONLY"},
+	} {
+		verdict := checkAs(t, router, tc.method, tc.path, tc.session, tc.body)
+		status, actual := callAs(router, tc.method, tc.path, tc.session, tc.body)
+		if verdict.Allowed || verdict.Code != tc.code || status != http.StatusForbidden || actual.Code != tc.code || verdict.Message != actual.Message {
+			t.Errorf("%s %s %s: check says %+v, the call got %d %+v, want %s", tc.method, tc.path, tc.body, verdict, status, actual, tc.code)
+		}
+	}
+	for _, tc := range []struct{ session, method, path, body string }{
+		{"alpha-2", "POST", "/api/v1/sessions", `{"projectId":"alpha","kind":"subagent"}`},
+		{"alpha-2", "POST", "/api/v1/sessions/alpha-2/provider-switch", `{"targetHarness":"claude-code","permissionMode":"auto"}`},
+		{"alpha-2", "PUT", "/api/v1/projects/alpha/config", `{"config":{"defaultBranch":"main"}}`},
+		{"alpha-2", "POST", "/api/v1/projects/alpha/session-folders", `{"name":"mine"}`},
+		{"beta-1", "POST", "/api/v1/sessions", `{"projectId":"beta","folder":"mine"}`},
+		{"alpha-1", "POST", "/api/v1/sessions", `{"projectId":"beta","folder":"mine"}`},
+		{"", "POST", "/api/v1/sessions", `{"projectId":"beta","folder":"mine"}`},
+		{"", "PUT", "/api/v1/projects/alpha/config", `{"config":{"env":{"A":"b"}}}`},
+		{"", "POST", "/api/v1/projects", `{"path":"/tmp/x"}`},
+	} {
+		if verdict := checkAs(t, router, tc.method, tc.path, tc.session, tc.body); !verdict.Allowed {
+			t.Errorf("%s %s %s as %q: %+v, want allowed", tc.method, tc.path, tc.body, tc.session, verdict)
+		}
+	}
+	project, _, err := db.GetProject(context.Background(), "alpha")
+	if err != nil || project.Config.DefaultBranch != "" || len(project.Config.Env) != 0 {
+		t.Errorf("a check changed the project config: %+v %v", project.Config, err)
+	}
+	if folders, err := db.ListSessionFolders(context.Background(), ""); err != nil || len(folders) != 0 {
+		t.Errorf("a check made a folder: %+v %v", folders, err)
+	}
+}
+
+func TestCheckFailsWhenACallerRuleCannotBeRead(t *testing.T) {
+	r := chi.NewRouter()
+	gate := &accessGate{routes: r, now: time.Now, sessionProject: func(context.Context, string) (string, bool) { return "", false },
+		callerRules: []func(*http.Request) error{func(*http.Request) error { return apierr.Internal("MODE_UNREADABLE", "no") }}}
+	r.Use(caller.Middleware, gate.middleware)
+	r.Post("/api/v1/access/check", gate.check)
+	if status, got := callAs(r, http.MethodPost, "/api/v1/access/check", "alpha-2", `{"method":"POST","path":"/api/v1/access/check"}`); status != http.StatusInternalServerError || got.Allowed {
+		t.Errorf("an unreadable rule: %d %+v, want 500 and no answer", status, got)
 	}
 }

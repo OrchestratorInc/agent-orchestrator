@@ -31,42 +31,45 @@ type v2OrchestratorGuard struct {
 
 func (g *v2OrchestratorGuard) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := caller.From(r.Context())
-		if id == "" || g.mode == nil || g.orchestrator == nil || !strings.HasPrefix(routePath(r), automationRoutes) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		rctx := chi.NewRouteContext()
-		if !g.routes.Match(rctx, r.Method, routePath(r)) || !strings.HasPrefix(rctx.RoutePattern(), automationRoutes) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// The caller's kind comes first, so a confirmed non-orchestrator keeps automations even
-		// when the mode cannot be read.
-		orchestrator, err := g.orchestrator(r.Context(), domain.SessionID(id))
-		if err != nil {
-			// Fail closed: a V2 orchestrator must not reach automations because its row could not be read.
+		if err := g.refusal(r); err != nil {
 			envelope.WriteError(w, r, err)
 			return
 		}
-		if !orchestrator {
-			next.ServeHTTP(w, r)
-			return
-		}
-		mode, err := g.mode(r.Context())
-		if err != nil {
-			// Fail closed: the saved mode may be V2.
-			envelope.WriteError(w, r, err)
-			return
-		}
-		if mode.WithDefault() != domain.OrchestratorModeV2 {
-			next.ServeHTTP(w, r)
-			return
-		}
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "AUTOMATIONS_NOT_FOR_ORCHESTRATOR",
-			"Automations are not available to an orchestrator. For a recurring schedule, add a routine: "+
-				"ao orchestrator routine add <your-id> --name <name> --schedule \"<cron>\" <instruction> (commands/routine.md).", nil)
+		next.ServeHTTP(w, r)
 	})
+}
+
+// refusal says why this caller may not make the request, or nil. The access check asks it too.
+func (g *v2OrchestratorGuard) refusal(r *http.Request) error {
+	id := caller.From(r.Context())
+	if id == "" || g.mode == nil || g.orchestrator == nil || !strings.HasPrefix(routePath(r), automationRoutes) {
+		return nil
+	}
+	rctx := chi.NewRouteContext()
+	if !g.routes.Match(rctx, r.Method, routePath(r)) || !strings.HasPrefix(rctx.RoutePattern(), automationRoutes) {
+		return nil
+	}
+	// The caller's kind comes first, so a confirmed non-orchestrator keeps automations even
+	// when the mode cannot be read.
+	orchestrator, err := g.orchestrator(r.Context(), domain.SessionID(id))
+	if err != nil {
+		// Fail closed: a V2 orchestrator must not reach automations because its row could not be read.
+		return err
+	}
+	if !orchestrator {
+		return nil
+	}
+	mode, err := g.mode(r.Context())
+	if err != nil {
+		// Fail closed: the saved mode may be V2.
+		return err
+	}
+	if mode.WithDefault() != domain.OrchestratorModeV2 {
+		return nil
+	}
+	return apierr.Forbidden("AUTOMATIONS_NOT_FOR_ORCHESTRATOR",
+		"Automations are not available to an orchestrator. For a recurring schedule, add a routine: "+
+			"ao orchestrator routine add <your-id> --name <name> --schedule \"<cron>\" <instruction> (commands/routine.md).")
 }
 
 // orchestratorSessionCheck reports whether a session is an orchestrator from its stored row, so a

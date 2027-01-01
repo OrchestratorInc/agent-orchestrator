@@ -108,7 +108,8 @@ const exitSchemaNewer = 65
 
 // ExitCode maps a CLI error to a process exit code. One table holds for every
 // command: 0 done, 1 failed, 2 wrong usage, 3 a person must act, 4 still going
-// when the wait ended, 5 refused by the caller's grant or agent token, 10 not
+// when the wait ended, 5 refused because of who the caller is (its grant, agent
+// token, or a command kept for the user or another session), 10 not
 // set up (`ao setup`), 75 another AO process owns the data dir, 65 a newer AO
 // already migrated the database. A new command uses this table, and a new
 // number needs a new meaning.
@@ -124,7 +125,7 @@ func ExitCode(err error) int {
 	if errors.As(err, &ee) {
 		return ee.code
 	}
-	if refusedByGrant(err) {
+	if refusedCaller(err) {
 		return exitRefused
 	}
 	var te taskExitError
@@ -143,6 +144,21 @@ func ExitCode(err error) int {
 func refusedByGrant(err error) bool {
 	var apiErr apiResponseError
 	return errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID" || apiErr.ErrorBody.Code == "SERVICE_KEY_FORBIDDEN")
+}
+
+// refusedCaller reports a refusal that depends on who asked, so a retry by the same caller cannot succeed.
+func refusedCaller(err error) bool {
+	var apiErr apiResponseError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.ErrorBody.Code {
+	case "PROJECT_ADMIN_USER_ONLY", "SETTINGS_USER_ONLY", "SWITCH_PERMISSION_USER_ONLY", "NOT_YOUR_WORKER", "ORCHESTRATOR_ONLY",
+		"AUTOMATIONS_NOT_FOR_ORCHESTRATOR", "WEBHOOK_REQUIRES_USER", "ORCHESTRATOR_ACCESS_USER_ONLY",
+		"SESSION_FOLDER_OTHER_PROJECT", "BOT_MENTIONS_USER_ONLY", "CHAT_REVIEW_USER_ONLY":
+		return true
+	}
+	return refusedByGrant(err)
 }
 
 // Deps holds the small set of side effects the CLI needs. Tests replace these

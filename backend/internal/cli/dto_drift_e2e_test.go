@@ -189,6 +189,14 @@ func (f *fakeProjectManager) SetConfig(_ context.Context, id domain.ProjectID, i
 	return projectsvc.Project{ID: id, Config: &cfg}, nil
 }
 
+func (f *fakeProjectManager) CheckConfig(context.Context, domain.ProjectID, domain.ProjectConfig) error {
+	return nil
+}
+
+func (f *fakeProjectManager) CheckReviews(context.Context, domain.ProjectID, projectsvc.SetReviewsInput) error {
+	return nil
+}
+
 func (f *fakeProjectManager) Remove(context.Context, domain.ProjectID) (projectsvc.RemoveResult, error) {
 	return projectsvc.RemoveResult{}, nil
 }

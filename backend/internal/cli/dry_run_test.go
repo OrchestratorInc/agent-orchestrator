@@ -182,4 +182,16 @@ func TestDryRunThroughTheRealDaemon(t *testing.T) {
 		out != "Would run session.send on api-1\n  needs    operate\n  you have read\nRefused. Nothing was sent.\n" {
 		t.Errorf("a read token: exit %d, %v\n%s", ExitCode(err), err, out)
 	}
+
+	t.Setenv(agentTokenEnv, "")
+	t.Setenv("AO_SESSION_ID", "api-1")
+	out, err = run("call", "webhook.delete", "--dry-run", "--json")
+	var verdict accessCheckResponse
+	if ExitCode(err) != exitRefused || json.Unmarshal([]byte(out), &verdict) != nil || verdict.Allowed || verdict.Code != "WEBHOOK_REQUIRES_USER" {
+		t.Errorf("an agent session's dry run: exit %d, %v\n%s", ExitCode(err), err, out)
+	}
+	_, realErr := run("call", "webhook.delete")
+	if ExitCode(realErr) != exitRefused || verdict.Message == "" || !strings.Contains(realErr.Error(), verdict.Message) {
+		t.Errorf("the same call for real: exit %d, %v, want the dry run's message %q", ExitCode(realErr), realErr, verdict.Message)
+	}
 }

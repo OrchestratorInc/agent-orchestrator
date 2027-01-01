@@ -172,6 +172,12 @@ func (s *Service) File(ctx context.Context, projectID domain.ProjectID, folderID
 	return nil
 }
 
+// CheckCaller refuses a caller that may not change the project's folders. It changes nothing.
+func (s *Service) CheckCaller(ctx context.Context, projectID domain.ProjectID) error {
+	_, err := s.authorize(ctx, projectID)
+	return err
+}
+
 // authorize refuses an agent session outside the project, and one this daemon does not know. It returns the agent
 // session that asked, or "" for the user.
 func (s *Service) authorize(ctx context.Context, projectID domain.ProjectID) (domain.SessionID, error) {

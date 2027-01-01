@@ -312,6 +312,9 @@ this grant is read, and session.send needs operate
 
 - The command stops at its first changing call and prints that call's action,
   the level it needs and the level the caller has. Exit `0` allowed, `5` refused.
+- An agent session has no level, but some commands are kept for the user or the
+  orchestrator. The check knows those rules too: it prints `Refused.` with the
+  message the command itself would give. `--json` adds its `code`.
 - Reads still run. A command that only reads prints its usual output, and a
   read the grant refuses fails as it would without `--dry-run`.
 - It checks permission only, not the message or the agent's state. A session
@@ -331,7 +334,7 @@ this grant is read, and session.send needs operate
 | `2` | Wrong usage, including an unknown catalog action. |
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
-| `5` | Refused: by the grant or the token, or by a rule of the command, such as `ao artifact share` on a link only the user may change. Do not retry; tell the person what was refused. |
+| `5` | Refused: by the grant or the token, by a rule about who may run it, such as `ao project add` from an agent in Orchestrator V2 (`PROJECT_ADMIN_USER_ONLY`), or by a rule of the command, such as `ao artifact share` on a link only the user may change. Do not retry; tell the person what was refused. |
 
 A failed command prints its error on stderr. When the error is a mistyped
 command, subcommand or flag, `Did you mean this?` follows with the closest

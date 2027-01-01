@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -49,6 +50,8 @@ type accessGate struct {
 	routes         chi.Routes
 	sessionProject func(ctx context.Context, sessionID string) (string, bool)
 	now            func() time.Time
+	// callerRules are the refusals that depend on who asks rather than on a grant.
+	callerRules []func(*http.Request) error
 }
 
 func newAccessGate(registry *access.Registry, routes chi.Routes, sessions controllers.SessionService) *accessGate {
@@ -182,10 +185,64 @@ func (g *accessGate) check(w http.ResponseWriter, r *http.Request) {
 		refusal = catalogRefusal(method, pattern)
 	}
 	if refusal != nil {
-		out.Allowed, out.Reason, out.Message = false, refusal.Reason, refusal.Message
+		out.Allowed, out.Reason, out.Code, out.Message = false, refusal.Reason, grantRefusedCode, refusal.Message
+		envelope.WriteJSON(w, http.StatusOK, out)
+		return
+	}
+	refused, err := g.callerRefusal(r, probe, rctx)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if refused != nil {
+		out.Allowed, out.Reason, out.Code, out.Message = false, access.ReasonCaller, refused.Code, refused.Message
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)
 }
+
+// callerRefusal asks every caller rule about probe, a request that will not run, on behalf of r's caller.
+func (g *accessGate) callerRefusal(r, probe *http.Request, rctx *chi.Context) (*apierr.Error, error) {
+	probe = probe.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+	probe.Header = r.Header.Clone()
+	for _, rule := range g.callerRules {
+		body, err := probe.GetBody()
+		if err != nil {
+			return nil, err
+		}
+		probe.Body = body
+		err = rule(probe)
+		var typed *apierr.Error
+		switch {
+		case err == nil:
+		case !errors.As(err, &typed):
+			return nil, err
+		case typed.Kind == apierr.KindForbidden:
+			return typed, nil
+		case typed.Kind != apierr.KindNotFound && typed.Kind != apierr.KindInvalid:
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+// mostAllowedBody is the input a caller rule is least likely to refuse: a worker may start only a subagent.
+const mostAllowedBody = `{"kind":"subagent"}`
+
+// refusesAction reports whether the caller is refused every request of a catalog action, whatever its target or input.
+func (g *accessGate) refusesAction(r *http.Request, action access.Action) (bool, error) {
+	probe, err := http.NewRequestWithContext(r.Context(), action.Method, action.Path, strings.NewReader(mostAllowedBody))
+	if err != nil {
+		return false, err
+	}
+	rctx := chi.NewRouteContext()
+	if !g.routes.Match(rctx, action.Method, routePath(probe)) {
+		return false, nil
+	}
+	refused, err := g.callerRefusal(r, probe, rctx)
+	return refused != nil, err
+}
+
+const grantRefusedCode = "GRANT_REFUSED"
 
 func writeGrantRefused(w http.ResponseWriter, r *http.Request, refusal *access.Refusal) {
 	details := map[string]any{"reason": refusal.Reason}
@@ -195,7 +252,7 @@ func writeGrantRefused(w http.ResponseWriter, r *http.Request, refusal *access.R
 	if refusal.Level != "" {
 		details["level"] = refusal.Level
 	}
-	envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "GRANT_REFUSED", refusal.Message, details)
+	envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", grantRefusedCode, refusal.Message, details)
 }
 
 func tokenCaller(token access.Token) access.Caller {

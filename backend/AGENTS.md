@@ -33,7 +33,7 @@ go test -race ./...              # CI runs with -race
 - The CLI calls daemon HTTP routes through the shared CLI client helpers. New commands do not open SQLite, spawn runtimes, or call adapters. Offline exceptions: `ao triage` reads bounded diagnostics and launches a coding agent directly, never starting the daemon or opening SQLite, and `ao import` writes SQLite only while the daemon is stopped.
 - Do not port old in-process TypeScript CLI behavior that bypasses the daemon.
 - Mirror request/response DTOs in the CLI instead of importing HTTP controller packages.
-- Return CLI misuse as `usageError`. Agents branch on the exit codes, so keep them stable: `0` success, `1` failure, `2` usage error (including an unknown catalog action), `3` needs a person's answer, `4` a wait timed out, `5` refused by a grant or agent token. The full table is in [../docs/cli/README.md](../docs/cli/README.md).
+- Return CLI misuse as `usageError`. Agents branch on the exit codes, so keep them stable: `0` success, `1` failure, `2` usage error (including an unknown catalog action), `3` needs a person's answer, `4` a wait timed out, `5` refused because of who the caller is (grant, agent token, or a command kept for the user or another session; add a new such code to `refusedCaller` in `internal/cli/root.go`). The full table is in [../docs/cli/README.md](../docs/cli/README.md).
 - Keep Cobra commands in the relevant command file. When a command's tests clear the keep bar, table-test them like `internal/cli/*_test.go`.
 - Preserve API error envelopes and request IDs when surfacing daemon errors.
 - Take `context.Context` as the first argument of functions that do I/O or block.

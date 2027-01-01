@@ -104,6 +104,7 @@ type SessionService interface {
 	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
 	ListPage(ctx context.Context, filter sessionsvc.ListFilter) (sessionsvc.ListPage, error)
 	Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error)
+	CheckFolder(ctx context.Context, cfg ports.SpawnConfig) error
 	SpawnOrchestrator(ctx context.Context, projectID domain.ProjectID, clean bool, requestedMode domain.SessionMode, approval domain.PermissionMode) (domain.Session, error)
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 	GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
@@ -459,6 +460,29 @@ func archiveSummaryView(in *sessionsvc.ArchiveSummary) *SessionArchiveSummary {
 		byProject[string(project)] = count
 	}
 	return &SessionArchiveSummary{Total: in.Total, ByProject: byProject}
+}
+
+// CallerRefusal says why this caller may not make the request, or nil, without running it.
+func (c *SessionsController) CallerRefusal(r *http.Request) error {
+	if c.Svc == nil {
+		return nil
+	}
+	switch r.Method + " " + chi.RouteContext(r.Context()).RoutePattern() {
+	case "POST /api/v1/sessions":
+		var in SpawnSessionRequest
+		if decodeJSON(r, &in) == nil {
+			if _, token := relayed(r, ""); token {
+				in.ParentSessionID = ""
+			}
+			return c.Svc.CheckFolder(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, Kind: cmp.Or(in.Kind, domain.KindWorker), ParentSessionID: in.ParentSessionID, Folder: in.Folder})
+		}
+	case "POST /api/v1/orchestrators/delegate":
+		var in DelegateTaskRequest
+		if decodeJSON(r, &in) == nil {
+			return c.Svc.CheckFolder(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, Kind: domain.KindWorker, Folder: in.Folder})
+		}
+	}
+	return nil
 }
 
 func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {

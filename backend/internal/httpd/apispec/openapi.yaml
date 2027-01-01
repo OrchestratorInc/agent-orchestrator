@@ -26273,8 +26273,8 @@ components:
       properties:
         body:
           additionalProperties: {}
-          description: JSON body of the call. Only the field that names its project
-            or session is read.
+          description: 'JSON body of the call. Read only to judge it: some refusals
+            depend on what it asks for.'
           type: object
         method:
           description: HTTP method of the call.
@@ -26293,6 +26293,9 @@ components:
           type: string
         allowed:
           type: boolean
+        code:
+          description: Error code the call itself would be refused with.
+          type: string
         grant:
           description: Level of the caller's grant. Empty when the caller has no limit.
           enum:
@@ -26310,11 +26313,13 @@ components:
         message:
           type: string
         reason:
-          description: Why the call is refused.
+          description: Why the call is refused. caller means a rule about who asks,
+            not a grant.
           enum:
           - not_in_catalog
           - level
           - project
+          - caller
           type: string
         target:
           $ref: '#/components/schemas/AccessCheckTarget'

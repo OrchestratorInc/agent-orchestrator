@@ -21,6 +21,8 @@ import (
 type AccessController struct {
 	Registry *access.Registry
 	Check    http.HandlerFunc
+	// Refuses reports that this caller is refused every request of an action.
+	Refuses func(*http.Request, access.Action) (bool, error)
 }
 
 // Register mounts the access routes.
@@ -116,24 +118,36 @@ func (c *AccessController) whoami(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, out)
 }
 
-func actionResponse(action access.Action, who access.Caller) AccessActionResponse {
+func (c *AccessController) actionResponse(r *http.Request, action access.Action) (AccessActionResponse, error) {
+	who := access.CallerFrom(r.Context())
 	out := AccessActionResponse{ID: action.ID, Level: action.Level, Method: action.Method, Path: action.Path, Allowed: true}
 	if who.Grant != nil {
 		refusal := who.Grant.Check(action, "", false)
 		out.Allowed = refusal == nil || refusal.Reason == access.ReasonProject && action.Project != access.ProjectAll
 	}
+	if out.Allowed && c.Refuses != nil {
+		refused, err := c.Refuses(r, action)
+		if err != nil {
+			return out, err
+		}
+		out.Allowed = !refused
+	}
 	if operation := apispec.Default().Operation(action.Method, action.Path); operation != nil {
 		out.Summary, _ = operation["summary"].(string)
 	}
-	return out
+	return out, nil
 }
 
 func (c *AccessController) listActions(w http.ResponseWriter, r *http.Request) {
-	who := access.CallerFrom(r.Context())
 	catalog := access.Catalog()
 	out := ListAccessActionsResponse{Actions: make([]AccessActionResponse, 0, len(catalog))}
 	for _, action := range catalog {
-		out.Actions = append(out.Actions, actionResponse(action, who))
+		response, err := c.actionResponse(r, action)
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		out.Actions = append(out.Actions, response)
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)
 }
@@ -145,10 +159,12 @@ func (c *AccessController) getAction(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "ACTION_NOT_FOUND", "The action catalog has no "+id, nil)
 		return
 	}
-	detail := AccessActionDetailResponse{
-		AccessActionResponse: actionResponse(action, access.CallerFrom(r.Context())),
-		Parameters:           []map[string]any{},
+	response, err := c.actionResponse(r, action)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
 	}
+	detail := AccessActionDetailResponse{AccessActionResponse: response, Parameters: []map[string]any{}}
 	spec := apispec.Default()
 	if operation := spec.Operation(action.Method, action.Path); operation != nil {
 		parameters, _ := spec.Inline(operation["parameters"]).([]any)

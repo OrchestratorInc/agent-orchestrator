@@ -63,6 +63,7 @@ const (
 	ReasonCatalog = "not_in_catalog"
 	ReasonLevel   = "level"
 	ReasonProject = "project"
+	ReasonCaller  = "caller"
 )
 
 // Check reports whether the grant allows action on project. known is false

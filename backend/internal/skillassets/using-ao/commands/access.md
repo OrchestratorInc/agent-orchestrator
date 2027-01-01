@@ -35,7 +35,9 @@ ao actions ls [--json]
 ao actions show <action>
 ```
 
-`ls` prints each catalog action, its level, and whether your grant allows it.
+`ls` prints each catalog action, its level, and whether you may run it. `no`
+means every call is refused. A `yes` can still depend on the target or the
+input, so check the exact command with `--dry-run`.
 `show` prints one action's input: path and query parameters and the JSON body
 schema. A caller with a grant can reach only catalog actions.
 
@@ -65,11 +67,12 @@ question or approval: read the pending request's `requestId` and schema from
 |---|---|
 | 0 | Done |
 | 2 | Wrong usage, including a missing input field or an action the catalog does not have |
-| 5 | Refused: the grant's level is too low, the project is outside the grant, the route is not a catalog action, or the token is unknown, revoked or expired |
+| 5 | Refused: the grant's level is too low, the project is outside the grant, the route is not a catalog action, the token is unknown, revoked or expired, or the command is kept for the user or another session (such as `PROJECT_ADMIN_USER_ONLY` or `ORCHESTRATOR_ONLY`) |
 | 1 | Any other failure |
 
 When a call is refused, do not retry it and do not try another route. Tell the
-user which action and level were refused; only they can widen the grant.
+user which action and level were refused; only they can widen the grant. For a
+command kept for the user, pass on what the message asks them to do.
 
 ## Tokens for agents outside the app: ao token
 
