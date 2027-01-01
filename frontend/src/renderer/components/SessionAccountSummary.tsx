@@ -39,7 +39,7 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	const current = useSessionAgentAccounts(shownId, hostId);
 	const actions = useAgentAccountActions(hostId);
 	const label = (id?: string) => agentAccountLabelById(accounts.data, id, t);
-	const { currentId, onPick, moving, progress, status, dialog, error, clearError } = useAccountMove({
+	const { currentId, onPick, moving, switching, progress, status, dialog, error, clearError } = useAccountMove({
 		session, shown, context: hostId, label, bindingKey: actions.sessionKey(session.id),
 		savedId: provider && current.isSuccess ? current.data[provider] : undefined,
 		canPick: (id) => Boolean(provider && accounts.data?.some((option) => option.provider === provider && option.id === id && agentAccountUsable(option))),
@@ -57,11 +57,12 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 				disabledReason: agentAccountUsable(option) ? undefined : t(option.loggedIn ? "settings.agentAccounts.noSubscription" : "settings.agentAccounts.signedOut"),
 			})),
 			progress,
+			switching,
 			value: currentId,
 			onPick,
 			disabled: moving || options.length < (currentId && !account ? 1 : 2),
 		};
-	}, [account, currentId, letters, moving, onPick, options, progress, provider, shown, t]);
+	}, [account, currentId, letters, moving, onPick, options, progress, provider, shown, switching, t]);
 
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const device = providerAccounts.length === 1 ? providerAccounts[0] : undefined;
@@ -258,6 +259,8 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, c
 		: "";
 	const movedTo = movedFrom ? label(currentId) : "";
 	const starting = shown && submissions > 0;
+	const switching = useMemo(() => moving || starting ? { fromId: moving ? accountMove?.sourceAccountId : undefined } : undefined,
+		[moving, starting, accountMove?.sourceAccountId]);
 	const progress = unavailable || missingBinding ? t("quickDetails.accountUnavailable")
 		: moving && transition?.phase === "target_starting" ? t("cloud.startupError.agentRestartingTitle")
 		: moving ? t("settings.agentAccounts.switching", { email: label(target) })
@@ -277,7 +280,7 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, c
 		onOpenChange={(open) => { if (!open) setRequest((current) => current === active ? undefined : current); }}
 	/> : null;
 
-	return { currentId, onPick, moving: moving || reconciling || starting, progress, status, dialog,
+	return { currentId, onPick, moving: moving || reconciling || starting, switching, progress, status, dialog,
 		error: active?.phase === "failed" ? active.message : "", clearError };
 }
 
@@ -375,7 +378,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const savedId = readBinding && current.isSuccess && current.data.agent === session.provider ? current.data.accountId : undefined;
 	const bindingPending = ownerPending || (readBinding && (current.isPending || current.fetchStatus !== "idle"));
 	const bindingId = bindingPending ? undefined : savedId;
-	const { currentId, onPick, moving, progress, status, dialog, error, clearError } = useAccountMove({
+	const { currentId, onPick, moving, switching, progress, status, dialog, error, clearError } = useAccountMove({
 		session, shown, context: orgId ? { orgId } : undefined, label, bindingKey: actions.sessionKey(session.id, orgId ?? "", session.provider),
 		savedId,
 		canPick: (id) => options.some((option) => option.id === id && !option.disabled),
@@ -384,10 +387,11 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const choice = useMemo<AccountChoice | undefined>(() => shown ? {
 		options,
 		progress,
+		switching,
 		value: currentId,
 		onPick,
 		disabled: moving || options.length < (currentId && !options.some((option) => option.id === currentId) ? 1 : 2),
-	} : undefined, [currentId, moving, onPick, options, progress, shown]);
+	} : undefined, [currentId, moving, onPick, options, progress, shown, switching]);
 
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const bound = savedId && current.fetchStatus === "idle" && accounts.isSuccess && accounts.fetchStatus === "idle"
