@@ -1200,6 +1200,8 @@ function editorSnapshot(): ComposerEditorSnapshot {
 
 function focusEditor(editor: LexicalEditor): void {
 	const root = editor.getRootElement();
+	// An inert field cannot take focus, but its update would still pull the caret out of the one that has it.
+	if (root?.closest("[inert]")) return;
 	const native = getDOMSelectionFromTarget(root);
 	// A native caret move can precede Lexical's queued selectionchange. Adopt it
 	// before focus restores the editor selection, including background clicks.

@@ -1,7 +1,7 @@
 import { fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sessionUiKey } from "../lib/hosts";
-import { SESSION_SWITCHING_ATTR, SESSION_WORKSPACE_ID, setSessionSwitchHeld, takeEarlyTyping, useSessionSwitchSnap } from "./useSessionSwitchSnap";
+import { onSessionSwitchDone, SESSION_SWITCHING_ATTR, SESSION_WORKSPACE_ID, setSessionSwitchHeld, takeEarlyTyping, useSessionSwitchSnap } from "./useSessionSwitchSnap";
 
 const listeners = new Map<string, (event: unknown) => void>();
 vi.mock("@tanstack/react-router", () => ({
@@ -13,8 +13,8 @@ vi.mock("@tanstack/react-router", () => ({
 	}),
 }));
 
-function navigate(pathname: string) {
-	listeners.get("onBeforeNavigate")?.({ pathChanged: true, toLocation: { pathname, href: pathname } });
+function navigate(pathname: string, pathChanged = true) {
+	listeners.get("onBeforeNavigate")?.({ pathChanged, toLocation: { pathname, href: pathname } });
 }
 
 function rendered(pathname: string) {
@@ -117,6 +117,23 @@ describe("useSessionSwitchSnap", () => {
 		}
 	});
 
+	it("hands over what is typed after going back before the other session loaded", () => {
+		const frames: FrameRequestCallback[] = [];
+		vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+		renderHook(() => useSessionSwitchSnap());
+		const taken: unknown[] = [];
+		const stop = onSessionSwitchDone(() => taken.push(takeEarlyTyping("s1")));
+		navigate("/sessions/s2");
+		navigate("/sessions/s1", false);
+		fireEvent.keyDown(document.body, { key: "h" });
+		navigate("/sessions/s1", false);
+		frames.shift()?.(0);
+		frames.shift()?.(16);
+		stop();
+		expect(taken).toEqual(["h"]);
+		expect(document.documentElement).not.toHaveAttribute(SESSION_SWITCHING_ATTR);
+	});
+
 	it("keeps keys typed during a switch for the session it goes to, and for no other", () => {
 		renderHook(() => useSessionSwitchSnap());
 		const type = (key: string, init = {}) => fireEvent.keyDown(document.activeElement!, { key, ...init });
@@ -126,9 +143,11 @@ describe("useSessionSwitchSnap", () => {
 		expect(type("h")).toBe(false);
 		for (const key of ["i", " ", "x", "Backspace", "Shift"]) type(key);
 		type("k", { metaKey: true });
-		expect(takeEarlyTyping("s2")).toBe("");
+		expect(takeEarlyTyping("s2")).toBeUndefined();
+		expect(type("か", { isComposing: true })).toBe(true);
+		expect(type("Backspace", { keyCode: 229 })).toBe(true);
 		expect(takeEarlyTyping("s1")).toBe("hi ");
-		expect(takeEarlyTyping("s1")).toBe("");
+		expect(takeEarlyTyping("s1")).toBeUndefined();
 
 		expect(type("z")).toBe(true);
 
@@ -150,12 +169,13 @@ describe("useSessionSwitchSnap", () => {
 		search.remove();
 		workspace.remove();
 		navigate("/projects/p1/sessions/s3");
-		expect(takeEarlyTyping("s1") + takeEarlyTyping("s3")).toBe("");
+		expect(takeEarlyTyping("s1")).toBeUndefined();
+		expect(takeEarlyTyping("s3")).toBe("");
 
 		for (const path of ["/host/h_air/session/s1", "/host/h_air/project/p1/session/s1"]) {
 			navigate(path);
 			type("r");
-			expect(takeEarlyTyping("s1")).toBe("");
+			expect(takeEarlyTyping("s1")).toBeUndefined();
 			expect(takeEarlyTyping(sessionUiKey("s1", "h_air"))).toBe("r");
 		}
 	});

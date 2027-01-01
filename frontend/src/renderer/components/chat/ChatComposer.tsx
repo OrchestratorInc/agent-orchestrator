@@ -14,7 +14,7 @@ import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
-import { takeEarlyTyping } from "../../hooks/useSessionSwitchSnap";
+import { onSessionSwitchDone, takeEarlyTyping } from "../../hooks/useSessionSwitchSnap";
 import { useLatestCallback } from "../../hooks/useStable";
 /**
  * The Chat composer.
@@ -530,6 +530,9 @@ const HELD_STEER_RETRY_MS = 1_000;
  * click on it, or on its chat, still puts the caret in it.
  */
 export const ComposerTakesFocusContext = createContext(true);
+
+/** The session whose early typing this composer takes, when not its own: the one a tab's chat is opened in, or null behind such a tab. */
+export const EarlyTypingSessionContext = createContext<string | null | undefined>(undefined);
 
 export const ChatComposer = memo(function ChatComposer({
 	focusRef,
@@ -2444,10 +2447,9 @@ export const ChatComposer = memo(function ChatComposer({
 		parkUnsentSends,
 	]);
 
-	// Runs after the effect above, so early typing joins the restored draft instead of replacing it.
-	useEffect(() => {
-		if (!autoFocusKey || !autoFocus || !takesFocus || disabled) return;
-		const typed = takeEarlyTyping(autoFocusKey);
+	const earlyTypingContext = useContext(EarlyTypingSessionContext);
+	const earlyTypingSession = autoFocusKey && (earlyTypingContext === undefined ? autoFocusKey : earlyTypingContext);
+	const addEarlyTyping = useLatestCallback((typed: string) => {
 		if (!typed) return;
 		if (editor.current) {
 			editor.current.appendText(typed);
@@ -2458,7 +2460,18 @@ export const ChatComposer = memo(function ChatComposer({
 		hasTextRef.current = textRef.current.trim().length > 0;
 		setHasText(hasTextRef.current);
 		scheduleDraftPersist(textRef.current, readSavedMentions());
-	}, [autoFocus, autoFocusKey, disabled, readSavedMentions, scheduleDraftPersist, takesFocus]);
+	});
+	// Runs after the effect above, so early typing joins the restored draft instead of replacing it.
+	useEffect(() => {
+		if (!earlyTypingSession || !autoFocus || !takesFocus || disabled) return;
+		addEarlyTyping(takeEarlyTyping(earlyTypingSession) ?? "");
+		return onSessionSwitchDone(() => {
+			const typed = takeEarlyTyping(earlyTypingSession);
+			if (typed === undefined) return;
+			if (!document.activeElement?.closest("input, textarea, [contenteditable]")) autoFocusEditor();
+			addEarlyTyping(typed);
+		});
+	}, [addEarlyTyping, autoFocus, autoFocusEditor, disabled, earlyTypingSession, takesFocus]);
 
 	useEffect(() => {
 		if (!durableDelivery || !draftScope) return;
@@ -3802,6 +3815,7 @@ export const ChatComposer = memo(function ChatComposer({
 	submitLatest.current = submit;
 	const heldSubmitReady = Boolean(
 		heldSubmit &&
+			!sendBlockedReason &&
 			!submitting &&
 			!busy &&
 			!disabled &&

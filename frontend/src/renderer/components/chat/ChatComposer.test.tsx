@@ -17,6 +17,7 @@ import { useUiStore } from "../../stores/ui-store";
 import {
 	ChatComposer,
 	clearFailedInactiveDraftWritesForTest,
+	EarlyTypingSessionContext,
 	pendingDraftFlushCountForTest,
 	type ChatComposerHandle,
 } from "./ChatComposer";
@@ -564,6 +565,27 @@ describe("send keys", () => {
 		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
 		unmount();
 		expect(readChatSessionDraft("approval-session").composer.text).toBe("hel");
+	});
+
+	it("gives early typing to the chat on top, and to one that stayed mounted when its switch ends", () => {
+		let end = () => {};
+		vi.spyOn(sessionSwitch, "onSessionSwitchDone").mockImplementation((listener) => { end = listener; return () => {}; });
+		const take = vi.spyOn(sessionSwitch, "takeEarlyTyping").mockReturnValue(undefined);
+		for (const id of ["early-parent", "early-child"]) writeChatComposerText(id, "draft ");
+		const composer = (id: string, session: string | null) => (
+			<EarlyTypingSessionContext.Provider value={session}><ChatComposer onSend={vi.fn()} autoFocusKey={id} draftSessionId={id} /></EarlyTypingSessionContext.Provider>
+		);
+		render(<>{composer("early-parent", null)}{composer("early-child", "early-parent")}</>);
+		const [parent, child] = screen.getAllByLabelText("Message the agent");
+		child.blur();
+		end();
+		expect(document.activeElement).not.toBe(child);
+
+		take.mockImplementation((id) => (id === "early-parent" ? "hel" : undefined));
+		act(() => end());
+		expect(document.activeElement).toBe(child);
+		expect([composerWireText(parent), composerWireText(child)]).toEqual(["draft ", "draft hel"]);
+		vi.restoreAllMocks();
 	});
 
 	it("focuses the message field when the chat composer opens", () => {

@@ -21,12 +21,20 @@ export function blurSessionWorkspace(workspace = document.getElementById(SESSION
 
 let early: { sessionId: string; text: string; rendered: boolean } | undefined;
 
-/** What was typed since the switch to this session began, handed over once. */
-export function takeEarlyTyping(sessionId: string): string {
-	if (early?.sessionId !== sessionId) return "";
+/** What was typed since the switch to this session began, handed over once; undefined when there is nothing to take over. */
+export function takeEarlyTyping(sessionId: string): string | undefined {
+	if (early?.sessionId !== sessionId) return undefined;
 	const { text } = early;
 	early = undefined;
 	return text;
+}
+
+const switchDoneListeners = new Set<() => void>();
+
+/** Called as a switch ends: going back before the other session showed mounts no new composer to take the typing. */
+export function onSessionSwitchDone(listener: () => void): () => void {
+	switchDoneListeners.add(listener);
+	return () => void switchDoneListeners.delete(listener);
 }
 
 /**
@@ -36,7 +44,8 @@ export function takeEarlyTyping(sessionId: string): string {
  * question card) gets them.
  */
 function keepEarlyKey(event: KeyboardEvent) {
-	if (!early || event.metaKey || event.ctrlKey || isDialogOrMenuOpen()) return;
+	// 229 is a key an input method is handling.
+	if (!early || event.metaKey || event.ctrlKey || event.isComposing || event.keyCode === 229 || isDialogOrMenuOpen()) return;
 	const field = document.activeElement?.closest("input, textarea, [contenteditable]");
 	if (field && ((early.rendered && !switchHeld) || !document.getElementById(SESSION_WORKSPACE_ID)?.contains(field))) return;
 	if (event.key === "Backspace") early.text = early.text.slice(0, -1);
@@ -71,6 +80,7 @@ export function useSessionSwitchSnap() {
 		// The navigation the flag belongs to. During rapid switching, only its own
 		// render may clear the flag, not an earlier one that lands late.
 		let target: string | undefined;
+		let targetPath = "";
 		const cancel = () => {
 			resumeAfterHold = undefined;
 			window.cancelAnimationFrame(frame);
@@ -82,18 +92,23 @@ export function useSessionSwitchSnap() {
 			early = undefined;
 			root.removeAttribute(SESSION_SWITCHING_ATTR);
 		};
+		const finish = () => {
+			for (const listener of switchDoneListeners) listener();
+			clear();
+		};
 		const clearAfterTwoFrames = () => {
 			resumeAfterHold = undefined;
 			window.cancelAnimationFrame(frame);
 			frame = window.requestAnimationFrame(() => {
 				frame = window.requestAnimationFrame(() => {
 					if (switchHeld) resumeAfterHold = clearAfterTwoFrames;
-					else clear();
+					else finish();
 				});
 			});
 		};
 		const offBeforeNavigate = router.subscribe("onBeforeNavigate", (event) => {
-			if (!event.pathChanged) return;
+			// Going back before the other session loaded changes no path, yet ends that switch.
+			if (!event.pathChanged && (target === undefined || event.toLocation.pathname === targetPath)) return;
 			// A newer navigation away from sessions supersedes a pending switch.
 			const session = SESSION_PATH.exec(event.toLocation.pathname);
 			if (!session) {
@@ -105,9 +120,11 @@ export function useSessionSwitchSnap() {
 			// keystrokes typed in between would still reach the old composer.
 			blurSessionWorkspace();
 			target = event.toLocation.href;
+			targetPath = event.toLocation.pathname;
 			early = { sessionId: sessionUiKey(decodeURIComponent(session[2]), session[1] && decodeURIComponent(session[1])), text: "", rendered: false };
 			root.setAttribute(SESSION_SWITCHING_ATTR, "");
-			timer = window.setTimeout(clear, SNAP_TIMEOUT_MS);
+			timer = window.setTimeout(finish, SNAP_TIMEOUT_MS);
+			if (!event.pathChanged) clearAfterTwoFrames();
 		});
 		const offRendered = router.subscribe("onRendered", (event) => {
 			if (target === undefined || event.toLocation.href !== target) return;
