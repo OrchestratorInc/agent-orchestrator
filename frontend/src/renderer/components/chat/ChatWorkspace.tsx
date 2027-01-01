@@ -711,6 +711,10 @@ export interface ChatWorkspaceProps {
 	busy?: boolean;
 	/** The provider's model catalog. Empty hides the model control. */
 	models?: ChatModel[];
+	/** Catalog provenance; configured gateways may omit model effort capabilities. */
+	catalogSource?: string;
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	customEndpointCatalog?: boolean;
 	/** Makes the model control one picker for agent, model and effort. */
 	agentSwitch?: AgentSwitchProps;
 	/** A line above the chat box, such as a switch waiting for the next message. */
@@ -1186,6 +1190,8 @@ function ChatWorkspaceContent({
 	onPullRequestOpen,
 	busy,
 	models,
+	catalogSource,
+	customEndpointCatalog,
 	agentSwitch,
 	composerNotice,
 	composerLockedPlaceholder,
@@ -2648,6 +2654,8 @@ function ChatWorkspaceContent({
 					modelsLoading={settingsLoading && allowDeviceCatalog}
 					lastModel={lastModel}
 					models={models ?? []}
+					catalogSource={catalogSource}
+					customEndpointCatalog={customEndpointCatalog}
 					settings={stableSettings}
 					onRememberPermissions={onRememberPermissions}
 					rememberPermissionsPending={rememberPermissionsPending}

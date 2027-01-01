@@ -8929,6 +8929,7 @@ export interface components {
             allowCustom: boolean;
             binaryVersion?: string;
             configuredProviders?: string[];
+            customEndpoint?: boolean;
             /** @enum {string} */
             customModelEntry: "none" | "direct" | "configured";
             /** Format: date-time */
