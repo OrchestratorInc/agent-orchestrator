@@ -163,7 +163,8 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, c
 		setRead({ settled, confirmed: accountId === endedAccountMove.targetAccountId ? endedAccountMove : undefined });
 	});
 	const verification = read?.settled === settled ? read : undefined;
-	const failures = verification?.failures ?? 0;
+	const missingBinding = Boolean(verification && !savedId);
+	const failures = verification?.failures ?? (settled?.phase === "completed" && missingBinding ? 1 : 0);
 	const unavailable = failures > 0;
 	const recovered = unavailable && Boolean(savedId);
 	useEffect(() => {
@@ -184,7 +185,6 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, c
 		};
 	}, [settled, verification, failures, reread, finishRead]);
 
-	const missingBinding = Boolean(verification && !savedId);
 	const reconciling = Boolean(settled && !verification) || unavailable || missingBinding;
 	const completedMoveUnread = settledPhase === "completed" && reconciling;
 	const currentId = unavailable || missingBinding ? undefined : moving || completedMoveUnread ? accountMove?.targetAccountId : savedId;

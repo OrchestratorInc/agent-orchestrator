@@ -377,6 +377,19 @@ it("recovers a completed Codex move after consecutive failed binding reads witho
 		expect(result.current.choice?.progress).toBeUndefined();
 		await act(() => vi.advanceTimersByTimeAsync(60_000));
 		expect(binding).toHaveBeenCalledTimes(4);
+
+		binding.mockRejectedValueOnce(new Error("background refresh failed"));
+		await act(async () => {
+			await client.invalidateQueries({ queryKey: ["agent-accounts", "session", "s"] });
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		expect(result.current.status).toBe("Account unavailable");
+		expect(result.current.choice?.disabled).toBe(true);
+		await act(() => vi.advanceTimersByTimeAsync(1100));
+		expect(result.current.choice).toMatchObject({ value: "b", disabled: false });
+		expect(result.current.choice?.progress).toBeUndefined();
+		await act(() => vi.advanceTimersByTimeAsync(60_000));
+		expect(binding).toHaveBeenCalledTimes(6);
 		expect(putMock).toHaveBeenCalledOnce();
 	} finally {
 		vi.useRealTimers();
