@@ -3012,10 +3012,7 @@ func (*fakeCommander) CancelTaskPreparation(context.Context, domain.TaskPreparat
 func (f *fakeCommander) RestoreWithSettings(_ context.Context, id domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error) {
 	f.restoredIDs = append(f.restoredIDs, id)
 	f.restorePicks = picks
-	if f.restoreErr != nil {
-		return sessionmanager.RestoreResult{}, f.restoreErr
-	}
-	return f.restoreResult, nil
+	return f.restoreResult, f.restoreErr
 }
 func (f *fakeCommander) ResumeAgentWithMode(_ context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error) {
 	f.resumed = append(f.resumed, id)

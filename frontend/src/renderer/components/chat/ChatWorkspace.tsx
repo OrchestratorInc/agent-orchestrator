@@ -6,6 +6,7 @@ import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
 import { readRenderSelection } from "../../lib/render-frame";
+import { MovedToCloudNote } from "../MovedToCloudNote";
 import { usePendingMove, useSessionMovedTo } from "../../hooks/useSessionMovedTo";
 import { moveKey, useMoveStore } from "../../lib/move-runner";
 import type { ChatSelectionFrame } from "../../hooks/useChatSelectionPosition";
@@ -299,7 +300,7 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, subagentEntries, subagentEntryId, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, repeatedClaims } from "./activity-action";
+import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isHiddenSessionAction, repeatedClaims } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
@@ -1389,6 +1390,7 @@ function ChatWorkspaceContent({
 	const [moveState, setMoveState] = useState<MoveProbeState>({});
 	const moveActions = useRef<MoveProbeActions>({});
 	const movedToLabel = terminated ? moveState.movedTo?.label : undefined;
+	const moved = Boolean(session?.movedTo || session?.cloud?.movedAway || movedToLabel);
 	// A message sent to an archived chat restores it first. The restore reads as one
 	// step until the agent is back, though the session turns live partway through it.
 	// Kept by session id: the Cloud surface shows several sessions in one workspace.
@@ -2642,7 +2644,7 @@ function ChatWorkspaceContent({
 				: undefined,
 		[draftPersistenceAvailable, draftScope, questionInChat, snapshot.harness, onResolveInput],
 	);
-	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
+	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isHiddenSessionAction(item));
 	const hasTurn = Boolean(turn);
 	const composerSettings = useMemo(
 		() =>
@@ -2990,7 +2992,7 @@ function ChatWorkspaceContent({
 		(openingStarting && !session && !followUpWhileOpening) ||
 		loadingQuietly ||
 		stoppedLocksComposer ||
-		Boolean(movedToLabel) ||
+		moved ||
 		(controllerTransitioning && !accountMoveQueues) ||
 		(newWorkDisabled && sendBlockedReason === undefined) ||
 		composerLockedPlaceholder !== undefined
@@ -3006,7 +3008,7 @@ function ChatWorkspaceContent({
 	// Older history remains above whatever is loaded (a page of only PR updates,
 	// say): the chat is not new, so it stays docked with its earlier messages to load.
 	const openedDocked = settledDocked !== false || Boolean(hasOlder);
-	const conversationEmpty = !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && !limitedTurn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
+	const conversationEmpty = !moved && !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && !limitedTurn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
 	// With comments, the composer keeps the messages' column (the Timeline's), whose margin holds their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
 	const welcomeKind: WelcomeKind = artifactSession ? "artifact" : sessionRole === "orchestrator" ? "orchestrator" : "chat";
@@ -3127,8 +3129,8 @@ function ChatWorkspaceContent({
 		[controllerKey, onResumeAgent, onOpenShell],
 	);
 	const composerTrayBand = useMemo(
-		() => (chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : controllerBand),
-		[chatLogin.band, controllerBand],
+		() => (chatLogin.band && !moved ? <ChatLoginBand {...chatLogin.band} /> : controllerBand),
+		[chatLogin.band, controllerBand, moved],
 	);
 	// Where there is no chat box to hang it on, the same band stands as its own card.
 	const standaloneBand = composerTrayBand
@@ -3393,7 +3395,7 @@ function ChatWorkspaceContent({
 					    composer, not a banner, says so until the agent is back. */}
 					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
 					{(savedCopy || hostAway) && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
-					{session && (terminated || sessionAgentExited(session)) ? <MoveStateProbe session={session} onChange={setMoveState} actions={moveActions} /> : null}
+					{session && !session.movedTo && (terminated || sessionAgentExited(session)) ? <MoveStateProbe session={session} onChange={setMoveState} actions={moveActions} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
 						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
@@ -3579,7 +3581,11 @@ function ChatWorkspaceContent({
 									) : null}
 									{connectorDock}
 									{goalDock}
-									{importBlock && session ? (
+									{session?.movedTo ? (
+										<MovedToCloudNote session={session} inChat className="justify-between rounded-lg bg-surface px-3 py-2" />
+									) : session?.cloud?.movedAway ? (
+										<p role="status" className="py-3 text-sm text-muted-foreground">{t("moveSession.movedAway")}</p>
+									) : movedToLabel ? standaloneBand : importBlock && session ? (
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
 										<>
@@ -3680,8 +3686,6 @@ function ChatWorkspaceContent({
 												? ""
 												: moving?.phase === "moving"
 												? t("moveSession.moving", { host: moving.targetLabel })
-												: movedToLabel
-												? t("moveSession.movedHeading", { host: movedToLabel })
 												: restoring
 												? t("shell.restoringSession")
 												: terminated
@@ -4434,9 +4438,9 @@ export function controllerNotice(input: ControllerNoticeInput, t: TFunction): Co
 	if (movedTo) {
 		return {
 			kind: "stopped",
-			actionable: true,
+			actionable: false,
 			title: t("moveSession.movedHeading", { host: movedTo.label }),
-			detail: t("moveSession.movedMessage", { sessionId: movedTo.sessionId }),
+			detail: movedTo.open ? t("moveSession.movedMessage", { sessionId: movedTo.sessionId }) : t("moveSession.unavailableHere"),
 			resume: movedTo.open ? { label: t("moveSession.open"), pending: false, onClick: movedTo.open } : undefined,
 		};
 	}
@@ -4902,7 +4906,7 @@ export function Timeline({
 		onFindRequestHandled?.(findRequest.id);
 	}, [findRequest, onFindRequestHandled]);
 	const snapshot = find.snapshot;
-	const hasTranscript = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
+	const hasTranscript = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isHiddenSessionAction(item));
 	const arrivedEmpty = useRef(false);
 	if (!hasTranscript) arrivedEmpty.current = Boolean(arriving && !localEchos.length);
 	const revealTranscript = arrivedEmpty.current && hasTranscript;
@@ -5984,7 +5988,7 @@ export function Timeline({
 	const timelineItems = useStableList(
 		[
 			...withSwitchMarkerKeys(items.filter(
-				(item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item) && !(item.kind === "message" && item.role === "user" && (
+				(item) => !isSilentProviderSwitch(item) && !isHiddenSessionAction(item) && !(item.kind === "message" && item.role === "user" && (
 					(item.turnId && backgroundQueuedTurnIds.has(item.turnId)) ||
 					// A terminal switch hands the note over as the first prompt; it is not the user's.
 					item.text.trimStart().startsWith("<ao-handoff-request")

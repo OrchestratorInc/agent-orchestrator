@@ -4744,7 +4744,7 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrNotFound)
 	}
 	if rec.MovedTo != nil {
-		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrSessionMoved)
+		return RestoreResult{Session: rec}, errors.Errorf("restore %s: %w", id, ErrSessionMoved)
 	}
 	picks.Model, picks.Effort = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort)
 	savePicks := func() error { return nil }
@@ -5256,7 +5256,7 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 		}
 	}
 	if rec.MovedTo != nil {
-		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrSessionMoved)
+		return RestoreResult{Session: rec}, errors.Errorf("resume agent %s: %w", id, ErrSessionMoved)
 	}
 	if err := m.refuseMoved(ctx, id); err != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)

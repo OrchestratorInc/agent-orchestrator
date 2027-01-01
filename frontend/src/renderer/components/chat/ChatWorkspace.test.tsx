@@ -5975,6 +5975,28 @@ describe("ChatWorkspace timeline", () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 
+	it("replaces a moved chat’s composer and hides only the old move refusals", () => {
+		const failure = (sequence: number, error: string): ConversationActivity => ({
+			kind: "activity", id: String(sequence), revision: 1, sequence, createdAt: "", activityKind: "ao_action",
+			status: "failed", summary: "Restored a session", detail: { action: "session.restored", error },
+		});
+		const items = [
+			failure(1, "This session moved to the cloud. Open it there."),
+			failure(2, "restore a: session: moved to another computer: continues on Studio as b"),
+			failure(3, "The saved session is unavailable."),
+		];
+		render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixtureEmpty, items, latestSequence: 3, controller: { state: "stopped" } }}
+				session={{ ...chatSession, isTerminated: true, movedTo: { orgId: "org-1", sessionId: "cloud-9" } }}
+			/>,
+		);
+		expect(screen.getByTestId("moved-to-cloud")).toBeVisible();
+		expect(screen.queryByRole("combobox", { name: "Message the agent" })).toBeNull();
+		expect(screen.getByText("Tried to restore this session")).toBeVisible();
+		expect(screen.getByText("Failed")).toBeVisible();
+	});
+
 	it("offers Retry update for a failed version switch, but not on an archived chat", () => {
 		const resume = vi.fn();
 		const view = (isTerminated: boolean) => (

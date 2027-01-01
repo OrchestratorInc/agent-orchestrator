@@ -276,6 +276,10 @@ func (s *Service) recordRenamed(ctx context.Context, id domain.SessionID, previo
 }
 
 func (s *Service) recordRestored(ctx context.Context, id domain.SessionID, rec domain.SessionRecord, status domain.ActivityStatus, err error) {
+	var api *apierr.Error
+	if errors.As(err, &api) && api.Code == "SESSION_MOVED" {
+		return
+	}
 	if rec.ID == "" {
 		loaded := s.lookupActionSession(ctx, id)
 		rec = loaded
