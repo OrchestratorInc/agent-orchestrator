@@ -2049,6 +2049,21 @@ func isACPPromptStalled(err error) bool {
 	return stalled
 }
 
+// ProviderErrorName returns the errorName an agent put in its ACP error data.
+// AO's persistent chat host wraps that data under providerData.
+func ProviderErrorName(err error) string {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return ""
+	}
+	data, _ := requestErr.Data.(map[string]any)
+	if provider, ok := data["providerData"].(map[string]any); ok {
+		data = provider
+	}
+	name, _ := data["errorName"].(string)
+	return name
+}
+
 // RequestErrorUsageLimit returns the quota refusal sentence from an ACP request error.
 func RequestErrorUsageLimit(err error) string {
 	var requestErr *acpsdk.RequestError
@@ -2264,7 +2279,7 @@ func recordACPFailure(harness domain.AgentHarness, stage string, err error) {
 	if errors.As(err, &requestErr) {
 		rpcCode = requestErr.Code
 	}
-	failuretelemetry.ACP(harness, stage, rpcCode, err)
+	failuretelemetry.ACP(harness, stage, rpcCode, ProviderErrorName(err), err)
 }
 
 func normalizeACPError(operation string, err error) error {
