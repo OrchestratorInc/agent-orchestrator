@@ -49,6 +49,7 @@ export function useAutosaveFields() {
 }
 
 const keptDrafts = new Map<string, string>();
+const runningSaves = new Set<string>();
 
 export type AutosaveConfirmation = {
 	title: string;
@@ -95,18 +96,23 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 	const blocked = dirty && Boolean(invalid || confirm?.(next, normalize(saved)));
 
 	const seenValue = useRef(value);
+	const [openedDuringSave] = useState(() => runningSaves.has(draftKey));
+	const keptDuringSave = useRef(openedDuringSave ? kept : undefined);
 	useEffect(() => {
-		if (dirty || phase === "saving" || seenValue.current === value) return;
+		if ((dirty && next !== normalize(value)) || phase === "saving" || seenValue.current === value) return;
 		seenValue.current = value;
 		if (value === saved) return;
+		const keepText = keptDuringSave.current === text && next !== normalize(value);
+		keptDuringSave.current = undefined;
 		setSaved(value);
-		setText(value);
+		if (!keepText) setText(value);
 		setUndo(undefined);
-		setPhase("idle");
-	}, [dirty, phase, saved, value]);
+		setPhase(keepText ? "failed" : "idle");
+	}, [dirty, next, normalize, phase, saved, text, value]);
 
 	const persist = async (target: string, undoTo?: string) => {
 		saving.current = true;
+		runningSaves.add(draftKey);
 		setPhase("saving");
 		setError(undefined);
 		try {
@@ -124,6 +130,7 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 			return false;
 		} finally {
 			saving.current = false;
+			runningSaves.delete(draftKey);
 		}
 	};
 	const submit = () => {
