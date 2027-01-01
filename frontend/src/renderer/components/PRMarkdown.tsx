@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -11,6 +11,7 @@ import { fenceOf } from "../lib/markdown-fence";
 import { mayLoadOutsideContent } from "../lib/mermaid-diagram";
 import { remarkSoftBreaks } from "../lib/remark-soft-breaks";
 import { cn } from "../lib/utils";
+import { decodePath } from "../lib/workspace-file-path";
 import { useResolvedTheme } from "../stores/ui-store";
 import { AppBrowserLinkContext, AppLink } from "./AppLink";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./chat/ChatBox";
@@ -59,9 +60,9 @@ const bodyClass = cn(
 	"[&_h1]:text-heading [&_h2]:text-heading-sm [&_h3]:text-subtitle",
 	"[&_:is(h1,h2,h3)]:mt-5 [&_:is(h1,h2,h3)]:mb-3 [&_:is(h1,h2,h3)]:font-semibold [&_:is(h1,h2,h3)]:leading-tight",
 	"[&_:is(h1,h2)]:border-b [&_:is(h1,h2)]:border-border [&_:is(h1,h2)]:pb-2",
-	"[&_li]:my-0.5 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_p]:my-1.5 [&_pre]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md",
+	"[&_li]:my-0.5 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:ps-4 [&_p]:my-1.5 [&_pre]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md",
 	"[&_pre]:border [&_pre]:border-border [&_pre]:bg-muted/40 [&_pre]:p-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0",
-	"[&_strong]:font-semibold [&_strong]:text-foreground [&_em]:text-muted-foreground [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+	"[&_strong]:font-semibold [&_strong]:text-foreground [&_em]:text-muted-foreground [&_ul]:my-1 [&_ul]:list-disc [&_ul]:ps-4 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
 	githubHtmlClass,
 );
 
@@ -129,6 +130,9 @@ function GitHubVideo({ src, children }: { src: string; children?: ReactNode }) {
 	);
 }
 
+/** The address of the PR the text belongs to, which its references and relative links start from. */
+export const PRUrlContext = createContext<string | undefined>(undefined);
+
 const REMARK_PLUGINS = [remarkGfm, remarkGitHubMath, remarkSoftBreaks];
 
 // The body's own code styles would outrank a box's.
@@ -167,6 +171,15 @@ function CodeFence({ code, language }: { code: string; language?: string }) {
 	);
 }
 
+/** Scrolls to a heading or footnote of the same text, whose ids sanitizing prefixed. */
+function openFragment(event: MouseEvent<HTMLAnchorElement>) {
+	event.preventDefault();
+	const id = CSS.escape(`user-content-${decodePath(event.currentTarget.getAttribute("href")!.slice(1))}`);
+	const target = event.currentTarget.closest("[data-github-markdown]")?.querySelector(`[id="${id}"], [name="${id}"]`);
+	for (let fold = target?.closest("details"); fold; fold = fold.parentElement?.closest("details")) fold.open = true;
+	target?.scrollIntoView({ block: "start" });
+}
+
 /**
  * A PR description's, comment's or review's markdown with the HTML GitHub
  * allows in it, sanitized to GitHub's own allowlist (see commentPlugins). The
@@ -174,6 +187,7 @@ function CodeFence({ code, language }: { code: string; language?: string }) {
  */
 export function GitHubMarkdown({ body, className }: { body: string; className?: string }) {
 	const theme = useResolvedTheme();
+	const prUrl = useContext(PRUrlContext);
 	const source = useMemo(() => githubMath(body), [body]);
 	const [gallery, setGallery] = useState<{ images: DescriptionImage[]; index: number | null }>({ images: [], index: null });
 	const components = useMemo<Components>(() => {
@@ -186,7 +200,9 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 				if (linksOnlyImages(node) && node?.children.some((child) => child.type === "element" && !isReviewAsset(child.properties.src))) {
 					return <>{children}</>;
 				}
-				return <AppLink href={href} rel="noopener noreferrer" target="_blank">{children}</AppLink>;
+				if (href?.startsWith("#")) return <a href={href} onClick={openFragment}>{children}</a>;
+				const relative = href && prUrl && !URL.canParse(href) && URL.canParse(href, prUrl);
+				return <AppLink href={relative ? new URL(href, prUrl).href : href} rel="noopener noreferrer" target="_blank">{children}</AppLink>;
 			},
 			img: ({ alt, src, width, height }) => {
 				if (isReviewAsset(src)) return <ReviewAsset alt={alt} height={height} key={src} src={src} width={width} />;
@@ -212,10 +228,10 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 			},
 			video: ({ src, children }) => typeof src === "string" ? <GitHubVideo key={src} src={src}>{children}</GitHubVideo> : null,
 		};
-	}, []);
+	}, [prUrl]);
 	return (
-		<div className={className} data-github-markdown="">
-			<ReactMarkdown components={components} rehypePlugins={commentPlugins(theme)} remarkPlugins={REMARK_PLUGINS}>{source}</ReactMarkdown>
+		<div className={cn("[&_[id^=user-content-]]:scroll-mt-16", className)} data-github-markdown="">
+			<ReactMarkdown components={components} rehypePlugins={commentPlugins(theme, prUrl)} remarkPlugins={REMARK_PLUGINS}>{source}</ReactMarkdown>
 			<PRImageGallery images={gallery.images} index={gallery.index} onIndexChange={(index) => setGallery((current) => ({ ...current, index }))} />
 		</div>
 	);
