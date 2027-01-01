@@ -97,6 +97,25 @@ it("discards a late unchanged Worker page after a newer poll loses access", asyn
 	expect(validators).toEqual([null, headers.ETag, headers.ETag, headers.ETag, null]);
 });
 
+it("rejects a board whose project list completes after the pairing changes", async () => {
+	const cfg = { ...config };
+	const started = Promise.withResolvers<void>();
+	const projects = Promise.withResolvers<Response>();
+	vi.mocked(fetch).mockImplementation(async (url) => {
+		if (String(url).endsWith("/projects")) {
+			started.resolve();
+			return projects.promise;
+		}
+		if (String(url).endsWith("/orchestrators")) return Response.json({ sessions: [] });
+		return Response.json({ sessions: [{ id: "previous" }], archived: { total: 0 } });
+	});
+	const board = getSessions(cfg);
+	await started.promise;
+	cfg.password = "replacement";
+	projects.resolve(Response.json({ projects: [{ id: "previous", name: "Old project" }] }));
+	await expect(board).rejects.toMatchObject({ name: "AbortError" });
+});
+
 // Setup requests wait as long as the daemon does, but only while the machine
 // answers its liveness check: a Mac that went to sleep ends the request as
 // unreachable within seconds, through the request layer's own cancel, and is
