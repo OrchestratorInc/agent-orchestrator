@@ -9,6 +9,7 @@ import { githubMath, remarkGitHubMath } from "../lib/github-math";
 import { useMainViewVisible } from "../lib/main-view-visibility";
 import { fenceOf } from "../lib/markdown-fence";
 import { mayLoadOutsideContent } from "../lib/mermaid-diagram";
+import { remarkSoftBreaks } from "../lib/remark-soft-breaks";
 import { cn } from "../lib/utils";
 import { useResolvedTheme } from "../stores/ui-store";
 import { AppBrowserLinkContext, AppLink } from "./AppLink";
@@ -128,7 +129,7 @@ function GitHubVideo({ src, children }: { src: string; children?: ReactNode }) {
 	);
 }
 
-const REMARK_PLUGINS = [remarkGfm, remarkGitHubMath];
+const REMARK_PLUGINS = [remarkGfm, remarkGitHubMath, remarkSoftBreaks];
 
 // The body's own code styles would outrank a box's.
 const boxClass = cn(
