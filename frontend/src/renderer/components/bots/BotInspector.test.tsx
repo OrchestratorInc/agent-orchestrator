@@ -36,7 +36,7 @@ vi.mock("../SessionArtifactsView", () => ({
 }));
 vi.mock("../SessionFiles", () => ({ SessionFiles: () => null }));
 vi.mock("../SessionInspector", () => ({
-	SessionInspector: ({ view }: { view?: string }) => <div data-testid="inspector" data-view={view ?? ""} />,
+	SessionInspector: ({ view, artifactRequest }: { view?: string; artifactRequest?: { path: string } | null }) => <div data-testid="inspector" data-view={view ?? ""} data-artifact={artifactRequest?.path ?? ""} />,
 	subagentTabId: () => undefined,
 	subagentTabView: (id: string) => `subagent:${id}`,
 }));
@@ -202,5 +202,35 @@ describe("useBotInspector browser_run integration", () => {
 		act(() => useUiStore.setState({ inspectorSessions: {} }));
 		renderHarness({ id: "bot-home-3", kind: "orchestrator", mode: "chat", isTerminated: true } as WorkspaceSession);
 		expect(screen.queryByTestId("composer-browser-handoff")).not.toBeInTheDocument();
+	});
+});
+
+describe("useBotInspector file requests", () => {
+	const home = { id: "bot-home-1", kind: "orchestrator", mode: "chat" } as WorkspaceSession;
+	beforeEach(() => useUiStore.setState({ inspectorSessions: {}, workspaceFileOpenRequest: null }));
+
+	it("shows an artifact asked for before the page opened beside the chat, once", () => {
+		useUiStore.getState().requestWorkspaceFileOpen("bot-home-1", "demo.webm", undefined, "artifact");
+		renderHarness(home);
+		expect(screen.getByTestId("panel-open")).toHaveAttribute("data-open", "true");
+		expect(screen.getByTestId("inspector")).toHaveAttribute("data-view", "artifacts");
+		expect(screen.getByTestId("inspector")).toHaveAttribute("data-artifact", "demo.webm");
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+	});
+
+	it("opens Files for a workspace file", () => {
+		renderHarness(home);
+		act(() => useUiStore.getState().requestWorkspaceFileOpen("bot-home-1", "src/App.tsx"));
+		expect(screen.getByTestId("inspector")).toHaveAttribute("data-view", "files");
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+	});
+
+	it("leaves another session's or another machine's request alone", () => {
+		renderHarness(home, { hostId: "box" });
+		act(() => useUiStore.getState().requestWorkspaceFileOpen("bot-home-1", "demo.webm", undefined, "artifact"));
+		expect(screen.getByTestId("panel-open")).toHaveAttribute("data-open", "false");
+		expect(useUiStore.getState().workspaceFileOpenRequest).not.toBeNull();
+		act(() => useUiStore.getState().requestWorkspaceFileOpen("bot-home-1", "demo.webm", "box", "artifact"));
+		expect(screen.getByTestId("inspector")).toHaveAttribute("data-artifact", "demo.webm");
 	});
 });

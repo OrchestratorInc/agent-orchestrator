@@ -247,6 +247,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		useShellMockState();
 		return { data: shellMocks.state.remoteWorkspaces, failedHostIds: shellMocks.state.remoteFailedHostIds, loadedProjectHostIds: shellMocks.state.remoteLoadedProjectHostIds, loadedSessionHostIds: shellMocks.state.remoteLoadedSessionHostIds };
 	},
+	useRemoteHostWorkspacesQuery: () => ({ data: undefined }),
 	useWorkspaceTraySessions: () => ({ data: [] }),
 	useWorkspaceScope: () => ({ data: undefined }),
 	useCloudProjectsQuery: () => ({ data: shellMocks.state.workspaces.filter((entry) => entry.kind === "cloud" && !entry.shared), isSuccess: true }),

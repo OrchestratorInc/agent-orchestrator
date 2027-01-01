@@ -247,7 +247,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		: ensure.error instanceof CloudCpError && PLAN_LIMIT_CODES.includes(ensure.error.code ?? "") ? { reason: ensure.error.message } : undefined;
 	const retry = <Button size="sm" variant="outline" disabled={ensure.isFetching} onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
 	const openTerminal = terminalId ? (
-		<Button size="sm" variant="outline" onClick={() => void navigate(sessionNavigateTarget(projectId, terminalId, hostId))}>{t("projectBots.chat.openTerminal")}</Button>
+		<Button size="sm" variant="outline" onClick={() => void navigate({ ...sessionNavigateTarget(projectId, terminalId, hostId), state: { orchestratorTerminal: true } })}>{t("projectBots.chat.openTerminal")}</Button>
 	) : null;
 	const noHome = offline ? reconnecting : guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>

@@ -1,0 +1,39 @@
+import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useEffect } from "react";
+import { orchestratorModeSnapshot } from "../lib/orchestrator-mode-snapshot";
+import { orchestratorPageOf } from "../lib/orchestrator-page";
+import { useSettings } from "./useSettings";
+import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "./useWorkspaceQuery";
+
+/**
+ * On a session route: leaves for the orchestrator's V2 page when the session is
+ * one, replacing the history entry so Back does not return here. It covers what
+ * the route's beforeLoad could not know yet: a Cloud project, a link opened at
+ * launch, a switch to V2, or an orchestrator that just left its terminal.
+ * True while it is leaving, so the session page is not drawn.
+ */
+export function useOrchestratorPage({ projectId, sessionId, hostId }: { projectId?: string; sessionId?: string; hostId?: string }): boolean {
+	const navigate = useNavigate();
+	const { settings, isLoading } = useSettings();
+	const local = useWorkspaceQuery({ enabled: !hostId });
+	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) });
+	const scope = useRouterState({
+		select: (state) => {
+			const linked = state.location.state?.linkedSession;
+			return linked && linked.sessionId === sessionId && linked.projectId === projectId ? linked.scope : undefined;
+		},
+	});
+	const terminal = useRouterState({ select: (state) => state.location.state?.orchestratorTerminal === true });
+	// Before the settings are read, the mode last seen holds the page back; only the real one moves it.
+	const mode = settings ? settings.orchestratorMode : isLoading ? orchestratorModeSnapshot() : undefined;
+	const target = sessionId
+		? orchestratorPageOf({ projectId, sessionId, hostId, scope, terminal }, hostId ? remote.data : local.data, mode === "v2" ? "v2" : "v1")
+		: undefined;
+	const orchestratorId = target?.params.orchestratorId;
+	const ready = settings !== undefined;
+	useEffect(() => {
+		if (!orchestratorId || !ready) return;
+		void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId }, search: hostId ? { host: hostId } : {}, replace: true });
+	}, [hostId, navigate, orchestratorId, ready]);
+	return target !== undefined;
+}

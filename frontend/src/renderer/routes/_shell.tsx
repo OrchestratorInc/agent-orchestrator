@@ -130,6 +130,7 @@ import { useHeldSession } from "../hooks/useHeldSession";
 import { useSwitchHistoryRead } from "../hooks/useSwitchHistoryRead";
 import { useLinkThisComputerOnSignIn } from "../hooks/useLinkThisComputerOnSignIn";
 import { useSyncPersonalSkillsToCloud } from "../hooks/useSyncPersonalSkillsToCloud";
+import { useOrchestratorPage } from "../hooks/useOrchestratorPage";
 import { useOrchestratorModeHostSync } from "../hooks/useOrchestratorModeHostSync";
 import { useShareSkillsWithHosts } from "../hooks/useShareSkillsWithHosts";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -347,11 +348,12 @@ function LocalSessionHost() {
 	const historyPending = useSwitchHistoryRead(liveScope === "cloud" ? undefined : liveSessionId);
 	const { sessionId, projectId, linkScope } = useHeldSession(liveSessionId, liveProjectId, historyPending, liveScope);
 	useSessionOpenTiming(liveSessionId, sessionId);
+	const leaving = useOrchestratorPage({ projectId: liveProjectId, sessionId: liveSessionId });
 	const view = useMemo(
 		() => (sessionId ? <SessionView cloudOrgId={cloudOrgId} projectId={projectId} sessionId={sessionId} linkScope={linkScope} /> : null),
 		[cloudOrgId, projectId, sessionId, linkScope],
 	);
-	if (!sessionId) return null;
+	if (!sessionId || leaving) return null;
 	return (
 		<CatchBoundary errorComponent={LazyChunkErrorPanel} getResetKey={() => sessionId} onCatch={captureSessionViewCrash}>
 			<Suspense fallback={null}>{view}</Suspense>

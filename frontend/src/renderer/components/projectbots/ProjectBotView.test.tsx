@@ -176,7 +176,7 @@ describe("ProjectBotView", () => {
 			vi.useRealTimers();
 		}
 		await userEvent.click(screen.getByRole("button", { name: "Open terminal" }));
-		expect(navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "ao", sessionId: "ao-1" } });
+		expect(navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "ao", sessionId: "ao-1" }, state: { orchestratorTerminal: true } });
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(refetch).toHaveBeenCalled();
 	});
