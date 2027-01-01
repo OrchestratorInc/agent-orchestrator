@@ -233,14 +233,14 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 export function useCardFollow({ scrollRef, position, touching }: FollowGlide, { top, range, growth, card }: { top: number; range: SharedValue<number>; growth?: SharedValue<number>; card?: CardGlide }): void {
 	const start = useSharedValue<{ offset: number; height: number } | null>(null);
 	const taken = useSharedValue(false);
-	useAnimatedReaction(() => ({ height: card ? card.height.value : 0, moving: card ? card.moving.value : false }), (next, previous) => {
+	useAnimatedReaction(() => ({ height: card ? card.height.value : 0, moving: card ? card.moving.value : false, again: card ? card.again.value : 0 }), (next, previous) => {
 		if (!previous || !next.moving) {
 			start.value = null;
 			taken.value = false;
 			return;
 		}
 		if (touching.value) taken.value = true;
-		if (taken.value || next.height === previous.height) return;
+		if (taken.value || (next.height === previous.height && next.again === previous.again)) return;
 		const from = start.value ?? { offset: position.value, height: previous.height };
 		start.value = from;
 		const end = range.value + (growth ? growth.value : 0);
