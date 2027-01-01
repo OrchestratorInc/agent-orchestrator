@@ -343,7 +343,8 @@ export function parseBrowserFeedback(message: string): BrowserFeedback | null {
 	let readingChanges = false;
 	let readingScreenshots = false;
 	let screenshotCount = 0;
-	for (const line of lines) {
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index]!;
 		const heading = /^Annotation (\d+) \((comment|adjustment)\):$/.exec(line);
 		if (heading) {
 			current = { number: Number(heading[1]), target: "", text: "", comment: "", changes: [] };
@@ -369,8 +370,15 @@ export function parseBrowserFeedback(message: string): BrowserFeedback | null {
 		if (!current) continue;
 		if (line.startsWith("Target: ")) current.target = line.slice("Target: ".length).trim();
 		else if (line.startsWith("Element text: ")) current.text = quotedField(line.slice("Element text: ".length).trim());
-		else if (line.startsWith("Comment: ")) current.comment = line.slice("Comment: ".length).trim();
-		else if (readingChanges && line.startsWith("- ")) current.changes.push(line.slice(2).trim());
+		else if (line.startsWith("Comment: ")) current.comment = line.slice("Comment: ".length);
+		else if (line.startsWith("Comment (")) {
+			const header = /^Comment \((\d+) lines\): /.exec(line);
+			if (!header) continue;
+			const end = index + Number(header[1]);
+			if (end <= index || end > lines.length) continue;
+			current.comment = lines.slice(index, end).join("\n").slice(header[0].length);
+			index = end - 1;
+		} else if (readingChanges && line.startsWith("- ")) current.changes.push(line.slice(2).trim());
 	}
 	return { pageTitle: quotedField(after("Page: ")) || "Untitled page", pageUrl: after("URL: "), items, screenshotCount };
 }

@@ -10,7 +10,7 @@ import type {
 	ConversationTurn,
 } from "./types";
 import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
-import { pullRequestFeedbackOf } from "./automationMessages";
+import { automationOf, type BrowserFeedback, pullRequestFeedbackOf } from "./automationMessages";
 import { isOrchestratorPlumbing } from "../../../shared/chat/activity-step";
 import { indexSplitReplies } from "../../../shared/chat/split-replies";
 import { summarizeRun } from "../../../shared/chat/activity-summary";
@@ -50,7 +50,7 @@ export type ConversationTimelineRenderPlan =
 	| { kind: "empty"; groups: [] }
 	| { kind: "list"; groups: ConversationGroup[] };
 
-export type QueuedConversationMessage = { turnId: string; message: ConversationMessage };
+export type QueuedConversationMessage = { turnId: string; message: ConversationMessage; browserFeedback?: BrowserFeedback };
 
 /** Queued turns, except a starting session's opening brief, which reads as sent. */
 function queuedTurnIds(snapshot: ConversationSnapshot, openingTurnId?: string): Set<string> {
@@ -67,16 +67,13 @@ function queuedTurnIds(snapshot: ConversationSnapshot, openingTurnId?: string): 
 export function queuedConversationMessages(snapshot: ConversationSnapshot, openingTurnId?: string): QueuedConversationMessage[] {
 	const queued = queuedTurnIds(snapshot, openingTurnId);
 	for (const turn of snapshot.turns) if (turn.steering) queued.delete(turn.id);
-	return snapshot.items.flatMap((item) =>
-		item.kind === "message" &&
-		item.role === "user" &&
-		item.origin === "human" &&
-		item.turnId &&
-		queued.has(item.turnId) &&
-		!reactionOf(item)
-			? [{ turnId: item.turnId, message: item }]
-			: [],
-	);
+	return snapshot.items.flatMap((item) => {
+		if (item.kind !== "message" || item.role !== "user" || !item.turnId || !queued.has(item.turnId)) return [];
+		if (item.origin !== "human" && !(item.origin === "automation" && item.authoredByUser)) return [];
+		if (reactionOf(item)) return [];
+		const action = automationOf(item);
+		return [{ turnId: item.turnId, message: item, browserFeedback: action?.kind === "browserFeedback" ? action.annotations : undefined }];
+	});
 }
 
 const INPUT_ANSWER_PREFIX = "input-answer:";

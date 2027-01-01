@@ -144,3 +144,28 @@ it("keeps Steer on the draft only where queued messages can't steer, even with o
 	expect(busy.onSteer).toHaveBeenCalledWith("Skip the docs");
 	expect(busy.onSend).not.toHaveBeenCalled();
 });
+
+it("shows a queued browser feedback card without exposing the handoff in text or actions", async () => {
+	const running = props("running");
+	const text = '<browser_annotations>\nBrowser feedback\nPage: "Order status"\nURL: https://example.com/\nAnnotations: 1\n\nAnnotation 1 (comment):\nComment: Move Save up.\n</browser_annotations>';
+	const busy = {
+		...running,
+		snapshot: {
+			...running.snapshot,
+			capabilities: ["steer"],
+			turns: [{ id: "turn-1", state: "running" }, { id: "turn-2", state: "queued" }],
+			items: [{ id: "m2", kind: "message", role: "user", origin: "automation", authoredByUser: true, turnId: "turn-2", text }],
+		},
+		onSteer: vi.fn(async () => "steer-id"),
+		onPromoteQueuedTurn: vi.fn(async () => {}),
+		onCancelQueuedTurn: vi.fn(async () => {}),
+	} as unknown as ComponentProps<typeof ChatComposer>;
+	await act(async () => { renderer = create(<ChatComposer {...busy} />); });
+	const dock = renderer.root.findByProps({ accessibilityRole: "list" });
+	const words = dock.findAllByType("Text" as never).flatMap(node => node.children).filter(child => typeof child === "string");
+	expect(words).toContain("Order status");
+	expect(words).toContain("Move Save up.");
+	expect(words.join(" ")).not.toContain("browser_annotations");
+	expect(dock.findByProps({ accessibilityLabel: "Steer queued message: Browser feedback on Order status" })).toBeDefined();
+	expect(dock.findByProps({ accessibilityLabel: "Delete queued message: Browser feedback on Order status" })).toBeDefined();
+});

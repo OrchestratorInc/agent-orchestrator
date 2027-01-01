@@ -132,6 +132,18 @@ describe("formatBrowserAnnotationMessages", () => {
 		expect(message).not.toContain("Do not");
 	});
 
+	it("keeps the typed comment verbatim even when a line resembles annotation metadata", () => {
+		const session = createBrowserAnnotationSession("https://example.com");
+		const body = "  First  line\n\n\tSecond\nAnnotation 2 (comment):\nReference screenshots:\n  ";
+		session.annotations.push({
+			id: "note", number: 1, kind: "comment", body, adjustments: [],
+			target: { context: context() }, createdAt: "1", updatedAt: "1",
+		});
+		const text = formatBrowserAnnotationMessages(submitPayload(session))[0]!.text;
+		expect(text).toContain(body);
+		expect(parseBrowserAnnotationMessage(text)).toMatchObject({ items: [{ comment: body }], screenshotCount: 0 });
+	});
+
 	it("keeps comments intent-sensitive and references staged screenshots", () => {
 		const session = createBrowserAnnotationSession("http://localhost:5173/settings", "Settings");
 		session.annotations.push({
@@ -327,7 +339,7 @@ describe("formatBrowserAnnotationMessages", () => {
 		expect(parsed.map(({ screenshotCount }) => screenshotCount).reduce((sum, count) => sum + count)).toBe(1);
 	});
 
-	it.each([["three bytes a character", "请".repeat(3_000)], ["words", "word ".repeat(1_500).trim()], ["pairs", "😀".repeat(2_000)]])(
+	it.each([["multiline", "  Hello  😀\n\n\tworld  \n".repeat(500)], ["three bytes a character", "请".repeat(3_000)], ["words", "word ".repeat(1_500).trim()], ["pairs", "😀".repeat(2_000)]])(
 		"splits a comment too long for one message without cutting it: %s",
 		(_name, body) => {
 			const session = createBrowserAnnotationSession(`https://example.com/${"p".repeat(500)}`, "页".repeat(200));
@@ -346,7 +358,7 @@ describe("formatBrowserAnnotationMessages", () => {
 			for (const message of messages)
 				expect(new TextEncoder().encode(message).length).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
 			const comments = messages.flatMap((message) => parseBrowserAnnotationMessage(message)!.items.map(({ comment }) => comment));
-			expect(comments.join("").replace(/ /g, "")).toBe(body.replace(/ /g, ""));
+			expect(comments.join("")).toBe(body);
 			expect(messages.at(-1)).toContain("Selector: ");
 		},
 	);
@@ -417,6 +429,6 @@ describe("formatBrowserAnnotationMessages", () => {
 		}
 		const items = messages.flatMap((message) => parseBrowserAnnotationMessage(message)!.items);
 		for (const { number, body } of session.annotations)
-			expect(items.filter((item) => item.number === number).map(({ comment }) => comment).join(" ")).toBe(body.trim());
+			expect(items.filter((item) => item.number === number).map(({ comment }) => comment).join("")).toBe(body);
 	});
 });

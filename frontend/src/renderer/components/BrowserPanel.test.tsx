@@ -2559,7 +2559,8 @@ describe("BrowserPanel", () => {
 		// Every word once and in order: the untried rest goes on where the tried message ended.
 		const comments = [calls[0], ...calls.slice(2)].flatMap((call) => [...(call[2].text as string).matchAll(/^Comment: (.*)$/gm)].map(([, comment]) => comment));
 		expect(comments.length).toBeGreaterThan(3);
-		expect(comments.join(" ")).toBe(`${words.join(" ")} One more thing.`);
+		expect(comments.slice(0, -1).join("")).toBe(words.join(" "));
+		expect(comments.at(-1)).toBe("One more thing.");
 		// The interrupted parts keep their numbers to the end; the addition is a message of its own.
 		const total = calls.length - 2;
 		const part = (call: (typeof calls)[number]) => /^Part: (.*)$/m.exec(call[2].text)?.[1];

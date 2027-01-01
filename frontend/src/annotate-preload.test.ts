@@ -540,7 +540,7 @@ describe("annotation adjustment preload", () => {
 		const textarea = root.querySelector<HTMLTextAreaElement>(".composer-note")!;
 		const add = root.querySelector<HTMLButtonElement>('[data-action="add"]')!;
 
-		textarea.value = "Raise this above the fold";
+		textarea.value = "  Raise this  above\n\n\tthe fold  ";
 		textarea.dispatchEvent(new Event("input", { bubbles: true }));
 		expect(add.disabled).toBe(false);
 
@@ -548,7 +548,7 @@ describe("annotation adjustment preload", () => {
 
 		const session = latestSession();
 		expect(session.annotations).toHaveLength(1);
-		expect(session.annotations[0]?.body).toBe("Raise this above the fold");
+		expect(session.annotations[0]?.body).toBe("  Raise this  above\n\n\tthe fold  ");
 		expect(session.draft).toBeUndefined();
 		expect(overlayRoot().querySelector(".composer")).toBeNull();
 	});

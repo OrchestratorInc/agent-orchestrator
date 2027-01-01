@@ -747,6 +747,38 @@ describe("queued messages", () => {
 	};
 	const steerRequest = { turnId: "run", queuedTurnId: "later", text: "Use staging" };
 
+	const feedback = [
+		"<browser_annotations>", "Browser feedback", 'Page: "Order status"', "URL: https://example.com/",
+		"Annotations: 1", "", "Annotation 1 (comment):", "Target: button", "Comment: Move Save up.",
+		"</browser_annotations>",
+	].join("\n");
+
+	it("docks the user's browser feedback during a running turn and shows it once when dispatched", () => {
+		const events = [...queued().slice(0, 2), event("chat.user_message", { turnId: "later", text: feedback })];
+		const waiting = cloudConversationSnapshot(session(), events);
+		expect(waiting.turns.map(turn => turn.state)).toEqual(["running", "queued"]);
+		expect(queuedConversationMessages(waiting)).toMatchObject([{
+			turnId: "later",
+			message: { origin: "automation", authoredByUser: true },
+			browserFeedback: { pageTitle: "Order status", items: [{ comment: "Move Save up.", target: "button" }] },
+		}]);
+		expect(readableConversationItems(waiting).filter(item => item.turnId === "later")).toEqual([]);
+
+		const started = cloudConversationSnapshot(session(), [
+			...events, event("chat.turn_completed", { turnId: "run" }), event("chat.turn_started", { turnId: "later" }),
+		]);
+		expect(queuedConversationMessages(started)).toEqual([]);
+		expect(readableConversationItems(started).filter(item => item.turnId === "later" && item.kind === "message")).toHaveLength(1);
+	});
+
+	it("keeps automation out of the queue even when its text looks like browser feedback", () => {
+		const waiting = cloudConversationSnapshot(session(), [
+			...queued().slice(0, 2), event("chat.user_message", { turnId: "later", text: feedback, origin: "automation" }),
+		]);
+		expect(waiting.turns[1].state).toBe("queued");
+		expect(queuedConversationMessages(waiting)).toEqual([]);
+	});
+
 	it("takes a message being steered out of the queue dock until the agent answers, and only so long", () => {
 		const base = queued();
 		const requested = event("chat.turn_steer_requested", steerRequest);

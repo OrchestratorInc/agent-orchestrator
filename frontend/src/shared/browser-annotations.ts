@@ -362,7 +362,7 @@ export function formatBrowserAnnotationMessages(
 function annotationParts(annotation: BrowserSavedAnnotation, arrived: number, fits: (lines: string[]) => boolean): AnnotationBlock[] {
 	if (arrived === Infinity) return [];
 	const version = annotationVersion(annotation);
-	const whole = annotation.body.replace(/\s+/g, " ").trim();
+	const whole = annotation.body;
 	const comment = whole.slice(arrived);
 	const short = annotationLines(annotation, comment, SHORT_PAGE_DETAIL_LIMITS);
 	if (annotation.adjustments.length && (arrived > whole.length || !fits(annotationLines(annotation, "", SHORT_PAGE_DETAIL_LIMITS)))) {
@@ -375,14 +375,14 @@ function annotationParts(annotation: BrowserSavedAnnotation, arrived: number, fi
 	if (!fits(annotationLines(annotation, "", SHORT_PAGE_DETAIL_LIMITS))) throw new RangeError("Annotation context exceeds the byte limit");
 	const parts: AnnotationBlock[] = [];
 	let chunk = "";
-	for (let rest = comment; rest !== ""; rest = rest.slice(chunk.length).trimStart()) {
+	for (let rest = comment; rest !== ""; rest = rest.slice(chunk.length)) {
 		chunk = rest;
 		while (chunk.length > 1 && !fits(annotationLines(annotation, chunk))) {
 			const cut = rest.slice(0, Math.floor(chunk.length * 0.9));
 			chunk = cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : cut.length).replace(/[\ud800-\udbff]$/, "");
 		}
 		if (!chunk) throw new RangeError("Annotation comment exceeds the byte limit");
-		parts.push({ lines: annotationLines(annotation, chunk), version, end: whole.length - rest.slice(chunk.length).trimStart().length });
+		parts.push({ lines: annotationLines(annotation, chunk), version, end: whole.length - rest.length + chunk.length });
 	}
 	const last = annotationLines(annotation, chunk, SHORT_PAGE_DETAIL_LIMITS);
 	if (fits(last)) parts.pop();
@@ -445,7 +445,11 @@ function framePath(locator: string | undefined): string | undefined {
 function annotationLines(annotation: BrowserSavedAnnotation, comment: string, limits?: typeof PAGE_DETAIL_LIMITS): string[] {
 	const context = annotation.target.context;
 	const lines = ["", `Annotation ${annotation.number} (${annotation.kind}):`, `Target: ${annotationElementKind(context)}`];
-	if (comment) lines.push(`Comment: ${comment}`);
+	if (comment) {
+		// Count literal lines so a comment can contain even the handoff's own headings.
+		const count = comment.split("\n").length;
+		lines.push(count === 1 ? `Comment: ${comment}` : `Comment (${count} lines): ${comment}`);
+	}
 	if (!limits) return lines;
 	const frames = framePath(context.locator);
 	if (frames) lines.push(`Frame path: ${frames}`);
@@ -489,7 +493,8 @@ export function parseBrowserAnnotationMessage(message: string): ParsedBrowserAnn
 	let readingScreenshots = false;
 	let screenshotCount = 0;
 
-	for (const line of lines) {
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index]!;
 		const heading = /^Annotation (\d+) \((comment|adjustment)\):$/.exec(line);
 		if (heading) {
 			current = {
@@ -522,8 +527,15 @@ export function parseBrowserAnnotationMessage(message: string): ParsedBrowserAnn
 		if (!current) continue;
 		if (line.startsWith("Target: ")) current.target = line.slice("Target: ".length).trim();
 		else if (line.startsWith("Element text: ")) current.text = quotedField(line.slice("Element text: ".length).trim());
-		else if (line.startsWith("Comment: ")) current.comment = line.slice("Comment: ".length).trim();
-		else if (readingChanges && line.startsWith("- ")) current.changes.push(line.slice(2).trim());
+		else if (line.startsWith("Comment: ")) current.comment = line.slice("Comment: ".length);
+		else if (line.startsWith("Comment (")) {
+			const header = /^Comment \((\d+) lines\): /.exec(line);
+			if (!header) continue;
+			const end = index + Number(header[1]);
+			if (end <= index || end > lines.length) continue;
+			current.comment = lines.slice(index, end).join("\n").slice(header[0].length);
+			index = end - 1;
+		} else if (readingChanges && line.startsWith("- ")) current.changes.push(line.slice(2).trim());
 	}
 
 	return { pageTitle, pageUrl, items, screenshotCount };

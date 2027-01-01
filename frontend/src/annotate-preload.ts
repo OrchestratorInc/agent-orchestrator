@@ -397,10 +397,10 @@ function saveDraft(): boolean {
 	const existing = draft.id ? session.annotations.find((item) => item.id === draft.id) : undefined;
 	if (existing) {
 		// Opening and closing an unchanged note must keep its delivery identity.
-		if (existing.kind !== draft.kind || existing.body !== draft.body.trim() ||
+		if (existing.kind !== draft.kind || existing.body !== draft.body ||
 			JSON.stringify(existing.adjustments) !== JSON.stringify(draft.adjustments)) existing.updatedAt = now;
 		existing.kind = draft.kind;
-		existing.body = draft.body.trim();
+		existing.body = draft.body;
 		existing.target = draft.target;
 		existing.adjustments = draft.adjustments.map((item) => ({ ...item }));
 	} else {
@@ -408,7 +408,7 @@ function saveDraft(): boolean {
 			id: localId("annotation"),
 			number: nextAnnotationNumber(),
 			kind: draft.kind,
-			body: draft.body.trim(),
+			body: draft.body,
 			target: draft.target,
 			adjustments: draft.adjustments.map((item) => ({ ...item })),
 			createdAt: now,

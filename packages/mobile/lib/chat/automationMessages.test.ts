@@ -463,3 +463,9 @@ describe("parseBrowserFeedback", () => {
 		expect(parseBrowserFeedback(text)?.pageTitle).toBe(title);
 	});
 });
+
+it("keeps the exact lines in a browser comment, including lines resembling metadata", () => {
+	const body = "   one  two\n\n\tAnnotation 2 (comment):\nTarget: text  ";
+	const text = `<browser_annotations>\nBrowser feedback\nPage: Example\nAnnotation 1 (comment):\nComment (4 lines): ${body}\nSelector: button\n</browser_annotations>`;
+	expect(parseBrowserFeedback(text)?.items).toMatchObject([{ comment: body, target: "" }]);
+});
