@@ -759,9 +759,11 @@ export function useCloudConversation(input: {
 	const hiddenTurnIds = shown?.hiddenTurnIds;
 	const chatModel = settings.model ?? (session ? cloudSessionModel(session) : undefined);
 	const approvalRead = useRef<string | undefined>(undefined);
-	if (live && (settingsLocked || (approvalKnown && settingsRead === settingsOwner))) approvalRead.current = settingsOwner;
-	// Until the live settings are read, another device may have picked a mode this phone has not seen.
-	const defaultApproval = session && !input.guest && (session.currentApprovalMode || approvalRead.current === settingsOwner)
+	if (live && settingsLocked) approvalRead.current = undefined;
+	else if (live && approvalKnown && settingsRead === settingsOwner) approvalRead.current = settingsOwner;
+	const approvalReadable = settingsLocked ? Boolean(live) : Boolean(session?.currentApprovalMode) || approvalRead.current === settingsOwner;
+	// Until the live settings are read, another device or the owner may have picked a mode this phone has not seen.
+	const defaultApproval = session && !input.guest && approvalReadable
 		? cloudDefaultApproval(session.harness, session.mode, session.currentApprovalMode, models.find((item) => chatModel ? item.id === chatModel : item.default)?.approvalModes)
 		: undefined;
 	const shownApproval = settings.approvalMode ?? defaultApproval;

@@ -899,6 +899,21 @@ describe("a shared session's owner-set settings", () => {
 		expect(inForce()).toBe("accept-edits");
 	});
 
+	it.each([undefined, "default"])("names no mode to someone who can't change it once the owner's pick is out of reach, project's %s", async (currentApprovalMode) => {
+		const client = Object.assign(withSettings(), { getSession: vi.fn(async () => ({ session: { ...SESSION, mode: "trusted", currentApprovalMode, createdByUserId: "owner" } })) }) as unknown as ReturnType<typeof withSettings>;
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { approvalMode: "accept-edits" } })));
+		await settle();
+		expect(inForce()).toBe("accept-edits");
+		act(() => streams.onLive?.(undefined));
+		await settle();
+		expect(inForce()).toBeUndefined();
+		act(() => streams.onLive?.(live({ chatSettings: {} })));
+		await settle();
+		expect(inForce()).toBe(currentApprovalMode ?? "bypass-permissions");
+	});
+
 	// Live state that arrived before the phone read its stored choice marked the
 	// session seeded with nothing, and the restored choice never reached anyone.
 	it("seeds the session with the owner's stored choice once it has been read", async () => {
