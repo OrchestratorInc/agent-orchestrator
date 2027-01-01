@@ -8,7 +8,8 @@ import {
 	type WorkspaceSession,
 } from "../types/workspace";
 import { deliverableArtifacts, type ArtifactBundle } from "../../../../packages/shared/artifacts/deliverables";
-export { artifactTitle } from "../../../../packages/shared/artifacts/artifact-names";
+import { artifactFileType as fileType, artifactTitle as fileTitle, isSheetPath, type ArtifactFileType } from "../../../../packages/shared/artifacts/artifact-names";
+export { isSlidesOrSheet } from "../../../../packages/shared/artifacts/artifact-names";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
 import type { TFunction } from "i18next";
 import type { CloudShareAccess, HostShareLink } from "../../shared/cloud-share";
@@ -17,7 +18,20 @@ import type { CloudCpSharedArtifact } from "./cloud-cp/types";
 import { fileMediaKind } from "./file-media";
 import { isSvgPath } from "./image-files";
 import { sessionUiKey } from "./hosts";
+import { moreArtifactsOn } from "./more-artifacts";
+import { queryClient } from "./query-client";
 import { isArchivedSession } from "./standalone-archive";
+
+const namedAsSheet = (path: string) => isSheetPath(path) && moreArtifactsOn(queryClient);
+
+/** An artifact's file name as a person would say it. A spreadsheet page is named as one only in the More Artifacts preview. */
+export function artifactTitle(name: string): string {
+	return fileTitle(namedAsSheet(name) ? name.replace(/\.sheet(?=\.html?$)/i, "") : name);
+}
+
+export function artifactFileType(artifact: { kind: ArtifactKind; path: string }): ArtifactFileType {
+	return namedAsSheet(artifact.path) ? "spreadsheet" : fileType(artifact);
+}
 
 /** The largest text artifact that can be edited in the viewer. */
 export const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
@@ -37,6 +51,8 @@ export type ArtifactRow = {
 	inlineUrl?: string;
 	rawUrl?: string;
 	updatedAt: string;
+	/** The file's bytes, where its list gives them. */
+	size?: number;
 	sessionId: string;
 	sessionTitle: string;
 	cloud?: WorkspaceSession["cloud"];
@@ -275,6 +291,7 @@ export function groupArtifactsByProject(workspaces: readonly WorkspaceSummary[],
 					inlineUrl: artifact.inlineUrl,
 					rawUrl: artifact.rawUrl,
 					updatedAt: artifact.updatedAt,
+					size: artifact.size,
 					sessionId: session.id,
 					sessionTitle: orchestratorTitle && isOrchestratorSession(session) ? orchestratorTitle : session.title,
 					cloud: session.cloud,
@@ -347,6 +364,7 @@ function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): 
 		inlineUrl: artifact.inlineUrl,
 		rawUrl: artifact.rawUrl,
 		updatedAt: artifact.updatedAt,
+		size: artifact.size,
 		sessionId: set.sessionId,
 		sessionTitle: set.title,
 		...(projectId ? { projectId } : {}),

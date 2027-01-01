@@ -69,6 +69,7 @@ import { runAppMenuAction } from "../hooks/useAppMenuCommand";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
+import { BotMascot } from "./bots/BotMascot";
 import { useStayAwake } from "../hooks/useStayAwake";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
 import { RoundedInterfaceIcon } from "./SessionInterfaceSwitch";
@@ -858,9 +859,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [searchingArtifacts, query, rankedArtifacts, artifactHostLabels]);
 	const sessionSearchItems = useMemo(() => {
 		if (!sessionSearchSettled) return [];
-		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, [...workspaces, ...remoteWorkspaceQuery.data]);
+		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, [...workspaces, ...remoteWorkspaceQuery.data], orchestrators);
 		return sessionRowsStale ? items.map((item) => ({ ...item, disabled: true })) : items;
-	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces, remoteWorkspaceQuery.data]);
+	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces, remoteWorkspaceQuery.data, orchestrators]);
 
 	const groups = useMemo(() => {
 		if (view.mode === "session-actions") {
@@ -1883,7 +1884,9 @@ function PaletteRow({
 			className={item.snippet ? "items-start" : undefined}
 		>
 			<span className={cn("flex size-icon-md shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
-				{item.status ? (
+				{item.botLook ? (
+					<BotMascot color={item.botLook} size="xs" />
+				) : item.status ? (
 					<span className={cn("size-2 rounded-full", item.status.className, item.status.breathe && "animate-status-pulse")} />
 				) : item.icon ? (
 					item.icon

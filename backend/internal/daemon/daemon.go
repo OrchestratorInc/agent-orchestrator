@@ -1065,6 +1065,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// commits and PRs. Wired before tracker intake starts, so a session its
 	// first poll spawns already sees the setting.
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
+	sessMgr.SetMoreArtifactsEnabled(settingsSvc.MoreArtifactsEnabled)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	scriptsAvailable := func() bool {
 		status := browserBroker.Status()
@@ -1211,6 +1212,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	botMentionsDone := botMentions.Start(ctx)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
+	healthLoop.AddTickHook(orchestratorevent.NewObjectiveReviews(orchestratorevent.ObjectiveReviewDeps{Store: store, Send: sessionSvc.SendObjectiveReview, Sent: sessionSvc.ObjectiveReviewNote, AsksBetweenTurns: chatSvc.AsksBetweenTurns, Logger: log}))
+	projectSvc.OnObjectiveChange(healthLoop.Poke)
+	sessionSvc.OnObjectiveReviewReady(healthLoop.Poke)
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	needsYou := orchestratorevent.NewNeedsYou(store, settingsSvc.OrchestratorMode, nil)
 	needsYou.SetConnectorRequests(connectorSvc.OpenProposals)

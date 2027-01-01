@@ -24575,6 +24575,44 @@ paths:
         its next start
       tags:
       - settings
+  /api/v1/settings/more-artifacts:
+    patch:
+      operationId: updateMoreArtifacts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMoreArtifactsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Switch the More Artifacts preview, which edits slides in the artifact
+        viewer
+      tags:
+      - settings
   /api/v1/settings/new-agents-host:
     patch:
       operationId: updateNewAgentsHost
@@ -34788,6 +34826,45 @@ components:
         enabled:
           type: boolean
       type: object
+    DomainObjectiveReview:
+      properties:
+        at:
+          format: date-time
+          type: string
+        from:
+          type: string
+        sentAt:
+          format: date-time
+          type: string
+        sentFrom:
+          type: string
+        told:
+          type: boolean
+      required:
+      - at
+      type: object
+    DomainObjectiveSetup:
+      properties:
+        objective:
+          type: string
+        prWatch:
+          type: boolean
+        routines:
+          items:
+            $ref: '#/components/schemas/OrchestratorRoutine'
+          type: array
+        routinesEnded:
+          type: boolean
+        rules:
+          type: string
+        template:
+          type: string
+        watchesEndedAt:
+          format: date-time
+          type: string
+      required:
+      - objective
+      type: object
     DomainRetentionConfig:
       properties:
         reportsDays:
@@ -37488,7 +37565,11 @@ components:
           type: string
         objective:
           type: string
+        objectiveReview:
+          $ref: '#/components/schemas/DomainObjectiveReview'
         objectiveRules:
+          type: string
+        objectiveRulesFor:
           type: string
         objectiveTemplate:
           type: string
@@ -37496,6 +37577,8 @@ components:
           type: boolean
         prWatchLimit:
           type: integer
+        previousSetup:
+          $ref: '#/components/schemas/DomainObjectiveSetup'
         setUp:
           type: boolean
         stoppedWork:
@@ -37517,6 +37600,8 @@ components:
           type: string
         objectiveRules:
           type: string
+        objectiveRulesStale:
+          type: boolean
         objectiveTemplate:
           type: string
         orchestratorId:
@@ -37524,6 +37609,8 @@ components:
         prWatch:
           type: boolean
         prWatchLimit:
+          deprecated: true
+          description: Deprecated and never set. Any number of PRs can be watched.
           type: integer
         setUp:
           type: boolean
@@ -41998,6 +42085,8 @@ components:
           - "null"
           - boolean
         prWatchLimit:
+          deprecated: true
+          description: Deprecated and ignored. Any number of PRs can be watched.
           type:
           - "null"
           - integer
@@ -42353,6 +42442,10 @@ components:
           description: AO_LOCAL_ONLY turned Local only on, so the saved choice cannot
             turn it off.
           type: boolean
+        moreArtifacts:
+          description: 'Preview: slides are edited in the artifact viewer, and new
+            sessions are told how to write them (Settings, General, in Developer mode).'
+          type: boolean
         newAgentsHost:
           description: ID of the remote host that new chats and ao verify on this
             computer run on (Settings, Remote hosts). Empty is this computer. The
@@ -42408,6 +42501,7 @@ components:
       - accountHandoff
       - claudeInChrome
       - commitAttribution
+      - moreArtifacts
       - skillSharing
       - backgroundCi
       - notificationsRevamp
@@ -44389,6 +44483,15 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UpdateMoreArtifactsRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateNewAgentsHostRequest:
       properties:

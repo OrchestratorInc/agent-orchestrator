@@ -66,7 +66,10 @@ const {
 		restartAgent: vi.fn(),
 		chooseSettings: vi.fn(),
 		pendingAcceptedTurnId: undefined as string | undefined,
+		pendingAcceptedRequestId: undefined as string | undefined,
+		localEchos: undefined as { clientMessageId: string; turnId: string; text: string; createdAt: string }[] | undefined,
 		acknowledgeAcceptedTurn: vi.fn(),
+		acknowledgeLocalEcho: vi.fn(),
 		echoBeforeSend: vi.fn(),
 		previewSend: vi.fn(),
 		dropEcho: vi.fn(),
@@ -426,6 +429,8 @@ beforeEach(() => {
 	conversationCommandState.busy = false;
 	conversationCommandState.resumingAgent = false;
 	conversationCommandState.pendingAcceptedTurnId = undefined;
+	conversationCommandState.pendingAcceptedRequestId = undefined;
+	conversationCommandState.localEchos = undefined;
 	conversationCommandState.acknowledgeAcceptedTurn.mockReset();
 	conversationCommandState.echoBeforeSend.mockReset();
 	conversationCommandState.previewSend.mockReset();
@@ -2219,6 +2224,23 @@ describe("SessionChatSurface link routing", () => {
 				queuedTurnCount: 0,
 			});
 		});
+	});
+
+	it("takes a reaction that joined running work as delivered", async () => {
+		conversationState.snapshot = {
+			capabilities: [],
+			controller: { state: "ready" },
+			turns: [],
+			items: [{ kind: "activity", id: "reaction", turnId: "wake", sequence: 2, revision: 0, activityKind: "system", status: "completed", summary: "Steered: 👍", createdAt: "2026-08-11T10:01:00Z",
+				detail: { event: "steer", origin: "human", text: "👍", clientMessageId: "c1", content: [{ type: "excerpt", excerpt: { reference: { id: "bot-reaction:1" } } }] } }],
+		};
+		conversationCommandState.pendingAcceptedTurnId = "turn-reaction";
+		conversationCommandState.pendingAcceptedRequestId = "c1";
+		conversationCommandState.localEchos = [{ clientMessageId: "c1", turnId: "turn-reaction", text: "👍", createdAt: "2026-08-11T10:01:00Z" }];
+		render(<Wrapper client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><SessionChatSurface session={session} /></Wrapper>);
+
+		await waitFor(() => expect(conversationCommandState.acknowledgeAcceptedTurn).toHaveBeenCalledWith("turn-reaction"));
+		expect(conversationCommandState.acknowledgeLocalEcho).toHaveBeenCalledWith("turn-reaction");
 	});
 
 	it("reports an accepted local turn while the conversation snapshot is still stale", async () => {
