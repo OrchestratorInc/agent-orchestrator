@@ -649,6 +649,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}}, terminalde tek bir görevi yanıtlayıp kapanır. Çalışmaya devam etmek için Sohbet'te bu aracıya geçin.",
 	"agentSwitch.modeUnsupported": "{{agent}} bu modda çalışamıyor",
 	"agentSwitch.startsInMode": "{{agent}}, {{mode}} modunda çalışamıyor. {{target}} modunda başlayacak.",
+	"agentSwitch.sendUnsupported": "Bu Cloud sunucusu henüz aracı değiştirirken mesaj göndermeyi desteklemiyor. Taslağınızı saklayın veya mevcut aracıyı seçin.",
+	"agentSwitch.sharedModelUnavailable": "{{model}} bu oturumun {{agent}} hesabında kullanılamıyor. Oturum sahibinden başka bir model seçmesini isteyin.",
 	"agentSwitch.switchFailed": "Aracı değiştirilemedi",
 	"agentSwitch.switchAction": "Geçiş yapın",
 	"agentSwitch.switchingNow": "Geçiş yapılıyor…",

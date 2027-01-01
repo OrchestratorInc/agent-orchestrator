@@ -88,6 +88,8 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 		/** The session can switch to another agent here. */
 		available: Boolean(orgId && creator && session?.isTerminated !== true && agents.some((agent) => agent.id !== provider)),
 		agents,
+		observe: transitions.observeSwitch,
+		settledHarness: !transition || transition.phase === "completed" ? transitions.status?.currentHarness : undefined,
 		/** An agent switch (or any switch) is starting or running. */
 		switching,
 		/** The agent switch running now, for the transcript's "Switching" line. */

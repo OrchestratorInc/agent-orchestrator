@@ -81,16 +81,21 @@ export interface CloudChatLog {
 	wakingTurnIds: ReadonlyMap<string, string | undefined>;
 }
 
-/** A person's chat.user_message does not carry the id it was sent under, so an unanswered send is matched by author, text and place. */
 export function withCloudSends(events: CloudCpClientEvent[], sends: readonly CloudSentMessage[], viewerUserId: string | undefined): CloudChatLog {
 	const sentIds = new Map<string, string>();
 	const wakingTurnIds = new Map<string, string | undefined>();
-	if (sends.length === 0) return { events, sentIds, wakingTurnIds };
 	const own = new Map<string, CloudCpClientEvent>();
+	const guardedTurns = new Map<string, string>();
 	const steers = new Set<unknown>();
 	for (const event of events) {
 		const payload = payloadOf(event);
-		if (event.type === "chat.user_message" && typeof payload.turnId === "string" && viewerUserId && payload.authorUserId === viewerUserId) own.set(payload.turnId, event);
+		if (event.type === "chat.user_message" && typeof payload.turnId === "string" && viewerUserId && payload.authorUserId === viewerUserId) {
+			if (payload.transitionId && typeof payload.clientMessageId === "string") {
+				sentIds.set(payload.turnId, payload.clientMessageId);
+				guardedTurns.set(payload.clientMessageId, payload.turnId);
+			}
+			own.set(payload.turnId, event);
+		}
 		if (event.type === "chat.turn_steer_requested" || event.type === "chat.turn_steered" || event.type === "chat.turn_steer_failed") {
 			steers.add(payload.clientMessageId);
 			steers.add(payload.queuedTurnId);
@@ -98,13 +103,14 @@ export function withCloudSends(events: CloudCpClientEvent[], sends: readonly Clo
 	}
 	const turnOf = new Map<CloudSentMessage, string>();
 	for (const sent of sends) {
-		if (sent.kind !== "message" || !sent.turnId) continue;
-		turnOf.set(sent, sent.turnId);
-		sentIds.set(sent.turnId, sent.clientMessageId);
+		const id = sent.turnId ?? guardedTurns.get(sent.clientMessageId);
+		if (sent.kind !== "message" || !id) continue;
+		turnOf.set(sent, id);
+		sentIds.set(id, sent.clientMessageId);
 	}
 	for (const unanswered of [false, true]) {
 		for (const sent of sends) {
-			if (sent.kind !== "message" || sent.turnId || sent.after === undefined || Boolean(sent.unanswered) !== unanswered) continue;
+			if (sent.kind !== "message" || turnOf.has(sent) || sent.after === undefined || Boolean(sent.unanswered) !== unanswered) continue;
 			for (const [turnId, event] of own) {
 				if (event.sequence <= sent.after || sentIds.has(turnId) || payloadOf(event).text !== sent.payload.text) continue;
 				turnOf.set(sent, turnId);

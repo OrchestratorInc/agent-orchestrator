@@ -6,6 +6,7 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { appI18n } from "../i18n";
 import type { components } from "../../api/schema";
 import { interfaceTransitionPollDelay } from "../../../../packages/shared/session/interface-transition-poll";
 import { apiErrorCode, apiErrorMessage, hasTrustedApiBaseUrl } from "../lib/api-client";
@@ -18,7 +19,7 @@ import { withMoveStateText } from "../lib/cloud-move-state";
 
 export type SessionInterfaceTransition = components["schemas"]["SessionInterfaceTransition"];
 export type SessionInterfaceTransitionStatus =
-	components["schemas"]["SessionInterfaceTransitionStatusResponse"] & { endedAccountMove?: SessionInterfaceTransition };
+	components["schemas"]["SessionInterfaceTransitionStatusResponse"] & { endedAccountMove?: SessionInterfaceTransition; currentHarness?: string };
 export type SessionInterfaceTransitionPolicy = "drain" | "interrupt";
 export type SessionInterfaceTransitionHistoryPolicy = "strict" | "provider_history";
 export type SessionInterfaceMode = "chat" | "tui";
@@ -327,6 +328,7 @@ function useSessionInterfaceTransitionStatusQuery(
 					transition: toSessionInterfaceTransition(transitionStatus.transition) ?? completedTransition,
 					endedAccountMove,
 					currentMode: sessionResponse.session.interfaceMode,
+					currentHarness: sessionResponse.session.harness,
 				} as SessionInterfaceTransitionStatus & { currentMode?: SessionInterfaceMode };
 			}
 			const { data, error } = await clientForSessionHost(hostId).GET(
@@ -444,7 +446,9 @@ export function useSessionInterfaceTransition(
 					queryClient.invalidateQueries({ queryKey: ["cloud-session"] }),
 				);
 			}
-			return Promise.all(refreshes).catch(() => undefined);
+			const refreshed = Promise.all(refreshes).catch(() => undefined);
+			if (variables.targetCloudOrgId && variables.targetHarness && variables.targetMode === "chat") return;
+			return refreshed;
 		},
 	});
 
@@ -603,6 +607,26 @@ export function useSessionInterfaceTransition(
 	return {
 		status: query.data,
 		transition,
+		observeSwitch: (id: string, harness: string) => new Promise<boolean>((resolve, reject) => {
+			const cache = queryClient.getQueryCache();
+			const query = cache.find<SessionInterfaceTransitionStatus>({ queryKey: statusKey });
+			if (!query) return resolve(false);
+			const check = () => {
+				const status = query.state.data;
+				const current = status?.transition;
+				if (query.isActive() && current?.id === id && interfaceTransitionIsActive(current) && !interfaceTransitionNeedsRestart(current)) return;
+				unsubscribe();
+				if (current?.id === id && (current.phase === "failed" || current.phase === "cancelled")) {
+					reject(new Error(current.errorDetail || appI18n.t("agentSwitch.switchFailed")));
+				} else {
+					resolve((!current || (current.id === id && current.phase === "completed")) && status?.currentHarness === harness);
+				}
+			};
+			const unsubscribe = cache.subscribe((event) => {
+				if (event.query === query && (event.type === "updated" || event.type === "observerRemoved")) queueMicrotask(check);
+			});
+			check();
+		}),
 		refreshStatus,
 		settling,
 		isLoading: query.isLoading,

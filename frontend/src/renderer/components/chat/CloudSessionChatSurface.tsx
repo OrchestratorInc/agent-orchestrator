@@ -17,7 +17,7 @@ import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { AGENT_SWITCH_MESSAGES_FEATURE, COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { quotesComment } from "../../lib/worker-message";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -466,6 +466,7 @@ export function lastChosenChatSettings(events: readonly CloudCpClientEvent[] | u
 		if (event.type === "chat.agent_switched") return undefined;
 		if (event.type !== "chat.user_message") continue;
 		const payload = eventPayload(event);
+		if (payload.transitionId) continue;
 		if (reasoningEffort === undefined && typeof payload.reasoningEffort === "string" && payload.reasoningEffort !== "") reasoningEffort = payload.reasoningEffort;
 		if (typeof payload.model === "string" && payload.model !== "") return { model: payload.model, reasoningEffort };
 	}
@@ -847,7 +848,7 @@ function settingUnavailableActivity(event: CloudCpClientEvent, sessionAgent: str
 
 function withRunningAgentSwitch(
 	items: ConversationItem[], running: (AgentSwitchTransition & { id: string; createdAt: string }) | undefined,
-	sends: readonly CloudSentMessage[],
+	sends: readonly CloudSentMessage[], heldTurns: ReadonlySet<string>,
 ): ConversationItem[] {
 	const sent = sends.findLast((entry) => entry.agentSwitch && !entry.unanswered &&
 		(!running || !entry.agentSwitch.confirmed || entry.agentSwitch.transitionId === running.id));
@@ -855,12 +856,13 @@ function withRunningAgentSwitch(
 	const pick = local?.pick;
 	const targetHarness = pick?.harness ?? running?.targetHarness;
 	if (!targetHarness) return items;
-	const message = sent && items.find((item) => item.kind === "message" && item.clientMessageId === sent.clientMessageId);
+	const message = items.find((item) => item.kind === "message" && (sent ? item.clientMessageId === sent.clientMessageId
+		: item.turnId && heldTurns.has(item.turnId)));
 	const id = local?.transitionId ?? (running?.targetHarness === targetHarness ? running.id : undefined);
 	const arrived = items.find((item) => item.kind === "activity" && item.detail?.event === "provider_switch" &&
 		item.detail.targetHarness === targetHarness && (id ? item.id === `cloud-agent-switched-${id}`
 			: sent?.after !== undefined ? item.sequence > sent.after : sent && Date.parse(item.createdAt) >= Date.parse(sent.createdAt)));
-	if (arrived && (!local || local.confirmed)) return items;
+	if (arrived && (local ? local.confirmed : !message)) return items;
 	if (local && !message) return items;
 	const confirmed = local?.confirmed;
 	const sourceHarness = local?.sourceHarness ?? running?.sourceHarness;
@@ -1637,7 +1639,7 @@ export function CloudSessionChatSurface({
 		: undefined;
 	const settingsKey = `cloud-chat-settings:${cloud?.orgId ?? ""}:${session.id}:${session.provider}`;
 	const nativeKey = `cloud-chat-native:${cloud?.orgId ?? ""}:${session.id}:${session.provider}`;
-	const approvalKey = (harness: string) => `cloud-chat-approval:${cloud?.orgId ?? ""}:${session.workspaceId}:${harness}`;
+	const approvalKey = useCallback((harness: string) => `cloud-chat-approval:${cloud?.orgId ?? ""}:${session.workspaceId}:${harness}`, [cloud?.orgId, session.workspaceId]);
 	const projectKey = approvalKey(session.provider);
 	// The approval modes the session allows. A pick among them is kept even
 	// while the selected model cannot run it (approvalModes below), so it
@@ -1646,11 +1648,11 @@ export function CloudSessionChatSurface({
 	// settings.approvalMode is only the user's pick; the composer shows this
 	// default when there is none.
 	const shownDefaultApprovalMode = defaultApprovalMode(session.provider, sessionApprovalModes, cloud?.permissionMode, cloud?.currentApprovalMode);
-	const readSettings = (saved = readCloudTurnSettings(settingsKey), harness: string = session.provider) => {
+	const readSettings = useCallback((saved = readCloudTurnSettings(settingsKey), harness: string = session.provider) => {
 		const selectedMode = saved.approvalMode ?? readRememberedApprovalMode(approvalKey(harness));
 		const allowed = allowedApprovalModes(harness, cloud?.permissionMode);
 		return { ...saved, approvalMode: selectedMode && allowed.includes(selectedMode) ? selectedMode : undefined };
-	};
+	}, [approvalKey, cloud?.permissionMode, session.provider, settingsKey]);
 	const [selected, setSelected] = useState<{ key: string; settings: CloudTurnSettings }>(() => ({ key: settingsKey, settings: readSettings() }));
 	const ownSettings = selected.key === settingsKey ? selected.settings : readSettings();
 	// Each session's running agent; a switch, also there and back, makes a new entry.
@@ -1950,6 +1952,30 @@ export function CloudSessionChatSurface({
 	const fallbackCatalog = allowFallback ? catalogQuery.data : undefined;
 	const lastSwitchEvent = useMemo(() => eventsQuery.data?.findLast((entry) => entry.type === "chat.agent_switched"), [eventsQuery.data]);
 	const lastSwitch = useMemo(() => lastSwitchEvent && agentSwitchedActivity(lastSwitchEvent)?.detail, [lastSwitchEvent]);
+	const switchKey = `cloud-chat-switch:${cloud?.orgId}:${session.id}`;
+	const confirmPick = useCallback((pick: PendingAgentSwitch) => {
+		const targetKey = `cloud-chat-settings:${cloud?.orgId}:${session.id}:${pick.harness}`;
+		const target = { key: targetKey, settings: readSettings(rememberAgentSwitchPick(targetKey, pick), pick.harness) };
+		if (settingsRef.current.key === targetKey) {
+			settingsRef.current = target;
+			manualSelectionRef.current.version++;
+		}
+		setSelected(target);
+		void refreshCloudSessionLifecycle(queryClient);
+	}, [cloud?.orgId, queryClient, readSettings, session.id]);
+	useLayoutEffect(() => {
+		if (switching || settingsLocked || !lastSwitchEvent || lastSwitch?.targetHarness !== session.provider ||
+			cloudSwitch.settledHarness !== session.provider || !eventsQuery.isFetchedAfterMount || manualSelectionRef.current.version) return;
+		try {
+			const stored = JSON.parse(localStorage.getItem(switchKey) ?? "null");
+			if (!stored?.id || stored.id !== eventPayload(lastSwitchEvent).transitionId) return;
+			localStorage.removeItem(switchKey);
+			confirmPick({ harness: session.provider,
+				model: typeof lastSwitch.targetModel === "string" ? lastSwitch.targetModel : undefined,
+				effort: typeof lastSwitch.targetEffort === "string" ? lastSwitch.targetEffort : undefined,
+				approvalMode: savedApprovalMode(stored.approvalMode) });
+		} catch { /* The session's current settings remain available without local storage. */ }
+	}, [switchKey, switching, settingsLocked, lastSwitchEvent, lastSwitch, session.provider, cloudSwitch.settledHarness, eventsQuery.isFetchedAfterMount, confirmPick]);
 	const returnedAt = progress?.awaitingProvider && session.provider !== progress.pick.harness && lastSwitch?.targetHarness === session.provider &&
 		lastSwitchEvent && lastSwitchEvent.sequence > (recentSwitch?.after ?? 0) ? lastSwitchEvent.sequence : undefined;
 	const confirmedAt = returnedAt !== undefined && progress?.transitionId
@@ -2044,7 +2070,7 @@ export function CloudSessionChatSurface({
 	const unavailablePick = modelsQuery.isFetchedAfterMount && modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && outgoingModel &&
 		outgoingModel !== modelsQuery.data.model && outgoingModel !== modelsQuery.data.customModel &&
 		!cloudCatalogOffers(listedModels, outgoingModel) ? outgoingModel : undefined;
-	const unavailablePickReason = unavailablePick && appI18n.t("newTask.cloudModelUnavailable", { model: unavailablePick, agent: agentLabel(session.provider) });
+	const unavailablePickReason = unavailablePick && appI18n.t(settingsLocked ? "agentSwitch.sharedModelUnavailable" : "newTask.cloudModelUnavailable", { model: unavailablePick, agent: agentLabel(session.provider) });
 	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model ? settings : {
 		...settings,
 		model: inheritedModel || pendingModel,
@@ -2497,6 +2523,17 @@ export function CloudSessionChatSurface({
 		disabled: readOnly || session.isTerminated === true, events: eventsQuery.data,
 		composerEpoch: () => leaseRef.current.epoch, refresh: () => void invalidate(),
 	});
+	const heldSwitchTurns = useMemo(() => {
+		const held = new Set<string>();
+		if (switchingSend?.turnId) held.add(switchingSend.turnId);
+		if (runningSwitch) {
+			for (const event of eventsQuery.data ?? []) {
+				const id = eventTurnID(event);
+				if (id && event.type === "chat.user_message" && eventPayload(event).transitionId === runningSwitch.id) held.add(id);
+			}
+		}
+		return held;
+	}, [eventsQuery.data, runningSwitch, switchingSend]);
 	const ownTurns = useMemo(() => ownMessageTurns(eventsQuery.data, me), [eventsQuery.data, me]);
 	// Only the author's own message, and only one whose text alone is what the
 	// agent receives. The control plane takes an edit of a message with quotes
@@ -2505,8 +2542,8 @@ export function CloudSessionChatSurface({
 	// Nor does a thread "Also send to agent" sent: its text is the thread, drawn
 	// as the thread's card; to change it, comment in the thread.
 	const canEditQueuedMessage = useCallback(
-		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.senderSessionId && !message.content?.length && !message.fromAside && !message.continuation),
-		[ownTurns],
+		(message: ConversationMessage) => Boolean(message.turnId && !heldSwitchTurns.has(message.turnId) && ownTurns.has(message.turnId) && !message.senderSessionId && !message.content?.length && !message.fromAside && !message.continuation),
+		[heldSwitchTurns, ownTurns],
 	);
 	// A queued message is taken back before the agent starts on it. Where the
 	// control plane offers queued-delete, that never stops a turn the agent
@@ -2558,8 +2595,8 @@ export function CloudSessionChatSurface({
 	});
 	const directsEveryTurn = managesSession || lease.holding || collaboration?.steer === "any";
 	const canCancelQueuedMessage = useCallback(
-		(message: ConversationMessage) => Boolean(message.turnId && (directsEveryTurn || ownTurns.has(message.turnId))),
-		[directsEveryTurn, ownTurns],
+		(message: ConversationMessage) => Boolean(message.turnId && !heldSwitchTurns.has(message.turnId) && (directsEveryTurn || ownTurns.has(message.turnId))),
+		[directsEveryTurn, heldSwitchTurns, ownTurns],
 	);
 	const cancelQueuedOffered = !readOnly && session.isTerminated !== true;
 	const deletingTurnId = cancelQueued.isPending ? cancelQueued.variables : undefined;
@@ -2657,23 +2694,21 @@ export function CloudSessionChatSurface({
 			const response = await cloudSwitch.start(pick);
 			const transitionId = response?.transition?.id;
 			if (!transitionId || (receipt && !receipt.bind(transitionId))) throw new AoError(AGENT_SWITCH_FAILED, appI18n.t("agentSwitch.switchFailed"));
-			if (clientMessageId) settleSend(cloud.orgId, session.id, clientMessageId, { agentSwitch: { ...requested, transitionId } });
-			await cloudSwitch.finished(pick.harness, transitionId);
-			const targetKey = `cloud-chat-settings:${cloud.orgId}:${session.id}:${pick.harness}`;
-			const target = { key: targetKey, settings: readSettings(rememberAgentSwitchPick(targetKey, pick), pick.harness) };
-			if (settingsRef.current.key === targetKey) {
-				settingsRef.current = target;
-				manualSelectionRef.current.version++;
+			if (clientMessageId) {
+				try { localStorage.setItem(switchKey, JSON.stringify({ id: transitionId, approvalMode: pick.approvalMode })); } catch { /* Keep the mounted choice. */ }
+				settleSend(cloud.orgId, session.id, clientMessageId, { agentSwitch: { ...requested, transitionId } });
+			} else {
+				await cloudSwitch.finished(pick.harness, transitionId);
+				confirmPick(pick);
 			}
-			setSelected(target);
-			if (clientMessageId) settleSend(cloud.orgId, session.id, clientMessageId, { agentSwitch: { ...requested, transitionId, confirmed: true, awaitingProvider: true } });
-			void refreshCloudSessionLifecycle(queryClient);
 			return transitionId;
 		} finally {
 			setChoice((current) => current === choice ? undefined : current);
 		}
 	};
-	const displayedSwitch = switchingSend?.agentSwitch?.pick ?? pendingSwitch;
+	const displayedSwitch = useMemo<PendingAgentSwitch | undefined>(() => switchingSend?.agentSwitch?.pick ?? pendingSwitch ?? (runningSwitch?.targetHarness ? {
+		harness: runningSwitch.targetHarness, model: runningSwitch.targetModel, effort: runningSwitch.targetReasoningEffort,
+	} : undefined), [switchingSend, pendingSwitch, runningSwitch]);
 	const targetAgent = displayedSwitch?.harness;
 	const targetCatalog = useQuery({
 		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: cloud?.orgId ?? "", agent: targetAgent ?? "",
@@ -2697,7 +2732,9 @@ export function CloudSessionChatSurface({
 		: undefined;
 	const agentUnsettled = runningSwitch || accountSwitch.agentMismatch || modelsQuery.failureReason instanceof CloudAgentChanged ||
 		(!pendingSwitch && verifyingNative && modelsQuery.isFetching && lastSwitch?.sourceModel === settings.model);
-	const deliveryProblem = agentUnsettled ? appI18n.t("agentSwitch.switchingNow") : pickProblem;
+	const switchMessages = offering.features.includes(AGENT_SWITCH_MESSAGES_FEATURE);
+	const nextProblem = pendingSwitch && !switchMessages ? appI18n.t("agentSwitch.sendUnsupported") : pickProblem;
+	const deliveryProblem = agentUnsettled ? appI18n.t("agentSwitch.switchingNow") : nextProblem;
 	const switchBlock = switchingSend || agentUnsettled ? appI18n.t("agentSwitch.switchingNow") : undefined;
 	const delivery = { orgId: cloud?.orgId, sessionId: session.id, settingsKey, pendingSwitch, targetApproval, deliveryProblem, switchingSend };
 	const deliveryGuard = useRef(delivery);
@@ -2719,11 +2756,11 @@ export function CloudSessionChatSurface({
 		// A failed Setup is reported by the checklist while the start is failed, as a
 		// failed local start does; once a retry passes, only the Setup that passed stays.
 		const failedSetupDropped = withoutFailedSetupAttempts(projected.items, startFailed);
-		const items = withRunningAgentSwitch(failedSetupDropped, runningSwitch, sends);
+		const items = withRunningAgentSwitch(failedSetupDropped, runningSwitch, sends, heldSwitchTurns);
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
-	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, fallbackEvents, history?.hasOlder, log, me, runningSwitch, sends, session, shownSettings, shownApprovalMode, startFailed, startStopped, steerNow]);
+	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, fallbackEvents, heldSwitchTurns, history?.hasOlder, log, me, runningSwitch, sends, session, shownSettings, shownApprovalMode, startFailed, startStopped, steerNow]);
 	// A queued message steered into the running turn (the queue's Steer). The
 	// control plane records the request and its outcome on the queued turn's
 	// events, so the chat reads them back after a remount: the message shows as
@@ -3161,7 +3198,7 @@ export function CloudSessionChatSurface({
 		// An error kept from an earlier worker is not this one's.
 		: workerConnected && modelsQuery.error instanceof Error && !isWorkerUnavailable(modelsQuery.error)
 			? `Model choices unavailable: ${modelsQuery.error.message}`
-			: switchingSend ? undefined : pickProblem;
+			: switchingSend ? undefined : nextProblem;
 	// Claude's model and effort as provider options, the shape local Claude Chat gets from its agent.
 	// Effort levels are named as the local chat and New Task name them ("Extra high" for xhigh).
 	const claudeOptions: ChatConfigOption[] = session.provider === "claude-code" && listedModels.length > 0 ? [
@@ -3723,7 +3760,7 @@ export function CloudSessionChatSurface({
 			// A turn held at the agent's own usage limit resumes; any other failed turn retries.
 			retryControl={heldLimitControl ?? chatControls.retryControl}
 			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : undefined}
-			nextMessageBlockedReason={switchBlock ?? (canSteer ? undefined : pickProblem)}
+			nextMessageBlockedReason={switchBlock ?? (canSteer ? undefined : nextProblem)}
 			onEditMessage={chatControls.onEditMessage}
 			editMessagePending={chatControls.editMessagePending}
 			editMessageError={chatControls.editMessageError}
@@ -3844,7 +3881,8 @@ export function CloudSessionChatSurface({
 				}} />
 			) : undefined}
 			queuedInChat={waitingInChat}
-			canSteerQueuedMessage={collaboration?.steer === "own" ? (message) => Boolean(message.turnId && ownTurns.has(message.turnId)) : undefined}
+			canSteerQueuedMessage={heldSwitchTurns.size || collaboration?.steer === "own" ? (message) => Boolean(message.turnId && !heldSwitchTurns.has(message.turnId) &&
+				(collaboration?.steer !== "own" || ownTurns.has(message.turnId))) : undefined}
 			steerHint={waitingInChat ? appI18n.t("chat.together.steerHint") : undefined}
 			canAnswerRequest={collaboration ? directsRequest : undefined}
 			settingsLocked={settingsLocked}
@@ -4029,6 +4067,7 @@ export function CloudSessionChatSurface({
 				if (showingSendSession()) setSwitchError(undefined);
 				const deliver = async () => {
 					if (arrival) await arrival();
+					if (recovery && target?.transitionId && !switchMessages) throw new Error(appI18n.t("agentSwitch.sendUnsupported"));
 					if (recovery && target?.transitionId) return sendMessage({ ...target, transitionId: target.transitionId });
 					if (!chosenSwitch) {
 						return sendMessage().then((sent) => {
@@ -4037,13 +4076,29 @@ export function CloudSessionChatSurface({
 							return sent;
 						});
 					}
-					return startPickedSwitch(chosenSwitch, clientMessageId, receipt).then(
-						(transitionId) => sendMessage({ ...(target ?? { harness: chosenSwitch.harness, model: chosenSwitch.model, effort: switchEffort(chosenSwitch), mode: cloud?.permissionMode, approvalMode: targetApproval }), transitionId }),
-						(error: unknown) => {
-							if (showingSendSession()) setSwitchError(error);
-							throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
-						},
-					);
+					const failed = (error: unknown): never => {
+						if (showingSendSession()) setSwitchError(error);
+						throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
+					};
+					const transitionId = await startPickedSwitch(chosenSwitch, clientMessageId, receipt).catch(failed);
+					const sent = await sendMessage({ ...(target ?? { harness: chosenSwitch.harness, model: chosenSwitch.model, effort: switchEffort(chosenSwitch), mode: cloud?.permissionMode, approvalMode: targetApproval }), transitionId });
+					const confirmed = await cloudSwitch.observe(transitionId, chosenSwitch.harness).catch(failed);
+					if (confirmed) {
+						try { localStorage.removeItem(switchKey); } catch { /* Storage is optional. */ }
+						confirmPick(chosenSwitch);
+					} else if (showingSendSession() && !closedRef.current && sent?.event) {
+						const turnId = eventTurnID(sent.event);
+						if (turnId) {
+							await invalidate();
+							const events = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", retryTarget.orgId, retryTarget.sessionId]);
+							const aborted = events?.find((event) => event.type === "chat.turn_aborted" && eventTurnID(event) === turnId && eventPayload(event).transitionId === transitionId);
+							if (aborted) failed(new Error(appI18n.t("agentSwitch.switchFailed")));
+						}
+					}
+					settleSend(retryTarget.orgId, retryTarget.sessionId, clientMessageId, { agentSwitch: confirmed ? {
+						pick: chosenSwitch, sourceHarness: session.provider, sourceModel: shownSettings.model, transitionId, confirmed, awaitingProvider: true,
+					} : undefined });
+					return sent;
 				};
 				// An archived session is restored by sending to it, as a local one is: the
 				// message goes once the control plane took the restore, and none goes if it

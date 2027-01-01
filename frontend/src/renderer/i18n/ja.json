@@ -689,6 +689,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}} はターミナルでは1つのタスクに答えると終了します。続けて使うにはチャットで切り替えてください。",
 	"agentSwitch.modeUnsupported": "{{agent}} はこのモードでは実行できません",
 	"agentSwitch.startsInMode": "{{agent}} は {{mode}} では実行できません。{{target}} で起動します。",
+	"agentSwitch.sendUnsupported": "この Cloud サーバーでは、エージェントの切り替えと同時にメッセージを送信することはまだできません。下書きを保存するか、現在のエージェントを選択してください。",
+	"agentSwitch.sharedModelUnavailable": "このセッションの {{agent}} アカウントでは {{model}} を利用できません。セッションの所有者に別のモデルを選択するよう依頼してください。",
 	"agentSwitch.switchFailed": "エージェントの切り替えに失敗しました",
 	"agentSwitch.switchAction": "切り替え",
 	"agentSwitch.switchingNow": "切り替え中…",

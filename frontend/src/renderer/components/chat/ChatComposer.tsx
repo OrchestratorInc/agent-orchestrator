@@ -2467,7 +2467,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 		// The chat already holds this message (or steer): it arrived though its answer was lost.
-		const observed = acceptedClientMessageIds?.has(delivery.clientMessageId);
+		const observed = !needsSwitchSelection(delivery) && acceptedClientMessageIds?.has(delivery.clientMessageId);
 		if (delivery.state !== "accepted" && !observed) return;
 		if (automaticDeliveryRecoveryAttempted.current === delivery.clientMessageId) return;
 		automaticDeliveryRecoveryAttempted.current = delivery.clientMessageId;
@@ -2551,7 +2551,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// The daemon took it; only the local record failed, so it isn't unsent.
 		if (textDraftPersistenceError === "chat.draft.recordMessageFailed") return;
 		// The effect above clears a send the chat already holds.
-		if (acceptedClientMessageIds?.has(durableDelivery.clientMessageId)) return;
+		if (!needsSwitchSelection(durableDelivery) && acceptedClientMessageIds?.has(durableDelivery.clientMessageId)) return;
 		flushPendingDraftPersist();
 		flushPendingDraftsForScope(draftScopeKey);
 		const result = parkChatComposerDelivery(draftScope, durableDelivery.clientMessageId);
@@ -2595,7 +2595,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 	// The chat holds the unsent message after all: its answer was lost, not the message.
 	useEffect(() => {
-		if (!draftScope || !unsent || !acceptedClientMessageIds?.has(unsent.clientMessageId)) return;
+		if (!draftScope || !unsent || needsSwitchSelection(unsent) || !acceptedClientMessageIds?.has(unsent.clientMessageId)) return;
 		const discarded = discardUnsentChatComposerDelivery(draftScope, unsent.clientMessageId);
 		if (discarded.ok) {
 			if (isEmptyStoredDraft(discarded.draft) && !unsavedText.current) clearFailedInactiveDraftWrite(draftScopeKey);

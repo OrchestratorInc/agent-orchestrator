@@ -6425,9 +6425,9 @@ paths:
                     $ref: "#/components/schemas/UserMessageEvent"
         "409":
           description: >-
-            AGENT_SWITCH_CHANGED: the requested switch is no longer the
-            current completed switch, another transition is in progress, or
-            the session no longer runs its target agent in Chat. No new
+            AGENT_SWITCH_CHANGED: the requested switch does not match
+            the active switch or the latest completed switch to the specified
+            Chat agent, or another transition is in progress. No new
             message was accepted. Keep the draft and check the agent before
             sending again.
             SESSION_MOVING: the session's work is moving to another machine.
@@ -13981,7 +13981,9 @@ components:
             (deleteSession with moveId, and cancelSessionMove),
             session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
-            from its prompt, turn-continue when a message can continue the
+            from its prompt, agent-switch-messages when Chat accepts a message
+            bound to an active or completed agent switch (expectedAgentSwitch),
+            turn-continue when a message can continue the
             turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this
             control plane offers @mentions of people and teams and comment
             threads (asides) in shared sessions, with the Threads view and its
@@ -18584,9 +18586,14 @@ components:
           additionalProperties: false
           required: [transitionId, harness]
           description: >-
-            For the message that requested an agent switch. Atomically accept
-            it only for this completed transition and target harness. A
-            matching retry of an accepted message returns the original event
+            Only when offering.features includes agent-switch-messages.
+            Atomically accept the message for this exact switch and target
+            harness in Chat. While the switch runs, hold the message until
+            successful completion. On cancellation, failure or rollback a
+            held message never runs and gets a chat.turn_aborted event with
+            this transitionId. After completion accept only while
+            the same switch is current and the agent still runs in Chat.
+            A matching retry of an accepted message returns the original event
             even after another switch. Omit for ordinary messages and never
             use with continuation. Older servers reject this field with 400.
             Do not retry without it.
@@ -24578,9 +24585,16 @@ components:
             senderDisplayName:
               type: string
               description: With senderSessionId, that session's name when the message was sent.
+            transitionId:
+              type: string
+              format: uuid
+              description: The exact switch this message requires (expectedAgentSwitch).
+            targetHarness:
+              $ref: "#/components/schemas/CloudAgentHarness"
             clientMessageId:
               type: string
               description: >-
+                For a switch message, the Idempotency-Key the sender provided.
                 With origin automation, what kind of message AO sent, by its
                 prefix: orchestrator-greeting: for the note that asks a new
                 orchestrator to open its chat, automation-run- (then the run's
@@ -25099,7 +25113,12 @@ components:
               format: uuid
             attempt:
               type: integer
-              minimum: 1
+              minimum: 0
+              description: Zero for a held message that never started.
+            transitionId:
+              type: string
+              format: uuid
+              description: The required agent switch failed or was cancelled before this message could run.
             error:
               type: string
             reason:
