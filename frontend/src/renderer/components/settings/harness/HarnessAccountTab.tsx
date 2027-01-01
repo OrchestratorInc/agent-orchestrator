@@ -23,9 +23,10 @@ import { PerplexityUsage } from "./PerplexityUsage";
 
 /** Install, update and login each own one row. While a job or login runs,
 	* the row that started it shows progress instead. */
-export function HarnessAccountTab({ details, upgrade, hostId, authWorkflowActive, signedIn, keyWarning, loginPanel, savedKeys, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onLogin, onConnect, onLogout, onVerify, onCloseAuth, onRetryAuth, onClearOverrideAndRecheck, onRecheckAuth, onTerminalState, onViewSessions, checkingAuth, onRefreshUsage }: {
+export function HarnessAccountTab({ details, upgrade, operation = details, hostId, authWorkflowActive, signedIn, keyWarning, loginPanel, savedKeys, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onLogin, onConnect, onLogout, onVerify, onCloseAuth, onRetryAuth, onClearOverrideAndRecheck, onRecheckAuth, onTerminalState, onViewSessions, checkingAuth, onRefreshUsage }: {
 	details: HarnessDetails;
 	upgrade?: HarnessDetails;
+	operation?: HarnessDetails;
 	hostId?: string;
 	/** A login or logout terminal is open for any harness. */
 	authWorkflowActive: boolean;
@@ -63,7 +64,6 @@ export function HarnessAccountTab({ details, upgrade, hostId, authWorkflowActive
 }) {
 	const { t } = useTranslation();
 	const { plan, isInstalled, authPlan, rowAuthWorkflow, authBusy } = details;
-	const operation = upgrade?.busy || upgrade?.failed ? upgrade : details;
 	const { job, failed } = operation;
 	const { installMethod, availableMethods, failed: installFailed } = upgrade ?? details;
 	const availableVersion = upgrade ? "v2" : details.updateAvailable ? versionLabel(details.advisory!.latestVersion!) : undefined;
@@ -90,7 +90,9 @@ export function HarnessAccountTab({ details, upgrade, hostId, authWorkflowActive
 	// Progress reads as a solid state, not a greyed-out action.
 	const progress = (label: string) => <span role="status"><Button type="button" size="default" variant="secondary" className="min-w-20 disabled:opacity-100" loading>{label}</Button></span>;
 	const progressAction = progress(operation.progressLabel);
-	const localUpdate = details.showUpdate && !details.needsLogin && details.canUpdate;
+	const showUpdate = details.showUpdate && !details.needsLogin;
+	const localUpdate = showUpdate && details.canUpdate;
+	const manualUpdate = showUpdate && !localUpdate && plan?.documentationUrl ? () => void aoBridge.app.openExternal(plan.documentationUrl) : undefined;
 	const updateButton = <Button type="button" data-harness-primary-action="" size="default" variant={updateBlocked ? "secondary" : undefined} className="min-w-20" onClick={onUpdate}>
 		{blockedBy ? t("settings.harness.viewSessions", { count: blockedBy.count })
 			: t(failed && details.currentOperation === "update" ? "settings.harness.retryUpdate" : "settings.harness.update")}
@@ -100,7 +102,8 @@ export function HarnessAccountTab({ details, upgrade, hostId, authWorkflowActive
 		loading={!rowAuthWorkflow || ["running", "verifying", "closing"].includes(rowAuthWorkflow.phase)}>
 		{rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin") : rowAuthWorkflow?.action === "logout" ? t("settings.harness.logout") : rowAuthWorkflow?.action === "connect" ? t("settings.harness.perplexityConnect") : details.isSetupAction ? t("settings.harness.setup") : t("settings.harness.login")}
 	</Button>;
-	const patchLabel = upgrade && localUpdate ? t("settings.updates.updateTo", { version: versionLabel(details.advisory!.latestVersion!) }) : undefined;
+	const patchLabel = localUpdate ? t("settings.updates.updateTo", { version: versionLabel(details.advisory!.latestVersion!) })
+		: manualUpdate ? t("settings.harness.manualUpdate") : undefined;
 	const installationAction = operation.busy ? progressAction
 		: authBusy ? null
 		: !isInstalled || upgrade ? (
@@ -117,12 +120,12 @@ export function HarnessAccountTab({ details, upgrade, hostId, authWorkflowActive
 				<Button type="button" data-harness-primary-action="" size="default" className="min-w-20" onClick={() => onInstall(installMethod.id)}>
 					{installFailed ? t("settings.harness.retryInstall") : t(upgrade ? "settings.harness.upgrade" : "settings.harness.install")}
 				</Button>
-				{patchLabel ? <DropdownMenu>
+				{upgrade && patchLabel ? <DropdownMenu>
 					<DropdownMenuTrigger asChild>
 						<Button type="button" size="icon" variant="secondary" aria-label={patchLabel}><ChevronDown aria-hidden="true" /></Button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="end">
-						<DropdownMenuItem onSelect={onUpdate}>{patchLabel}</DropdownMenuItem>
+						<DropdownMenuItem onSelect={manualUpdate ?? onUpdate}>{patchLabel}</DropdownMenuItem>
 					</DropdownMenuContent>
 				</DropdownMenu> : null}
 			</span> : !details.installationPending && plan?.command ? <Button type="button" size="default" variant="secondary" className="min-w-20" onClick={() => onCopyCommand(plan.command!)}>
@@ -131,7 +134,7 @@ export function HarnessAccountTab({ details, upgrade, hostId, authWorkflowActive
 				<ExternalLink aria-hidden="true" />{t("settings.harness.installGuide")}
 			</Button> : null
 		) : localUpdate ? updateButton
-		: details.showUpdate && !details.needsLogin && plan?.documentationUrl ? <Button type="button" data-harness-primary-action="" size="default" variant="secondary" className="min-w-20" onClick={() => void aoBridge.app.openExternal(plan.documentationUrl)}>{t("settings.harness.manualUpdate")}</Button>
+		: manualUpdate ? <Button type="button" data-harness-primary-action="" size="default" variant="secondary" className="min-w-20" onClick={manualUpdate}>{t("settings.harness.manualUpdate")}</Button>
 		: null;
 	const canStartUnknownLogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && details.authStatus === "unknown");
 	const accountAction = authBusy ? authBusyAction

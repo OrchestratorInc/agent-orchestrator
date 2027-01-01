@@ -3178,21 +3178,26 @@ describe("HarnessSettingsSection", () => {
 		}));
 	});
 
-	it.each(["upgrade", "patch"])("keeps a manual OpenCode %s on the selected machine and major", async (action) => {
+	it.each(["upgrade", "patch", "manual patch", "failed patch"])("keeps the OpenCode %s on the selected machine and major", async (action) => {
 		const readiness = { agents: [
 			agentReadiness("opencode", "OpenCode", { installation: "installed", authentication: "authorized" }),
 			agentReadiness("opencode-v2", "OpenCode", { installation: "not_installed", authentication: "unknown" }),
 		] };
 		const installers = readiness.agents.map(({ id }) => ({
-			agentId: id, methods: [{ id: "npm", label: "npm", available: true, recommended: true, updateAvailable: true }],
+			agentId: id, documentationUrl: `https://example.test/${id}`,
+			methods: [{ id: "npm", label: "npm", available: true, recommended: true, updateAvailable: action !== "manual patch" }],
 		}));
-		const job = { target: action === "upgrade" ? "opencode-v2" : "opencode", method: "npm", status: "installing", startedAt: "2026-10-07T00:00:00Z" };
+		const job = {
+			target: action === "upgrade" ? "opencode-v2" : "opencode", method: "npm", startedAt: "2026-10-07T00:00:00Z",
+			...(action === "failed patch" ? { status: "failed", error: "Patch failed", output: "1.x output" } : { status: "installing" }),
+		};
+		const previous = action === "failed patch" ? [{ target: "opencode-v2", status: "failed", startedAt: "2026-10-06T00:00:00Z", error: "Upgrade failed" }] : [];
 		let started = false;
 		hostMocks.connected = ["remote-1"];
 		hostMocks.remoteGET.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/agents/readiness") return { data: readiness };
 			if (path === "/api/v1/agents/installers") return { data: { agents: installers } };
-			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: started ? [job] : [] } };
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: started ? [...previous, job] : previous } };
 			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [] } };
 			if (path === "/api/v1/agents/{agent}/update-advisory") return { data: {
 				agentId: "opencode", status: "behind_latest", currentVersion: "1.19.5", latestVersion: "1.19.6", maintenanceMethod: "npm",
@@ -3201,17 +3206,30 @@ describe("HarnessSettingsSection", () => {
 		});
 		const install = "/api/v1/agents/{agent}/install";
 		hostMocks.remotePOST.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/{agent}/verify") return { data: job };
 			if (path !== install) return { data: readiness };
 			started = true;
 			return { data: job };
 		});
-		try {
-			renderSection();
+		const openRemote = async () => {
+			const view = renderSection();
 			await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
 			await userEvent.click(screen.getByRole("menuitem", { name: "remote-1" }));
 			await within(await findListRow("opencode")).findByRole("img", { name: "v2 available" });
 			expect(document.querySelector('button[data-agent="opencode-v2"]')).toBeNull();
-			const page = within(await findAgentRow("opencode"));
+			return { page: within(await findAgentRow("opencode")), unmount: view.unmount };
+		};
+		try {
+			const { page, unmount } = await openRemote();
+			if (action === "manual patch") {
+				const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+				await userEvent.click(await page.findByRole("button", { name: "Update manually" }));
+				await userEvent.click(screen.getByRole("menuitem", { name: "Update manually" }));
+				expect(openExternal).toHaveBeenCalledWith("https://example.test/opencode");
+				expect(page.getByRole("button", { name: "Upgrade" })).toBeEnabled();
+				expect(started).toBe(false);
+				return;
+			}
 			const patch = await page.findByRole("button", { name: "Update to v1.19.6" });
 			expect(started).toBe(false);
 			if (action === "upgrade") {
@@ -3225,6 +3243,17 @@ describe("HarnessSettingsSection", () => {
 				body: action === "upgrade" ? { method: "npm", operation: "install" } : { method: "npm", operation: "update", expectedVersion: "1.19.6" },
 			}));
 			expect(apiClient.POST).not.toHaveBeenCalledWith(install, expect.anything());
+			if (action === "failed patch") {
+				await page.findByText("Patch failed");
+				await userEvent.click(page.getByRole("button", { name: "Show diagnostics" }));
+				expect(page.getByText("1.x output")).toBeInTheDocument();
+				unmount();
+				const { page: reopened } = await openRemote();
+				await reopened.findByText("Patch failed");
+				await userEvent.click(reopened.getByRole("button", { name: "Verify again" }));
+				expect(hostMocks.remotePOST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "opencode" } } });
+				return;
+			}
 			expect(page.queryByRole("button", { name: "Upgrade" })).toBeNull();
 		} finally {
 			hostMocks.connected = [];

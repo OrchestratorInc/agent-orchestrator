@@ -192,6 +192,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	};
 	// Operation identity is local to jobs started here; restored jobs use neutral copy.
 	const [operationAttempts, setOperationAttempts] = useState<Partial<Record<AgentId, OperationAttempt>>>({});
+	const [lastOpenCodeAction, setLastOpenCodeAction] = useState<AgentId>();
 	// The API has no durable update history. Only record verified updates we
 	// actually observed here; a restored job/check timestamp is not an update date.
 	const [lastUpdatedAt, setLastUpdatedAt] = useState<Partial<Record<AgentId, string>>>({});
@@ -478,6 +479,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const beginAction = (agentId: AgentId): boolean => {
 		if (pendingActions.current.has(agentId)) return false;
 		pendingActions.current.add(agentId);
+		if (otherOpenCode(agentId)) setLastOpenCodeAction(agentId);
 		setPendingAgentIds(new Set(pendingActions.current));
 		setNoticeError((current) => current?.agentId === agentId ? null : current);
 		return true;
@@ -948,7 +950,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const { agentId, rowAuthWorkflow } = details;
 		const upgrade = details.busy ? undefined : upgradeFor(agentId);
 		const installId = upgrade?.agentId ?? agentId;
-		const operationId = upgrade?.busy || upgrade?.failed ? installId : agentId;
+		const patchIsNewer = upgrade?.failed && details.job?.startedAt && upgrade.job?.startedAt
+			&& !actionErrors[agentId] && !actionErrors[installId] && details.job.startedAt !== upgrade.job.startedAt
+			? Date.parse(details.job.startedAt) > Date.parse(upgrade.job.startedAt)
+			: lastOpenCodeAction === agentId;
+		const operation = upgrade?.busy || (upgrade?.failed && !patchIsNewer) ? upgrade : details;
+		const operationId = operation.agentId;
 		const authPlan = agentAuthPlans.get(agentId);
 		const documentationOnly = authPlan?.launchMode === "documentation";
 		// Signing the computer's own login in (again) offers the custom base URL
@@ -957,6 +964,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		return <HarnessAccountTab
 			details={details}
 			upgrade={upgrade}
+			operation={operation}
 			hostId={hostId}
 			loginPanel={uiLoginAgent === agentId ? <HarnessLoginPanel
 				key={agentId}
