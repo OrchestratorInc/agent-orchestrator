@@ -193,10 +193,10 @@ func literalLogin(text string) bool {
 }
 
 // hasLogin is whether the words of one command have a login. What such a flag
-// means depends on the program: Docker's --user is a user and a group.
+// means depends on the program: the --user of docker run is a user and a group.
 func hasLogin(words []string) bool {
 	written := func(s string) bool { return s != "" && !strings.ContainsAny(s[:1], "$<{`") }
-	login, named, flags := false, false, loginFlag
+	login, container, flags := false, false, loginFlag
 	for i, word := range words {
 		program := word
 		if !strings.Contains(word, "://") {
@@ -204,31 +204,34 @@ func hasLogin(words []string) bool {
 		}
 		switch program {
 		case "docker", "podman", "nerdctl", "docker-compose":
-			// After a flag or an address, it is a file or a name and not the program.
-			if !named {
-				login, flags = false, containerLoginFlag
+			login, container = false, true
+		case "run", "exec", "create", "compose":
+			// Only now it is Docker, and not a file with its name: sudo, ssh or a shell can come before it.
+			if container {
+				container, flags = false, nil
 			}
 		case "curl":
-			flags = curlLoginFlag
+			container, flags = false, curlLoginFlag
 		case "login":
 			login = true
 		}
-		named = named || strings.HasPrefix(word, "-") || strings.Contains(word, "://") || flags != loginFlag
-		found := flags.FindStringSubmatch(word)
-		if found == nil {
-			continue
-		}
-		value := found[1]
-		if value == "" && i+1 < len(words) {
-			value = words[i+1]
-		}
-		if flags == containerLoginFlag {
-			if login && written(value) {
-				return true
+		valueOf := func(flag *regexp.Regexp) string {
+			found := flag.FindStringSubmatch(word)
+			if len(found) < 2 {
+				return ""
 			}
+			if found[1] == "" && i+1 < len(words) {
+				return words[i+1]
+			}
+			return found[1]
+		}
+		if login && written(valueOf(passwordFlag)) {
+			return true
+		}
+		if flags == nil {
 			continue
 		}
-		name, password, both := strings.Cut(value, ":")
+		name, password, both := strings.Cut(valueOf(flags), ":")
 		if both && (written(password) || password == "" && written(name)) {
 			return true
 		}
@@ -286,9 +289,9 @@ func apostrophe(word string) bool {
 // The flags that take a login, with its value when that is in the same word.
 // curl's can follow other short ones, as in -sSu.
 var (
-	loginFlag          = regexp.MustCompile(`^(?:-u|--user|--proxy-user)(?:=(.*))?$`)
-	curlLoginFlag      = regexp.MustCompile(`^(?:--user|--proxy-user|-[a-zA-Z#0-9]*?[uU])=?(.*)$`)
-	containerLoginFlag = regexp.MustCompile(`^-p=?(.*)$`)
+	loginFlag     = regexp.MustCompile(`^(?:-u|--user|--proxy-user)(?:=(.*))?$`)
+	curlLoginFlag = regexp.MustCompile(`^(?:--user|--proxy-user|-[a-zA-Z#0-9]*?[uU])=?(.*)$`)
+	passwordFlag  = regexp.MustCompile(`^-p=?(.*)$`)
 )
 
 func unsafeValue(value any) string {

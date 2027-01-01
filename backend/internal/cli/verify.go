@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
@@ -182,6 +183,21 @@ func newVerifyAskCommand() *cobra.Command {
 	}
 }
 
+// takePerson waits until no other test of this session has its person.
+func takePerson(ctx context.Context, lockDir string, log io.Writer) (next func(), err error) {
+	session := os.Getenv("AO_SESSION_ID")
+	if session == "" {
+		return func() {}, nil
+	}
+	lock, err := datadirlock.WaitNamed(ctx, lockDir, "person-"+url.PathEscape(session)+".lock", func(int) {
+		_, _ = fmt.Fprintln(log, "Another ao verify of this session has the person's attention. Waiting for it to finish...")
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = lock.Release() }, nil
+}
+
 // showApp shows the running app to the person who takes part in its test. hide
 // gives the session's Browser tab back what it showed before.
 func (c *commandContext) showApp(ctx context.Context, log io.Writer, address string) (hide func()) {
@@ -315,6 +331,14 @@ func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, run ver
 		return usageError{err}
 	}
 	run.checkout = root
+	if run.show != nil {
+		// The session has one Browser tab: with two apps in it, the person would end up at one that stopped.
+		next, err := takePerson(ctx, verify.LockDir(dataDir), log)
+		if err != nil {
+			return err
+		}
+		defer next()
+	}
 	var result *verify.Result
 	if run.url == "" && !run.asIs {
 		var remove func()

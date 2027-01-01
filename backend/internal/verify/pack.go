@@ -57,7 +57,7 @@ func Pack(ctx context.Context, root string, changes []With, objects io.Writer) (
 		return packed, err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	changed, err := Git(ctx, root, "status", "--porcelain")
+	changed, err := changedFiles(ctx, root)
 	if err != nil {
 		return packed, err
 	}
@@ -197,14 +197,25 @@ func Unpack(ctx context.Context, lockDir, dir string, packed Packed, objects io.
 	if branch, err := Git(ctx, clone, "symbolic-ref", "--short", "HEAD"); err == nil {
 		_, _ = Git(ctx, clone, "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
 	}
-	remove = func() {
+	discard := func() {
 		cleanup := context.WithoutCancel(ctx)
 		_, _ = Git(cleanup, clone, "worktree", "remove", "--force", dir)
 		_ = os.RemoveAll(dir)
+		for _, note := range []string{copyNote, keptNote} {
+			_ = os.Remove(filepath.Join(filepath.Dir(dir), note))
+		}
 		_, _ = Git(cleanup, clone, "worktree", "prune")
 	}
-	remove() // what a run that was killed left
+	remove = func() {
+		if !kept(dir) {
+			discard()
+		}
+	}
+	discard() // what an earlier run left
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return nil, err
+	}
+	if err := noteCopy(dir, ""); err != nil {
 		return nil, err
 	}
 	if _, err := Git(ctx, clone, "worktree", "add", "--quiet", "--detach", dir, packed.Commit); err != nil {

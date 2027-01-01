@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"slices"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -101,15 +102,17 @@ func forwardPort(ctx context.Context, port int, dial func(context.Context) (net.
 	}
 	context.AfterFunc(ctx, func() { _ = listener.Close() })
 	return listener.Addr().String(), func() error {
+		var open sync.WaitGroup
 		for {
 			local, err := listener.Accept()
 			if errors.Is(err, net.ErrClosed) {
+				open.Wait()
 				return nil // ctx ended
 			}
 			if err != nil {
 				return err
 			}
-			go func() {
+			open.Go(func() {
 				defer func() { _ = local.Close() }()
 				remote, err := dial(ctx)
 				if err != nil {
@@ -124,7 +127,7 @@ func forwardPort(ctx context.Context, port int, dial func(context.Context) (net.
 				case <-ended:
 				case <-ctx.Done():
 				}
-			}()
+			})
 		}
 	}, nil
 }

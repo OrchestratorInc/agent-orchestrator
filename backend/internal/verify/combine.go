@@ -107,13 +107,18 @@ func throwaway(ctx context.Context, root string) (dir string, remove func(), err
 	}
 	dir = filepath.Join(parent, strings.TrimSuffix(filepath.Base(root), ".git"))
 	remove = func() {
-		cleanup := context.WithoutCancel(ctx)
-		_, _ = Git(cleanup, root, "worktree", "remove", "--force", dir)
-		_ = os.RemoveAll(parent)
-		_, _ = Git(cleanup, root, "worktree", "prune")
+		if !kept(dir) {
+			removeCopy(ctx, dir)
+		}
 	}
-	if _, err = Git(ctx, root, "worktree", "add", "--no-checkout", "--detach", dir, "HEAD"); err != nil {
-		remove()
+	// Not root: that can be a copy too, and gone before this one.
+	repository, err := Git(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err = errors.Join(err, noteCopy(dir, repository)); err == nil {
+		_, err = Git(ctx, root, "worktree", "add", "--no-checkout", "--detach", dir, "HEAD")
+	}
+	if err != nil {
+		removeCopy(ctx, dir)
+		_ = os.RemoveAll(parent)
 		return "", nil, err
 	}
 	return dir, remove, nil

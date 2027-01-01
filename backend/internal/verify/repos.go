@@ -217,7 +217,7 @@ func CheckOutRepos(ctx context.Context, root, lockDir string, repos, given map[s
 			if repo.Dir, err = Git(ctx, dir, "rev-parse", "--show-toplevel"); err != nil {
 				return nil, remove, fmt.Errorf("%s: %w", name, err)
 			}
-			changed, statusErr := Git(ctx, repo.Dir, "status", "--porcelain")
+			changed, statusErr := changedFiles(ctx, repo.Dir)
 			repo.Dirty = statusErr == nil && changed != ""
 		} else {
 			clone, cloneErr := cloneBeside(ctx, root, filepath.Join(lockDir, "repos"), repo.Repository)

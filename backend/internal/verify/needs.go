@@ -52,7 +52,7 @@ func Lacks(ctx context.Context, need string) string {
 	if _, err := exec.LookPath(Docker); err != nil {
 		return "Docker is not installed on this machine"
 	}
-	ctx, cancel := context.WithTimeout(ctx, dockerTimeout)
+	ctx, cancel := context.WithTimeout(ctx, dockerStartTimeout)
 	defer cancel()
 	if out, err := shell(ctx, "docker version --format '{{.Server.Version}}'").CombinedOutput(); err != nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")

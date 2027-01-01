@@ -167,6 +167,7 @@ until ao browser wait --text "Approved"; do sleep 1; done
   another machine. Use it when the person wants to take part. Tell them first
   what they will be asked and to open the Browser tab, then run it in the
   background and pass on each `YOUR TURN` line.
+- Two such runs of one session take turns: it has one Browser tab.
 - The person has a browser of their own. The video shows the test's browser, so
   their clicks are in it only when the recipe's page is a shared screen, such as
   a desktop app's.

@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +42,11 @@ const (
 
 // dockerTimeout bounds a question to Docker.
 const dockerTimeout = 10 * time.Second
+
+// dockerStartTimeout is how long Docker may take to answer at first: a new Cloud
+// session's starts on the first question, once the machine's disk is there. One
+// that is not running refuses at once.
+const dockerStartTimeout = 3 * time.Minute
 
 // turn waits until no other run holds name. taken says what the other run does.
 func (o *Options) turn(ctx context.Context, name, taken string) (release func(), err error) {
@@ -168,8 +175,13 @@ func stopUnfinished(ctx context.Context, marker string, env []string, log io.Wri
 		return
 	}
 	var left unfinished
-	if json.Unmarshal(data, &left) == nil && strings.TrimSpace(left.Stop) != "" {
-		_, _ = fmt.Fprintf(log, "Cleaning up after a run of %s that was killed...\n", left.Root)
+	var copies []string
+	known := json.Unmarshal(data, &left) == nil
+	if known {
+		copies = append(slices.Collect(maps.Values(left.Repos)), left.Root)
+	}
+	if known && strings.TrimSpace(left.Stop) != "" {
+		_, _ = fmt.Fprintf(log, "Stopping the app that an earlier run of %s left...\n", left.Root)
 		_, statErr := os.Stat(left.Root)
 		if statErr != nil {
 			// Docker Compose finds a project by its name alone.
@@ -191,4 +203,7 @@ func stopUnfinished(ctx context.Context, marker string, env []string, log io.Wri
 		}
 	}
 	_ = os.Remove(marker)
+	for _, dir := range copies {
+		removeCopy(ctx, dir)
+	}
 }

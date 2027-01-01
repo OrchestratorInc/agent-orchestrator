@@ -29,6 +29,7 @@ printf '%s\n' '#!/bin/sh' 'case "$1" in' \
 	'    if [ -n "${TEST_AO_READY_FOR_TARGET:-}" ] && [ "$(readlink "$TEST_AO_HOST_ROOT/current")" = "$TEST_AO_READY_FOR_TARGET" ]; then' \
 	'      TEST_AO_STATE=ready TEST_AO_EXE="$TEST_AO_HOST_ROOT/current/resources/daemon/ao"' \
 	'    fi' \
+	'    if [ "${TEST_AO_STATE:-}" != ready ]; then case "${TEST_AO_BROKEN_STATUS:-}" in exit) exit 1 ;; text) echo "panic: no database"; exit 0 ;; esac; fi' \
 	'    printf '\''{"state":"%s","executablePath":"%s"}\n'\'' "${TEST_AO_STATE:-stopped}" "${TEST_AO_EXE:-}" ;;' \
 	'  remote|remote-host)' \
 	'    [ "$1" = remote ] && [ -n "${TEST_AO_LEGACY:-}" ] && exit 1' \
@@ -437,15 +438,15 @@ PY
 		good="$(readlink "$tmp/host/current")"
 		copy="$data/backups/ao-before-host-update.db"
 		args=(--upgrade)
-		for outcome in fails works; do
+		for outcome in fails exit text works; do
 			rm -f "$tmp/systemctl.log" "$data"/ao.db*
 			python3 "$tmp/db.py" "$data/ao.db" create
 			result=0
 			# The shell of the upgrade does not know the data folder: the installed service does.
-			if [[ "$outcome" == fails ]]; then run TEST_AO_READY_FOR_TARGET="$good" || result=$?; else run TEST_AO_READY_AFTER_INSTALL=1 || result=$?; fi
+			if [[ "$outcome" != works ]]; then run TEST_AO_READY_FOR_TARGET="$good" TEST_AO_BROKEN_STATUS="$outcome" || result=$?; else run TEST_AO_READY_AFTER_INSTALL=1 || result=$?; fi
 			now="$(python3 "$tmp/db.py" "$data/ao.db" columns)"
 			log="$(tr '\n' ',' < "$tmp/systemctl.log")"
-			if [[ "$outcome" == fails ]]; then
+			if [[ "$outcome" != works ]]; then
 				[[ "$result" != 0 && "$(readlink "$tmp/host/current")" == "$good" ]] || { cat "$tmp/out" >&2; printf 'the failed release stayed\n' >&2; exit 1; }
 				[[ "$now" == "1 1" && "$log" == "stop,restart 1 1,stop,restart 1 1," ]] || { printf 'a failed upgrade left the changed database: %s, %s\n' "$now" "$log" >&2; exit 1; }
 			else

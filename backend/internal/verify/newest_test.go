@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,7 +108,9 @@ func TestWhichBaseIsMerged(t *testing.T) {
 		"another branch":      {branch: "release", origin: origin, has: "app.txt=release", lacks: "new.txt"},
 		"a branch not there":  {branch: "typo", origin: origin, has: "app.txt=one", lacks: "new.txt", problem: true},
 		"an origin not there": {origin: filepath.Join(gone, "nothing"), has: "flow.sh=true", lacks: "new.txt", problem: true},
+		"more than a name":    {branch: "main:refs/heads/other", origin: origin, has: "app.txt=one", lacks: "new.txt", problem: true},
 		"no origin":           {has: "flow.sh=true", lacks: "new.txt", none: true},
+		"a branch, no origin": {branch: "release", has: "app.txt=one", lacks: "new.txt", problem: true},
 	} {
 		mustGit(t, root, "config", "remote.origin.url", "file://"+test.origin)
 		if test.origin == "" {
@@ -127,6 +130,51 @@ func TestWhichBaseIsMerged(t *testing.T) {
 		if test.origin == "" {
 			mustGit(t, root, "remote", "add", "origin", "file://"+origin)
 		}
+	}
+}
+
+// A copy shares the branches of the person's clone.
+func TestABaseWritesToNoBranch(t *testing.T) {
+	_, root := behind(t)
+	for _, there := range []bool{false, true} {
+		if there {
+			mustGit(t, root, "branch", "other", "main")
+		}
+		before := mustGit(t, root, "for-each-ref", "refs/heads")
+		_, remove, source, err := WithNewest(t.Context(), root, "main:refs/heads/other")
+		if err != nil {
+			t.Fatal(err)
+		}
+		remove()
+		if after := mustGit(t, root, "for-each-ref", "refs/heads"); after != before || source.Base.Problem != "that is not the name of a branch" {
+			t.Errorf("other is there = %v: base %+v, the branches went from\n%s\nto\n%s", there, source.Base, before, after)
+		}
+	}
+}
+
+// A person can hide new files from their own git status.
+func TestACopyHasANewFileThatGitStatusHides(t *testing.T) {
+	origin := repository(t)
+	commit(t, origin, ".gitignore", "*.env\n")
+	root := filepath.Join(t.TempDir(), "shop")
+	mustGit(t, origin, "clone", "-q", "file://"+origin, root)
+	mustGit(t, root, "config", "status.showUntrackedFiles", "no")
+	for _, name := range []string{"flow.sh", "my.env"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("new"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, remove, source, err := WithNewest(t.Context(), root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	if got := contents(dir); got != "app.txt=one; flow.sh=new" || !source.Dirty {
+		t.Errorf("the copy has %s, dirty = %v", got, source.Dirty)
+	}
+	packed, err := Pack(t.Context(), root, nil, io.Discard)
+	if err != nil || packed.Tree == "" {
+		t.Errorf("another machine would not get it: %+v, %v", packed, err)
 	}
 }
 

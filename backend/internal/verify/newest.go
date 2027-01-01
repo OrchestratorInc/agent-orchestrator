@@ -38,7 +38,7 @@ func SourceOf(ctx context.Context, root string) (source Source, err error) {
 		return source, err
 	}
 	source.Branch, _ = Git(ctx, root, "branch", "--show-current")
-	changed, err := Git(ctx, root, "status", "--porcelain")
+	changed, err := changedFiles(ctx, root)
 	source.Dirty = changed != ""
 	return source, err
 }
@@ -86,13 +86,22 @@ func WithNewest(ctx context.Context, root, branch string) (dir string, remove fu
 }
 
 // newestBase fetches branch from the origin of the throwaway copy at dir. It is
-// nil without an origin.
+// nil when nobody named a branch and there is no origin.
 func newestBase(ctx context.Context, dir, branch string) *Base {
 	if origin, _ := Git(ctx, dir, "config", "--get", "remote.origin.url"); origin == "" {
-		return nil
+		if branch == "" {
+			return nil
+		}
+		return &Base{Branch: branch, Problem: "this repository has no origin"}
 	}
 	base := &Base{Branch: branch}
-	if branch == "" {
+	if branch != "" {
+		// More than a name, such as main:refs/heads/other, would also write to the clone's own branches.
+		if _, err := Git(ctx, dir, "check-ref-format", branchRef+branch); err != nil {
+			base.Problem = "that is not the name of a branch"
+			return base
+		}
+	} else {
 		// As in "ref: refs/heads/main	HEAD".
 		listed, err := Git(ctx, dir, "ls-remote", "--symref", "origin", "HEAD")
 		if err != nil {

@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
@@ -36,6 +37,8 @@ type browserTab struct {
 	mu       sync.Mutex
 	url      string
 	revision int
+	// restored is called when it shows the agent's own preview again.
+	restored func()
 }
 
 func (b *browserTab) show(url string) {
@@ -63,6 +66,9 @@ func (b *browserTab) serve(t *testing.T, w http.ResponseWriter, r *http.Request,
 	b.mu.Unlock()
 	if shown.URL != "" && shown.URL != agentsPreview {
 		opened(shown.URL)
+	}
+	if shown.URL == agentsPreview && b.restored != nil {
+		b.restored()
 	}
 	return true
 }
@@ -228,7 +234,15 @@ func TestAPersonTakesPartInATest(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	root := shopCheckout(t, runningApp(t))
+	root := shopCheckout(t, strings.TrimSuffix(runningApp(t), "}")+`,"stop":"touch $AO_VERIFY_OPTION.stopped"}`)
+	restored := 0
+	tab.restored = func() {
+		restored++
+		if _, err := os.Stat(did + ".stopped"); err == nil {
+			t.Error("the app was hidden only after it stopped: its port could be another's by then")
+		}
+	}
+	t.Cleanup(func() { tab.restored = nil })
 	script := "#!/bin/sh\n[ \"$AO_VERIFY_WITH_ME\" ] || exit 5\nfor i in $(seq 200); do [ \"$(cat \"$AO_VERIFY_OPTION\" 2>/dev/null)\" = committed ] && exit 0; sleep 0.05; done; exit 6\n"
 	if err := os.WriteFile(filepath.Join(root, "person.sh"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -236,7 +250,7 @@ func TestAPersonTakesPartInATest(t *testing.T) {
 	t.Setenv("AO_VERIFY_OPTION", did)
 	t.Setenv("AO_SESSION_ID", "shop-1")
 	for machine, before := range map[string]string{"build box": agentsPreview, "here": ""} {
-		_ = os.Remove(did)
+		_, _ = os.Remove(did), os.Remove(did+".stopped")
 		tab.show(before)
 		dir := t.TempDir()
 		out, _, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--on", machine, "--out", dir, "--", "./person.sh")
@@ -250,6 +264,9 @@ func TestAPersonTakesPartInATest(t *testing.T) {
 		if tab.url != before {
 			t.Errorf("%s: the Browser tab shows %q after the run, want %q", machine, tab.url, before)
 		}
+	}
+	if _, err := os.Stat(did + ".stopped"); err != nil || restored != 1 {
+		t.Errorf("stopped: %v, given back %d times", err, restored)
 	}
 	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", "here", "--out", t.TempDir(), "--", "./person.sh"); err == nil || !strings.Contains(out, "exit status 5") {
 		t.Errorf("nobody takes part: err = %v\n%s", err, out)
@@ -381,15 +398,17 @@ func TestTheAppIsNotForwardedWhileTheReportArrives(t *testing.T) {
 		}
 		for range 100 {
 			open, err := net.Dial("tcp", address.Host) //nolint:noctx // on this computer
-			if gone = err != nil; gone {
+			if gone = err != nil; !gone {
+				_ = open.Close()
+			}
+			tab.mu.Lock()
+			after = tab.url
+			tab.mu.Unlock()
+			if gone && after == agentsPreview {
 				break
 			}
-			_ = open.Close()
 			time.Sleep(50 * time.Millisecond)
 		}
-		tab.mu.Lock()
-		after = tab.url
-		tab.mu.Unlock()
 		return nil
 	}, func(address string) { shown = address })
 	shopCheckout(t, runningApp(t))
@@ -401,6 +420,99 @@ func TestTheAppIsNotForwardedWhileTheReportArrives(t *testing.T) {
 	}
 	if shown == "" || !gone || after != agentsPreview {
 		t.Errorf("shown at %q; while the report arrives: gone = %v, the Browser tab shows %q", shown, gone, after)
+	}
+}
+
+// Another run's app can take the port as soon as this one's is stopped, long
+// before the result is here.
+func TestThePersonNeverReachesTheNextAppOnThePort(t *testing.T) {
+	serve := func(listener net.Listener, text string) *http.Server {
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, text) }), ReadHeaderTimeout: time.Minute}
+		go func() { _ = server.Serve(listener) }()
+		t.Cleanup(func() { _ = server.Close() })
+		return server
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // on this computer
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := listener.Addr().String()
+	mine := serve(listener, "mine")
+	client := &http.Client{Timeout: 5 * time.Second} // keeps its connection, as a browser does
+	get := func(address string) string {
+		res, err := client.Get(address) //nolint:noctx // on this computer
+		if err != nil {
+			return ""
+		}
+		defer func() { _ = res.Body.Close() }()
+		page, _ := io.ReadAll(res.Body)
+		return string(page)
+	}
+	shown, during, hidden, next, after := "", "", "", "", "not asked"
+	aRemoteHostThat(t, func(ctx context.Context, conn io.ReadWriter) error {
+		said := make(chan string, 1)
+		if err := aPeer(t, said, verifyFrame{Protocol: verifyProtocol}, verifyFrame{App: "http://" + at + "/"})(ctx, conn); err != nil {
+			return err
+		}
+		during = get(shown)
+		if err := json.NewEncoder(conn).Encode(verifyFrame{Hide: true}); err != nil {
+			return err
+		}
+		if _, err := bufio.NewReader(conn).ReadString('\n'); err != nil {
+			return err
+		}
+		tab.mu.Lock()
+		hidden = tab.url
+		tab.mu.Unlock()
+		_ = mine.Close()
+		again, err := net.Listen("tcp", at) //nolint:noctx // on this computer
+		if err != nil {
+			return err
+		}
+		serve(again, "another's")
+		next, after = get("http://"+at+"/"), get(shown)
+		return json.NewEncoder(conn).Encode(verifyFrame{Result: &verify.Result{OK: true}})
+	}, func(address string) { shown = address })
+	shopCheckout(t, runningApp(t))
+	t.Setenv("AO_SESSION_ID", "shop-1")
+	tab.show(agentsPreview)
+	_, _, _ = executeCLI(t, noBrowserProgram, "verify", "--with-me", "--out", t.TempDir(), "--", "true")
+	if during != "mine" || next != "another's" || after != "" || hidden != agentsPreview {
+		t.Errorf("shown at %q: %q during the test, then %q while the port has %q; the Browser tab shows %q", shown, during, after, next, hidden)
+	}
+}
+
+// A session has one Browser tab, so its person takes part in one test at a time.
+func TestTwoTestsDoNotShareAPerson(t *testing.T) {
+	opened := make(chan string, 1)
+	aRemoteHost(t, true, func(address string) { opened <- address })
+	shopCheckout(t, runningApp(t))
+	t.Setenv("AO_SESSION_ID", "shop-1")
+	tab.show(agentsPreview)
+	_, dataDir, _, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := takePerson(t.Context(), verify.LockDir(dataDir), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan string, 1)
+	dir := t.TempDir()
+	go func() {
+		out, _, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--on", "here", "--out", dir, "--", "true")
+		ended <- fmt.Sprintf("%v\n%s", err, out)
+	}()
+	select {
+	case address := <-opened:
+		t.Errorf("%s is shown beside the first test's app", address)
+	case said := <-ended:
+		t.Errorf("the second test did not wait: %s", said)
+	case <-time.After(time.Second):
+	}
+	first()
+	if said := <-ended; !strings.HasPrefix(said, "<nil>") || !strings.Contains(said, "has the person's attention. Waiting") || len(opened) != 1 || tab.url != agentsPreview {
+		t.Errorf("the second test: %s\nthe Browser tab shows %q", said, tab.url)
 	}
 }
 
@@ -495,6 +607,20 @@ func TestAReportArrivesWholeOrNotAtAll(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(out, ".a*")); len(left) > 0 {
 		t.Errorf("left %v", left)
+	}
+	// A file that cannot be put there leaves the older report whole.
+	put(out, "report.html", "an older run's")
+	put(out, "test.log", "an older run's log")
+	put(folder, "test.log/part", "new")
+	put(folder, "zz/last", "new")
+	put(out, "zz", "in the way")
+	if _, err := deliver(t, folder, out, result, 0); err == nil {
+		t.Error("no error for a file that cannot be put there")
+	}
+	for name, want := range map[string]string{"report.html": "an older run's", "test.log": "an older run's log", "zz": "in the way", "more/page.txt": "page"} {
+		if text, _ := os.ReadFile(filepath.Join(out, name)); string(text) != want {
+			t.Errorf("after a failure: %s = %q", name, text)
+		}
 	}
 	if os.Getuid() != 0 && !strings.Contains(log, `Not sent with the report: "00-extra" (permission denied)`) {
 		t.Errorf("log = %q", log)
@@ -656,7 +782,7 @@ func TestVerifyTestsTheChangeWithTheNewestMain(t *testing.T) {
 			t.Errorf("%s: --as-is: err = %v\n%s", machine, err, out)
 		}
 	}
-	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--base", "typo", "--out", t.TempDir()); ExitCode(err) != 2 || !strings.Contains(err.Error(), "origin's typo") {
+	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--base", "typo", "--out", t.TempDir()); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--base typo: ") {
 		t.Errorf("a base that is not there: err = %v", err)
 	}
 	land("committed.txt", "main's own")
@@ -667,6 +793,17 @@ func TestVerifyTestsTheChangeWithTheNewestMain(t *testing.T) {
 	}
 	if page, _ := os.ReadFile(filepath.Join(dir, "report.html")); !strings.Contains(string(page), "both change committed.txt") {
 		t.Error("the report does not name the conflict")
+	}
+	// Without an origin there is no newest main, which is fine until somebody asks for a branch.
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", root, "remote", "remove", "origin").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", "here", "--out", t.TempDir(), "--", "./flow.sh"); err != nil {
+		t.Errorf("no origin: err = %v\n%s", err, out)
+	}
+	out, _, err = executeCLI(t, noBrowserProgram, "verify", "--on", "here", "--base", "release", "--out", t.TempDir(), "--", "./flow.sh")
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), "--base release: this repository has no origin") || strings.Contains(out, "Start the app") {
+		t.Errorf("--base without an origin: err = %v\n%s", err, out)
 	}
 }
 

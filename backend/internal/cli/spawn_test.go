@@ -270,6 +270,10 @@ func TestSpawnReviewTurnsSwitchesOffBeforeClaim(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
 			_, _ = io.WriteString(w, authorizedAgentsJSON("codex"))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			var req spawnRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Review {
+				t.Errorf("spawn request = %#v err=%v, want a review", req, err)
+			}
 			_, _ = io.WriteString(w, `{"session":{"id":"demo-9","status":"idle"}}`)
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/sessions/demo-9/auto-inject-ci":
 			var req sessionAutoInjectCIRequest

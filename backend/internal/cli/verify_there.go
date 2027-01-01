@@ -83,6 +83,10 @@ type verifyFrame struct {
 	// App is the address there of the running app, for the person who takes part.
 	// The test starts once this computer answers with a verifyShown.
 	App string `json:"app,omitempty"`
+	// Hide comes when the test is over and before the app stops: its port can be
+	// another app's then. This computer answers with a verifyShown once nothing
+	// here leads there.
+	Hide bool `json:"hide,omitempty"`
 	// Result is followed by the files. The others are why there is none.
 	Result    *verify.Result `json:"result,omitempty"`
 	NotTested string         `json:"notTested,omitempty"`
@@ -94,8 +98,12 @@ type verifyShown struct {
 	Problem string `json:"problem,omitempty"`
 }
 
-// verifyShowTime is how long the other machine waits for that.
-const verifyShowTime = time.Minute
+// verifyShowTime is how long the other machine waits for that, and
+// verifyHideTime how long until the app is hidden again.
+const (
+	verifyShowTime = time.Minute
+	verifyHideTime = 15 * time.Second
+)
 
 // verifyKey is the name of a checkout's folder on the other machine.
 var verifyKey = regexp.MustCompile(`^[0-9a-f]{16}$`)
@@ -187,20 +195,24 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	}()
 	forwarding, stopForwarding := context.WithCancel(ctx)
 	var hide func()
+	var forwarded <-chan struct{}
 	// From the end of the test on, the app's port there can be another run's.
 	tested := sync.OnceFunc(func() {
+		stopForwarding()
+		if forwarded != nil {
+			<-forwarded
+		}
 		if hide != nil {
 			hide()
 		}
-		stopForwarding()
 	})
 	defer tested()
 	var show func(app string)
 	if run.show != nil {
 		show = func(app string) {
 			var shown verifyShown
-			address, err := there.forwardApp(forwarding, app, log)
-			if err == nil {
+			address, ended, err := there.forwardApp(forwarding, app, log)
+			if forwarded = ended; err == nil {
 				hide, err = run.show(log, address)
 			}
 			if err != nil {
@@ -225,30 +237,35 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	return result, nil
 }
 
-// forwardApp makes the app at this address of --host answer on this computer.
-func (c *commandContext) forwardApp(ctx context.Context, app string, log io.Writer) (string, error) {
+// forwardApp makes the app at this address of --host answer on this computer
+// until ctx ends. ended closes once no connection is left.
+func (c *commandContext) forwardApp(ctx context.Context, app string, log io.Writer) (local string, ended <-chan struct{}, err error) {
 	address, err := url.Parse(app)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	port, err := strconv.Atoi(cmp.Or(address.Port(), map[string]string{"http": "80", "https": "443"}[address.Scheme]))
 	if err != nil {
-		return "", fmt.Errorf("%s has no port", app)
+		return "", nil, fmt.Errorf("%s has no port", app)
 	}
 	dial := func(ctx context.Context) (net.Conn, error) { return c.dialHostLoopback(ctx, port) }
 	// Say now that it cannot be reached, not when the person opens it.
 	first, err := dial(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	_ = first.Close()
 	host, serve, err := forwardPort(ctx, port, dial, log)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	go func() { _ = serve() }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = serve()
+	}()
 	address.Host = host
-	return address.String(), nil
+	return address.String(), done, nil
 }
 
 // receiveVerify prints the output of the test that runs at the other end of
@@ -284,6 +301,10 @@ func receiveVerify(conn net.Conn, log io.Writer, outDir string, show func(app st
 		_, _ = io.WriteString(log, frame.Log)
 		if frame.App != "" && show != nil {
 			show(frame.App)
+		}
+		if frame.Hide {
+			tested()
+			_ = json.NewEncoder(conn).Encode(verifyShown{}) // a connection that ended says so when it is read
 		}
 		if frame.Result != nil {
 			tested()
@@ -476,7 +497,14 @@ func (c *commandContext) verifyOrdered(ctx context.Context, dataDir string, in *
 				if answer.Problem != "" {
 					return nil, errors.New(answer.Problem)
 				}
-				return nil, nil
+				return func() {
+					log.send(verifyFrame{Hide: true})
+					select {
+					case <-shown:
+					case <-time.After(verifyHideTime):
+					case <-ctx.Done():
+					}
+				}, nil
 			case <-time.After(verifyShowTime):
 				return nil, errors.New("the other computer did not say that it shows the app")
 			case <-ctx.Done():
@@ -637,12 +665,40 @@ func unpackFiles(in io.Reader, outDir string, result *verify.Result) (unread []s
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+	return unread, publish(root, filepath.Base(arriving), names)
+}
+
+// publish moves the files from the folder arriving of root to root, all of them
+// or none. What has such a name there goes, as an older run's report.
+func publish(root *os.Root, arriving string, names []string) (err error) {
+	// Below arriving, so that it goes with it.
+	replaced := filepath.Join(arriving, ".replaced")
+	var undo []func()
+	defer func() {
+		if err != nil {
+			for _, back := range slices.Backward(undo) {
+				back()
+			}
+		}
+	}()
+	move := func(from, to string) error {
+		if err := errors.Join(root.MkdirAll(filepath.Dir(to), 0o755), root.Rename(from, to)); err != nil {
+			return err
+		}
+		undo = append(undo, func() { _ = root.Rename(to, from) })
+		return nil
+	}
 	for _, name := range names {
-		if err := errors.Join(root.MkdirAll(filepath.Dir(name), 0o755), root.Rename(filepath.Join(filepath.Base(arriving), name), name)); err != nil {
-			return nil, err
+		if _, statErr := root.Lstat(name); statErr == nil {
+			if err := move(name, filepath.Join(replaced, name)); err != nil {
+				return err
+			}
+		}
+		if err := move(filepath.Join(arriving, name), name); err != nil {
+			return err
 		}
 	}
-	return unread, nil
+	return nil
 }
 
 // unpackInto puts the files of the tar in dir, and none outside it.

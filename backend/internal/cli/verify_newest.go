@@ -38,8 +38,8 @@ func (c *commandContext) withNewest(ctx context.Context, log io.Writer, root str
 		if removeOne != nil {
 			removes = append(removes, removeOne)
 		}
-		if err == nil && needed && source.Base != nil && source.Base.Problem != "" {
-			return "", usageError{fmt.Errorf("origin's %s: %s", base, source.Base.Problem)}
+		if err == nil && needed && source.Base.Problem != "" {
+			return "", usageError{fmt.Errorf("--base %s: %s", base, source.Base.Problem)}
 		}
 		run.sources[name] = source
 		if err != nil {
