@@ -27,6 +27,7 @@ import type { ArtifactView } from "../lib/artifact-view";
 
 const SlideDeckThumbnail = lazy(() => import("./SlideDeckThumbnail").then((module) => ({ default: module.SlideDeckThumbnail })));
 const SheetThumbnail = lazy(() => import("./sheet/SheetThumbnail").then((module) => ({ default: module.SheetThumbnail })));
+const BoardThumbnail = lazy(() => import("./board/BoardThumbnail").then((module) => ({ default: module.BoardThumbnail })));
 
 const PAGE_WIDTH = 1000;
 const PAGE_HEIGHT = 625;
@@ -266,6 +267,8 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 					<Suspense fallback={null}><SlideDeckThumbnail onState={onViewState} row={row} /></Suspense>
 				) : pageAvailable && view === "sheet" && viewState !== "page" ? (
 					<Suspense fallback={null}><SheetThumbnail onState={onViewState} row={row} /></Suspense>
+				) : pageAvailable && view === "board" && viewState !== "page" ? (
+					<Suspense fallback={null}><BoardThumbnail onState={onViewState} row={row} /></Suspense>
 				) : pageAvailable ? (
 					<iframe
 						src={page}

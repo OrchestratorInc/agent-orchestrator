@@ -8,7 +8,7 @@ import {
 	type WorkspaceSession,
 } from "../types/workspace";
 import { deliverableArtifacts, type ArtifactBundle } from "../../../../packages/shared/artifacts/deliverables";
-import { artifactFileType as fileType, artifactTitle as fileTitle, isSheetPath, type ArtifactFileType } from "../../../../packages/shared/artifacts/artifact-names";
+import { artifactFileType as fileType, artifactTitle as fileTitle, isBoardPath, isSheetPath, type ArtifactFileType } from "../../../../packages/shared/artifacts/artifact-names";
 export { isSlidesOrSheet } from "../../../../packages/shared/artifacts/artifact-names";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
 import type { TFunction } from "i18next";
@@ -23,14 +23,15 @@ import { queryClient } from "./query-client";
 import { isArchivedSession } from "./standalone-archive";
 
 const namedAsSheet = (path: string) => isSheetPath(path) && moreArtifactsOn(queryClient);
+const namedAsBoard = (path: string) => isBoardPath(path) && moreArtifactsOn(queryClient);
 
 /** An artifact's file name as a person would say it. A spreadsheet page is named as one only in the More Artifacts preview. */
 export function artifactTitle(name: string): string {
-	return fileTitle(namedAsSheet(name) ? name.replace(/\.sheet(?=\.html?$)/i, "") : name);
+	return fileTitle(namedAsSheet(name) || namedAsBoard(name) ? name.replace(/\.(?:sheet|board)(?=\.html?$)/i, "") : name);
 }
 
 export function artifactFileType(artifact: { kind: ArtifactKind; path: string }): ArtifactFileType {
-	return namedAsSheet(artifact.path) ? "spreadsheet" : fileType(artifact);
+	return namedAsSheet(artifact.path) ? "spreadsheet" : namedAsBoard(artifact.path) ? "diagram" : fileType(artifact);
 }
 
 /** The largest text artifact that can be edited in the viewer. */

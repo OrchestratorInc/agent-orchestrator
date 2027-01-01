@@ -118,6 +118,7 @@ import {
 	ClipboardCheck as LucideClipboardCheck,
 	DecimalsArrowLeft as LucideDecimalsArrowLeft,
 	DecimalsArrowRight as LucideDecimalsArrowRight,
+	Diamond as LucideDiamond,
 	Eraser as LucideEraser,
 	FileCode2 as LucideFileCode2,
 	FileJson2 as LucideFileJson2,
@@ -311,6 +312,7 @@ export const CornerUpRight = fromEditorial(editorialIcons.CornerUpRight, "corner
 export const CreditCard = fromEditorial(editorialIcons.CreditCard, "credit-card");
 export const Download = fromMyna(MynaDownload, "download");
 export const Ellipsis = fromLucide(LucideEllipsis, "ellipsis");
+export const Diamond = fromLucide(LucideDiamond, "diamond");
 export const Eraser = fromLucide(LucideEraser, "eraser");
 export const ExternalLink = fromEditorial(editorialIcons.ExternalLink, "external-link");
 export const Eye = fromMyna(MynaEye, "eye", "full");

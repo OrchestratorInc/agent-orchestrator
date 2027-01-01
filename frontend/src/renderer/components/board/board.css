@@ -1,0 +1,204 @@
+@import "@xyflow/react/dist/base.css";
+
+.board-view {
+	--board-accent: var(--color-brand-logo);
+}
+
+.board-view .react-flow {
+	--xy-background-color: transparent;
+	--xy-selection-background-color: color-mix(in oklab, var(--board-accent) 10%, transparent);
+	--xy-selection-border: 1px solid color-mix(in oklab, var(--board-accent) 60%, transparent);
+	--xy-connectionline-stroke: var(--board-accent);
+	--xy-connectionline-stroke-width: 1.5;
+	color-scheme: inherit;
+}
+
+.board-view :is(.react-flow__node, .react-flow__node.selectable, .react-flow__node.draggable, .react-flow__edge.selectable),
+.board-view .react-flow__pane.selection,
+.board-view .react-flow__pane.selection::before {
+	cursor: default;
+}
+.board-view .react-flow__node {
+	outline: none;
+}
+.board-view[data-tool="hand"] .react-flow__node {
+	pointer-events: none;
+}
+
+.board-color-gray { --board-ink: var(--muted-foreground); }
+.board-color-blue { --board-ink: var(--color-status-working); }
+.board-color-green { --board-ink: var(--color-status-ready); }
+.board-color-yellow { --board-ink: var(--color-term-yellow); }
+:root[data-theme="light"] .board-color-yellow { --board-ink: var(--color-status-in-review); }
+.board-color-red { --board-ink: var(--color-status-needs-you); }
+.board-color-purple { --board-ink: var(--color-status-merged); }
+.board-color-pink { --board-ink: var(--color-status-validating); }
+
+.board-item {
+	--board-fill: color-mix(in oklab, var(--board-ink) 14%, var(--background));
+	--board-line: color-mix(in oklab, var(--board-ink) 55%, var(--background));
+	position: relative;
+	color: var(--foreground);
+}
+.board-item:is(.board-color-gray) {
+	--board-fill: var(--card);
+	--board-line: color-mix(in oklab, var(--foreground) 24%, var(--background));
+}
+.board-box {
+	border: 1.5px solid var(--board-line);
+	background: var(--board-fill);
+}
+.board-outline :is(path, ellipse) {
+	stroke: var(--board-line);
+	stroke-width: 1.5;
+	fill: var(--board-fill);
+}
+.board-note {
+	background: color-mix(in oklab, var(--board-ink) 86%, var(--background));
+	color: var(--background);
+}
+.board-item.board-color-gray .board-note {
+	background: color-mix(in oklab, var(--foreground) 72%, var(--background));
+}
+:root[data-theme="light"] .board-item .board-note {
+	background: color-mix(in oklab, var(--board-ink) 28%, var(--background));
+	color: var(--foreground);
+}
+.board-frame {
+	border: 1px solid color-mix(in oklab, var(--board-ink) 32%, var(--background));
+	background: color-mix(in oklab, var(--board-ink) 5%, var(--background));
+}
+.board-words {
+	color: var(--foreground);
+}
+.board-words:is(.board-item:not(.board-color-gray) *) {
+	color: color-mix(in oklab, var(--board-ink) 80%, var(--foreground));
+}
+.board-pen path {
+	fill: var(--board-ink);
+}
+.board-item.board-color-gray .board-pen path {
+	fill: var(--foreground);
+}
+.board-text {
+	display: block;
+	min-width: 1ch;
+	overflow-wrap: break-word;
+	white-space: pre-wrap;
+}
+
+.board-item--selected::after {
+	position: absolute;
+	inset: -2px;
+	box-shadow: 0 0 0 1px var(--board-accent);
+	content: "";
+	pointer-events: none;
+}
+
+.board-view .board-resize {
+	position: absolute;
+	width: 10px;
+	height: 10px;
+	border: 1px solid var(--board-accent);
+	border-radius: var(--radius-full);
+	background: var(--board-accent);
+	translate: -50% -50%;
+	z-index: 2;
+}
+.board-view .board-resize:hover {
+	background: white;
+}
+.board-view .board-resize.left { left: -2px; cursor: ew-resize; }
+.board-view .board-resize.right { left: calc(100% + 2px); cursor: ew-resize; }
+.board-view .board-resize.top { top: -2px; cursor: ns-resize; }
+.board-view .board-resize.bottom { top: calc(100% + 2px); cursor: ns-resize; }
+.board-view .board-resize:is(.top.left, .bottom.right) { cursor: nwse-resize; }
+.board-view .board-resize:is(.top.right, .bottom.left) { cursor: nesw-resize; }
+.board-view .board-resize-line {
+	position: absolute;
+	border: 0 solid transparent;
+}
+.board-view .board-resize-line:is(.left, .right) { top: 0; width: 8px; height: 100%; translate: -50% 0; cursor: ew-resize; }
+.board-view .board-resize-line:is(.top, .bottom) { left: 0; width: 100%; height: 8px; translate: 0 -50%; cursor: ns-resize; }
+.board-view .board-resize-line.left { left: 0; }
+.board-view .board-resize-line.right { left: 100%; }
+.board-view .board-resize-line.top { top: 0; }
+.board-view .board-resize-line.bottom { top: 100%; }
+
+.board-view .board-handle {
+	width: 10px;
+	height: 10px;
+	border: 1.5px solid var(--board-accent);
+	border-radius: var(--radius-full);
+	background: var(--background);
+	opacity: 0;
+	z-index: 3;
+}
+.board-view .board-handle.react-flow__handle-top { top: -24px; }
+.board-view .board-handle.react-flow__handle-bottom { bottom: -24px; }
+.board-view .board-handle.react-flow__handle-left { left: -24px; }
+.board-view .board-handle.react-flow__handle-right { right: -24px; }
+.board-view:not([data-drawing]) .react-flow__node:hover > .board-item:not([data-kind="frame"]) > .board-handle.connectionindicator,
+.board-view:not([data-drawing]) .board-item--selected > .board-handle.connectionindicator,
+.board-view .board-handle:is(.connectingfrom, .connectingto) {
+	opacity: 1;
+}
+.board-view .board-handle::before {
+	position: absolute;
+	inset: -14px;
+	border-radius: var(--radius-full);
+	content: "";
+}
+.board-view .board-handle--hidden {
+	visibility: hidden;
+}
+
+.board-point {
+	width: 10px;
+	height: 10px;
+	margin: -5px 0 0 -5px;
+	border-radius: var(--radius-full);
+}
+.board-point--shown {
+	border: 1.5px solid var(--board-accent);
+	background: var(--background);
+}
+
+.board-arrow__line {
+	fill: none;
+	stroke: color-mix(in oklab, var(--board-ink) 85%, var(--background));
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.board-arrow--selected .board-arrow__line {
+	stroke: var(--board-accent);
+	stroke-width: 2;
+}
+.board-arrow__label {
+	z-index: 1;
+	background: var(--background);
+	color: var(--muted-foreground);
+}
+
+.board-draft :is(line, rect) {
+	fill: color-mix(in oklab, var(--board-accent) 10%, transparent);
+	stroke: var(--board-accent);
+	stroke-width: 1.5;
+}
+.board-draft__pen {
+	fill: var(--foreground);
+}
+.board-dot {
+	background: color-mix(in oklab, var(--board-ink) 70%, var(--background));
+}
+
+.board-stage {
+	container-type: inline-size;
+}
+/* Where the tools reach the corner, the zoom sits above them. */
+@container (max-width: 700px) {
+	.board-zoom {
+		bottom: calc(var(--space-3) * 2 + 38px);
+	}
+}

@@ -1,5 +1,5 @@
 import { ArrowUpRight, ExternalLink, MessageSquarePlus } from "@/components/app-icons";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
@@ -37,6 +37,7 @@ import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { SheetFileView } from "./SheetFileView";
 import { SlideDeckView } from "./SlideDeckView";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
+import { isBoardPath } from "../../../../packages/shared/artifacts/artifact-names";
 import { isSheetPath } from "../lib/sheet-file";
 import { isSlideDeckPath } from "../lib/slide-deck";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
@@ -49,6 +50,8 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, set
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 import { ArtifactFindScope } from "./ArtifactFindScope";
+
+const BoardFileView = lazy(() => import("./BoardFileView").then((module) => ({ default: module.BoardFileView })));
 
 export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedFailed, onSharedViewed, sessionArtifacts, sharedUnavailableAction }: {
 	artifact: ArtifactRow | null;
@@ -80,7 +83,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	const publishOff = moreArtifacts && Boolean(artifact && isSlidesOrSheet(artifact.path));
 	// A sheet's cells are drawn by the app: there is no page to pick from, unless it shows as one.
 	const [sheetPage, setSheetPage] = useState(false);
-	const showsSheet = moreArtifacts && !sheetPage && Boolean(artifact && !artifact.cloud && (!artifact.hostId || artifact.hostId === LOCAL_HOST) && isSheetPath(artifact.path));
+	const showsSheet = moreArtifacts && !sheetPage && Boolean(artifact && !artifact.cloud && (!artifact.hostId || artifact.hostId === LOCAL_HOST) && (isSheetPath(artifact.path) || isBoardPath(artifact.path)));
 	const startSession = useStartSessionFromArtifact();
 	const cloudUserId = useCloudMeUserId(Boolean(artifact?.cloud));
 	const own = Boolean(artifact && !artifact.shared && canChangeSessionArtifacts(artifact.cloud, cloudUserId));
@@ -270,6 +273,9 @@ function ArtifactPreviewBody({ artifact, live, onSent, onSheetPage, publishedFil
 	}
 	if (page && moreArtifacts && isSheetPath(artifact.path)) {
 		return withPageComments(<SheetFileView key={page} name={artifactTitle(artifact.name)} onPage={onSheetPage} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} />);
+	}
+	if (page && moreArtifacts && isBoardPath(artifact.path)) {
+		return withPageComments(<Suspense fallback={null}><BoardFileView key={page} name={artifactTitle(artifact.name)} onPage={onSheetPage} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} /></Suspense>);
 	}
 	if (page && slides) {
 		return withPageComments(<SlideDeckView key={page} name={artifactTitle(artifact.name)} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} />);
