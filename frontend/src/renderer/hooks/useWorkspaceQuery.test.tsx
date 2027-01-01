@@ -378,6 +378,34 @@ describe("cloud sessions shared with this person", () => {
 		expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBeUndefined();
 	});
 
+	it("ignores a stale zero-count session listing that resolves after a newer listing loaded files", async () => {
+		const projectB = { ...sharedProject, id: "proj-b", orgId: "org-owner", name: "Project B" };
+		listSharedProjectsMock.mockResolvedValue({
+			shared: [
+				{ grant: { role: "viewer" }, project: sharedProject, sharedByName: "Owner A" },
+				{ grant: { role: "viewer" }, project: projectB, sharedByName: "Owner B" },
+			],
+		});
+		let aCalls = 0;
+		let resolveStaleA: (value: { sessions: ReturnType<typeof sharedSession>[] }) => void = () => undefined;
+		listSharedProjectSessionsMock.mockImplementation(async (_orgId: string, projectId: string) => {
+			if (projectId === "proj-b") {
+				if (aCalls === 1) throw new CloudCpError("Transient", { status: 503, code: "unavailable" });
+				return { sessions: [{ ...sharedSession("b-session", 0), projectId: "proj-b" }] };
+			}
+			aCalls += 1;
+			if (aCalls === 1) return new Promise((resolve) => { resolveStaleA = resolve; });
+			return { sessions: [sharedSession("with-files", 1)] };
+		});
+		listSessionArtifactsMock.mockResolvedValue({ artifacts: [artifact("new.md")] });
+
+		const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFiles?.[0]?.path).toBe("new.md"), { timeout: 5_000 });
+
+		await act(async () => { resolveStaleA({ sessions: [sharedSession("with-files", 0)] }); });
+		expect(result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFiles?.[0]?.path).toBe("new.md");
+	});
+
 	it("keeps a shared session's last files when a newer version can't be read", async () => {
 		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("with-files", 1)] });
 		listSessionArtifactsMock.mockResolvedValue({ artifacts: [artifact("plan.md")] });
