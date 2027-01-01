@@ -134,22 +134,38 @@ type unfinished struct {
 	Port string `json:"port"`
 	// Repos are the folders of the other repositories by their names.
 	Repos map[string]string `json:"repos,omitempty"`
+	// Older are the copies of earlier runs whose own stop command failed twice.
+	// This run's stops the same Compose project, and then they can go.
+	Older []string `json:"older,omitempty"`
 }
+
+func (u unfinished) folders() []string { return append(slices.Collect(maps.Values(u.Repos)), u.Root) }
 
 const unfinishedSuffix = ".unfinished"
 
-// clearLeftovers stops what the checkout's last run left when it was killed.
-// finished records that this run has cleaned up.
+// clearLeftovers stops what the checkout's last run left. finished records that
+// this run's app is stopped.
 func (o *Options) clearLeftovers(ctx context.Context) (finished func()) {
 	marker := filepath.Join(o.LockDir, o.project+unfinishedSuffix)
-	stopUnfinished(ctx, marker, os.Environ(), o.Log)
-	left := unfinished{Root: o.Root, URL: o.Recipe.URL, Stop: o.Recipe.Stop, Port: o.port, Repos: map[string]string{}}
+	left := unfinished{Root: o.Root, URL: o.Recipe.URL, Stop: o.Recipe.Stop, Port: o.port, Repos: map[string]string{},
+		Older: stopUnfinished(ctx, marker, os.Environ(), o.Log)}
 	for _, repo := range o.Repos {
 		left.Repos[repo.Name] = repo.Dir
 	}
 	data, _ := json.Marshal(left)
 	_ = os.WriteFile(marker, data, 0o600)
-	return func() { _ = os.Remove(marker) }
+	for _, dir := range left.folders() {
+		keepCopy(dir)
+	}
+	return func() {
+		_ = os.Remove(marker)
+		for _, dir := range left.folders() {
+			letCopyGo(dir)
+		}
+		for _, dir := range left.Older {
+			removeCopy(ctx, dir)
+		}
+	}
 }
 
 // StopUnfinished stops the apps of runs in lockDir that were killed, such as by
@@ -167,19 +183,17 @@ func StopUnfinished(ctx context.Context, lockDir string, env []string, log io.Wr
 	}
 }
 
-// stopUnfinished runs the stop command that marker recorded. The marker stays
-// when the command fails, for the next try, unless its checkout is gone.
-func stopUnfinished(ctx context.Context, marker string, env []string, log io.Writer) {
+// stopUnfinished runs the stop command that marker recorded, where it was
+// recorded. When that fails, the marker stays for the next try, unless its
+// checkout is gone, and waiting are the copies to delete once the app is stopped.
+func stopUnfinished(ctx context.Context, marker string, env []string, log io.Writer) (waiting []string) {
 	data, err := os.ReadFile(marker)
 	if err != nil {
-		return
+		return nil
 	}
 	var left unfinished
-	var copies []string
 	known := json.Unmarshal(data, &left) == nil
-	if known {
-		copies = append(slices.Collect(maps.Values(left.Repos)), left.Root)
-	}
+	copies := slices.DeleteFunc(append(left.folders(), left.Older...), func(dir string) bool { return !isCopy(dir) })
 	if known && strings.TrimSpace(left.Stop) != "" {
 		_, _ = fmt.Fprintf(log, "Stopping the app that an earlier run of %s left...\n", left.Root)
 		_, statErr := os.Stat(left.Root)
@@ -199,11 +213,12 @@ func stopUnfinished(ctx context.Context, marker string, env []string, log io.Wri
 		defer cancel()
 		if err := o.command(stopCtx, left.Stop).Run(); err != nil && statErr == nil {
 			_, _ = fmt.Fprintf(log, "The stop command failed: %v\n", err)
-			return
+			return copies
 		}
 	}
 	_ = os.Remove(marker)
 	for _, dir := range copies {
 		removeCopy(ctx, dir)
 	}
+	return nil
 }

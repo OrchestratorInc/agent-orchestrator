@@ -218,6 +218,44 @@ func TestVerifyRunsOnTheMachineThatNewAgentsStartOn(t *testing.T) {
 	}
 }
 
+// The stop command can be another one by then.
+func TestARetryRunsTheStopCommandOfTheRunThatFailed(t *testing.T) {
+	aRemoteHost(t, true, nil)
+	root := shopCheckout(t, strings.TrimSuffix(runningApp(t), "}")+`,"stop":"./stop.sh"}`)
+	stops, refuse := filepath.Join(t.TempDir(), "stops"), filepath.Join(t.TempDir(), "refuse")
+	run := func(version string) (string, error) {
+		t.Helper()
+		script := "#!/bin/sh\necho " + version + " >> '" + stops + "'\n[ ! -e '" + refuse + "' ]\n"
+		if err := os.WriteFile(filepath.Join(root, "stop.sh"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", "build box", "--out", t.TempDir(), "--", "true")
+		return out, err
+	}
+	if err := os.WriteFile(refuse, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run("A"); err == nil || !strings.Contains(out, "the stop command failed") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if err := os.Remove(refuse); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run("B"); err != nil || !strings.Contains(out, "Stopping the app that an earlier run of") {
+		t.Errorf("err = %v\n%s", err, out)
+	}
+	if text, _ := os.ReadFile(stops); string(text) != "A\nA\nB\n" {
+		t.Errorf("stopped with %q", text)
+	}
+	left := []string{"?"}
+	for deadline := time.Now().Add(10 * time.Second); len(left) > 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		left, _ = filepath.Glob(filepath.Join(os.Getenv("AO_DATA_DIR"), "verify", "checkouts", "*", "copy-*"))
+	}
+	if len(left) > 0 {
+		t.Errorf("left there: %v", left)
+	}
+}
+
 // A person at this computer reaches the running app, wherever it is, while its
 // test waits for them.
 func TestAPersonTakesPartInATest(t *testing.T) {

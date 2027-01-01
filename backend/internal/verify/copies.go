@@ -8,11 +8,10 @@ import (
 
 // A throwaway copy is the only thing in its folder, beside these notes.
 const (
-	// copyNote names the repository that the copy is a worktree of. It is empty
-	// for a copy at a fixed place, which the next run there replaces.
+	// copyNote names the repository that the copy is a worktree of.
 	copyNote = ".ao-verify-copy"
-	// keptNote is there while the copy's app may still run: its stop command
-	// needs the copy.
+	// keptNote is there from the start of the copy's app until it is stopped: the
+	// stop command is a file of the copy.
 	keptNote = ".ao-verify-kept"
 )
 
@@ -21,29 +20,45 @@ func noteCopy(dir, repository string) error {
 	return os.WriteFile(filepath.Join(filepath.Dir(dir), copyNote), []byte(repository), 0o600)
 }
 
-// keepCopy makes the end of this run leave dir. A folder that is no copy stays anyway.
+func isCopy(dir string) bool {
+	_, err := os.Stat(filepath.Join(filepath.Dir(dir), copyNote))
+	return err == nil
+}
+
+// keepCopy makes endCopy leave dir, until the app in it is stopped.
 func keepCopy(dir string) {
-	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), copyNote)); err == nil {
+	if isCopy(dir) {
 		_ = os.WriteFile(filepath.Join(filepath.Dir(dir), keptNote), nil, 0o600)
 	}
 }
 
-// kept is whether the copy at dir is still needed to stop its app.
-func kept(dir string) bool {
-	_, err := os.Stat(filepath.Join(filepath.Dir(dir), keptNote))
-	return err == nil
+func letCopyGo(dir string) { _ = os.Remove(filepath.Join(filepath.Dir(dir), keptNote)) }
+
+// endCopy deletes the copy at dir, unless its app may still run.
+func endCopy(ctx context.Context, dir string) {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), keptNote)); err != nil {
+		removeCopy(ctx, dir)
+	}
 }
 
 // removeCopy deletes the copy at dir, and no other folder.
 func removeCopy(ctx context.Context, dir string) {
-	repository, err := os.ReadFile(filepath.Join(filepath.Dir(dir), copyNote))
-	if err != nil || len(repository) == 0 {
+	parent := filepath.Dir(dir)
+	repository, err := os.ReadFile(filepath.Join(parent, copyNote))
+	if err != nil {
 		return
 	}
-	cleanup := context.WithoutCancel(ctx)
-	_, _ = Git(cleanup, string(repository), "worktree", "remove", "--force", dir)
-	_ = os.RemoveAll(filepath.Dir(dir))
-	_, _ = Git(cleanup, string(repository), "worktree", "prune")
+	_ = os.RemoveAll(parent)
+	_, _ = Git(context.WithoutCancel(ctx), string(repository), "worktree", "prune")
+}
+
+// ClearCopies deletes the copies in place that a run left when it was killed
+// before it started an app.
+func ClearCopies(ctx context.Context, place string) {
+	notes, _ := filepath.Glob(filepath.Join(place, "*", copyNote))
+	for _, note := range notes {
+		endCopy(ctx, filepath.Join(filepath.Dir(note), "copy"))
+	}
 }
 
 // changedFiles lists what is not committed in root. The person's settings can

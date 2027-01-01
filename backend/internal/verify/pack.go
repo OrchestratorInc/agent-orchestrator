@@ -170,26 +170,28 @@ func TakeCheckout(ctx context.Context, lockDir, key string, log io.Writer) (rele
 	return o.turn(ctx, "checkout-"+key, "is testing this checkout")
 }
 
-// Unpack makes the checkout packed at dir, from its repository's clone below
-// lockDir and the objects that came with it. remove deletes the checkout.
-func Unpack(ctx context.Context, lockDir, dir string, packed Packed, objects io.Reader) (remove func(), err error) {
+// Unpack makes the packed checkout in a new folder of place, from its
+// repository's clone below lockDir and the objects that came with it. Each run
+// has its own: the stop command of an earlier one is a file of that one's.
+// remove deletes it.
+func Unpack(ctx context.Context, lockDir, place string, packed Packed, objects io.Reader) (dir string, remove func(), err error) {
 	clone, err := cloneOf(ctx, filepath.Join(lockDir, "repos"), packed.Remote)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	for _, commit := range packed.Fetch {
 		if _, err := Git(ctx, clone, "cat-file", "-e", commit+"^{commit}"); err == nil {
 			continue
 		}
 		if _, err := Git(ctx, clone, "fetch", "--quiet", "--no-tags", "origin", commit); err != nil {
-			return nil, err
+			return "", nil, err
 		}
 	}
 	if packed.Size > 0 {
 		cmd := gitCommand(ctx, clone, "index-pack", "--stdin", "--fix-thin")
 		cmd.Stdin = io.LimitReader(objects, packed.Size)
 		if _, err := gitOutput("index-pack", cmd); err != nil {
-			return nil, err
+			return "", nil, err
 		}
 	}
 	// Tests compare with it, and a bare clone does not follow origin's. Another
@@ -197,42 +199,29 @@ func Unpack(ctx context.Context, lockDir, dir string, packed Packed, objects io.
 	if branch, err := Git(ctx, clone, "symbolic-ref", "--short", "HEAD"); err == nil {
 		_, _ = Git(ctx, clone, "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
 	}
-	discard := func() {
-		cleanup := context.WithoutCancel(ctx)
-		_, _ = Git(cleanup, clone, "worktree", "remove", "--force", dir)
-		_ = os.RemoveAll(dir)
-		for _, note := range []string{copyNote, keptNote} {
-			_ = os.Remove(filepath.Join(filepath.Dir(dir), note))
-		}
-		_, _ = Git(cleanup, clone, "worktree", "prune")
+	if err := os.MkdirAll(place, 0o700); err != nil {
+		return "", nil, err
 	}
-	remove = func() {
-		if !kept(dir) {
-			discard()
-		}
+	parent, err := os.MkdirTemp(place, "copy-")
+	if err != nil {
+		return "", nil, err
 	}
-	discard() // what an earlier run left
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return nil, err
+	dir = filepath.Join(parent, packed.Folder)
+	if err = noteCopy(dir, clone); err == nil {
+		_, err = Git(ctx, clone, "worktree", "add", "--quiet", "--detach", dir, packed.Commit)
 	}
-	if err := noteCopy(dir, ""); err != nil {
-		return nil, err
-	}
-	if _, err := Git(ctx, clone, "worktree", "add", "--quiet", "--detach", dir, packed.Commit); err != nil {
-		remove()
-		return nil, err
-	}
-	if packed.Tree != "" {
+	if err == nil && packed.Tree != "" {
 		// The files as they were there, and the index as it was: not committed.
 		if _, err = Git(ctx, dir, "read-tree", "-u", "--reset", packed.Tree); err == nil {
 			_, err = Git(ctx, dir, "read-tree", "--reset", packed.Commit)
 		}
-		if err != nil {
-			remove()
-			return nil, err
-		}
 	}
-	return remove, nil
+	if err != nil {
+		removeCopy(ctx, dir)
+		_ = os.RemoveAll(parent)
+		return "", nil, err
+	}
+	return dir, func() { endCopy(ctx, dir) }, nil
 }
 
 // cloneURL is where another machine clones origin from, or "". GitHub goes

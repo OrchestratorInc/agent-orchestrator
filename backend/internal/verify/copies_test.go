@@ -71,7 +71,6 @@ func TestTheNextRunDeletesTheCopyOfAnAppWithoutAStopCommand(t *testing.T) {
 	}
 	opts := Options{Root: dir, LockDir: locks, Log: io.Discard, project: "shop"}
 	opts.clearLeftovers(t.Context()) // and then it is killed, or the app does not end
-	keepCopy(dir)
 	remove()
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal(err)
@@ -82,45 +81,50 @@ func TestTheNextRunDeletesTheCopyOfAnAppWithoutAStopCommand(t *testing.T) {
 	}
 }
 
-// The checkout of a test for another computer is at a fixed place.
-func TestACheckoutForAnotherComputerStaysUntilTheNextRun(t *testing.T) {
+// A stop command that is broken for good is replaced by the next version's, which
+// stops the same Compose project.
+func TestCopiesGoOnceAnyRunOfTheCheckoutCouldStop(t *testing.T) {
+	_, root := behind(t)
+	locks, stops := t.TempDir(), filepath.Join(t.TempDir(), "stops")
+	recipe, _ := appRecipe(t)
+	recipe.Stop, recipe.Test = "./stop.sh", "true"
+	for _, script := range []string{"echo first >> '" + stops + "'; exit 1", "echo second >> '" + stops + "'; exit 1", "echo third >> '" + stops + "'"} {
+		if err := os.WriteFile(filepath.Join(root, "stop.sh"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		dir, remove, _, err := WithNewest(t.Context(), root, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Run(t.Context(), Options{Root: dir, Checkout: root, OutDir: t.TempDir(), LockDir: locks, Recipe: recipe, Log: io.Discard}, &Result{}); err != nil {
+			t.Fatal(err)
+		}
+		remove()
+	}
+	if text, _ := os.ReadFile(stops); string(text) != "first\nfirst\nsecond\nsecond\nthird\n" {
+		t.Errorf("stopped with %q", text)
+	}
+	marks, _ := filepath.Glob(filepath.Join(locks, "*"+unfinishedSuffix))
+	if left := mustGit(t, root, "worktree", "list"); strings.Contains(left, "\n") || len(marks) != 0 {
+		t.Errorf("left %v and\n%s", marks, left)
+	}
+}
+
+func TestCopiesOfKilledRunsGoUnlessTheirAppMayRun(t *testing.T) {
 	_, root := behind(t)
 	locks := t.TempDir()
-	place := filepath.Join(locks, "checkouts", "key", "0", "shop")
-	unpack := func() func() {
-		t.Helper()
-		objects, err := os.Create(filepath.Join(t.TempDir(), "objects"))
-		if err != nil {
-			t.Fatal(err)
+	early, packed, _ := send(t, root, locks, nil)
+	started, _, _ := send(t, root, locks, nil)
+	keepCopy(started)
+	place := filepath.Dir(filepath.Dir(early))
+	writeFile(t, place, "report/report.html", "the report")
+	ClearCopies(t.Context(), place)
+	for dir, stays := range map[string]bool{early: false, started: true, filepath.Join(place, "report"): true} {
+		if _, err := os.Stat(dir); (err == nil) != stays {
+			t.Errorf("%s stays = %v", dir, err == nil)
 		}
-		defer func() { _ = objects.Close() }()
-		packed, err := Pack(t.Context(), root, nil, objects)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := objects.Seek(0, io.SeekStart); err != nil {
-			t.Fatal(err)
-		}
-		remove, err := Unpack(t.Context(), locks, place, packed, objects)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return remove
 	}
-	there := func() bool { _, err := os.Stat(place); return err == nil }
-	remove := unpack()
-	keepCopy(place)
-	remove()
-	if !there() {
-		t.Error("it is gone, and its app still runs")
-	}
-	remove = unpack()
-	removeCopy(t.Context(), place) // what stops a leftover never takes the one that now runs here
-	if !there() {
-		t.Error("the next run's own checkout is gone")
-	}
-	remove()
-	if there() {
-		t.Error("it was left behind")
+	if filepath.Base(started) != packed.Folder || early == started {
+		t.Errorf("the copies are %s and %s", early, started)
 	}
 }

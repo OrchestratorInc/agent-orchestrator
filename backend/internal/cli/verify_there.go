@@ -518,13 +518,15 @@ func (c *commandContext) verifyOrdered(ctx context.Context, dataDir string, in *
 	}
 	removes = append(removes, func() { _ = os.RemoveAll(run.outDir) })
 	_, _ = fmt.Fprintln(log, "Getting the code...")
+	verify.ClearCopies(ctx, place)
+	// The same for each run, unlike its copy: the Compose project is named after it.
+	run.checkout = filepath.Join(place, "0", order.Checkouts[0].Folder)
 	root := ""
 	for i, packed := range order.Checkouts {
 		if !filepath.IsLocal(packed.Folder) || packed.Folder == "." || filepath.Base(packed.Folder) != packed.Folder {
 			return "", remove, nil, fmt.Errorf("%q is not the name of a folder", packed.Folder)
 		}
-		dir := filepath.Join(place, fmt.Sprint(i), packed.Folder)
-		removeOne, err := verify.Unpack(ctx, lockDir, dir, packed, in)
+		dir, removeOne, err := verify.Unpack(ctx, lockDir, place, packed, in)
 		if err != nil {
 			return "", remove, nil, notTestedError{reason: "it cannot get the code: " + err.Error()}
 		}

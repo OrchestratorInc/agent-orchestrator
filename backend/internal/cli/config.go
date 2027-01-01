@@ -154,6 +154,8 @@ var projectConfigNotCopied = map[string]string{
 var (
 	copiedSecret = regexp.MustCompile(`(?i)(?:token|secret|passwd|password|passphrase|api[_-]?key|private[_-]?key|credentials?)[a-z0-9_-]*["'\\]*\s*[:=]\s*["'\\]*[^\s"'\\$<{]` +
 		`|--?(?:token|secret|password|api-key)\s+["']?[^\s"'$<{-]` +
+		`|\b(?:echo|printf)\s+(?:-[a-z]+\s+)*(?:["']?%s(?:\\n)?["']?\s+)?["']?[^\s"'$<{%` + "`" + `-][^|\n]*\|[^|;&\n]*--(?:password-stdin|with-token)` +
+		`|--(?:password-stdin|with-token)\b[^|;&\n]*<<<\s*["']?[^\s"'$<{` + "`" + `]` +
 		`|\b(?:bearer|basic)\s+[a-z0-9._~+/=-]{12,}` +
 		`|\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|akia|asia|aiza|eyj)[a-z0-9_-]{12,}` +
 		`|-----begin|hooks\.slack\.com/services/|https?://[^\s/@]+@|[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]*@`)
@@ -194,6 +196,8 @@ func literalLogin(text string) bool {
 
 // hasLogin is whether the words of one command have a login. What such a flag
 // means depends on the program: the --user of docker run is a user and a group.
+// Any word can also be the value of a flag, such as a user with the name docker,
+// so nothing after a login or curl makes this less strict again.
 func hasLogin(words []string) bool {
 	written := func(s string) bool { return s != "" && !strings.ContainsAny(s[:1], "$<{`") }
 	login, container, flags := false, false, loginFlag
@@ -204,16 +208,15 @@ func hasLogin(words []string) bool {
 		}
 		switch program {
 		case "docker", "podman", "nerdctl", "docker-compose":
-			login, container = false, true
+			container = !login && flags == loginFlag && (i == 0 || !strings.HasPrefix(words[i-1], "-") || bareFlag.MatchString(words[i-1]))
 		case "run", "exec", "create", "compose":
-			// Only now it is Docker, and not a file with its name: sudo, ssh or a shell can come before it.
 			if container {
 				container, flags = false, nil
 			}
 		case "curl":
 			container, flags = false, curlLoginFlag
-		case "login":
-			login = true
+		case "login", "sshpass":
+			container, login = false, true
 		}
 		valueOf := func(flag *regexp.Regexp) string {
 			found := flag.FindStringSubmatch(word)
@@ -292,6 +295,8 @@ var (
 	loginFlag     = regexp.MustCompile(`^(?:-u|--user|--proxy-user)(?:=(.*))?$`)
 	curlLoginFlag = regexp.MustCompile(`^(?:--user|--proxy-user|-[a-zA-Z#0-9]*?[uU])=?(.*)$`)
 	passwordFlag  = regexp.MustCompile(`^-p=?(.*)$`)
+	// bareFlag has no value, so the word after it can be a program: sudo -n, bash -lc, --.
+	bareFlag = regexp.MustCompile(`^-(?:[nEHS]+|[a-z]*c|-)$`)
 )
 
 func unsafeValue(value any) string {

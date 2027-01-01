@@ -35,8 +35,7 @@ func send(t *testing.T, root, lockDir string, changes []With) (dir string, packe
 		t.Fatalf("size %d, sent %d bytes", packed.Size, objects.Len())
 	}
 	objects.WriteString("the next checkout")
-	dir = filepath.Join(lockDir, "checkouts", "k", packed.Folder)
-	remove, err = Unpack(t.Context(), lockDir, dir, packed, &objects)
+	dir, remove, err = Unpack(t.Context(), lockDir, filepath.Join(lockDir, "checkouts", "k"), packed, &objects)
 	if err != nil {
 		t.Fatal(err)
 	}

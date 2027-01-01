@@ -106,11 +106,7 @@ func throwaway(ctx context.Context, root string) (dir string, remove func(), err
 		return "", nil, err
 	}
 	dir = filepath.Join(parent, strings.TrimSuffix(filepath.Base(root), ".git"))
-	remove = func() {
-		if !kept(dir) {
-			removeCopy(ctx, dir)
-		}
-	}
+	remove = func() { endCopy(ctx, dir) }
 	// Not root: that can be a copy too, and gone before this one.
 	repository, err := Git(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err = errors.Join(err, noteCopy(dir, repository)); err == nil {

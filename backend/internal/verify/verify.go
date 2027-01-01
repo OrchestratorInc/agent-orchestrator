@@ -287,12 +287,6 @@ func (o *Options) launch(ctx context.Context, appLog io.Writer, logName string, 
 	app.end = func() {
 		if !started || o.stop(ctx, cmd, stopApp, app.exited, appLog, logName, result) {
 			finished()
-		} else {
-			// Its stop command runs there again later.
-			keepCopy(o.Root)
-			for _, repo := range o.Repos {
-				keepCopy(repo.Dir)
-			}
 		}
 		stopApp()
 		nextOnPort()

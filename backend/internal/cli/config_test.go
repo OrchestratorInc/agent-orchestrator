@@ -207,6 +207,9 @@ func TestUnsafeToCopy(t *testing.T) {
 		"curl " + "-U p:" + "pw1 https://x", "docker login " + "-u dev -p " + "pw1",
 		"sudo -n docker login " + "-u ci -p " + "demo r.test", "sudo -E -u root docker login " + "-u ci -p" + "demo r.test", "timeout -k 5 30 /usr/bin/podman login " + "-u ci -p=" + "demo r.test",
 		"bash -lc \"docker login " + "-u ci -p " + "demo r.test\"", "ssh -p 22 box docker login " + "-u ci -p " + "demo r.test", "helm registry login " + "-u ci -p " + "demo r.test",
+		"docker login " + "-u docker -p " + "demo r.test", "docker login " + "-u run -p " + "demo r.test", "podman login " + "-u curl -p" + "demo r.test", "docker --context run login " + "-u exec -p " + "demo r.test",
+		"curl -o docker x/run " + "-u ci:" + "demo https://x", "wget -O docker run " + "--user ci:" + "demo https://x", "sshpass " + "-p demo ssh box docker run x",
+		"echo demo" + " | docker login -u ci --password-stdin r.test", "printf '%s' 'demo'" + " | sudo -n docker login --password-stdin r.test", "docker login -u ci --password-stdin r.test <<< " + "demo",
 		"sudo -n curl " + "-u ci:" + "demo https://x", "wget -O docker " + "--user ci:" + "demo https://x", "sudo -n docker exec web curl " + "-u ci:" + "demo https://x", "sh -c 'curl " + "--user=me:" + "pw1 https://x'",
 	} {
 		if unsafeToCopy(private) == "" {
@@ -217,7 +220,8 @@ func TestUnsafeToCopy(t *testing.T) {
 		"A token must never reach the log. Ask before auth changes.", "npm ci && npm run build", "echo $GITHUB_TOKEN | wc -c", "TOKEN=$TOKEN ./x", "docs/rules.md",
 		"git@github.com:example/calc.git", "https://github.com/example/calc.git", "claude-opus-5",
 		"docker run -u 1000:1000 x", "docker run --user $(id -u):$(id -g) x", "curl " + "-u $NAME:" + "$PASS https://x", "systemctl --user start x",
-		"docker run --user app:app image", "sudo /usr/bin/docker run \\\n --user 1:1 x", "sudo -n docker run --user app:app image", "sudo -E docker compose -p shop run " + "-u node:" + "node web npm ci", "bash -c 'docker --context box exec --user app:app web ls'",
+		"echo \"$TOKEN\" | docker login -u ci --password-stdin r.test", "printf '%s' \"$TOKEN\" | docker login -u ci --password-stdin r.test", "docker login -u docker --password-stdin r.test < token.txt", "docker login --password-stdin r.test <<< \"$TOKEN\"",
+		"docker run --user app:app image", "sudo -- docker run --user app:app image", "sudo /usr/bin/docker run \\\n --user 1:1 x", "sudo -n docker run --user app:app image", "sudo -E docker compose -p shop run " + "-u node:" + "node web npm ci", "bash -c 'docker --context box exec --user app:app web ls'",
 		"ssh -p 22 box docker run -p 80:80 --user app:app x", "sudo -n docker login -u ci -p \"$TOKEN\" r.test", "env A=b docker-compose run --user app:app web", "Don't forget: start it with docker run --user 1:1 x", "echo 'docker login' && docker run -p 80:80 x", "docker run -p 80:80 " + "-u app:" + "app image", "docker compose run " + "-u node:" + "node web npm ci", "curl " + "-u me https://x", "go test -run=A:B ./...", "git push -u origin work:main",
 	} {
 		if reason := unsafeToCopy(plain); reason != "" {
@@ -250,13 +254,14 @@ func TestConfigExportKnowsALoginFromAContainersUser(t *testing.T) {
 	if strings.Contains(out, "localOnly") {
 		t.Errorf("another computer would get this one's choice for privacy:\n%s", out)
 	}
-	out, file = export("npm ci", "sudo -n docker login "+"-u ci -p "+"demo registry.example.test")
-	if strings.Contains(out, "demo") || len(file.Projects[0].Config.PostCreate) > 0 {
-		t.Errorf("the login after sudo's own flag is in the export:\n%s", out)
+	for _, login := range []string{"sudo -n docker login " + "-u ci -p " + "demo registry.example.test", "docker login " + "-u docker -p " + "demo registry.example.test"} {
+		if out, file = export("npm ci", login); strings.Contains(out, "demo") || len(file.Projects[0].Config.PostCreate) > 0 {
+			t.Errorf("the login is in the export:\n%s", out)
+		}
 	}
-	want := []string{"npm ci", "sudo -n docker run --user app:app image"}
-	if out, file = export(want[0], want[1]); !slices.Equal(file.Projects[0].Config.PostCreate, want) {
-		t.Errorf("the export has not both commands:\n%s", out)
+	want := []string{"npm ci", "sudo -n docker run --user app:app image", "docker run --user app:app image"}
+	if out, file = export(want[0], want[1], want[2]); !slices.Equal(file.Projects[0].Config.PostCreate, want) {
+		t.Errorf("the export has not all three commands:\n%s", out)
 	}
 }
 
