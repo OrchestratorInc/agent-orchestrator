@@ -150,7 +150,7 @@ func runProjectMove(ctx context.Context, s projectMoveSource, intakes ProjectInt
 			fail("PROJECT_MOVE_FAILED", "Could not list the project's sessions: "+err.Error())
 			return
 		}
-		live = slices.DeleteFunc(live, func(sess domain.Session) bool { return moved[sess.ID] })
+		live = slices.DeleteFunc(live, func(sess domain.Session) bool { return moved[sess.ID] || sess.MovedTo != nil })
 		if len(live) == 0 {
 			break
 		}

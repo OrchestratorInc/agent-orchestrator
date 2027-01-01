@@ -114,6 +114,7 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 			: code === "TRANSFER_INCOMPLETE" ? `${target.label} runs an AO version that cannot receive this session; update AO there first`
 			: error instanceof Error ? error.message : String(error);
 		if (step === "prepare" && code === "TRANSFER_AGENT_BUSY") throw new MoveError(message, step, true, code);
+		if (step === "prepare" && (code === "SESSION_MOVING" || code === "SESSION_MOVED")) throw new MoveError(message, step, false, code);
 		// The destination may have started the session before it stopped answering.
 		// Leave the move pending so Retry finishes it instead of running it twice.
 		if (step === "receive" && (error instanceof Unreachable || code === "TRANSFER_UNCONFIRMED")) throw new MoveError(message, step, false, "RECEIVE_UNCONFIRMED", transferId);

@@ -283,6 +283,15 @@ func TestHostMoveConflictingRetryKeepsSourceStopped(t *testing.T) {
 	}
 }
 
+func TestHostMoveDoesNotResumeAnAgentMovingToCloud(t *testing.T) {
+	f := newMoveFixture(t)
+	f.prepareErr = sessionmanager.ErrSessionMoving
+	st := f.run(HostMoveRequest{})
+	if st.Code != "SESSION_MOVING" || st.SourceRunning || len(f.calls) != 0 || f.receives != 0 {
+		t.Fatalf("status = %+v, calls = %q, receives = %d", st, f.calls, f.receives)
+	}
+}
+
 func TestHostMoveRetriesRollbackAfterLocalPreparationFails(t *testing.T) {
 	f := newMoveFixture(t)
 	f.prepareErr = sessionmanager.ErrTransferPending

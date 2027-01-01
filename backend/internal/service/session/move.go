@@ -225,10 +225,20 @@ func (s *Service) recordMoveStarted(ctx context.Context, id domain.SessionID, mo
 		return nil
 	}
 	recorded, err := store.SetSessionMoveStarted(ctx, id, moveID, s.clock().UTC())
-	if err == nil && !recorded {
+	if err != nil || recorded {
+		return err
+	}
+	dest, found, err := s.SessionMovedTo(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found {
 		return errMoveCancelled
 	}
-	return err
+	if dest.Pending() {
+		return errSessionMoving
+	}
+	return movedElsewhere(dest)
 }
 
 func errMoveNeedsRepositories() error {
