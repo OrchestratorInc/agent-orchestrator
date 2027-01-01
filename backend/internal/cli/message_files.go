@@ -109,7 +109,7 @@ func (c *commandContext) postMessage(ctx context.Context, path string, body, out
 			return errors.New("invalid session")
 		}
 		upload.data, _ = json.Marshal(map[string]string{"text": msg.Message})
-		err = c.cloudCall(ctx, http.MethodPost, "/sessions/"+id+"/messages", upload, handle, nil)
+		err = c.cloudSessionFailure(ctx, id, c.cloudCall(ctx, http.MethodPost, "/sessions/"+id+cloudMessagesPath, upload, handle, nil))
 	} else {
 		err = c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/"+path, upload, out, headers, 0)
 	}

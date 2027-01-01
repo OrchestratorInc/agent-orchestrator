@@ -712,7 +712,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		hostId,
 	);
 	const allowDeviceCatalog = !session.cloud && !accountMoving && snapshot?.harness === session.provider && accountSwitch.allowDeviceCatalog;
-	const { models, configOptions: offeredConfigOptions } = useChatModelChoices(
+	const { models, configOptions: offeredConfigOptions, catalogSource, customEndpointCatalog } = useChatModelChoices(
 		snapshot?.harness, controllerModels, configOptions.options, snapshot?.settings?.model, hostId, controllerModelsLoaded, allowDeviceCatalog,
 	);
 	// A new chat of this agent offers these "/" skills before its own session runs,
@@ -864,7 +864,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		onConversationWorkChange?.({ controllerBusy: controllerBusy || sideWork, hasRunningTurn: hasRunningTurn || sideWork, queuedTurnCount });
 	}, [controllerBusy, conversationWorkKnown, hasRunningTurn, onConversationWorkChange, queuedTurnCount, sideWork]);
 	const reportSubagents = useCallback(
-		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		(available: boolean | undefined) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
 		[uiSessionId],
 	);
 	const subagentPanel = useMemo(
@@ -1642,6 +1642,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// A task started from the new chat page keeps its chips until the agent's own settings load.
 				draftSettings={launchSettings && (!settingsReady || settingsLoading) ? <LaunchSettingsBar {...launchSettings} /> : undefined}
 				models={models}
+				catalogSource={catalogSource}
+				customEndpointCatalog={customEndpointCatalog}
 				onChooseSettings={hasProviderMode ? undefined : commands.chooseSettings}
 				// A Scratchpad session has no project to remember a mode for.
 				onRememberPermissions={session.workspaceId === STANDALONE_WORKSPACE_ID || (can(renderSnapshot, "config_options") && !configOptions.loaded)
