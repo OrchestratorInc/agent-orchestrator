@@ -1369,7 +1369,7 @@
 	"daemon.details.heading": "Details: {{details}}",
 	"daemon.details.message": "Nachricht: {{message}}",
 	"daemon.hideDetails": "Details ausblenden",
-	"daemon.message.dataDirHeld": "Prozess {{pid}} hat deine Daten noch geöffnet. Möglicherweise speichert er Arbeit oder aktualisiert deine Daten. Orchestrator wartet und öffnet sich, sobald er beendet ist. Ändert sich nach 10 Minuten nichts, beende Prozess {{pid}}.",
+	"daemon.message.dataDirHeld": "Möglicherweise speichert er Arbeit oder aktualisiert deine Daten. Orchestrator öffnet sich, sobald er fertig ist. Wird er nie fertig, starte deinen Computer neu.",
 	"daemon.message.notReady": "Daemon ist nicht bereit.",
 	"daemon.message.schemaNewer": "Eine neuere Version von Orchestrator hat Ihre Daten bereits aktualisiert. Installieren Sie die neueste Version, um sie zu öffnen.",
 	"daemon.message.starting": "Orchestrator-Daemon startet.",

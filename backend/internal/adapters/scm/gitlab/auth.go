@@ -103,8 +103,9 @@ func (s FallbackTokenSource) InvalidateToken() {
 
 const (
 	defaultGLabTokenCacheTTL = 5 * time.Minute
-	glabTokenCommandTimeout  = 10 * time.Second
-	glabPipeDrainTimeout     = 250 * time.Millisecond
+	// Longer than glab's own 30-second network limit, so only a stuck glab reaches it.
+	glabTokenCommandTimeout = 60 * time.Second
+	glabPipeDrainTimeout    = 250 * time.Millisecond
 )
 
 // GLabTokenSource shells out to `glab auth status --show-token` when env vars
@@ -192,7 +193,6 @@ func glabAuthToken(ctx context.Context) (string, error) {
 	// to capture both streams so the token is not lost.
 	cmd := aoprocess.CommandContext(ctx, path, "auth", "status", "--show-token")
 	aoprocess.ConfigureTreeCancellation(cmd)
-	defer aoprocess.CleanupTree(cmd)
 	// Without this, a helper that outlives glab keeps a stopping daemon, and its data dir lock, alive.
 	cmd.WaitDelay = glabPipeDrainTimeout
 	out, err := cmd.CombinedOutput()

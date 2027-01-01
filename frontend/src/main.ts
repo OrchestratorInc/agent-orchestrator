@@ -120,7 +120,7 @@ import { createListenPortScanner, defaultRunFilePath, parseRunFile } from "./sha
 import type { DaemonStatus } from "./shared/daemon-status";
 import { canonicalPathInside, sameCanonicalPath } from "./shared/path-identity";
 import {
-	dataDirHolderPid,
+	dataDirHeld,
 	refreshSlowDaemonStartupDetails,
 	slowDaemonStartupStatus,
 } from "./shared/daemon-startup-status";
@@ -3348,9 +3348,8 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 
 	dataDirHeldTimer = setTimeout(() => {
 		if (portConfirmed || daemonProcess !== child || daemonStoppingProcess === child) return;
-		const holderPid = dataDirHolderPid(daemonOutput);
-		if (holderPid === undefined) return;
-		lifecycleLog("daemon_data_dir_held", { daemonPid: child.pid ?? null, holderPid, waitedMs: Date.now() - spawnedAtMs });
+		if (!dataDirHeld(daemonOutput)) return;
+		lifecycleLog("daemon_data_dir_held", { daemonPid: child.pid ?? null, waitedMs: Date.now() - spawnedAtMs });
 		reportSlowStartup();
 	}, DATA_DIR_HELD_NOTICE_MS);
 

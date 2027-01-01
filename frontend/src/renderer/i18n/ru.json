@@ -1416,7 +1416,7 @@
 	"daemon.details.heading": "Подробности: {{details}}",
 	"daemon.details.message": "Сообщение: {{message}}",
 	"daemon.hideDetails": "Скрыть подробности",
-	"daemon.message.dataDirHeld": "Процесс {{pid}} всё ещё использует ваши данные. Возможно, он сохраняет работу или обновляет данные, поэтому Orchestrator ждёт и откроется, когда он закроется. Если через 10 минут ничего не изменится, завершите процесс {{pid}}.",
+	"daemon.message.dataDirHeld": "Возможно, он сохраняет работу или обновляет ваши данные. Orchestrator откроется, когда он завершится. Если он так и не завершится, перезагрузите компьютер.",
 	"daemon.message.notReady": "Демон не готов.",
 	"daemon.message.schemaNewer": "Более новая версия Orchestrator уже обновила ваши данные. Установите последнюю версию, чтобы открыть их.",
 	"daemon.message.starting": "Демон Orchestrator запускается.",

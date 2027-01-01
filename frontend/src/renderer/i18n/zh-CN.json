@@ -1369,7 +1369,7 @@
 	"daemon.details.heading": "详情：{{details}}",
 	"daemon.details.message": "消息：{{message}}",
 	"daemon.hideDetails": "隐藏详情",
-	"daemon.message.dataDirHeld": "进程 {{pid}} 仍在使用你的数据。它可能正在保存工作或更新数据，因此 Orchestrator 正在等待，并会在它关闭后打开。如果 10 分钟后仍无变化，请结束进程 {{pid}}。",
+	"daemon.message.dataDirHeld": "它可能正在保存工作或更新你的数据。完成后 Orchestrator 会打开。如果一直没有完成，请重新启动电脑。",
 	"daemon.message.notReady": "守护进程尚未就绪。",
 	"daemon.message.schemaNewer": "更新版本的 Orchestrator 已经更新了你的数据。请安装最新版本以打开数据。",
 	"daemon.message.starting": "Orchestrator 守护进程正在启动。",

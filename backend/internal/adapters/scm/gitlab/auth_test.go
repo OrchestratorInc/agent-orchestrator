@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
 
 func TestParseGLabTokenLine(t *testing.T) {
@@ -180,23 +183,60 @@ func TestErrorOriginStack(t *testing.T) {
 	errorstest.RequireOriginStack(t, err, "adapters/scm/gitlab")
 }
 
-func TestGLabAuthTokenSurvivesHelperHoldingOutput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in glab is a shell script")
+// TestMain lets a copy of this test binary stand in for glab on every platform.
+func TestMain(m *testing.M) {
+	role, dir := os.Getenv("AO_TEST_GLAB"), os.Getenv("AO_TEST_GLAB_DIR")
+	if role == "" {
+		os.Exit(m.Run())
+	}
+	if role != "helper" {
+		helper := exec.Command(os.Args[0])
+		helper.Env = append(os.Environ(), "AO_TEST_GLAB=helper")
+		helper.Stdout, helper.Stderr = os.Stdout, os.Stderr
+		if helper.Start() != nil {
+			os.Exit(1)
+		}
+		_ = os.WriteFile(filepath.Join(dir, "helper"), []byte(strconv.Itoa(helper.Process.Pid)), 0o600)
+		if role == "exits" {
+			_, _ = os.Stderr.WriteString("Token: glpat-test\n")
+			os.Exit(0)
+		}
+	}
+	for range 3000 { // At most 30 seconds, so a failed test leaves nothing behind.
+		if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+			_ = os.WriteFile(filepath.Join(dir, role+"-released"), nil, 0o600)
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	os.Exit(0)
+}
+
+func TestGLabAuthTokenDoesNotWaitForHelperHoldingOutput(t *testing.T) {
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, script, want string
-		cancel             bool
+		role, want string
+		stop       bool
 	}{
-		{name: "glab exits", script: "sleep 30 &\necho 'Token: glpat-test'\n", want: "glpat-test"},
-		{name: "glab hangs until the daemon stops", script: "touch \"$0.started\"\nsleep 30\n", cancel: true},
+		{role: "exits", want: "glpat-test"},
+		{role: "hangs", stop: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			glab := filepath.Join(t.TempDir(), "glab")
-			if err := os.WriteFile(glab, []byte("#!/bin/sh\n"+tc.script), 0o700); err != nil { //nolint:gosec // The stand-in must be executable.
+		t.Run(tc.role, func(t *testing.T) {
+			dir := t.TempDir()
+			name := "glab"
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), self, 0o700); err != nil { //nolint:gosec // The stand-in must be executable.
 				t.Fatal(err)
 			}
-			t.Setenv("PATH", filepath.Dir(glab)+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "release"), nil, 0o600) })
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("AO_TEST_GLAB", tc.role)
+			t.Setenv("AO_TEST_GLAB_DIR", dir)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			type result struct {
@@ -208,24 +248,39 @@ func TestGLabAuthTokenSurvivesHelperHoldingOutput(t *testing.T) {
 				token, err := glabAuthToken(ctx)
 				done <- result{token, err}
 			}()
-			if tc.cancel {
-				for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-					if _, err := os.Stat(glab + ".started"); err == nil {
-						break
-					}
-					if time.Now().After(deadline) {
-						t.Fatal("glab did not start")
-					}
+			helper := 0
+			for deadline := time.Now().Add(10 * time.Second); helper == 0; time.Sleep(10 * time.Millisecond) {
+				data, _ := os.ReadFile(filepath.Join(dir, "helper"))
+				helper, _ = strconv.Atoi(string(data))
+				if time.Now().After(deadline) {
+					t.Fatal("glab did not start")
 				}
-				cancel()
+			}
+			if tc.stop {
+				cancel() // The daemon is stopping.
 			}
 			select {
 			case got := <-done:
-				if got.token != tc.want || errors.Is(got.err, context.Canceled) != tc.cancel {
+				if got.token != tc.want || errors.Is(got.err, context.Canceled) != tc.stop {
 					t.Fatalf("glabAuthToken = %q, %v", got.token, got.err)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(10 * time.Second):
 				t.Fatal("lookup did not return while a helper held glab's output")
+			}
+			// A helper glab left running on purpose lives on; a stopped lookup takes its helpers along.
+			if !tc.stop {
+				if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				_, err := os.Stat(filepath.Join(dir, "helper-released"))
+				if tc.stop && !processalive.Alive(helper) || !tc.stop && err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("after the lookup, helper alive = %v, answered = %v", processalive.Alive(helper), err == nil)
+				}
 			}
 		})
 	}

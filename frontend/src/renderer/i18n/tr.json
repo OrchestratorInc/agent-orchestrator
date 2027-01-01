@@ -1326,7 +1326,7 @@
 	"daemon.details.heading": "Ayrıntılar: {{details}}",
 	"daemon.details.message": "İleti: {{message}}",
 	"daemon.hideDetails": "Ayrıntıları gizle",
-	"daemon.message.dataDirHeld": "{{pid}} numaralı işlem verilerinizi hâlâ açık tutuyor. Çalışmaları kaydediyor veya verilerinizi güncelliyor olabilir; Orchestrator bekliyor ve işlem kapanınca açılacak. 10 dakika sonra hiçbir şey değişmezse {{pid}} numaralı işlemi sonlandırın.",
+	"daemon.message.dataDirHeld": "Çalışmaları kaydediyor veya verilerinizi güncelliyor olabilir. İşlem bitince Orchestrator açılacak. Hiç bitmezse bilgisayarınızı yeniden başlatın.",
 	"daemon.message.notReady": "Arka plan hizmeti hazır değil.",
 	"daemon.message.schemaNewer": "Orchestrator'ın daha yeni bir sürümü verilerinizi zaten güncelledi. Açmak için en son sürümü yükleyin.",
 	"daemon.message.starting": "Orchestrator arka plan hizmeti başlatılıyor.",

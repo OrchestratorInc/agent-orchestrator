@@ -1369,7 +1369,7 @@
 	"daemon.details.heading": "詳細: {{details}}",
 	"daemon.details.message": "メッセージ: {{message}}",
 	"daemon.hideDetails": "詳細を隠す",
-	"daemon.message.dataDirHeld": "プロセス {{pid}} がまだデータを開いています。作業の保存やデータの更新中の可能性があるため、Orchestrator は待機し、終了後に開きます。10 分経っても変わらない場合は、プロセス {{pid}} を終了してください。",
+	"daemon.message.dataDirHeld": "作業の保存やデータの更新中の可能性があります。完了すると Orchestrator が開きます。いつまでも完了しない場合は、コンピューターを再起動してください。",
 	"daemon.message.notReady": "デーモンの準備ができていません。",
 	"daemon.message.schemaNewer": "新しいバージョンの Orchestrator がすでにデータを更新しています。開くには最新バージョンをインストールしてください。",
 	"daemon.message.starting": "Orchestrator デーモンを起動しています。",

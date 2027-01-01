@@ -1401,7 +1401,7 @@
 	"daemon.details.heading": "Details: {{details}}",
 	"daemon.details.message": "Message: {{message}}",
 	"daemon.hideDetails": "Hide details",
-	"daemon.message.dataDirHeld": "Process {{pid}} still has your data open. It may be saving work or updating your data, so Orchestrator is waiting and opens when it closes. If nothing changes after 10 minutes, end process {{pid}}.",
+	"daemon.message.dataDirHeld": "It may be saving work or updating your data. Orchestrator will open when it finishes. If it never finishes, restart your computer.",
 	"daemon.message.notReady": "Daemon is not ready.",
 	"daemon.message.schemaNewer": "A newer version of Orchestrator already updated your data. Install the latest version to open it.",
 	"daemon.message.starting": "Orchestrator daemon is starting.",

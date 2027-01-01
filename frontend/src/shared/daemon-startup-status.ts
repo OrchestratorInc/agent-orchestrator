@@ -3,14 +3,12 @@ import type { DaemonStatus } from "./daemon-status";
 export const SLOW_DAEMON_START_MESSAGE =
 	"Orchestrator daemon is still starting. Session recovery can take a while.";
 
-const DATA_DIR_HELD = /msg="waiting for another AO process to release the data dir".*\(pid (\d+)\)/;
+const DATA_DIR_HELD = 'msg="waiting for another AO process to release the data dir"';
 const DATA_DIR_ACQUIRED = 'msg="data dir lock acquired"';
 
-/** The process the starting daemon waits on for the data dir, from its log; undefined once it has the lock. */
-export function dataDirHolderPid(output: string): number | undefined {
-	const held = DATA_DIR_HELD.exec(output);
-	if (!held || output.includes(DATA_DIR_ACQUIRED, held.index)) return undefined;
-	return Number(held[1]);
+/** Whether the starting daemon's log says it is waiting for another process to release the data dir. */
+export function dataDirHeld(output: string): boolean {
+	return output.lastIndexOf(DATA_DIR_HELD) > output.lastIndexOf(DATA_DIR_ACQUIRED);
 }
 
 type SlowDaemonStartupInput = {
@@ -24,7 +22,7 @@ export function slowDaemonStartupStatus(input: SlowDaemonStartupInput): DaemonSt
 	return {
 		state: "starting",
 		message: SLOW_DAEMON_START_MESSAGE,
-		dataDirHolderPid: dataDirHolderPid(input.output),
+		dataDirHeld: dataDirHeld(input.output),
 		details: startupDetails(input),
 		executablePath: input.executablePath,
 		workingDirectory: input.workingDirectory,
@@ -40,7 +38,7 @@ export function refreshSlowDaemonStartupDetails(status: DaemonStatus, output: st
 	if (!isSlowDaemonStartupStatus(status) || !details || details === status.details) {
 		return status;
 	}
-	return { ...status, details, dataDirHolderPid: dataDirHolderPid(details) };
+	return { ...status, details, dataDirHeld: dataDirHeld(details) };
 }
 
 function startupDetails(input: SlowDaemonStartupInput): string {
