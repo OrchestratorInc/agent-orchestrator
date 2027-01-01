@@ -55,6 +55,10 @@ func (*hibernationSettingsStore) SetCommitAttribution(context.Context, bool, tim
 	return nil
 }
 
+func (*hibernationSettingsStore) SetMoreArtifacts(context.Context, bool, time.Time) error {
+	return nil
+}
+
 func TestChatHibernationGateResetsOnDaemonBoot(t *testing.T) {
 	ctx := context.Background()
 	store := &hibernationSettingsStore{}

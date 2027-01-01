@@ -205,6 +205,7 @@ type AppSetting struct {
 	StandaloneDefault                 string
 	BrowserScripts                    bool
 	BackgroundCI                      bool
+	MoreArtifacts                     bool
 }
 
 type Automation struct {

@@ -89,3 +89,227 @@
 [data-markdown-excerpt] .markdown-body.ao-markdown :is(h1, h2, h3, h4, h5, h6) { font-size: var(--font-size-md); }
 [data-markdown-excerpt] .markdown-body.ao-markdown h1 { font-size: var(--font-size-subtitle); }
 [data-markdown-excerpt] .markdown-body.ao-markdown :is(th, td) { padding: var(--space-1) var(--space-2); }
+
+/* The look of documents, only with More Artifacts on, which sets .ao-document. The rules above stay the look without it. */
+.markdown-body.ao-markdown:where(.ao-document) {
+	--fontStack-sansSerif: var(--font-family-document);
+	font-family: var(--font-family-document);
+	line-height: var(--line-height-relaxed);
+}
+
+/* Room for a block's two buttons beside it, as far as the space around the page does not give it already. */
+.ao-markdown-writable .markdown-body.ao-markdown:where(.ao-document) {
+	--handle-room: calc(2 * var(--size-control-sm) + var(--space-3));
+	padding-left: clamp(var(--space-6), var(--handle-room) - (100% - 52rem) / 2, var(--handle-room));
+}
+
+.markdown-body.ao-markdown:where(.ao-document) :is(h1, h2, h3, h4, h5, h6) {
+	margin-top: var(--space-6);
+	margin-bottom: var(--space-2);
+	padding-bottom: 0;
+	border-bottom: 0;
+	color: var(--color-text-primary);
+	font-size: var(--font-size-subtitle);
+	font-weight: var(--font-weight-semibold);
+	line-height: 1.25;
+	letter-spacing: var(--tracking-tight);
+}
+
+.markdown-body.ao-markdown:where(.ao-document) h1 {
+	margin-top: var(--space-10);
+	margin-bottom: var(--space-3);
+	font-size: var(--text-3xl);
+	letter-spacing: var(--tracking-document-title);
+}
+
+.markdown-body.ao-markdown:where(.ao-document) h2 {
+	margin-top: var(--space-10);
+	margin-bottom: var(--space-2_5);
+	font-size: var(--font-size-heading);
+	letter-spacing: var(--tracking-tight-lg);
+}
+
+.markdown-body.ao-markdown:where(.ao-document) h3 {
+	margin-top: calc(var(--space-6) + var(--space-1));
+	font-size: var(--font-size-heading-sm);
+}
+
+.markdown-body.ao-markdown:where(.ao-document) h5 { font-size: var(--font-size-md); }
+.markdown-body.ao-markdown:where(.ao-document) h6 { font-size: var(--font-size-base); }
+
+/* A long file is drawn in parts, so its first block is not the page's own child. */
+.markdown-body.ao-markdown:where(.ao-document) > [data-block]:first-child > :first-child { margin-top: 0; }
+
+.markdown-body.ao-markdown:where(.ao-document) :is(p, blockquote, ul, ol, dl, pre, details) {
+	margin-bottom: var(--space-4);
+}
+
+.markdown-body.ao-markdown:where(.ao-document) :is(ul, ol) { padding-left: var(--space-6); }
+.markdown-body.ao-markdown:where(.ao-document) :is(li, .task-list-item) + li { margin-top: var(--space-1_5); }
+.markdown-body.ao-markdown:where(.ao-document) li > :is(ul, ol),
+.markdown-body.ao-markdown:where(.ao-document) .doc-editor__check > div > :is(ul, ol) { margin-top: var(--space-1_5); }
+.markdown-body.ao-markdown:where(.ao-document) li::marker { color: var(--color-text-muted); }
+
+.markdown-body.ao-markdown:where(.ao-document) :is(li, td, th, blockquote, .markdown-alert, .markdown-alert > div) > :last-child {
+	margin-bottom: 0;
+}
+
+.markdown-body.ao-markdown:where(.ao-document) blockquote {
+	padding: 0 0 0 var(--space-4);
+	border-left: 2px solid var(--color-border-strong);
+}
+
+.markdown-body.ao-markdown:where(.ao-document) .markdown-alert .markdown-alert-title {
+	height: var(--size-control-sm);
+	margin-bottom: 0;
+	font-size: var(--font-size-md);
+}
+
+/* The app's Checkbox (ui/checkbox.tsx), drawn on a real one, with a stronger edge as the page is darker or lighter than a card. It stands where a bullet does, so text lines up in a list with both. */
+.markdown-body.ao-markdown:where(.ao-document) :is(.task-list-item, .doc-editor__check) {
+	--check-size: var(--space-4);
+	position: relative;
+	margin-left: calc(-1 * var(--space-6));
+	padding-left: var(--space-6);
+	list-style-type: none;
+}
+
+.markdown-body.ao-markdown:where(.ao-document) li input[type="checkbox"] {
+	position: absolute;
+	left: 0;
+	width: var(--check-size);
+	height: var(--check-size);
+	margin: calc((1lh - var(--check-size)) / 2) 0 0;
+	border: 1px solid color-mix(in oklab, var(--color-text-passive) 75%, transparent);
+	border-radius: var(--radius-sm);
+	appearance: none;
+	background-color: color-mix(in oklab, var(--color-input) 90%, transparent);
+	color: var(--primary-foreground);
+	opacity: 1;
+	transition: background-color var(--duration-fast), border-color var(--duration-fast);
+}
+
+/* A larger area to click. */
+.markdown-body.ao-markdown:where(.ao-document) li input[type="checkbox"]::before {
+	position: absolute;
+	inset: calc(-1 * var(--space-1_25));
+	content: "";
+}
+
+.markdown-body.ao-markdown:where(.ao-document) li input[type="checkbox"]:checked {
+	border-color: var(--primary);
+	background-color: var(--primary);
+}
+
+.markdown-body.ao-markdown:where(.ao-document) li input[type="checkbox"]:checked::after {
+	position: absolute;
+	inset: 0;
+	width: var(--size-icon-xs);
+	height: var(--size-icon-xs);
+	margin: auto;
+	background-color: currentColor;
+	content: "";
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='1.5 1.5 17 17' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.6 10.5L8.2 14.1L15.6 6.2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.markdown-body.ao-markdown:where(.ao-document) li input[type="checkbox"]:enabled:not([readonly], :checked):hover {
+	border-color: color-mix(in oklab, var(--primary) 70%, transparent);
+}
+
+.markdown-body.ao-markdown:where(.ao-document) li input[type="checkbox"]:focus-visible { outline-offset: 2px; }
+
+.markdown-body.ao-markdown:where(.ao-document) li:has(> input:checked, > p > input:checked) { color: var(--color-text-muted); }
+.markdown-body.ao-markdown:where(.ao-document) li:has(> input:checked, > p > input:checked) :not(pre) > code { color: inherit; }
+.markdown-body.ao-markdown:where(.ao-document) :is(.task-list-item, .doc-editor__check > div) > :is(ul, ol) { color: var(--color-text-primary); }
+
+@media (prefers-reduced-motion: reduce) {
+	.markdown-body.ao-markdown:where(.ao-document) li input[type="checkbox"] { transition: none; }
+}
+
+/* The frame a table scrolls sideways in, whose corners clip it. */
+.markdown-body.ao-markdown:where(.ao-document) .markdown-table {
+	margin-block: var(--space-5) var(--space-6);
+	overflow-x: auto;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+}
+
+.markdown-body.ao-markdown:where(.ao-document) table {
+	display: table;
+	width: 100%;
+	max-width: none;
+	margin: 0;
+	border-collapse: separate;
+	font-size: var(--font-size-md);
+	line-height: var(--line-height-row);
+}
+
+/* Several columns in a narrow pane scroll rather than break after every word. */
+.markdown-body.ao-markdown:where(.ao-document) table:has(tr > :nth-child(4)) { min-width: 35rem; }
+
+.markdown-body.ao-markdown:where(.ao-document) table tr { background-color: transparent; }
+
+.markdown-body.ao-markdown:where(.ao-document) table :is(td, th) {
+	min-width: 4em;
+	padding: var(--space-2_5) var(--space-3_5);
+	border: 0;
+	text-align: left;
+	vertical-align: top;
+}
+
+.markdown-body.ao-markdown:where(.ao-document) table :is(td, th) + :is(td, th) { border-left: 1px solid var(--color-border); }
+.markdown-body.ao-markdown:where(.ao-document) table td { border-top: 1px solid var(--color-border); }
+.markdown-body.ao-markdown:where(.ao-document) table td:first-child { font-weight: var(--font-weight-medium); }
+
+.markdown-body.ao-markdown:where(.ao-document) table th {
+	padding-block: var(--space-2);
+	background-color: var(--bgColor-muted);
+	color: var(--color-text-muted);
+	font-size: var(--font-size-base);
+	font-weight: var(--font-weight-medium);
+	white-space: nowrap;
+}
+
+.markdown-body.ao-markdown:where(.ao-document) [data-card-link] { color: var(--color-text-markdown-link); }
+.markdown-body.ao-markdown:where(.ao-document) a[href] {
+	text-decoration: underline;
+	text-underline-offset: var(--space-0_75);
+}
+.markdown-body.ao-markdown:where(.ao-document) a:is(.anchor, [data-footnote-ref], [data-footnote-backref]) { text-decoration: none; }
+
+.markdown-body.ao-markdown:where(.ao-document) :not(pre) > code {
+	padding: var(--space-0_5) var(--space-1_5);
+	border-radius: var(--radius-sm);
+	color: var(--color-text-primary);
+	font-size: 0.875em;
+}
+
+.markdown-body.ao-markdown:where(.ao-document) hr {
+	height: 1px;
+	margin-block: var(--space-8);
+	background-color: var(--color-border);
+}
+
+/* A hover card shows a document's first lines at reading size, not a shrunken page. */
+[data-markdown-excerpt] .markdown-body.ao-markdown:where(.ao-document) {
+	padding: var(--space-2) var(--space-3);
+	font-size: var(--font-size-sm);
+	line-height: var(--line-height-normal);
+}
+
+[data-markdown-excerpt] .markdown-body.ao-markdown:where(.ao-document) :is(h1, h2, h3, h4, h5, h6) {
+	margin-block: var(--space-3) var(--space-1_5);
+	font-size: var(--font-size-md);
+}
+[data-markdown-excerpt] .markdown-body.ao-markdown:where(.ao-document) h1 { font-size: var(--font-size-subtitle); }
+[data-markdown-excerpt] .markdown-body.ao-markdown:where(.ao-document) :is(p, blockquote, ul, ol, dl, pre, details) { margin-bottom: var(--space-2_5); }
+[data-markdown-excerpt] .markdown-body.ao-markdown:where(.ao-document) .markdown-table { margin-block: var(--space-2_5); }
+[data-markdown-excerpt] .markdown-body.ao-markdown:where(.ao-document) table {
+	font-size: inherit;
+	line-height: inherit;
+}
+[data-markdown-excerpt] .markdown-body.ao-markdown:where(.ao-document) table:has(tr > :nth-child(4)) { min-width: 0; }
+[data-markdown-excerpt] .markdown-body.ao-markdown:where(.ao-document) table :is(td, th) {
+	padding: var(--space-1) var(--space-2);
+	font-size: inherit;
+}

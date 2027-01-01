@@ -12,6 +12,7 @@ import { automationOf, isRelayedMention } from "./automationMessages";
 import { isPullRequestWatch } from "../../../shared/chat/pull-request-automation";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../shared/chat/wake-tags";
 import { botReplyOf } from "./botMentions";
+import { SLACK_NEEDED_EVENT, slackPlaceOf, type SlackSent, slackSentOf } from "../../../shared/chat/slack";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
 import { followsReaction, isReactionSteer } from "../../../shared/chat/reaction";
@@ -74,6 +75,38 @@ function beyondReplies(item: ConversationItem, replies: readonly string[]): Conv
 /** What was recorded in the chat for the user: a tell, a digest or a mentioned orchestrator's answer. */
 export function isOrchestratorMessage(item: ConversationItem): boolean {
 	return orchestratorMessageOf(item) !== undefined || botReplyOf(item) !== undefined;
+}
+
+/** A message the orchestrator sent in Slack because the user asked. */
+export function slackSentIn(item: ConversationItem): SlackSent | undefined {
+	return item.kind === "activity" && item.detail?.event === "slack_sent" ? slackSentOf(item.detail.slackSent) : undefined;
+}
+
+/** A message the orchestrator sent in Slack, or could not send before Slack is set up. */
+function isSlackRecord(item: ConversationItem): boolean {
+	return slackSentIn(item) !== undefined || (item.kind === "activity" && item.detail?.event === SLACK_NEEDED_EVENT);
+}
+
+/** Where in Slack the user wrote this message or steer to the orchestrator's bot, if they did. */
+function slackPlaceIn(item: ConversationItem): string | undefined {
+	return slackPlaceOf(item.kind === "message" ? item : item.detail?.event === "steer" ? item.detail : {});
+}
+
+export function isFromSlack(item: ConversationItem): boolean {
+	return slackPlaceIn(item) !== undefined;
+}
+
+const slackPlaceName = (place: string) => (place === "me" ? "a Slack direct message" : place ? `${place} in Slack` : "a Slack channel");
+
+/** The line over a message or steer from Slack. */
+export function fromSlackLabel(item: ConversationItem): string | undefined {
+	const place = slackPlaceIn(item);
+	return place === undefined ? undefined : `From ${slackPlaceName(place)} · answers go there too`;
+}
+
+/** The line under a question that was answered in Slack. */
+export function answeredInSlackLabel({ inputResponse }: ConversationActivity): string | undefined {
+	return inputResponse?.action === "accept" && inputResponse.slackPlace !== undefined ? `Answered from ${slackPlaceName(inputResponse.slackPlace)}` : undefined;
 }
 
 /** Where a chat became an orchestrator's ("v2") or went back to a project's ("v1"). */
@@ -321,7 +354,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		if (item.kind === "message" && item.role === "user" && !isUserWritten(item) && !isSentAutomation(item) && !isRelayedMention(item)) return false;
 		if (isDigestReply(item) || isPlaceholderTell(item) || beforeYou.has(item)) return false;
 		if (isLeftOut(item)) return false;
-		if (wakeOnly(item.turnId) && !isOrchestratorMessage(item)) return isSpoken(item) && reacted(item);
+		if (wakeOnly(item.turnId) && !isOrchestratorMessage(item) && !isSlackRecord(item)) return isSpoken(item) && reacted(item);
 		return !repeatsQuestion(item) && unsaid(item) !== undefined;
 	});
 	// A wake that failed on the account before any work has nothing but its hidden
@@ -351,7 +384,7 @@ function blankReply({ id, turnId, sequence, revision, createdAt }: ConversationI
 
 /** A turn that is only the orchestrator's message: drawn as that message, without the turn's status and actions. */
 export function isBareOrchestratorTurn(items: readonly ConversationItem[]): boolean {
-	return items.length > 0 && items.every(isOrchestratorMessage);
+	return items.length > 0 && items.every((item) => isOrchestratorMessage(item) || isSlackRecord(item));
 }
 
 /**

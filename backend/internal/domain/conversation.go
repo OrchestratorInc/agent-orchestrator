@@ -773,7 +773,10 @@ type QueuedTurn struct {
 	Origin          MessageOrigin
 	// AuthoredByUser is user-written content AO delivered as automation, which
 	// the user may promote like their own typed message.
-	AuthoredByUser    bool
+	AuthoredByUser bool
+	// Edited is whether its text was changed while it waited. Only
+	// ReserveQueuedTurnForPromotion reads it.
+	Edited            bool
 	SenderSessionID   string
 	SenderProjectID   string
 	SenderDisplayName string

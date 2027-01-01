@@ -5,6 +5,7 @@ import { isMacPlatform } from "../../lib/platform";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference } from "../../../shared/chat-file-reference";
+import { NewChatOffer } from "./WorkerUpdates";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { toSnapshot } from "./CloudSessionChatSurface";
 import { ChatComposer } from "./ChatComposer";
@@ -11144,6 +11145,16 @@ describe("ChatWorkspace shell tabs", () => {
 		} finally {
 			observers.restore();
 		}
+	});
+
+	it("keeps a new chat's offer until the user writes", () => {
+		const chat = (items: ConversationSnapshot["items"], historyUnknown = false) => <NewChatOffer.Provider value="Use it in Slack"><ChatWorkspace snapshot={{ ...chatFixtureEmpty, items }} historyUnread historyUnknown={historyUnknown} /></NewChatOffer.Provider>;
+		const { rerender } = render(chat([], true));
+		expect(screen.queryByText("Use it in Slack")).toBeNull();
+		rerender(chat([]));
+		expect(screen.getByText("Use it in Slack")).toBeInTheDocument();
+		rerender(chat([humanMessage("Hello")]));
+		expect(screen.queryByText("Use it in Slack")).toBeNull();
 	});
 
 	it.each([{ hideHeader: true }, { primarySessionSurface: false }])("does not add a level-one heading on a secondary chat %j", (props) => {
