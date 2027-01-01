@@ -347,6 +347,25 @@ func TestAddUsedFolderMakesIndependentOrchestratorInV2Only(t *testing.T) {
 		t.Fatalf("shared workspace = %+v, %v; want both repos", both.WorkspaceRepos, err)
 	}
 
+	for name, want := range map[string]string{"separate": "", "linked": "WORKSPACE_CHILD_IS_WORKTREE"} {
+		folder := filepath.Join(f.src, name)
+		if name == "linked" {
+			gitIn(t, shop, "worktree", "add", "-b", "linked", folder)
+		} else {
+			f.repo(t, name)
+			gitIn(t, folder, "init", "--separate-git-dir="+filepath.Join(t.TempDir(), "git"))
+		}
+		if _, err := f.mgr.Add(ctx, project.AddInput{Path: folder}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.mgr.Add(ctx, project.AddInput{Path: folder, NewOrchestrator: true})
+		if want != "" {
+			wantCode(t, err, want)
+		} else if err != nil {
+			t.Fatalf("%s git dir: %v", name, err)
+		}
+	}
+
 	if first, err := f.mgr.Get(ctx, "shop"); err != nil || first.Project.Path != shop || first.Project.RootManaged {
 		t.Fatalf("the first orchestrator changed: %+v, %v", first.Project, err)
 	}

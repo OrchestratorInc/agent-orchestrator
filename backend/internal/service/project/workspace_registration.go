@@ -244,7 +244,7 @@ func detectWorkspaceChildren(ctx context.Context, parent string, projectID domai
 			out.records = append(out.records, needsInit)
 			continue
 		}
-		if err := validateWorkspaceChild(ctx, child, false); err != nil {
+		if err := validateWorkspaceChild(ctx, child, false, false); err != nil {
 			var apiErr *apierr.Error
 			if errors.As(err, &apiErr) && (apiErr.Code == "WORKSPACE_CHILD_ORIGIN_REQUIRED" || apiErr.Code == "WORKSPACE_CHILD_UNBORN" || apiErr.Code == "WORKSPACE_CHILD_IS_WORKTREE") {
 				out.records = append(out.records, needsInit)
@@ -269,13 +269,19 @@ func detectWorkspaceChildren(ctx context.Context, parent string, projectID domai
 	return out, nil
 }
 
-func validateWorkspaceChild(ctx context.Context, child string, allowEmptyClone bool) error {
+func hasSeparateGitDir(ctx context.Context, repo string) bool {
+	out, err := gitOutput(ctx, repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	gitDir, commonDir, ok := strings.Cut(strings.TrimSpace(out), "\n")
+	return err == nil && ok && samePath(strings.TrimSpace(gitDir), strings.TrimSpace(commonDir))
+}
+
+func validateWorkspaceChild(ctx context.Context, child string, allowEmptyClone, allowGitFile bool) error {
 	gitPath := filepath.Join(child, ".git")
 	info, err := os.Lstat(gitPath)
 	if err != nil {
 		return apierr.Invalid("INVALID_WORKSPACE_CHILD", "Workspace child repository is missing a .git directory", map[string]any{"path": child})
 	}
-	if !info.IsDir() {
+	if !info.IsDir() && !allowGitFile {
 		return apierr.Invalid("WORKSPACE_CHILD_IS_WORKTREE", "Workspace child repositories must be standalone repos, not worktrees of an external repo", map[string]any{
 			"path":         child,
 			"suggestedFix": "Register a standalone child repository, or clone/init it directly under the workspace parent.",

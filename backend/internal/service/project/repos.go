@@ -23,6 +23,7 @@ type AddRepoInput struct {
 	Setup *domain.WorkspaceRepoSetup `json:"setup,omitempty"`
 
 	defaultBranch string
+	registered    bool
 }
 
 // UpdateRepoInput is the body shape for PATCH /api/v1/projects/{id}/repos/{name}.
@@ -199,7 +200,7 @@ func (m *Service) addSharedFolder(ctx context.Context, in AddInput, path, name s
 			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load workspace repositories")
 		}
 	}
-	folderRepo := AddRepoInput{Path: path, Name: convertedRepoName(path, children)}
+	folderRepo := AddRepoInput{Path: path, Name: convertedRepoName(path, children), registered: true}
 	if in.Config != nil && in.Config.DefaultBranch != "" {
 		cfg := *in.Config
 		folderRepo.defaultBranch, cfg.DefaultBranch = cfg.WorktreeBaseBranch(), ""
@@ -417,7 +418,7 @@ func (m *Service) prepareAddedRepo(ctx context.Context, row domain.ProjectRecord
 	if exists, err := folderExists(path); err != nil || !exists {
 		return domain.WorkspaceRepoRecord{}, apierr.Invalid("REPO_PATH_MISSING", "No folder exists at this path", map[string]any{"path": path})
 	}
-	if err := validateWorkspaceChild(ctx, path, true); err != nil {
+	if err := validateWorkspaceChild(ctx, path, true, in.registered && hasSeparateGitDir(ctx, path)); err != nil {
 		return domain.WorkspaceRepoRecord{}, err
 	}
 	name := strings.TrimSpace(in.Name)
