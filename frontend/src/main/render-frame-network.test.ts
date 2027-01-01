@@ -74,10 +74,12 @@ describe("agentPageRequestAllowed", () => {
 });
 
 describe("a private chat render", () => {
-	const cloud = "app://renderer/chat-render.html#ao-theme=x";
+	const cloud = "app://chat-render/chat-render.html#ao-theme=x";
 
 	it("guards the packaged and development frames and their children", () => {
 		expect(isAgentPageUrl(cloud)).toBe(true);
+		expect(isAgentPageUrl("app://renderer/chat-render.html")).toBe(false);
+		expect(isAgentPageUrl("app://chat-render/index.html")).toBe(false);
 		expect(isAgentPageUrl("http://localhost:5173/chat-render.html")).toBe(true);
 		expect(isDaemonPageUrl("http://localhost:5173/chat-render.html")).toBe(false);
 		expect(isAgentPageUrl("https://example.test/chat-render.html")).toBe(false);

@@ -26,7 +26,7 @@ import {
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import type { RenderRef } from "../../types/conversation";
-import { CHAT_RENDER_FRAME } from "../../../shared/agent-page-url";
+import { CHAT_RENDER_FRAME, PACKAGED_CHAT_RENDER_FRAME } from "../../../shared/agent-page-url";
 import { Button, type ButtonProps } from "../ui/button";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -103,9 +103,11 @@ function RenderDocument({
 	// wrapping ride in the fragment only for the first paint; later changes are
 	// posted, so they never reload the page.
 	const baseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
+	const frameUrl = page.html === undefined ? `${baseUrl}${page.path}`
+		: window.location.protocol === "app:" ? PACKAGED_CHAT_RENDER_FRAME : CHAT_RENDER_FRAME;
 	const src = useMemo(
-		() => `${page.html === undefined ? `${baseUrl}${page.path}` : CHAT_RENDER_FRAME}${renderThemeFragment(themeRef.current, displayMode, wrapContentRef.current)}`,
-		[baseUrl, page.path, page.html, displayMode],
+		() => frameUrl + renderThemeFragment(themeRef.current, displayMode, wrapContentRef.current),
+		[frameUrl, displayMode],
 	);
 	const [contentHeight, setContentHeight] = useState<number>();
 	// The frame's width picks its measured first height; read before the first

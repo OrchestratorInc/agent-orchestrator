@@ -5,6 +5,11 @@
 const PAGE_ROUTE = /^\/api\/v1\/sessions\/[^/]+\/(renders\/[^/]+$|artifact-files\/)/;
 const LOOPBACK_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 export const CHAT_RENDER_FRAME = "/chat-render.html";
+export const PACKAGED_CHAT_RENDER_FRAME = `app://chat-render${CHAT_RENDER_FRAME}`;
+
+export function isPackagedChatRenderFrame(url: URL): boolean {
+	return `${url.protocol}//${url.host}${url.pathname}` === PACKAGED_CHAT_RENDER_FRAME;
+}
 
 function parse(url: string | URL): URL | undefined {
 	if (url instanceof URL) return url;
@@ -35,10 +40,8 @@ export function isDaemonPageUrl(url: string | URL): boolean {
 export function isAgentPageUrl(url: string | URL): boolean {
 	const parsed = parse(url);
 	if (!parsed) return false;
-	return isDaemonPageUrl(parsed) || (parsed.pathname === CHAT_RENDER_FRAME && (
-		(parsed.protocol === "app:" && parsed.host === "renderer") ||
-		(parsed.protocol === "http:" && LOOPBACK_NAMES.has(parsed.hostname))
-	));
+	return isDaemonPageUrl(parsed) || isPackagedChatRenderFrame(parsed) ||
+		(parsed.pathname === CHAT_RENDER_FRAME && parsed.protocol === "http:" && LOOPBACK_NAMES.has(parsed.hostname));
 }
 
 /**

@@ -103,6 +103,9 @@ test("Cloud chat renders run in the sandbox without browser or link requests @T0
 	await page.goto("/e2e/chat-render/harness.html");
 	const inline = page.frameLocator("iframe");
 	await expect(inline.locator("body")).toHaveAttribute("data-origin", "null");
+	await expect(inline.locator("body")).toHaveAttribute("data-parent", "blocked");
+	await expect(inline.locator("body")).toHaveAttribute("data-storage", "blocked");
+	expect(await inline.locator("body").evaluate(() => document.referrer)).toBe("");
 	await inline.getByRole("button", { name: "Select" }).click();
 	await expect(page.getByRole("button", { name: /browser/i })).toHaveCount(0);
 	await page.getByRole("button", { name: "Expand page" }).click();

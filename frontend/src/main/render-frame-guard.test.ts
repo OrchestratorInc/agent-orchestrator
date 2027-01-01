@@ -64,8 +64,9 @@ describe("createCloudArtifactFrameRegistry", () => {
 });
 
 it("holds an in-memory chat render on its sandbox page", () => {
-	const page = "app://renderer/chat-render.html#ao-theme=x";
-	expect(blocksRenderFrameNavigation(page, "app://renderer/chat-render.html#section")).toBe(false);
+	const page = "app://chat-render/chat-render.html#ao-theme=x";
+	expect(blocksRenderFrameNavigation(page, "app://chat-render/chat-render.html#section")).toBe(false);
+	expect(blocksRenderFrameNavigation(page, "app://renderer/chat-render.html")).toBe(true);
 	expect(blocksRenderFrameNavigation(page, "app://renderer/index.html")).toBe(true);
 	expect(blocksRenderFrameNavigation(page, "https://example.test/")).toBe(true);
 });

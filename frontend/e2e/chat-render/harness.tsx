@@ -21,7 +21,11 @@ aoBridge.cloudCp.request = async (request) => {
 	calls.push(`${request.method} ${request.path} ${request.account}`);
 	if (request.path !== path || request.method !== "GET") throw new Error("Unexpected request");
 	return { status: 200, headers: {}, body: `<!doctype html><button onclick="this.textContent='Selected'">Select</button>
-		<script>document.body.dataset.origin = window.origin</script>` };
+		<script>
+			document.body.dataset.origin = window.origin;
+			try { void parent.document } catch { document.body.dataset.parent = "blocked" }
+			try { void localStorage } catch { document.body.dataset.storage = "blocked" }
+		</script>` };
 };
 
 createRoot(document.getElementById("root")!).render(

@@ -13,6 +13,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolveBrowserEngineAliases } from "./scripts/resolve-browser-engine.mjs";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
+import { PACKAGED_CHAT_RENDER_FRAME } from "./src/shared/agent-page-url";
 import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
 import { parseTeamsFlag } from "./src/shared/teams-flag";
@@ -194,14 +195,12 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 			.join(" "),
 		"object-src 'none'",
 		"base-uri 'self'",
-		// Agent HTML renders (RenderFrame) are the only frames: sandboxed pages
-		// served by the loopback daemon.
 		// 'self' lets dev:web, whose API base is relative, frame a page; the page
 		// keeps its own sandbox from the daemon's CSP header either way.
 		// *.localhost is the inline-artifact origin an HTML artifact is framed from.
 		// A cloud session's HTML artifact is framed from its control plane, whose
 		// response CSP sandboxes it.
-		["frame-src 'self' http://127.0.0.1:* http://*.localhost:*", ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
+		["frame-src 'self' http://127.0.0.1:* http://*.localhost:*", PACKAGED_CHAT_RENDER_FRAME, ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
 	].join("; ");
 }
 
