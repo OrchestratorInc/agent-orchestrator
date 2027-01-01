@@ -3,9 +3,12 @@ package gitworktree
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -109,6 +112,56 @@ func TestWorkspaceIntegrationRestoreUsesLastCheckedOutBranch(t *testing.T) {
 			}
 			if got := gitOutput(t, git, restored.Path, "branch", "--show-current"); got != tc.want {
 				t.Fatalf("worktree has %q checked out, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A removed worktree whose branch is gone is recreated from a fresh base when
+// the recorded one no longer exists, instead of failing on an invalid ref.
+func TestWorkspaceIntegrationRestoreResolvesAGoneRecordedBase(t *testing.T) {
+	git := requireGit(t)
+	const branch = "ao/sess/root"
+	for name, tc := range map[string]struct {
+		baseRef, baseBranch, want string
+		removeOrigin              bool
+	}{
+		"remote branch gone": {baseRef: "refs/remotes/origin/gone", want: "refs/remotes/origin/main"},
+		"repo has no origin": {baseRef: "refs/remotes/origin/main", baseBranch: "main", want: "refs/heads/main", removeOrigin: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: branch}
+			info, err := ws.Create(ctx, cfg)
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if err := ws.Destroy(ctx, info); err != nil {
+				t.Fatalf("destroy: %v", err)
+			}
+			if gitOutput(t, git, repo, "branch", "--list", branch) != "" {
+				runGit(t, git, repo, "branch", "-D", branch)
+			}
+			if tc.removeOrigin {
+				runGit(t, git, repo, "remote", "remove", "origin")
+			}
+
+			cfg.Path, cfg.BaseRef, cfg.BaseBranch = info.Path, tc.baseRef, tc.baseBranch
+			restored, err := ws.Restore(ctx, cfg)
+			if err != nil {
+				t.Fatalf("restore with recorded base %s: %v", tc.baseRef, err)
+			}
+			if restored.BaseRef != tc.want {
+				t.Fatalf("restored.BaseRef = %q, want %q", restored.BaseRef, tc.want)
+			}
+			if got := gitOutput(t, git, restored.Path, "branch", "--show-current"); got != branch {
+				t.Fatalf("worktree has %q checked out, want %q", got, branch)
 			}
 		})
 	}
@@ -2286,4 +2339,388 @@ func TestWorkspaceIntegrationCreateFetchesStaleBaseBranchBeforeWorktreeCreation(
 			t.Fatalf("second worktree HEAD = %s, want %s (previous was %s)", got, latestC3, latestC2)
 		}
 	})
+}
+
+// stalledRemote accepts connections and never answers. connected receives each
+// connection, and closed reports when the client drops it.
+func stalledRemote(t *testing.T) (url string, connected, closed <-chan struct{}) {
+	t.Helper()
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	t.Setenv("no_proxy", "127.0.0.1")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	opened, dropped := make(chan struct{}, 8), make(chan struct{}, 8)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+			opened <- struct{}{}
+			go func() {
+				_, _ = io.Copy(io.Discard, conn)
+				dropped <- struct{}{}
+			}()
+		}
+	}()
+	return "http://" + listener.Addr().String() + "/repo.git", opened, dropped
+}
+
+func TestCancelledFetchKillsGitNetworkHelper(t *testing.T) {
+	git := requireGit(t)
+	repo := setupOriginClone(t, git, t.TempDir())
+	url, connected, closed := stalledRemote(t)
+	runGit(t, git, repo, "remote", "set-url", "origin", url)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runCommand(ctx, git, fetchBranchArgs(repo, "origin", "main")...)
+		done <- err
+	}()
+	select {
+	case <-connected:
+	case err := <-done:
+		t.Fatalf("fetch ended before it reached the remote: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("fetch never reached the remote")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancelled fetch succeeded")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("fetch kept waiting for its network helper after it was cancelled")
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("network helper outlived the cancelled fetch")
+	}
+}
+
+func TestWorkspaceIntegrationAddKilledDuringCheckoutLeavesNoPartialWorktree(t *testing.T) {
+	git := requireGit(t)
+	for name, fresh := range map[string]bool{"prepared branch": true, "named branch": false} {
+		t.Run(name, func(t *testing.T) { testAddKilledDuringCheckout(t, git, fresh) })
+	}
+}
+
+func testAddKilledDuringCheckout(t *testing.T, git string, fresh bool) {
+	t.Helper()
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	names := []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("*.txt filter=slow\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, git, repo, "add", "-A")
+	runGit(t, git, repo, "commit", "-m", "files")
+	runGit(t, git, repo, "push", "origin", "main")
+	started := filepath.Join(tmp, "started")
+	runGit(t, git, repo, "config", "filter.slow.smudge", "echo x >'"+filepath.ToSlash(started)+"'; sleep 0.3; cat")
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/slow", BaseBranch: "main", FreshBranch: fresh}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := ws.Create(ctx, cfg)
+		done <- err
+	}()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("checkout never started")
+		}
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("cancelled create succeeded")
+	}
+	cfg.FreshBranch = false
+	info, err := ws.Create(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	for _, name := range names {
+		if _, err := os.Stat(filepath.Join(info.Path, name)); err != nil {
+			t.Errorf("retried worktree is incomplete: %v", err)
+		}
+	}
+	if status := gitOutput(t, git, info.Path, "status", "--porcelain"); status != "" {
+		t.Errorf("retried worktree is not clean:\n%s", status)
+	}
+}
+
+func TestNetworkCommandSucceedsWhileALeftoverProcessHoldsItsOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell script")
+	}
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	runGit(t, git, repo, "update-ref", "-d", "refs/remotes/origin/main")
+	hold := filepath.Join(tmp, "hold")
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uploadPack := filepath.Join(tmp, "upload-pack")
+	script := "#!/bin/sh\n(while [ -e '" + hold + "' ]; do sleep 0.1; done) </dev/null >/dev/null &\nexec git upload-pack \"$@\"\n"
+	if err := os.WriteFile(uploadPack, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, git, repo, "config", "remote.origin.uploadpack", uploadPack)
+	for _, args := range [][]string{remoteBranchExistsArgs(repo, "origin", "main"), fetchBranchArgs(repo, "origin", "main")} {
+		type result struct {
+			out []byte
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			out, err := runCommand(t.Context(), git, args...)
+			done <- result{out, err}
+		}()
+		select {
+		case got := <-done:
+			if got.err != nil {
+				t.Fatalf("git %v = %v, want success", args, got.err)
+			}
+			if gitSubcommand(args) == "ls-remote" && !strings.Contains(string(got.out), "refs/heads/main") {
+				t.Fatalf("ls-remote output = %q, want refs/heads/main", got.out)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("git %v waited for the leftover process", args)
+		}
+	}
+	gitOutput(t, git, repo, "rev-parse", "--verify", "refs/remotes/origin/main")
+}
+
+func TestFetchRequestedBranchLookupStaysWithinTheFetchDeadline(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetchCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	want, _ := fetchCtx.Deadline()
+	lookups := 0
+	run := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		switch gitSubcommand(args) {
+		case "fetch":
+			return nil, errors.New("connection reset")
+		case "ls-remote":
+			lookups++
+			if got, ok := ctx.Deadline(); !ok || !got.Equal(want) {
+				t.Errorf("lookup deadline = %v, want the fetch's %v", got, want)
+			}
+			return nil, errors.New("connection reset")
+		}
+		return run(ctx, binary, args...)
+	}
+	err = ws.FetchDefaultBranch(fetchCtx, repo, ports.WorkspaceDefaultBranch{
+		Remote: "origin", Branch: "feature/remote-only", BaseRef: "refs/remotes/origin/feature/remote-only", Requested: true,
+	})
+	if !errors.Is(err, ports.ErrWorkspaceBranchNotFetched) || lookups != 1 {
+		t.Fatalf("fetch = %v after %d lookups, want an unfetched branch after 1", err, lookups)
+	}
+}
+
+func TestDefaultBranchRefreshRunsNoChecksAfterItsDeadline(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	run := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		if ctx.Err() == nil {
+			t.Errorf("git %v ran after the refresh was over", args)
+		}
+		return run(ctx, binary, args...)
+	}
+	err = ws.FetchDefaultBranch(ctx, repo, ports.WorkspaceDefaultBranch{
+		Remote: "origin", Branch: "not-cached", BaseRef: "refs/remotes/origin/not-cached",
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("refresh = %v, want context.Canceled", err)
+	}
+}
+
+func TestFetchRequestedBranchFromASlowRemote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell script")
+	}
+	git := requireGit(t)
+	for name, tc := range map[string]struct {
+		branch string
+		exists bool
+	}{
+		"new branch":                   {branch: "feature/new"},
+		"branch only the remote knows": {branch: "feature/remote-only", exists: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			if tc.exists {
+				pushRemoteBranchCommit(t, git, repo, "main", tc.branch)
+				runGit(t, git, repo, "update-ref", "-d", "refs/remotes/origin/"+tc.branch)
+			}
+			uploadPack := filepath.Join(tmp, "upload-pack")
+			if err := os.WriteFile(uploadPack, []byte("#!/bin/sh\nsleep 4\nexec git upload-pack \"$@\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, git, repo, "config", "remote.origin.uploadpack", uploadPack)
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+			defer cancel()
+			err = ws.FetchDefaultBranch(ctx, repo, ports.WorkspaceDefaultBranch{
+				Remote: "origin", Branch: tc.branch, BaseRef: "refs/remotes/origin/" + tc.branch, Requested: true,
+			})
+			if errors.Is(err, ports.ErrWorkspaceBranchNotFetched) || (err == nil) != tc.exists {
+				t.Fatalf("fetch = %v, want success = %v and never an unanswered lookup", err, tc.exists)
+			}
+		})
+	}
+}
+
+func TestFetchRequestedBranchWhenTheLocalCheckFails(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	_, fatalErr := runCommand(t.Context(), git, revParseVerifyArgs(filepath.Join(tmp, "missing"), "refs/heads/main")...)
+	for name, tc := range map[string]struct {
+		probeErr      error
+		wantUnfetched bool
+	}{
+		"check did not finish": {probeErr: context.DeadlineExceeded, wantUnfetched: true},
+		"broken repository":    {probeErr: fatalErr},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := ws.run
+			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+				switch gitSubcommand(args) {
+				case "fetch", "ls-remote":
+					return nil, errors.New("connection reset")
+				case "rev-parse":
+					return nil, tc.probeErr
+				}
+				return run(ctx, binary, args...)
+			}
+			err = ws.FetchDefaultBranch(t.Context(), repo, ports.WorkspaceDefaultBranch{
+				Remote: "origin", Branch: "feature/x", BaseRef: "refs/remotes/origin/feature/x", Requested: true,
+			})
+			if err == nil || errors.Is(err, ports.ErrWorkspaceBranchNotFetched) != tc.wantUnfetched {
+				t.Fatalf("fetch = %v, want unfetched = %v", err, tc.wantUnfetched)
+			}
+		})
+	}
+}
+
+func TestFetchRequestedBranchReportsOnlyAnUnansweredLookup(t *testing.T) {
+	git := requireGit(t)
+	for name, tc := range map[string]struct {
+		prepare       func(t *testing.T, repo string)
+		branch        string
+		timeout       time.Duration
+		wantUnfetched bool
+	}{
+		"remote times out": {
+			prepare: func(t *testing.T, repo string) {
+				url, _, _ := stalledRemote(t)
+				runGit(t, git, repo, "remote", "set-url", "origin", url)
+			},
+			branch: "feature/remote-only", timeout: time.Second, wantUnfetched: true,
+		},
+		"remote unreachable": {
+			prepare: func(t *testing.T, repo string) {
+				runGit(t, git, repo, "remote", "set-url", "origin", filepath.Join(repo, "gone.git"))
+			},
+			branch: "feature/remote-only", wantUnfetched: true,
+		},
+		"remote unreachable, branch known locally": {
+			prepare: func(t *testing.T, repo string) {
+				runGit(t, git, repo, "branch", "feature/local")
+				runGit(t, git, repo, "remote", "set-url", "origin", filepath.Join(repo, "gone.git"))
+			},
+			branch: "feature/local",
+		},
+		"branch missing on the remote": {
+			prepare: func(*testing.T, string) {},
+			branch:  "feature/new",
+		},
+		"time runs out before the name check": {
+			prepare: func(*testing.T, string) {},
+			branch:  "feature/remote-only", timeout: time.Nanosecond, wantUnfetched: true,
+		},
+		"time runs out before the name check, branch known locally": {
+			prepare: func(*testing.T, string) {},
+			branch:  "main", timeout: time.Nanosecond,
+		},
+		"invalid name": {
+			prepare: func(*testing.T, string) {},
+			branch:  "bad..name",
+		},
+		"no origin": {
+			prepare: func(t *testing.T, repo string) { runGit(t, git, repo, "remote", "remove", "origin") },
+			branch:  "feature/new",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			tc.prepare(t, repo)
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fetchCtx := t.Context()
+			if tc.timeout > 0 {
+				var cancel context.CancelFunc
+				fetchCtx, cancel = context.WithTimeout(fetchCtx, tc.timeout)
+				defer cancel()
+			}
+			err = ws.FetchDefaultBranch(fetchCtx, repo, ports.WorkspaceDefaultBranch{
+				Remote: "origin", Branch: tc.branch, BaseRef: "refs/remotes/origin/" + tc.branch, Requested: true,
+			})
+			if err == nil {
+				t.Fatal("fetch succeeded, want an error")
+			}
+			if got := errors.Is(err, ports.ErrWorkspaceBranchNotFetched); got != tc.wantUnfetched {
+				t.Fatalf("fetch = %v, unfetched = %v, want %v", err, got, tc.wantUnfetched)
+			}
+		})
+	}
 }

@@ -4861,6 +4861,12 @@ type AskConversationQuestionsResponse struct {
 	Answers   []AskConversationQuestionAnswer `json:"answers,omitempty"`
 }
 
+// SuggestConversationRepliesRequest is an orchestrator's suggest_replies call: 2
+// to 4 one-click replies to show under the message of the turn it is running.
+type SuggestConversationRepliesRequest struct {
+	Replies []ConversationQuickReply `json:"replies"`
+}
+
 // SuggestObjectiveRequest is an objective an orchestrator suggests for itself. The user's answer in the chat decides
 // whether it is saved.
 type SuggestObjectiveRequest struct {
@@ -4949,6 +4955,24 @@ type ConversationTurnResponse struct {
 	// rather than a history of one: the earlier versions are the same plan with fewer
 	// steps ticked off.
 	Plan *ConversationPlanResponse `json:"plan,omitempty"`
+	// QuickReplies are the one-click replies an orchestrator offered with this
+	// turn's message. Absent when it offered none.
+	QuickReplies *ConversationQuickRepliesResponse `json:"quickReplies,omitempty"`
+}
+
+// ConversationQuickRepliesResponse are the one-click replies offered with a turn's message.
+type ConversationQuickRepliesResponse struct {
+	Replies []ConversationQuickReply `json:"replies"`
+	// Sequence is where the conversation was when they were offered. A message of
+	// the user's after it makes them stale.
+	Sequence int64 `json:"sequence"`
+}
+
+// ConversationQuickReply is one suggested reply: the button's words and the message it sends.
+type ConversationQuickReply struct {
+	Label       string `json:"label"`
+	Text        string `json:"text"`
+	Recommended bool   `json:"recommended,omitempty"`
 }
 
 // ConversationUsageLimitResponse separates a quota pause from other failures.
@@ -5602,6 +5626,8 @@ type SettingsResponse struct {
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate, so a client can
 	// avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool `json:"trackerIntakeEnabled"`
+	LocalOnly            bool `json:"localOnly" description:"This daemon runs with Local only on: no analytics, error reports, Cloud, tunnel, phone push, price downloads or update checks of its own, and other devices reach it only over Tailscale."`
+	LocalOnlyForced      bool `json:"localOnlyForced" description:"AO_LOCAL_ONLY turned Local only on, so the saved choice cannot turn it off."`
 }
 
 // AgentInstallerCatalogResponse is the body of GET /api/v1/agents/installers.
@@ -5651,6 +5677,11 @@ type UpdateSessionRetentionRequest struct {
 
 // UpdateComputerUseRequest flips whether new chat sessions get the computer-use tools.
 type UpdateComputerUseRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// UpdateLocalOnlyRequest saves the Local only choice for the next start.
+type UpdateLocalOnlyRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 

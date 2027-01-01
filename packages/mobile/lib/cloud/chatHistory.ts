@@ -13,10 +13,11 @@ export {
 // long one's events do not linger in memory for every session opened.
 const RETAIN_MS = 60 * 60_000;
 const MAX_RETAINED = 8;
+let generation = 0;
 const retained = new Map<string, { at: number; events: CloudClientEvent[]; history: CloudChatHistory | undefined }>();
 
 export function cloudChatKey(baseUrl: string, orgId: string, sessionId: string): string {
-	return JSON.stringify([baseUrl, orgId, sessionId]);
+	return `${generation}:${JSON.stringify([baseUrl, orgId, sessionId])}`;
 }
 
 /** What a chat held when it was last open, within the hour. */
@@ -31,6 +32,7 @@ export function retainedCloudChat(key: string): { events: CloudClientEvent[]; hi
 }
 
 export function retainCloudChat(key: string, events: CloudClientEvent[], history: CloudChatHistory | undefined): void {
+	if (!key.startsWith(`${generation}:`)) return;
 	retained.delete(key);
 	retained.set(key, { at: Date.now(), events, history });
 	if (retained.size > MAX_RETAINED) retained.delete(retained.keys().next().value!);
@@ -38,6 +40,7 @@ export function retainCloudChat(key: string, events: CloudClientEvent[], history
 
 /** Forgets every held chat: on sign-out and an account switch, so the next account never reads the last one's. */
 export function clearCloudChats(): void {
+	generation++;
 	retained.clear();
 }
 forgetOnCloudAccountChange(clearCloudChats);

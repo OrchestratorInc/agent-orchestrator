@@ -1146,7 +1146,7 @@ describe("command palette settings entries", () => {
 		getUpdate.mockResolvedValue({ enabled: true, channel: "latest", nightlyAck: false, feature: { pr: 7, title: "Example" } });
 		featListBuilds.mockResolvedValue([{ pr: 7, title: "Example" }]);
 		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], cloudEnabled: false, localEnabled: true, sessionRetentionDays: 30 } } as never;
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], cloudEnabled: false, localEnabled: true, localOnly: false, sessionRetentionDays: 30 } } as never;
 			if (path === "/api/v1/mobile/devices") return { data: { devices: [{ id: "phone", kind: "device", deviceName: "Phone", platform: "ios", live: true }] } } as never;
 			if (path === "/api/v1/mobile/status") {
 				return { data: {

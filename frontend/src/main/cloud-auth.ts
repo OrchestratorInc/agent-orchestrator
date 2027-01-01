@@ -15,6 +15,7 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import type { CloudSignInFailureReason, CloudSignInLinkResult, CloudSignInLinkSource, CloudSignInState } from "../shared/cloud-sign-in";
 import { isLinuxAppImage } from "./linux-url-handler";
+import { localOnly } from "./local-only";
 import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../shared/cloud-account";
 // Static import (not dynamic): the dynamic import created a static+dynamic
 // import cycle with cloud-auth-local that made the bundler split chunks
@@ -108,7 +109,7 @@ const useLoopbackRedirect = isLoopbackRedirect(REDIRECT_URI);
 const AUTH_STORE_FILE = "cloud-auth.bin";
 const LEGACY_SESSION_FILE = "cloud-session.json";
 const PKCE_TTL_MS = 10 * 60 * 1000;
-const workos = CLIENT_ID ? createWorkOS({ clientId: CLIENT_ID }) : null;
+const workos = CLIENT_ID && !localOnly ? createWorkOS({ clientId: CLIENT_ID }) : null;
 
 // Set by installCloudIPC so the loopback callback server can push the new
 // session to the renderer exactly like the deep-link path does.

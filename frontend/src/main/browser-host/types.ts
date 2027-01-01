@@ -71,6 +71,8 @@ export type BrowserTabState = {
   // shows ("" until its viewer first reports).
   remote?: { tabId: string };
   preview?: boolean;
+  // BrowserEntry.blankPopup: about:blank here is a page, not an empty tab.
+  blankPopup?: boolean;
 };
 
 export type BrowserTabsState = {
@@ -498,6 +500,9 @@ export type BrowserEntry = {
   // agent page after it is made.
   driver: () => TabDriver;
   ready: Promise<void>;
+  // A page opened this tab blank and may write into it: about:blank is its page
+  // here, not AO's empty tab. Until the tab goes to an address.
+  blankPopup?: boolean;
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;

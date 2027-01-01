@@ -30,9 +30,9 @@ export const FINALE_MS = 1200;
 export const FINALE_NOD = 0.35;
 
 /** The baton turns around the middle of its end inside the hand. */
-export const RUTO_PIVOT = { x: 779, y: 421 };
+export const RUTO_PIVOT = { x: 778, y: 446 };
 /** The baton's tip at rest. */
-export const RUTO_TIP = { x: 835.5, y: 236 };
+export const RUTO_TIP = { x: 836, y: 240 };
 /**
  * Where the sheen band (150 wide, skewed 18°) starts and ends its sweep, in
  * grid x: fully clear of Ruto on both sides, so it enters and leaves unseen.
