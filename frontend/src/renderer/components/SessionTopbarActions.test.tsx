@@ -23,12 +23,13 @@ import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterface
 import { sessionInterfaceTransitionStatus } from "../test/interface-transition-fixtures";
 import { OrchestratorSpawnError } from "../lib/spawn-orchestrator";
 
-const { locationMock, modeMock, navigateMock, onKilledMock, paramsMock, parentMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
+const { locationMock, modeMock, navigateMock, onKilledMock, paramsMock, guestMock, parentMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
 	locationMock: { pathname: "/" },
 	modeMock: { current: "v1" as "v1" | "v2" },
 	navigateMock: vi.fn(),
 	onKilledMock: vi.fn(),
 	paramsMock: { hostId: undefined as string | undefined, projectId: undefined as string | undefined, sessionId: undefined as string | undefined },
+	guestMock: { current: undefined as unknown },
 	parentMock: { current: undefined as unknown },
 	postMock: vi.fn(),
 	spawnMock: vi.fn(),
@@ -61,6 +62,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 				session,
 				orchestrator: project?.sessions.find((candidate: WorkspaceSession) => candidate.kind === "orchestrator"),
 				parent: parentMock.current,
+				guestProject: guestMock.current,
 			},
 		};
 	},
@@ -261,6 +263,7 @@ async function clickKillDialogConfirm() {
 beforeEach(() => {
 	locationMock.pathname = "/";
 	modeMock.current = "v1";
+	guestMock.current = undefined;
 	parentMock.current = undefined;
 	navigateMock.mockReset();
 	onKilledMock.mockReset();
@@ -548,6 +551,15 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		modeMock.current = "v2";
 		renderTopbarSessions([worker, orchestrator], worker.id);
 		expect(screen.getByRole("button", { name: "Open orchestrator" })).toBeInTheDocument();
+	});
+
+	it("opens the shared project's orchestrator for a guest whose worker names no parent", async () => {
+		modeMock.current = "v2";
+		guestMock.current = { id: "shared-1" };
+		renderTopbarSessions([worker], "shared-worker");
+		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+		expect(navigateMock).toHaveBeenCalledExactlyOnceWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "shared-1" }, search: {} });
+		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
 	it("opens the board from a labeled Board button on orchestrator sessions", async () => {

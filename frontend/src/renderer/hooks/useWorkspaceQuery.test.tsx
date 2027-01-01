@@ -1126,7 +1126,10 @@ describe("useWorkspaceScope parent orchestrator", () => {
 		respondWith({});
 		listProjectsMock.mockResolvedValue({ items: [] });
 		listSharedProjectsMock.mockResolvedValue({ shared: [{ grant: { id: "g", role: "editor" }, project: { ...cloudProject, orgId: "org-owner" }, sharedByName: "Owner" }] });
-		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [cloudWorker, cloudHome] });
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [cloudWorker, cloudHome, { ...cloudWorker, id: "no-parent", parentSessionId: undefined }] });
+		const noParent = renderHook(() => useWorkspaceScope(undefined, "no-parent"), { wrapper });
+		await waitFor(() => expect(noParent.result.current.data?.guestProject?.id).toBe("cloud-1"));
+		expect(noParent.result.current.data?.parent).toBeUndefined();
 		const { rerender, result } = renderHook(() => useWorkspaceScope(undefined, "cloud-worker"), { wrapper });
 		await waitFor(() => expect(result.current.data?.parent).toMatchObject({ project: { id: "cloud-1" }, orchestrator: { id: "cloud-home" } }));
 		cloudState.ready = false;

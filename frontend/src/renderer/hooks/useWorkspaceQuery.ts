@@ -67,6 +67,8 @@ import {
 	type WorkspaceSummary,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
+	isGuestOrchestrator,
+	isOrchestratorSession,
 } from "../types/workspace";
 
 function standaloneWorkspaceName(): string {
@@ -1814,6 +1816,8 @@ export type WorkspaceScope = {
 	orchestrator?: WorkspaceSession;
 	/** The orchestrator that started the routed session, whichever project it is in. */
 	parent?: ParentOrchestrator;
+	/** The V2 project shared with this person that the routed worker is in. */
+	guestProject?: WorkspaceScope["project"];
 	/** The terminal orchestrator the routed Chat one took over from. */
 	terminalOrchestratorId?: string;
 	/** The Chat orchestrator that took over from the routed terminal one. */
@@ -1880,16 +1884,18 @@ export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId
 		const workspaces = cloud.data.map((project) => toCloudWorkspace(project, cloudSessions.data ?? [], org.id));
 		return selectWorkspaceScope(workspaces, projectId, sessionId, unlisted);
 	}, [cloud.data, cloudSessions.data, org?.id, projectId, ready, sessionId, unlisted]);
-	const sharedParent = useMemo(
-		() => ready && sessionId && shared.data ? selectWorkspaceScope(shared.data, undefined, sessionId).parent : undefined,
-		[ready, sessionId, shared.data],
-	);
+	const sharedScope = useMemo(() => {
+		if (!ready || !sessionId || !shared.data) return undefined;
+		const { parent, project, session } = selectWorkspaceScope(shared.data, undefined, sessionId);
+		const guestProject = project && session && !isOrchestratorSession(session) && isGuestOrchestrator(project) ? project : undefined;
+		return { parent, guestProject };
+	}, [ready, sessionId, shared.data]);
 	// Match useWorkspaceQuery's local-first semantics: do not reveal cloud
 	// records before the local workspace query has resolved successfully.
 	const own = local.data?.project || local.data?.session || !local.isSuccess
 		? local.data
 		: cloudScope ?? local.data;
-	const data = useMemo(() => own && !own.session && sharedParent ? { ...own, parent: sharedParent } : own, [own, sharedParent]);
+	const data = useMemo(() => own && !own.session && sharedScope ? { ...own, parent: sharedScope.parent ?? own.parent, guestProject: sharedScope.guestProject } : own, [own, sharedScope]);
 	return hostId ? remote : withQueryFields(local, { data });
 }
 

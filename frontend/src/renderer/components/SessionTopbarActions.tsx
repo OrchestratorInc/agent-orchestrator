@@ -90,8 +90,9 @@ export function SessionTopbarActions({
 	const orchestrator = workspaceScope?.orchestrator;
 	const inV2 = settings?.orchestratorMode === "v2";
 	const parent = shownParentOrchestrator(workspaceScope, useOrchestratorMode());
+	const openTarget = parent?.project ?? workspaceScope?.guestProject;
 	const knownSession = session ?? (project ? viewedSession : undefined);
-	const isKnownWorker = knownSession !== undefined && !isOrchestratorSession(knownSession);
+	const isKnownWorker = Boolean(workspaceScope?.guestProject) || (knownSession !== undefined && !isOrchestratorSession(knownSession));
 	const terminalOrchestratorId = inV2 ? undefined : workspaceScope?.terminalOrchestratorId;
 	const chatOrchestratorId = inV2 ? undefined : workspaceScope?.chatOrchestratorId;
 	const opensTerminal = settings && currentSessionId && routeParams.sessionId === currentSessionId && terminalOrchestratorId && window.localStorage.getItem(newerChatKey(currentSessionId)) === null ? terminalOrchestratorId : undefined;
@@ -123,17 +124,17 @@ export function SessionTopbarActions({
 	// shortcut, but a session page and the board are never mounted together,
 	// so it fires once. No-op without a project (root board).
 	useSessionShortcut("open-orchestrator", () => {
-		if (parent) {
-			void navigate(projectBotTarget(parent.project));
+		if (openTarget) {
+			void navigate(projectBotTarget(openTarget));
 			return;
 		}
 		if (!supportsProjectActions || startingOrchestrator) return;
 		openOrchestrator();
 	});
-	useSessionMenuAvailable("open-orchestrator", Boolean(parent) || (!isOrchestrator && supportsProjectActions && !isSpawning && !isProjectRestarting && !isProvisioning));
+	useSessionMenuAvailable("open-orchestrator", Boolean(openTarget) || (!isOrchestrator && supportsProjectActions && !isSpawning && !isProjectRestarting && !isProvisioning));
 	const orchestratorTooltip = isProjectRestarting ? t("shell.restarting") : isSpawning
-		? t("shell.spawning") : orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestrator");
-	const orchestratorTooltipShortcut = !isProjectRestarting && !isSpawning && orchestrator ? "open-orchestrator" : undefined;
+		? t("shell.spawning") : orchestrator || openTarget ? t("shell.openOrchestrator") : t("shell.spawnOrchestrator");
+	const orchestratorTooltipShortcut = !isProjectRestarting && !isSpawning && (orchestrator || openTarget) ? "open-orchestrator" : undefined;
 
 	const view = isOrchestrator ? "orchestrator" : "worker";
 	const openBoard = () => {
@@ -168,7 +169,8 @@ export function SessionTopbarActions({
 								disabled={isSpawning || isProjectRestarting || isProvisioning}
 								onClick={() => {
 									captureTopbarAction("open_orchestrator", view);
-									void openOrchestrator();
+									if (openTarget) void navigate(projectBotTarget(openTarget));
+									else void openOrchestrator();
 								}}
 								variant="quiet"
 							>
