@@ -543,6 +543,28 @@ describe("Cloud project settings", () => {
 		expect(mocks.identity).toHaveBeenLastCalledWith("org", "project", { objective: "Keep CI green. Always." });
 	});
 
+	it("saves the last text when it is put back during a save and the page is left at once", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		let finish = () => {};
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			if (objective !== "Keep CI green.") await new Promise<void>((resolve) => { finish = resolve; });
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(objective, "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
+		await userEvent.type(objective, "{Backspace}");
+		await userEvent.click(screen.getByRole("button", { name: "Agents" }));
+		await act(async () => finish());
+		await waitFor(() => expect(screen.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-current", "page"));
+		expect(project.identity!.objective).toBe("Keep CI green.");
+	});
+
 	it("keeps settings open when closing would clear the objective, until that is answered", async () => {
 		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
 		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });

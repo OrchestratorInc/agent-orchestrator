@@ -158,7 +158,13 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 		queued.current = false;
 		submitLatest.current();
 	}, [phase]);
-	useEffect(() => report(id, { dirty, phase, blocked }, () => submitLatest.current()), [blocked, dirty, id, phase, report]);
+	const unsaveable = Boolean(readOnlyMessage);
+	useEffect(() => report(id, {
+		// Leaving waits for a running save, whose result may differ from the text by now.
+		dirty: phase === "saving" || (dirty && !unsaveable),
+		phase: unsaveable && phase === "failed" ? "idle" : phase,
+		blocked: blocked && !unsaveable,
+	}, () => submitLatest.current()), [blocked, dirty, id, phase, report, unsaveable]);
 	useEffect(() => () => report(id), [id, report]);
 
 	const unsaved = useRef<string>(undefined);
