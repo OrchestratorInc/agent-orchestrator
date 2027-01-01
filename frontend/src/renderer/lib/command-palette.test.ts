@@ -1201,7 +1201,9 @@ describe("the blank palette", () => {
 		const row = byId(buildCommands({ workspaces: bots, orchestrators: true })).get("project:proj-1");
 		expect(row).toMatchObject({ title: "Bo", botLook: "blue.tuner" });
 		expect(filterCommands([row!], "app").map((item) => item.id)).toEqual(["project:proj-1"]);
-		expect(byId(buildCommands({ workspaces: bots })).get("project:proj-1")).toMatchObject({ title: "app", botLook: undefined });
+		const v1 = byId(buildCommands({ workspaces: bots })).get("project:proj-1");
+		expect(v1?.title).toBe("app");
+		expect(v1?.botLook).toBeUndefined();
 	});
 
 	it("lists every project and session from Go to project and Go to session", () => {
