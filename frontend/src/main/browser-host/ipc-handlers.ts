@@ -417,7 +417,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
         "Open a page before taking a screenshot",
       );
     }
-    const image = await entry.view.webContents.capturePage();
+    const capture = () => entry.view.webContents.capturePage();
+    const image = await (entry.agentCursor?.hiddenDuring(capture) ?? capture());
     if (image.isEmpty()) {
       throw browserError(
         "SCREENSHOT_UNAVAILABLE",

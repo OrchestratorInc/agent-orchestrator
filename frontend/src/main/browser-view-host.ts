@@ -166,6 +166,7 @@ import { createBrowserControl } from "./browser-host/browser-control";
 import { createReplSessionManager } from "./browser-host/repl-sessions";
 import { wireJavaScriptDialogs } from "./browser-host/js-dialogs";
 import { createElementPicker } from "./browser-host/element-picker";
+import { createAgentCursor } from "./browser-host/agent-cursor";
 import { watchPersonInput } from "./browser-host/person-input";
 import {
   DESKTOP_FIT_MIN_PANEL_WIDTH,
@@ -549,9 +550,13 @@ export function createBrowserViewHost(
     entries.get(viewIdsBySessionId.get(sessionId) ?? "");
   const agentTurns = new Map<string, Omit<BrowserAgentTurn, "sessionId">>();
   const inTurn = (sessionId: string): boolean => agentTurns.get(sessionId)?.turn === true;
+  const setAgentCursors = (session: BrowserSessionEntry, how: "clear" | "fade"): void => {
+    for (const entry of session.tabs.values()) entry.agentCursor?.[how]();
+  };
   const control = createBrowserControl((sessionId, fresh) => {
     const session = sessionById(sessionId);
     if (!session || options.mainWindow.isDestroyed?.()) return;
+    setAgentCursors(session, "clear");
     // The agent answers no dialogs while a person has the browser.
     if (fresh) for (const tab of session.tabs.values()) tab.releaseHeldDialogs?.();
     emitAgentBrowserActivity(session, "person-control");
@@ -592,6 +597,7 @@ export function createBrowserViewHost(
   };
   // A person's press, key or own load on a page: takes over when it lands on a tab the agent used this turn.
   const personActed = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
+    entry.agentCursor?.clear();
     const sessionId = session.sessionId;
     const used = session.turnTabIds?.has(entry.tabId) === true;
     const ownFront = entry.tabId === session.activeTabId && !entry.openedByAgent && !used;
@@ -621,6 +627,7 @@ export function createBrowserViewHost(
       const wrote = now.userMessageAt !== undefined && now.userMessageAt !== before?.userMessageAt;
       if (before && (wrote || (before.waiting && turn && !now.waiting))) control.giveBack(sessionId);
       if (before?.turn === turn) continue;
+      setAgentCursors(session, turn ? "clear" : "fade");
       // The agent stopped: a dialog it left open is the person's to answer.
       if (!turn && !replSessions.hasActiveRun(sessionId)) for (const tab of session.tabs.values()) tab.releaseHeldDialogs?.();
       if (!turn) replSessions.releasePageSizes(sessionId);
@@ -1000,6 +1007,7 @@ export function createBrowserViewHost(
       options.openSessionLink?.(url);
     };
     view.webContents.on("did-navigate", () => {
+      entry.agentCursor?.clear();
       // Opening it already reports about:blank once.
       if (view.webContents.getURL() !== "about:blank") entry.blankPopup = undefined;
       lastUserInputAt = -Infinity;
@@ -1014,6 +1022,7 @@ export function createBrowserViewHost(
       );
     });
     view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+      if (isMainFrame) entry.agentCursor?.clear();
       if (!isMainFrame || entry.agentTab !== undefined) return;
       sendNavigationUsage(
         navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: true }),
@@ -1229,6 +1238,11 @@ export function createBrowserViewHost(
       if (session.agentBrowserCommands > 0) (session.turnTabIds ??= new Set()).add(entry.tabId);
       return entry.annotationEnabled && method.startsWith("Input.") ? entry.picker?.pauseForAgent() : undefined;
     });
+    if (entry.agentDebugger) {
+      entry.agentCursor = createAgentCursor(view.webContents, entry.agentDebugger, () =>
+        isTabOnScreen(session, entry) && session.agentBrowserCommands > 0 && !control.hold(session.sessionId));
+      entry.agentDebugger = entry.agentCursor.debugger;
+    }
     entry.releaseHeldDialogs = wireJavaScriptDialogs(
       view.webContents,
       () =>
@@ -1700,6 +1714,7 @@ export function createBrowserViewHost(
   const releaseIdleAgentTabs = (session: BrowserSessionEntry): void => {
     session.agentIdleTimer = undefined;
     if (entries.get(session.viewId) !== session || session.agentBrowserCommands > 0) return;
+    if (!inTurn(session.sessionId)) setAgentCursors(session, "fade");
     for (const entry of session.tabs.values()) {
       const drawing = Boolean(entry.stopKeepalive) || entry.tabId === session.agentTargetTabId;
       releaseAgentTab(entry);
@@ -2255,6 +2270,7 @@ export function createBrowserViewHost(
   };
 
   const teardownRetainedSession = (session: BrowserSessionEntry): void => {
+    setAgentCursors(session, "clear");
     for (const entry of session.tabs.values()) {
       cancelAnnotation(options, entry, "disabled");
       disposeNetworkCapture(entry, "session-closed");
@@ -2418,6 +2434,8 @@ export function createBrowserViewHost(
         resetFindState(previous, false);
       }
       previous.driver().show(false);
+      previous.agentCursor?.clear();
+      next.agentCursor?.clear();
       // A hidden tab's composer cannot be seen, so its dictation finishes, as
       // leaving the app does; the final wording still reaches the page.
       if (previous.annotationEnabled && previous.annotationDictation)
@@ -2498,6 +2516,7 @@ export function createBrowserViewHost(
           }
         : tabResult(tab, false);
     opening.get(tab)?.abort();
+    tab.agentCursor?.clear();
     const wasActive = tabId === session.activeTabId;
     if (closedContents && session.devtools?.contents === closedContents.contents)
       destroyDevTools(session);
@@ -3292,6 +3311,7 @@ export function createBrowserViewHost(
       session.drawing = undefined;
       const leave = (): void => {
         session.leaving = undefined;
+        setAgentCursors(session, "clear");
         destroyHeldPage(session);
         const last = session.tabs.get(session.activeTabId);
         if (last) lingeringHolds.delete(last);
@@ -3520,9 +3540,11 @@ export function createBrowserViewHost(
     try {
       const contents = entry.view.webContents;
       const timedOut = Symbol("annotation-snapshot-timeout");
+      // The picker's highlight stays on screen until the page draws without it.
+      const capture = () =>
+        contents.executeJavaScript(TWO_FRAMES).catch(() => undefined).then(() => contents.capturePage());
       const image = await Promise.race([
-        // The picker's highlight stays on screen until the page draws without it.
-        contents.executeJavaScript(TWO_FRAMES).catch(() => undefined).then(() => contents.capturePage()),
+        entry.agentCursor?.hiddenDuring(capture) ?? capture(),
         new Promise<typeof timedOut>((resolve) => {
           setTimeout(() => resolve(timedOut), ANNOTATION_SNAPSHOT_TIMEOUT_MS);
         }),
@@ -3579,7 +3601,8 @@ export function createBrowserViewHost(
             browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"),
           );
         signal?.addEventListener("abort", onAbort, { once: true });
-        void entry.view.webContents.capturePage().then(resolve, reject);
+        const capture = () => entry.view.webContents.capturePage();
+        void (entry.agentCursor?.hiddenDuring(capture) ?? capture()).then(resolve, reject);
       });
     } finally {
       if (timer !== undefined) clearTimeout(timer);
