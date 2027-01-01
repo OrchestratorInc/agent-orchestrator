@@ -20,7 +20,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOTS = [path.resolve(process.cwd(), "src/renderer"), path.resolve(process.cwd(), "../packages/product-ui/src")];
 
-/** Miniature drawings of the app, not interface: DESIGN.md "Type rules" names them as the one exception. */
+/** Miniature drawings of the app, not interface: DESIGN.md "Hard rules" names them as the one exception. */
 const ILLUSTRATIONS = /[\\/]onboarding[\\/]Onboarding(?:Schematic|Previews|Phone)\.tsx$/;
 const SKIPPED = /\.test\.tsx?$|design-system-guard\.test\.ts$/;
 

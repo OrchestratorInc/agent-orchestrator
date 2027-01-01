@@ -9,7 +9,7 @@ const NOT_DOCS = /^(backend\/(?!(AGENTS|CLAUDE)\.md$)|\.agents\/skills\/bug-tria
 const HISTORY = /^docs\/(plans|research|superpowers)\/|^docs\/adr\//;
 const PATH_BASES = ['', 'backend', 'frontend'];
 // Broken before this check existed. Only ever remove entries.
-const KNOWN = new Set(['DESIGN.md assets/devices-empty-iphone.webp']);
+const KNOWN = new Set(['docs/design/decisions.md assets/devices-empty-iphone.webp']);
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\0').filter(Boolean);
 const files = new Set([...git('ls-files', '-z'), ...git('ls-files', '-z', '--others', '--exclude-standard')]);

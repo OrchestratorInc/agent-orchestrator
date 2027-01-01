@@ -31,7 +31,11 @@ Coding agents start at [AGENTS.md](../AGENTS.md): repo map, checks and hard rule
 | [cloud-project-settings.md](cloud-project-settings.md) | Cloud project settings in the desktop app. |
 | [stay-awake-physical-tests.md](stay-awake-physical-tests.md) | Manual acceptance tests for Stay Awake on real Macs. |
 | [onboarding-recovery-testing.md](onboarding-recovery-testing.md) | How to test clone onboarding recovery. |
-| [../frontend/docs/desktop-release.md](../frontend/docs/desktop-release.md) | Desktop build, signing and release. |
+| [../frontend/README.md](../frontend/README.md) | Desktop app: setup, previews, checks and common problems. |
+| [../DESIGN.md](../DESIGN.md) | Design rules for the desktop app. Details for the sidebar, board, dialogs, notifications and chat are in [design/](design/). |
+| [../frontend/docs/desktop-release.md](../frontend/docs/desktop-release.md) | Who releases the desktop app, and how the files are checked. |
+| [../frontend/docs/local-logs.md](../frontend/docs/local-logs.md) | Logs for crashes, exits and failed updates. |
+| [../frontend/docs/mac-repair-installer.md](../frontend/docs/mac-repair-installer.md) | Repair installer for Macs that can't update. |
 | [harnesses/acp-bindings.md](harnesses/acp-bindings.md) | Every ACP Chat binding: launch shape, permission mapping and limits. |
 | [gemini-cli.md](gemini-cli.md)                         | Gemini CLI setup, permission mapping, and current limits. |
 | [harnesses/unreal-agent.md](harnesses/unreal-agent.md) | Built-in Unreal Agent Chat setup, provider environment, persistence, and current limits.                              |

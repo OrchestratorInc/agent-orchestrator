@@ -1,77 +1,65 @@
 # Desktop app guide
 
-Electron and React 19 app. The repo-wide rules in [../AGENTS.md](../AGENTS.md) also apply. Read [../DESIGN.md](../DESIGN.md) before any visual or UI decision.
-
-## Where things are
-
-| Need | Look in |
-| --- | --- |
-| Electron main process, daemon supervision, browser runtime | `src/main.ts`, `src/main/` |
-| Preload bridge (`window.ao`) | `src/preload.ts` |
-| Routes, components, hooks, state | `src/renderer/routes/`, `components/`, `hooks/`, `lib/`, `stores/` |
-| Shared controls | `src/renderer/components/ui/`, `../packages/product-ui/src/` |
-| Copy in every language | `src/renderer/i18n/` |
-| Code used by both main and renderer | `src/shared/` |
-| Generated daemon API types | `src/api/schema.ts` (run `npm run api` from the repo root) |
-| Playwright tests | `e2e/` |
-| macOS helpers | `native/` |
-| Public manual | `src/docs/`, a separate npm package |
-| Release and update docs | `docs/` |
+Electron and React 19. The repo-wide rules in [../AGENTS.md](../AGENTS.md) also apply. Setup, commands and a map of the code are in [README.md](README.md). Read [../DESIGN.md](../DESIGN.md) before any visual change.
 
 ## Checks
 
-Run `npm ci` here and in `../packages/product-ui/` first; this app compiles that package from source.
+Run `npm ci` here and in `../packages/product-ui/` first. This app compiles that package from source.
+
+| When | Run |
+| --- | --- |
+| First | `npx vitest run src/renderer/<file>.test.tsx` |
+| You changed a class or component | `npx vitest run src/renderer/design-system-guard.test.ts` and `npm run lint:design` |
+| Always | `npm run typecheck` (needs several GB of memory) |
+| Before the pull request | `npm test` |
+| You changed `e2e/` or a main flow | `npm run typecheck:e2e && CI=true npm run test:e2e:renderer`. Once per machine, first run `npx playwright install chromium` |
+
+`CI=true` stops Playwright from using another checkout's server on port 5173. If the port is taken, set `AO_E2E_PORT` to a free one.
+
+## Show a change
+
+Use the headless web path for screenshots, GIFs and UI checks. It has sample data, a fixed theme and size, and never touches `~/.ao`.
 
 ```bash
-npx vitest run src/renderer/<file>.test.tsx                    # first
-npx vitest run src/renderer/design-system-guard.test.ts        # any class or component change
-npm run typecheck                                              # needs several GB of memory
-npm run lint:design
-npm test                                                       # full Vitest suite
-npx playwright install chromium                                # once per machine, before the next line
-npm run typecheck:e2e && CI=true npm run test:e2e:renderer     # when e2e/ or a primary flow changes
-```
-
-`CI=true` stops Playwright from reusing a server that is already on port 5173, which may be another checkout's. If the port is taken, also set `AO_E2E_PORT` to a free one.
-
-## Showing a change
-
-- **Default for UI screenshots, GIFs, and renderer checks:** use the headless web path instead of launching Electron + daemon. It strips `AO_*` env vars, picks its own free loopback port, applies the Rosé Pine dark theme (`#191724`, non-translucent) at a fixed `1440x900` viewport, and renders against realistic sample data (`--sample v2` gives Orchestrator V2 bots with workers in every card state, unread rows and a live bot chat at `/orchestrators/web-app`; or a read-only snapshot from an isolated dev daemon via `--daemon http://127.0.0.1:<port>`, refusing port `3001`):
-
-```bash
-cd frontend
 npm run web:capture -- --route /projects/ao-demo --out /tmp/board.png
 npm run web:capture -- --route /projects/ao-demo --gif /tmp/flow.gif --click 'text=Resolve reviewer feedback' --pause 800
-npm run web:preview                                                    # interactive server on a free port, reused per worktree
-npm run web:preview -- --stop                                          # stop this worktree's preview and captures
-npm run web:capture -- --url http://127.0.0.1:<port> --route /usage?view=spend --out /tmp/usage.png
+npm run web:preview
+npm run web:preview -- --stop
 ```
 
-- Stop a preview only with `npm run web:preview -- --stop` (`npm run web:capture -- --stop` does the same). It stops only the server and captures recorded for this worktree in `frontend/.web-preview/`, after checking each PID still runs here. On Windows it cannot verify ownership, so stop the preview with Ctrl+C in its terminal. Never `pkill`, `killall` or `kill` by script name or port: other worktrees run the same command.
-- Run `ao preview [url]` from inside the session so a web page renders in the desktop Browser tab; do not just describe it. A new `ao preview` target, `ao browser open` or `ao browser tab new` reveals that tab. Passive browser commands only badge it, so mention "check the Browser tab" when those are the only update.
-- **Fall back to the real Electron app** (`.agents/skills/ao-desktop-dev/SKILL.md`) only when the change needs real Electron or native behavior: main/preload/IPC changes, macOS window translucency/traffic lights/native titlebar or menus, `WebContentsView` browser panel composition, live PTY terminals, live daemon/SQLite mutations or SSE streaming, OS file pickers/editor handoff/local-file access, auto-updater, Cloud OAuth sign-in, or native dictation.
+- Add `--sample v2` for Orchestrator V2. [README.md](README.md#see-the-ui-in-a-browser) has the other options.
+- **Stop a preview only with `--stop`**, or Ctrl+C in its terminal on Windows. Never `pkill`, `killall` or `kill` by name or port: other worktrees run the same command.
+- Inside a session, run `ao preview [url]` so the page opens in the Browser tab. Don't just describe it. `ao preview`, `ao browser open` and `ao browser tab new` bring the tab forward. Other browser commands only badge it, so say "check the Browser tab".
+- **Use the real app** ([ao-desktop-dev skill](../.agents/skills/ao-desktop-dev/SKILL.md)) only for main, preload or IPC changes; window chrome, translucency or menus; the Browser panel's `WebContentsView`; live terminals; changes to daemon data or event streams; file pickers, editor handoff or local files; the updater; Cloud sign-in; or dictation.
 
-## UI hard rules
+## UI rules
 
-These are not taste. `src/renderer/design-system-guard.test.ts` fails CI on text strength, type size, icon size, corner radius, raw colours and dialog composition. The full tables are in `DESIGN.md`, "Hard rules, checked by CI".
+CI fails on these. [DESIGN.md](../DESIGN.md#hard-rules-checked-by-ci) has the full tables.
 
-- **Text strength:** only `text-foreground`, `text-muted-foreground` or `text-passive`. Never an opacity step (`text-muted-foreground/60`). `opacity-*` is for disabled, pending and dragging states, never for a label or icon.
-- **Type size:** `text-caption` (11), `text-xs`/`text-label` (12), `text-control` (13), `text-sm`/`text-body` (14), `text-subtitle` (16), `text-heading-sm` (18), `text-heading` (22). Never `text-[Npx]` or a new font-size token.
-- **Icon size:** `size-icon-xs` (12), `size-icon-sm` (14, the default), `size-icon-md` (16, icon buttons and the top bar), `size-icon-lg` (18). Never `size-4`, `h-3 w-3`, `size={16}` or `[&_svg]:size-4`.
-- **Corner radius:** `rounded-xs/sm/md/lg/full` or a named token. Controls take `--radius-control`; a container's radius is its inner radius plus the gap between them. Never `rounded-[Npx]`.
-- **Colour:** semantic tokens only (`text-success`, `text-warning`, `text-caution`, `text-destructive`, `text-status-*`), in classes and constants.
-- **Dialogs:** every modal is `DialogContent` from `components/ui/dialog`, which owns the frame: pass only size and layout. The glass New task dialog and the attachment viewer use `surface="glass"` / `"bare"`. Cancel is `<Button variant="secondary">` and never sits beside a ✕. Confirmations use `ConfirmDialog`. No raw `<button>` inside a dialog.
-- **Shell gaps** equal the window inset; the gap between the session panel and the inspector is half of it. No other fraction.
-- **Build from `components/ui/*`.** Do not restyle a control's colour, height, radius or hover through `className`.
-- **Design lint** (`npm run lint:design`): fix what it reports; CI fails on it. Counts in `design-lint-baseline.json` may only go down; lower them with `npm run lint:design -- --update`.
-- **Orchestrator's lint rules** (`oxlint-plugin-ao`): no hover or press scale/translate, motion only from duration and easing tokens, no gradients, no `uppercase`, no raw `<button>` outside `components/ui`, icons only from `@/components/app-icons`, no borrowed `buttonVariants`, no `…` or `...` in copy (ratcheted, locale catalogs included). Every `oxlint-disable` or `@ts-expect-error` says why after ` -- `. Never add a file to the legacy lists in `.oxlintrc.json`.
-- **Existing code is not precedent.** Take sizes from `DESIGN.md`, not from a neighbouring component. Its decisions log is history and quotes superseded values.
-- **When the guard fails, change the class.** Do not add an exception, invent a token, or respell the literal (`h-[13px]`, an inline `style`).
+| | Use | Never |
+| --- | --- | --- |
+| Text strength | `text-foreground`, `text-muted-foreground`, `text-passive` | An opacity step (`text-muted-foreground/60`). `opacity-*` is for disabled, pending or dragged |
+| Type size | `text-caption` (11), `text-xs` or `text-label` (12), `text-control` (13), `text-sm` or `text-body` (14), `text-subtitle` (16), `text-heading-sm` (18), `text-heading` (22) | `text-[Npx]`, a new size token |
+| Icon size | `size-icon-xs` (12), `size-icon-sm` (14, default), `size-icon-md` (16), `size-icon-lg` (18) | `size-4`, `h-3 w-3`, `size={16}`, `[&_svg]:size-4` |
+| Radius | `rounded-xs/sm/md/lg/full` or a token. Controls take `--radius-control`. A container's is its inner radius plus the gap | `rounded-[Npx]` |
+| Color | `text-success`, `text-warning`, `text-caution`, `text-destructive`, `text-status-*` | Raw palette colors, also in constants |
+| Dialogs | `DialogContent` with only size and layout, `ConfirmDialog`, Cancel as `<Button variant="secondary">` | A Cancel beside a ✕, a raw `<button>` |
+| Motion | Duration and easing tokens | Scale or move on hover or press |
+| Controls | `components/ui/*`, `Button`, `Pressable` | A raw `<button>`, `buttonVariants`, restyling color, height, radius or hover with `className` |
+| Icons | `@/components/app-icons` | `lucide-react`, `@mynaui/icons-react` |
+| Copy | Sentence case | `uppercase`, `…` or `...` |
 
-## Other invariants
+- The shell has one gap, the window inset. The gap between the session panel and the inspector is half of it. Use no other fraction.
+- No gradients.
+- Every `oxlint-disable` and `@ts-expect-error` says why after ` -- `.
+- Counts in `design-lint-baseline.json` only go down. Lower them with `npm run lint:design -- --update`. Never add a file to the legacy lists in `.oxlintrc.json`.
+- **When a check fails, change the class.** Don't add an exception, invent a token or spell the same value another way.
+- **Existing code is not precedent.** Take sizes from DESIGN.md, not from the component next to yours.
 
-- A change to how the chat shows a message must also be right in the sidebar row's last-message preview. Both read a message through `src/renderer/lib/chat-message-words.ts`; put the rule in the chat function it calls, never in `bot-message-preview.ts`.
-- User-visible text goes through i18n. Add each key to `en.json` **and** every other catalog in `src/renderer/i18n/`; tests fail on a missing key or on hardcoded English JSX.
-- Never hand-edit `src/api/schema.ts` or `src/renderer/routeTree.gen.ts`.
-- Changes to main, preload or IPC need an Electron restart; the renderer hot reloads.
-- `userData` stays pinned to `~/.ao/electron` in `src/main.ts`.
+## Other rules
+
+- **Message previews:** how the chat shows a message must match the sidebar row's preview. Both read it through `src/renderer/lib/chat-message-words.ts`. Put the rule in the chat function it calls, never in `bot-message-preview.ts`.
+- **Words go through i18n.** Add each key to `en.json` and every other catalog in `src/renderer/i18n/`. Tests fail on a missing key and on English written in JSX.
+- **Never edit** `src/api/schema.ts` or `src/renderer/routeTree.gen.ts` by hand.
+- **Restart Electron** after a change to main, preload or IPC. The renderer reloads by itself.
+- **`userData` stays** at `~/.ao/electron`, set in `src/main.ts`.
