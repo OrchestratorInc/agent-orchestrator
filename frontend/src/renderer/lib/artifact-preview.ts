@@ -6,9 +6,11 @@ import {
 	isAccountBoundSnapshot,
 } from "../../shared/artifact-snapshot";
 import { cloudArtifactFileUrl, heldCloudArtifactRoot } from "../hooks/useCloudArtifacts";
+import { moreArtifactsOn } from "./more-artifacts";
 import { CLOUD_TEXT_ARTIFACT, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { artifactContentUrl } from "./artifact-content-url";
+import { artifactView, type ArtifactView } from "./artifact-view";
 import type { ArtifactRow } from "./artifacts";
 import { isDelimitedTextPath } from "./delimited-text";
 import { downscaledImage, requestDownscaledImage } from "./downscaled-image";
@@ -105,7 +107,7 @@ export function snapshotThemeKey(): string {
 	return `${document.documentElement.dataset.theme === "light" ? "light" : "dark"}|${document.documentElement.dataset.styleTheme ?? ""}`;
 }
 
-export function artifactSnapshotJob(row: ArtifactRow, appearance: string, size: ArtifactSnapshotSize | undefined): ArtifactSnapshotJob {
+export function artifactSnapshotJob(row: ArtifactRow, appearance: string, size: ArtifactSnapshotSize | undefined, view?: ArtifactView): ArtifactSnapshotJob {
 	const [theme, styleTheme] = appearance.split("|") as ["light" | "dark", string];
 	return {
 		sessionId: row.sessionId,
@@ -122,6 +124,7 @@ export function artifactSnapshotJob(row: ArtifactRow, appearance: string, size: 
 		theme,
 		styleTheme,
 		size,
+		view,
 	};
 }
 
@@ -191,9 +194,9 @@ export async function markSnapshotRendered(url: string, accountBound = false) {
 	if (!gaveUp(url)) setStatus(url, "ready");
 }
 
-export function warmArtifactSnapshot(row: ArtifactRow, size?: ArtifactSnapshotSize): void {
+export function warmArtifactSnapshot(row: ArtifactRow, size?: ArtifactSnapshotSize, view?: ArtifactView): void {
 	if (typeof Image === "undefined" || row.cloud || (row.hostId && row.hostId !== LOCAL_HOST)) return;
-	const job = artifactSnapshotJob(row, snapshotThemeKey(), size);
+	const job = artifactSnapshotJob(row, snapshotThemeKey(), size, view);
 	if (isAccountBoundSnapshot(job)) return;
 	const url = artifactSnapshotUrl(job);
 	if (statuses.get(url) === "missing") return;
@@ -221,10 +224,15 @@ export function warmArtifactSnapshot(row: ArtifactRow, size?: ArtifactSnapshotSi
 	image.src = src;
 }
 
+function shownArtifactView(row: ArtifactRow, queryClient: QueryClient): ArtifactView | undefined {
+	const view = artifactView(row);
+	return view && moreArtifactsOn(queryClient) ? view : undefined;
+}
+
 /** Reads what a file's hover card draws, into the caches the card reads. A Cloud file is read only through access already held. */
 export function warmArtifactHoverPreview(row: ArtifactRow, queryClient: QueryClient): void {
 	if (isSnapshotPreview(row)) {
-		warmArtifactSnapshot(row, "16:10");
+		warmArtifactSnapshot(row, "16:10", shownArtifactView(row, queryClient));
 		return;
 	}
 	const root = row.cloud ? heldCloudArtifactRoot(queryClient, row.cloud.orgId, row.sessionId) : undefined;
@@ -276,11 +284,12 @@ export function warmSessionArtifactPreviews(
 			...(hostId ? { hostId } : {}),
 		};
 		if (artifact.kind === "html") {
-			warmArtifactSnapshot(row, "16:10");
-			warmArtifactSnapshot(row, "5:4");
+			const view = shownArtifactView(row, queryClient);
+			warmArtifactSnapshot(row, "16:10", view);
+			warmArtifactSnapshot(row, "5:4", view);
 			continue;
 		}
-		warmArtifactSnapshot(row, "16:10");
+		warmArtifactSnapshot(row, "16:10", shownArtifactView(row, queryClient));
 		const contentUrl = artifactContentUrl(session.id, artifact.path, artifact.rawUrl);
 		if (!contentUrl) continue;
 		if (isRasterImagePath(artifact.path)) {

@@ -11,21 +11,31 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
-func orchestratorV2SystemPrompt(project promptProject) string {
+func orchestratorV2SystemPrompt(project promptProject, slack bool) string {
 	return orchestratorv2.SystemPrompt(orchestratorv2.PromptInput{
 		Host: orchestratorv2.Local, Name: projectName(project), ID: project.ID,
-		Repo: projectValue(project.Repo), Branch: projectValue(project.DefaultBranch), Path: projectValue(project.Path),
+		Repo: projectValue(project.Repo), Branch: projectValue(project.DefaultBranch), Path: projectValue(project.Path), Slack: slack,
 	})
 }
 
-// builtInV2PromptHash identifies the text this build ships for V2 orchestrators. Fixed placeholders stand in for the
-// user's values and settings, so only an app update changes it.
-var builtInV2PromptHash = sync.OnceValue(func() string {
+// builtInV2PromptHash identifies the text this build ships for V2 orchestrators, with or without Slack. Fixed
+// placeholders stand in for the user's values and settings, so only an app update changes it.
+var builtInV2PromptHash = func() func(slack bool) string {
+	without, with := sync.OnceValue(func() string { return hashV2Prompt(false) }), sync.OnceValue(func() string { return hashV2Prompt(true) })
+	return func(slack bool) string {
+		if slack {
+			return with()
+		}
+		return without()
+	}
+}()
+
+func hashV2Prompt(slack bool) string {
 	const user = "-"
 	placeholder := &Manager{dataDir: user}
 	remoteBrowser := &Manager{dataDir: user, agentBrowserURL: user}
 	cfg := systemPromptConfig{
-		Role: sessionPromptRoleOrchestrator, V2: true, Chat: true,
+		Role: sessionPromptRoleOrchestrator, V2: true, Chat: true, Slack: slack,
 		Project:  promptProject{ID: user, Name: user, Repo: user, DefaultBranch: user, Path: user},
 		Identity: user, IdentityFile: user, OrchestratorRules: user,
 		Objective: user, ObjectiveFile: user, ObjectiveRules: user, PRWatch: true, TimeZone: user,
@@ -46,7 +56,7 @@ var builtInV2PromptHash = sync.OnceValue(func() string {
 	cfg.ObjectiveRules = ""
 	sum := sha256.Sum256([]byte(withRules + "\n" + staleRules + "\n" + objectiveV2Prompt(cfg)))
 	return hex.EncodeToString(sum[:])
-})
+}
 
 func objectiveV2Prompt(cfg systemPromptConfig) string {
 	return orchestratorv2.ObjectiveSection(orchestratorv2.ObjectiveInput{
