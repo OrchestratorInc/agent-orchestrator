@@ -131,7 +131,7 @@ it("keeps only safe message fields and rejects damaged, mismatched and oversized
 	const message = { kind: "message", id: "m", sequence: 1, revision: 1, turnId: "t", role: "user", origin: "human",
 		text: "The prompt", createdAt: at(1), streaming: true, files: [{ url: "private" }] } as const;
 	const request = { kind: "activity", activityKind: "user_input", status: "pending", answer: "private" } as const;
-	const input = { sessionId: "s", harness: "codex", items: [message, request, { ...message, text: "password=private" }] };
+	const input = { sessionId: "s", harness: "codex", items: [message, request] };
 	const saved = savedChatPage(input);
 	expect(JSON.stringify(saved)).not.toContain("private");
 	expect(saved.items).toMatchObject([{ id: "m", streaming: false }]);
@@ -141,6 +141,7 @@ it("keeps only safe message fields and rejects damaged, mismatched and oversized
 	expect(readSavedChat({ ...saved, items: [...saved.items, ...saved.items] }, "s")).toBeUndefined();
 	expect(savedChatPage({ ...input, items: [{ ...message, text: "word ".repeat(80_000) }] }).items).toEqual([]);
 });
+
 it("counts messages instead of tool steps toward the page limit", async () => {
 	const { savedChatPage } = await import("../../../shared/cloud/saved-chat");
 	const messages = range(1, 151).map(({ sequence, createdAt }) => ({
@@ -148,4 +149,15 @@ it("counts messages instead of tool steps toward the page limit", async () => {
 	} as const));
 	const items = [...messages, ...Array.from({ length: 160 }, () => ({ kind: "activity" } as const))];
 	expect(savedChatPage({ sessionId: "s", harness: "codex", items }).items.map(m => m.id)).toEqual(messages.slice(1).map(m => m.id));
+});
+
+it("restores coding messages intact", async () => {
+	const { savedChatPage, readSavedChat } = await import("../../../shared/cloud/saved-chat");
+	const texts = ["I fixed the bug in frontend/src/renderer/components/chat/ChatWorkspace.tsx",
+		"abcdef0123456789abcdef0123456789abcdef01", "https://example.org/pull/42#discussion",
+		"Fix the login page spacing", "Usage is 1 token per word"];
+	const items = texts.map((text, index) => ({ kind: "message", id: String(index), sequence: index + 1,
+		revision: 1, role: "assistant", origin: "provider", text, createdAt: at(index + 1) } as const));
+	const page = savedChatPage({ sessionId: "s", harness: "codex", items });
+	expect(readSavedChat(page, "s")?.items.map(m => m.text)).toEqual(texts);
 });

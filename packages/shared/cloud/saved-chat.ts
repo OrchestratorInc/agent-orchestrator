@@ -4,8 +4,6 @@ import type { ConversationMessage } from "./conversation-types";
 
 type Message = Pick<ConversationMessage, "kind" | "id" | "turnId" | "sequence" | "revision" | "role" | "origin" | "text" | "createdAt">;
 
-const sensitive = /(?:password|passphrase|passcode|secret|credential|api[_ -]?key|token\b|authorization|bearer|private key|sign[ -]?in\b|log[ -]?in\b|oauth|verification code|one.time code|\b\d{6,8}\b|\b[A-Z_]+_KEY\s*=|https?:\/\/\S+[?@#]|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|eyJ)[\w.-]{8,}|[\w+/-]{40,})/i;
-
 export function savedChatPage({ sessionId, harness, items }: {
 	sessionId: string; harness: string; items: readonly (Message | { kind: "activity" })[];
 }) {
@@ -17,7 +15,7 @@ export function savedChatPage({ sessionId, harness, items }: {
 		const item = items[index]!;
 		if (item.kind !== "message") continue;
 		const { id, turnId, sequence, revision, role, origin, text, createdAt } = item;
-		if ((origin !== "human" && origin !== "provider") || !text || sensitive.test(text)) continue;
+		if ((origin !== "human" && origin !== "provider") || !text) continue;
 		const message = { kind: "message", id, turnId, sequence, revision, role, origin, text, createdAt, streaming: false } as const;
 		bytes += encoder.encode(JSON.stringify(message)).length;
 		if (bytes > 300_000) break;
