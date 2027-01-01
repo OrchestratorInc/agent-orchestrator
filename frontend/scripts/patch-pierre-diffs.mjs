@@ -6,6 +6,7 @@ const MARKER = "// ao-patch:13849-v2";
 const PREV_MARKER = "// ao-patch:13849";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const targetPath = path.resolve(here, "../node_modules/@pierre/diffs/dist/editor/editor.js");
+const viteCacheDir = path.resolve(here, "../node_modules/.vite");
 
 const replacements = [
 	[
@@ -56,6 +57,7 @@ if (source.includes(PREV_MARKER)) {
 	}
 	source = source.replace(oldPredicate, newPredicate).replace(PREV_MARKER, MARKER);
 	fs.writeFileSync(targetPath, source);
+	fs.rmSync(viteCacheDir, { recursive: true, force: true });
 	process.exit(0);
 }
 
@@ -68,3 +70,4 @@ for (const [index, [search, replace]] of replacements.entries()) {
 }
 
 fs.writeFileSync(targetPath, source);
+fs.rmSync(viteCacheDir, { recursive: true, force: true });
