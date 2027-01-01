@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { holdWindowChatDraftRisk, isChatDraftFlushForUnload, registerChatDraftFlusher } from "../lib/chat-draft-boundary";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { useUiStore } from "../stores/ui-store";
 import { fetchArtifactSource, saveSessionArtifactFileNow, updateSessionArtifactFile, type ArtifactSource } from "./useSessionWorkspaceFiles";
 
@@ -199,6 +200,9 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		unsavedFiles.get(file)?.();
 		unsavedFiles.delete(file);
 	}, [file]);
+	const keepUnsaved = useCallback(() => {
+		if (!unsavedFiles.has(file)) unsavedFiles.set(file, holdWindowChatDraftRisk("unsaved-artifact-edits"));
+	}, [file]);
 
 	const change = useCallback(({ apply, shown: isShown, onPage, rebase, onSaved, onRefused, onFailed, quiet }: ArtifactPageChange) => {
 		const from = generation.current;
@@ -264,7 +268,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		const opted = mine.current.size > 0;
 		// Kept before the change's own hold goes, so a waiting close never sees the window clear in between.
 		const settle = (release?: () => void) => () => {
-			if (handed && !done && !unsavedFiles.has(file)) unsavedFiles.set(file, holdWindowChatDraftRisk("unsaved-artifact-edits"));
+			if (handed && !done) keepUnsaved();
 			release?.();
 		};
 		// Going away with nothing else queued: made on the content known and sent before this returns.
@@ -276,8 +280,8 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 				return onRefused();
 			}
 			const sent = saveSessionArtifactFileNow({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
-			// One that outlives the page is safe to leave; a larger one keeps the window asking until it is saved.
-			const release = sent.survives ? undefined : holdWindowChatDraftRisk("unsaved-artifact-edits");
+			// One that outlives the page is safe to leave; a larger one, or one the daemon is not there for, keeps the window asking.
+			const release = sent.survives && getEventsConnectionState() !== "disconnected" ? undefined : holdWindowChatDraftRisk("unsaved-artifact-edits");
 			const finish = async (): Promise<void> => {
 				try {
 					await write(source, next, sent.saved);
@@ -292,7 +296,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		}
 		const release = opted ? holdWindowChatDraftRisk("unsaved-artifact-edits") : undefined;
 		void enqueue(() => attempt(true).catch(failed)).finally(settle(release));
-	}, [discardUnsaved, enqueue, file, path, read, sessionId, t, write]);
+	}, [discardUnsaved, enqueue, keepUnsaved, path, read, sessionId, t, write]);
 
 	const stepHistory = useCallback((redo: boolean) => void enqueue(async () => {
 		const [from, to] = redo ? [future, past] as const : [past, future] as const;
@@ -315,7 +319,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	/** Resolves once every change asked for so far is saved or refused. */
 	const settled = useCallback(() => work.current, []);
 
-	return useMemo(() => ({ change, content, discardUnsaved, hold, registerHandover, setTyping, settled, shown, stepHistory, typing, unreadable }), [change, content, discardUnsaved, hold, registerHandover, settled, shown, stepHistory, typing, unreadable]);
+	return useMemo(() => ({ change, content, discardUnsaved, hold, keepUnsaved, registerHandover, setTyping, settled, shown, stepHistory, typing, unreadable }), [change, content, discardUnsaved, hold, keepUnsaved, registerHandover, settled, shown, stepHistory, typing, unreadable]);
 }
 
 export type ArtifactPageEdits = ReturnType<typeof useArtifactPageEdits>;

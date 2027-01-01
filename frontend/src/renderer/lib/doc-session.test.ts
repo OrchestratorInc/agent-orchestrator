@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { EditorState } from "prosemirror-state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactPageChange } from "../hooks/useArtifactPageEdits";
@@ -10,9 +9,10 @@ import { docEngine, docOf, isUnsaved, openDocSession } from "./doc-session";
 function openFile(source: string) {
 	const file = { source };
 	const asked: ArtifactPageChange[] = [];
+	const onAtRisk = vi.fn();
 	const onLost = vi.fn();
 	const onTrouble = vi.fn();
-	const engine = docEngine({ change: (change) => asked.push(change), onBothKept: vi.fn(), onLost, onState: vi.fn(), onTaken: vi.fn(), onTrouble, onUnsaved: vi.fn() });
+	const engine = docEngine({ change: (change) => asked.push(change), onAtRisk, onBothKept: vi.fn(), onLost, onState: vi.fn(), onTaken: vi.fn(), onTrouble, onUnsaved: vi.fn() });
 	const base = readDoc(source)!;
 	const view = { composing: false, state: EditorState.create({ doc: docOf(base) }), updateState: (state: EditorState) => { view.state = state; } };
 	const session = openDocSession(base, view.state, view);
@@ -25,7 +25,7 @@ function openFile(source: string) {
 		file.source = next;
 		change.onSaved!();
 	};
-	return { asked, engine, file, finish, onLost, onTrouble, session, type };
+	return { asked, engine, file, finish, onAtRisk, onLost, onTrouble, session, type };
 }
 
 describe("docEngine", () => {
@@ -75,6 +75,18 @@ describe("docEngine", () => {
 			vi.advanceTimersByTime(30_000);
 		}
 		expect(onLost).toHaveBeenCalledExactlyOnceWith("One two");
+	});
+
+	it("keeps the window asking for text whose save was refused", () => {
+		const { asked, engine, file, finish, onAtRisk, session, type } = openFile("One\n");
+		type("x".repeat(300 * 1024));
+		vi.advanceTimersByTime(800);
+		expect(onAtRisk).not.toHaveBeenCalled();
+		engine.handOver(session);
+		expect(onAtRisk).not.toHaveBeenCalled();
+		while (asked.length) finish();
+		expect(file.source).toBe("One\n");
+		expect(onAtRisk).toHaveBeenCalled();
 	});
 
 	it("saves later words around a block that cannot be written, and does not ask again without an edit", () => {

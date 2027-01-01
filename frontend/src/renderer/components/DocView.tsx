@@ -104,19 +104,20 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	const openInAppBrowser = useContext(AppBrowserLinkContext);
 	const toast = useCallback((title: string, body?: string) => useUiStore.getState().showGlobalToast(title, body, "error"), []);
 	// The editor outlives each render: what it calls is read when it is called.
-	const { change, discardUnsaved, registerHandover, settled } = edits;
-	const latest = useRef({ change, discardUnsaved, draw, onUnsaved, openInAppBrowser, t, toast });
-	latest.current = { change, discardUnsaved, draw, onUnsaved, openInAppBrowser, t, toast };
+	const { change, discardUnsaved, keepUnsaved, registerHandover, settled } = edits;
+	const latest = useRef({ change, discardUnsaved, keepUnsaved, draw, onUnsaved, openInAppBrowser, t, toast });
+	latest.current = { change, discardUnsaved, keepUnsaved, draw, onUnsaved, openInAppBrowser, t, toast };
 	const [parts, setParts] = useState<ReadonlyMap<HTMLElement, DocPart>>(new Map());
 	// Drawn anew only for someone else's version, which may have come with new pictures: each save here would make them blink.
 	const [drawn, setDrawn] = useState({ draw, footnotes: [] as DocFile["footnotes"], addresses: "" });
 
 	const engine = useMemo(() => docEngine({
 		change: (change) => latest.current.change(change),
+		onAtRisk: () => latest.current.keepUnsaved(),
 		onLost: (text) => {
 			const { t: say } = latest.current;
 			useUiStore.getState().showGlobalToast(say("artifacts.editText.failed"), say("artifacts.docs.lostDetail"), {
-				action: { label: say("artifacts.docs.copyText"), run: () => void aoBridge.clipboard.writeText(text) },
+				action: { label: say("artifacts.docs.copyText"), run: () => void aoBridge.clipboard.writeText(text).then(latest.current.discardUnsaved) },
 				durationMs: 0,
 				tone: "error",
 			});

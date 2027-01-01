@@ -52,6 +52,8 @@ export type DocHost = {
 	/** They changed the same words as the person, and both are there. */
 	onBothKept: () => void;
 	onTrouble: (trouble: DocTrouble) => void;
+	/** Text of the open document may not reach the file: close and quit must ask, until a save succeeds or it is typed back. */
+	onAtRisk: () => void;
 	/** The document is closed and this text of it could not be saved. */
 	onLost: (text: string) => void;
 };
@@ -113,6 +115,7 @@ export function docEngine(host: DocHost) {
 		}
 		if (session.leftOf === keyOf(session)) {
 			if (session.closed) lose(session);
+			else host.onAtRisk();
 			return;
 		}
 		session.unsavedSince ||= performance.now();
@@ -185,8 +188,9 @@ export function docEngine(host: DocHost) {
 		const refused = () => {
 			done();
 			session.leftOf = tried;
-			if (session.closed) lose(session);
-			else host.onTrouble(trouble);
+			if (session.closed) return lose(session);
+			host.onAtRisk();
+			host.onTrouble(trouble);
 		};
 		host.change({
 			apply: (source) => {
@@ -250,7 +254,7 @@ export function docEngine(host: DocHost) {
 	};
 	/** Sends what no save on its way has, at once: the page may be about to go away. */
 	const handOver = (session: DocSession) => {
-		if (session.saving && (!session.sending || session.sending === session.state.doc)) return;
+		if (session.saving && (!session.sending || session.sending === session.state.doc)) return host.onAtRisk();
 		save(session, true, true);
 	};
 	const close = (session: DocSession) => {
