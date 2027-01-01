@@ -93,7 +93,7 @@
 	"dictation.onDevice": "На устройстве",
 	"dictation.cloud": "Cloud",
 	"dictation.cloudConsentTitle": "Использовать диктовку Cloud?",
-	"dictation.cloudConsentBody": "Пока вы говорите, звук отправляется в Orchestrator, а текст распознаёт {{provider}}, где звук и текст могут храниться. Отмена не вернёт уже отправленный звук.",
+	"dictation.cloudConsentBody": "Пока вы говорите, звук напрямую или через Orchestrator отправляется в {{provider}}, где его преобразуют в текст и где звук и текст могут храниться. Отмена не вернёт уже отправленный звук.",
 	"dictation.cloudConsentConfirm": "Разрешить и начать",
 	"dictation.cloudUnavailableTitle": "Диктовка Cloud недоступна",
 	"dictation.cloudPlanRequired": "Ваш тариф не включает диктовку Cloud. Вместо неё можно диктовать на устройстве.",

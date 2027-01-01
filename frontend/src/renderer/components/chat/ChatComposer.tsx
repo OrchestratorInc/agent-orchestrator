@@ -76,7 +76,7 @@ import { ArrowUp, AtSign, CornerUpRight, Mic, Paperclip, Play, Plus, Square } fr
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { SendsDirectly } from "./chatBubble";
 import { useDictation } from "./useDictation";
-import { useCloudDictation, type CloudDictationSession } from "./useCloudDictation";
+import { PREPARE_DICTATION_EVERY_MS, useCloudDictation, type CloudDictationSession } from "./useCloudDictation";
 import { setDictationSource } from "../../lib/dictation-preferences";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { DictationMeter } from "./DictationMeter";
@@ -1036,6 +1036,14 @@ export const ChatComposer = memo(function ChatComposer({
 		},
 	});
 	const dictating = dictation.phase !== "idle";
+	// Has the next Cloud recording's ticket ready, so pressing the microphone waits for nothing.
+	const prepareCloudDictation = cloudDictation.prepare;
+	useEffect(() => {
+		if (dictating) return;
+		prepareCloudDictation();
+		const timer = window.setInterval(prepareCloudDictation, PREPARE_DICTATION_EVERY_MS);
+		return () => window.clearInterval(timer);
+	}, [dictating, prepareCloudDictation]);
 	const dictatesInCloud = useRef(cloudDictation.on);
 	dictatesInCloud.current = cloudDictation.on;
 	const requestDictation = () =>

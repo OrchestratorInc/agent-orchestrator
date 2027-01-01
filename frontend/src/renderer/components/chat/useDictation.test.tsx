@@ -423,4 +423,66 @@ describe("Cloud dictation", () => {
 			setDictationSource("device");
 		}
 	});
+
+	type Recording = { url: URL; maxDurationSeconds: number; direct?: { url: string; relay(): Promise<URL> } };
+	const opened = () => {
+		const [open] = bridge.start.mock.lastCall as unknown as [() => Promise<Recording>];
+		return open();
+	};
+	function cloudSession(direct?: { protocol: string; url: string }) {
+		let issued = 0;
+		const client = {
+			getDictationStatus: vi.fn(async () => ({ available: true, provider: "ElevenLabs", consentVersion: "1", usedSeconds: 0 })),
+			createDictationTicket: vi.fn(async (_org: string, _session: string, asked: { direct?: boolean }) => ({
+				ticket: `ticket-${++issued}`,
+				expiresIn: 840,
+				maxDurationSeconds: 300,
+				...(asked.direct && direct ? { direct } : {}),
+			})),
+		};
+		return { client, session: { client, baseUrl: "https://cloud.test", orgId: "org", sessionId: "session", userId: "prepared" } as unknown as CloudDictationSession };
+	}
+
+	it("gets a ticket ahead of the press only for Cloud and once the user agreed, and starts with it at once", async () => {
+		const { client, session } = cloudSession({ protocol: "elevenlabs", url: "wss://api.elevenlabs.io/x?token=one" });
+		const { result } = renderHook(() => useCloudDictation(session));
+		const prepare = () => act(async () => result.current.prepare());
+		await prepare();
+		act(() => setDictationSource("cloud"));
+		try {
+			await prepare();
+			expect(client.createDictationTicket).not.toHaveBeenCalled();
+			acceptCloudDictation("prepared", "1");
+			await prepare();
+			await prepare();
+			expect(client.createDictationTicket).toHaveBeenCalledTimes(1);
+
+			const onStart = vi.fn();
+			act(() => void result.current.requestStart(onStart));
+			expect(onStart).toHaveBeenCalledWith(false);
+			expect(client.getDictationStatus).not.toHaveBeenCalled();
+			await act(() => result.current.start());
+			const first = await opened();
+			expect(first.url.href).toBe("wss://cloud.test/api/cloud/v1/dictation?ticket=ticket-1");
+			expect(first.direct?.url).toBe("wss://api.elevenlabs.io/x?token=one");
+			expect(client.createDictationTicket).toHaveBeenCalledTimes(1);
+
+			// Each ticket starts one recording.
+			await act(() => result.current.start());
+			expect((await opened()).url.search).toBe("?ticket=ticket-2");
+		} finally {
+			act(() => setDictationSource("device"));
+		}
+	});
+
+	it("has the control plane relay when it offers a provider this version cannot speak to", async () => {
+		const { client, session } = cloudSession({ protocol: "another", url: "wss://another.test" });
+		acceptCloudDictation("prepared", "1");
+		const { result } = renderHook(() => useCloudDictation(session));
+		await act(() => result.current.start());
+		const recording = await opened();
+		expect(recording.direct).toBeUndefined();
+		expect(recording.url.search).toBe("?ticket=ticket-2");
+		expect(client.createDictationTicket.mock.lastCall?.[2]).toEqual({ consentVersion: "1" });
+	});
 });

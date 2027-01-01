@@ -4,6 +4,7 @@ import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationServerMessage } from "../../../../packages/cloud-client/src/types";
 import type { DictationEvent } from "../../shared/dictation";
+import { openDirectDictation, type DictationConnection, type DirectDictation } from "./dictation-direct";
 import { checkDictationInput } from "./dictation-preflight";
 import {
 	dictationLanguageForModel,
@@ -19,8 +20,11 @@ const listeners = new Set<(event: DictationEvent) => void>();
 let active: { nativeRun?: number; stop(): Promise<void>; cancel(): void } | undefined;
 let generation = 0;
 
-/** Opens one Cloud recording: its ticketed WebSocket address and the longest it may run. */
-type OpenCloudDictation = () => Promise<{ url: URL; maxDurationSeconds: number }>;
+/**
+ * Opens one Cloud recording: its ticketed WebSocket address and the longest it may run. With direct, audio goes
+ * straight to the provider and that address only times the recording.
+ */
+type OpenCloudDictation = () => Promise<{ url: URL; maxDurationSeconds: number; direct?: DirectDictation }>;
 
 function toPcm16(block: ArrayBuffer): ArrayBuffer {
 	const samples = new Float32Array(block);
@@ -111,9 +115,9 @@ export const dictationClient = {
 				const preflight = await checkDictationInput();
 				if (started !== generation) return;
 				if (!preflight.ok) throw new AoError("DICTATION_INPUT_UNAVAILABLE", preflight.message);
-				const { url, maxDurationSeconds } = await openCloud();
+				const { url, maxDurationSeconds, direct } = await openCloud();
 				if (started !== generation) return;
-				this.record(url, started, maxDurationSeconds);
+				this.record(url, started, maxDurationSeconds, direct);
 			} finally {
 				window.removeEventListener("blur", leave);
 			}
@@ -169,9 +173,9 @@ export const dictationClient = {
 		base.searchParams.set("language", language ?? "");
 		this.record(base, started);
 	},
-	record(base: URL, started: number, cloudSeconds?: number) {
+	record(base: URL, started: number, cloudSeconds?: number, direct?: DirectDictation) {
 		const cloud = cloudSeconds !== undefined;
-		const socket = new WebSocket(base);
+		const socket: DictationConnection | WebSocket = direct ? openDirectDictation(base, direct) : new WebSocket(base);
 		let stream: MediaStream | undefined;
 		let context: AudioContext | undefined;
 		let node: AudioWorkletNode | undefined;
