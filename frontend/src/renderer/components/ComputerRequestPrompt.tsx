@@ -35,6 +35,7 @@ export function ComputerRequestPrompt() {
 	const { ready, baseUrl, userId } = useCloudCp();
 	const listKey = computerRequestsQueryKey(baseUrl, userId);
 	const live = useComputerRequestsLive(baseUrl, userId);
+	const inRail = !useUiStore((state) => state.isSidebarOpen);
 	const requests = useQuery({
 		queryKey: listKey,
 		queryFn: () => listComputerRequests(baseUrl, userId),
@@ -68,7 +69,10 @@ export function ComputerRequestPrompt() {
 		return createPortal(
 			// oxlint-disable-next-line shadcn/no-arbitrary-values -- the toasts' layer, above dialogs
 			<div data-browser-native-overlay="true" data-state="open" className="above-sidebar-footer fixed left-3 z-[calc(var(--z-overlay)+1)] rounded-panel border border-border-strong bg-settings-menu p-1 shadow-lg">
-				<Button type="button" size="sm" variant="ghost" onClick={() => setAside(new Set())}>{t("computerRequest.waiting", { total: open.length })}</Button>
+				<Button type="button" size="sm" variant="ghost" aria-label={t("computerRequest.waiting", { total: open.length })} title={t("computerRequest.waiting", { total: open.length })} onClick={() => setAside(new Set())}>
+					{inRail && <span className="hidden md:inline">{open.length}</span>}
+					<span className={inRail ? "md:hidden" : undefined}>{t("computerRequest.waiting", { total: open.length })}</span>
+				</Button>
 			</div>,
 			document.body,
 		);

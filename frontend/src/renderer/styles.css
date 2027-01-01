@@ -11184,8 +11184,14 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	anchor-name: --sidebar-footer;
 }
 
+@media (max-width: 767px) {
+	[data-composer-placement="dock"] [data-chat-composer-box] {
+		anchor-name: --docked-composer;
+	}
+}
+
 .above-sidebar-footer {
-	bottom: calc(anchor(--sidebar-footer top, 0px) + var(--space-3));
+	bottom: calc(max(anchor(--sidebar-footer top, 0px), anchor(--docked-composer top, 0px)) + var(--space-3));
 }
 
 /* The toast deck (ui/toast-stack.tsx). Opening and closing share one
