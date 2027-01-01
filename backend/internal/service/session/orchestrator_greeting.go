@@ -247,7 +247,7 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 				if sent != nil {
 					return
 				}
-				if err := teller.ObjectiveReviewTold(ctx, project.ID, project.Config.Identity.Objective); err != nil && s.logger != nil {
+				if err := teller.ObjectiveReviewTold(ctx, project.ID, project.Config.Identity.Objective, review.At); err != nil && s.logger != nil {
 					s.logger.Warn("session: record the objective a greeting covers", "projectID", project.ID, "error", err)
 				}
 			})
@@ -261,7 +261,7 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 
 // objectiveReviewTeller records which objective an orchestrator was told of.
 type objectiveReviewTeller interface {
-	ObjectiveReviewTold(ctx context.Context, id, objective string) error
+	ObjectiveReviewTold(ctx context.Context, id, objective string, at time.Time) error
 }
 
 // OnObjectiveReviewReady calls fn when an orchestrator that came back has a change of objective to hear of.

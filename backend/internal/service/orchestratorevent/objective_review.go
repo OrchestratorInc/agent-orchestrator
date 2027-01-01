@@ -28,7 +28,7 @@ const (
 // ObjectiveReviewDeps are what ObjectiveReviews works with.
 type ObjectiveReviewDeps struct {
 	Store interface {
-		ObjectiveReviewTold(ctx context.Context, id, objective string) error
+		ObjectiveReviewTold(ctx context.Context, id, objective string, at time.Time) error
 		ObjectiveReviewSettled(ctx context.Context, id string, at time.Time, failed bool) error
 	}
 	// Send delivers the note. A retry with the same key must not ask twice.
@@ -114,7 +114,7 @@ func (o *ObjectiveReviews) HealthTick(ctx context.Context, projects []domain.Pro
 		}
 		// An edit may have landed while it was being told.
 		o.lookAgain(now.Add(ObjectiveSettle))
-		if err := o.d.Store.ObjectiveReviewTold(ctx, project.ID, identity.Objective); err != nil {
+		if err := o.d.Store.ObjectiveReviewTold(ctx, project.ID, identity.Objective, review.At); err != nil {
 			errs = append(errs, errors.Errorf("project %s objective: %w", project.ID, err))
 		}
 	}

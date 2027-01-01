@@ -185,6 +185,9 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event dom
 	}
 	base := seen{Looked: true, Head: pr.HeadSHA, ReviewRequest: pr.ReviewRequestID}
 	if event == domain.PRWatchAddressed {
+		if !w.open(ctx, now) {
+			return "", errors.New("PR watching is temporarily paused")
+		}
 		threads, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, "")
 		if err != nil {
 			w.pause(err, now)

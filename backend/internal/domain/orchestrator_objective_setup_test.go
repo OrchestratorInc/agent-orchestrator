@@ -27,7 +27,7 @@ func TestAChangedObjectiveKeepsItsSetupUntilItIsReplaced(t *testing.T) {
 	if review := cfg.Identity.PendingObjectiveReview(); review == nil || review.From != "" {
 		t.Fatalf("review of a first objective = %+v", review)
 	}
-	cfg.Identity.ObjectiveReviewTold("A", now)
+	cfg.Identity.ObjectiveReviewTold("A", now, now)
 	edit(OrchestratorIdentityEdit{ObjectiveRules: new("- a")})
 	check := daily()
 
@@ -48,13 +48,13 @@ func TestAChangedObjectiveKeepsItsSetupUntilItIsReplaced(t *testing.T) {
 	}
 
 	edit(OrchestratorIdentityEdit{Objective: new("B")})
-	cfg.Identity.ObjectiveReviewTold("B", now)
+	cfg.Identity.ObjectiveReviewTold("B", now, now)
 	if got = edit(OrchestratorIdentityEdit{ObjectiveRules: new("- b"), PRWatch: new(false)}); got.ObjectiveRulesFor != "" {
 		t.Fatalf("after B's rules were saved = %+v", got)
 	}
 	// A wording edit: the same rules saved again count for the new text.
 	edit(OrchestratorIdentityEdit{Objective: new("B, please")})
-	cfg.Identity.ObjectiveReviewTold("B, please", now)
+	cfg.Identity.ObjectiveReviewTold("B, please", now, now)
 	if got = edit(OrchestratorIdentityEdit{ObjectiveRules: new("- b")}); got.ObjectiveRules != "- b" || got.ObjectiveRulesFor != "" {
 		t.Fatalf("after the same rules were saved for the new wording = %+v", got)
 	}
@@ -69,7 +69,7 @@ func TestThePreviousObjectiveBringsItsSetupBack(t *testing.T) {
 		cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true}}
 		cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Review my PRs"), ObjectiveTemplate: new("pr-reviewer")}, now)
 		rules, check := cfg.Identity.ObjectiveRules, cfg.objectiveRoutines()[0]
-		cfg.Identity.ObjectiveReviewTold("Review my PRs", now)
+		cfg.Identity.ObjectiveReviewTold("Review my PRs", now, now)
 		left := now.Add(time.Hour)
 		switch via {
 		case "typed":
@@ -85,7 +85,7 @@ func TestThePreviousObjectiveBringsItsSetupBack(t *testing.T) {
 			}
 		default:
 			cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new(via)}, left)
-			cfg.Identity.ObjectiveReviewTold(via, now)
+			cfg.Identity.ObjectiveReviewTold(via, now, now)
 			cfg.EditIdentity(OrchestratorIdentityEdit{ObjectiveRules: new("- b"), PRWatch: new(false), MorningBrief: new(false)}, left)
 		}
 		effect := cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Review my PRs")}, left.Add(time.Minute))
@@ -143,7 +143,7 @@ func TestGoingBackToAnObjectiveKeepsWhatWasDoneToItsDailyCheck(t *testing.T) {
 			}
 			for _, step := range away[1:] {
 				if step == "rules" {
-					cfg.Identity.ObjectiveReviewTold("B", now)
+					cfg.Identity.ObjectiveReviewTold("B", now, now)
 					cfg.EditIdentity(OrchestratorIdentityEdit{ObjectiveRules: new("- b")}, now)
 				} else {
 					cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new(step)}, now)
@@ -172,7 +172,7 @@ func TestTheDailyCheckFollowsTheRulesInForce(t *testing.T) {
 	if got := cfg.Routines[0].Instruction; got != brief {
 		t.Fatalf("while the earlier rules are in force the check is %q", got)
 	}
-	cfg.Identity.ObjectiveReviewTold("Test my PRs on phones", now)
+	cfg.Identity.ObjectiveReviewTold("Test my PRs on phones", now, now)
 	cfg.EditIdentity(OrchestratorIdentityEdit{ObjectiveRules: new("- test on phones")}, now)
 	cfg.UseCurrentObjectiveText()
 	if got := cfg.Routines[0].Instruction; got != orchestratorv2.MorningBriefInstruction {
@@ -185,8 +185,24 @@ func TestAnUndoWhileTheChangeIsToldIsToldToo(t *testing.T) {
 	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "A"}}
 	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("B")}, now)
 	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("A")}, now)
-	cfg.Identity.ObjectiveReviewTold("B", now)
+	cfg.Identity.ObjectiveReviewTold("B", now, now)
 	if review := cfg.Identity.PendingObjectiveReview(); review == nil || review.From != "B" {
 		t.Fatalf("review = %+v, want the way back from B told", review)
+	}
+}
+
+func TestANoteStaysOnRecordUnderTheChangeItWasSentFor(t *testing.T) {
+	sentAt := time.Unix(1_700_000_000, 0).UTC()
+	cfg := ProjectConfig{Identity: &OrchestratorIdentity{Objective: "A"}}
+	for i, objective := range []string{"B", "C", "B"} {
+		cfg.EditIdentity(OrchestratorIdentityEdit{Objective: &objective}, sentAt.Add(time.Duration(i)*time.Second))
+	}
+	cfg.Identity.ObjectiveReviewTold("B", sentAt, sentAt.Add(time.Minute))
+	if review := cfg.Identity.ObjectiveReview; review == nil || !review.Told || !review.At.Equal(sentAt) {
+		t.Fatalf("after the note = %+v, want it on record as sent at %s", review, sentAt)
+	}
+	cfg.Identity.ObjectiveReviewSettled(sentAt, true)
+	if review := cfg.Identity.PendingObjectiveReview(); review == nil || review.From != "A" {
+		t.Fatalf("after its turn failed = %+v, want it told again", review)
 	}
 }

@@ -328,6 +328,13 @@ func TestPRWatchCreationBaseline(t *testing.T) {
 			t.Fatalf("%s missed change before first poll", event)
 		}
 	}
+	// Reading the PR may show that little of the allowance is left.
+	f := newFixture(t)
+	f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "old"}
+	f.provider.allowance.Remaining = 2000
+	if _, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchAddressed); err == nil || f.provider.threadReads != 0 {
+		t.Fatalf("on a low allowance: %d thread reads, %v; want none and an error", f.provider.threadReads, err)
+	}
 }
 
 func TestPRWatchBudgetAndPagination(t *testing.T) {

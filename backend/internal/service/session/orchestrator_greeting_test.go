@@ -15,7 +15,7 @@ func TestOrchestratorGreetingPromptUsesNameObjectiveAndQuestionTool(t *testing.T
 	project := domain.ProjectRecord{DisplayName: "orchestrator-3"}
 	project.Config.Identity = &domain.OrchestratorIdentity{Name: "QA Engineer", Objective: "Test every PR I open end to end.", SetUp: true}
 	got := orchestratorGreetingPrompt(project)
-	for _, want := range []string{"follow-up list", "Your name: QA Engineer", "Your objective: Test every PR I open end to end.", "ask-the-user question tool", "Do not start any work"} {
+	for _, want := range []string{"follow-up list", "Your name: QA Engineer", "Your objective: Test every PR I open end to end.", "If you cannot tell what the user wants", "ask-the-user question tool", "start on it at once"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("greeting prompt is missing %q:\n%s", want, got)
 		}
@@ -71,7 +71,7 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 					t.Fatalf("missing %s in %s", want, note[0])
 				}
 			}
-			if strings.Contains(note[0], "ask what to do first") != (i == 0) || seen[note[1]] || !strings.HasPrefix(note[1], OrchestratorGreetingMessagePrefix) {
+			if strings.Contains(note[0], "start on it at once") != (i == 0) || seen[note[1]] || !strings.HasPrefix(note[1], OrchestratorGreetingMessagePrefix) {
 				t.Fatalf("unexpected greeting: %v", note)
 			}
 			seen[note[1]] = true
@@ -93,7 +93,7 @@ type reviewTellerStore struct {
 	told chan string
 }
 
-func (s *reviewTellerStore) ObjectiveReviewTold(_ context.Context, _, objective string) error {
+func (s *reviewTellerStore) ObjectiveReviewTold(_ context.Context, _, objective string, _ time.Time) error {
 	s.told <- objective
 	return nil
 }
@@ -209,8 +209,9 @@ func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
 		t.Fatalf("a ready objective should not offer options:\n%s", got)
 	}
 	project.Config.Identity.ObjectiveTemplate = ""
-	if got := orchestratorGreetingPrompt(project); !strings.Contains(got, "2 to 4 options") || !strings.Contains(got, `"Hi, I'm PR Reviewer."`) {
-		t.Fatalf("a written objective should say hi and still offer options:\n%s", got)
+	if got := orchestratorGreetingPrompt(project); strings.Contains(got, "2 to 4 options") || strings.Contains(got, "until the user answers") ||
+		!strings.Contains(got, "start on it at once") || !strings.Contains(got, `"Hi, I'm PR Reviewer."`) {
+		t.Fatalf("a written objective should say hi and start, without options:\n%s", got)
 	}
 }
 

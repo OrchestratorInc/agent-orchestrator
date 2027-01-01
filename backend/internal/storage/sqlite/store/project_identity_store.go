@@ -216,10 +216,10 @@ func applyObjectiveEffect(ctx context.Context, q *gen.Queries, id string, effect
 	return err
 }
 
-// ObjectiveReviewTold records that the orchestrator was told of an objective. An edit made since then stays pending.
-func (s *Store) ObjectiveReviewTold(ctx context.Context, id, objective string) error {
+// ObjectiveReviewTold records that the orchestrator was told of an objective, in the note about the change made at at. An edit made since then stays pending.
+func (s *Store) ObjectiveReviewTold(ctx context.Context, id, objective string, at time.Time) error {
 	_, err := s.updateProjectIdentity(ctx, id, "record objective review", func(config *domain.ProjectConfig) (bool, error) {
-		config.Identity.ObjectiveReviewTold(objective, time.Now())
+		config.Identity.ObjectiveReviewTold(objective, at, time.Now())
 		return false, nil
 	})
 	return err

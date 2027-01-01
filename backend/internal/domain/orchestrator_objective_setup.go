@@ -47,21 +47,21 @@ func (i *OrchestratorIdentity) untoldReview() *ObjectiveReview {
 	return i.ObjectiveReview
 }
 
-// ObjectiveReviewTold records that the orchestrator was told of an objective. An edit made since then, also one back to
-// what it knew before, is still to be told.
-func (i *OrchestratorIdentity) ObjectiveReviewTold(objective string, now time.Time) {
+// ObjectiveReviewTold records that the orchestrator was told of an objective, in the note about the change made at a time.
+// An edit made since then, also one back to what it knew before, is still to be told.
+func (i *OrchestratorIdentity) ObjectiveReviewTold(objective string, at, now time.Time) {
 	untold := i.untoldReview()
 	if i.Objective == objective {
 		if untold != nil {
-			i.ObjectiveReview = &ObjectiveReview{From: untold.From, At: untold.At, Told: true}
+			i.ObjectiveReview = &ObjectiveReview{From: untold.From, At: at, Told: true}
 		}
 		return
 	}
-	at := now.UTC()
+	changed := now.UTC()
 	if untold != nil {
-		at = untold.At
+		changed = untold.At
 	}
-	i.ObjectiveReview = &ObjectiveReview{From: objective, At: at}
+	i.ObjectiveReview = &ObjectiveReview{From: objective, At: changed}
 }
 
 // ObjectiveReviewSettled records how the turn of the note about the change made at a time ended. After a failed one the
