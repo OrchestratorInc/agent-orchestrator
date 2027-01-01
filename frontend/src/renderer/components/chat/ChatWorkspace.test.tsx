@@ -1379,16 +1379,17 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
 	});
 
-	it("loads older history as the reader scrolls up within a screen of the top", () => {
+	it("loads older history several screens ahead and only once per cursor", () => {
 		const onLoadOlder = vi.fn();
 		const snapshot = chatFixtureLongHistory(8);
 		const view = render(<ChatWorkspace snapshot={snapshot} hasOlder onLoadOlder={onLoadOlder} />);
 		const log = screen.getByRole("log");
 		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 3200 });
 		fireEvent.scroll(log);
+		expect(onLoadOlder).not.toHaveBeenCalled();
 		log.scrollTop = 1500;
 		fireEvent.scroll(log);
-		expect(onLoadOlder).not.toHaveBeenCalled();
+		expect(onLoadOlder).toHaveBeenCalledTimes(1);
 
 		log.scrollTop = 600;
 		fireEvent.scroll(log);
@@ -1504,6 +1505,39 @@ describe("ChatWorkspace timeline", () => {
 			}
 		});
 
+		it("allows one follow-up during continued upward movement and leaves a failed cursor to manual retry", () => {
+			log.scroll = 5000;
+			const onLoadOlder = vi.fn();
+			const chat = (from: number, loadingOlder = false) => <ChatWorkspace snapshot={page(from)} hasOlder loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} />;
+			const view = render(chat(6));
+			const node = screen.getByRole("log");
+			stubGeometry(node, { scrollHeight: 5000, clientHeight: 800, scrollTop: 4200 });
+			fireEvent.scroll(node);
+			node.scrollTop = 4100;
+			fireEvent.scroll(node);
+			expect(onLoadOlder).not.toHaveBeenCalled();
+			node.scrollTop = 3200;
+			fireEvent.scroll(node);
+			expect(onLoadOlder).toHaveBeenCalledTimes(1);
+			view.rerender(chat(6, true));
+			node.scrollTop = 400;
+			fireEvent.scroll(node);
+			view.rerender(chat(5));
+			expect(onLoadOlder).toHaveBeenCalledTimes(2);
+			view.rerender(chat(4));
+			expect(onLoadOlder).toHaveBeenCalledTimes(2);
+			node.scrollTop = 100;
+			fireEvent.scroll(node);
+			view.rerender(chat(4, true));
+			view.rerender(chat(4));
+			node.scrollTop = 0;
+			fireEvent.scroll(node);
+			fireEvent.wheel(node, { deltaY: -120 });
+			expect(onLoadOlder).toHaveBeenCalledTimes(3);
+			fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+			expect(onLoadOlder).toHaveBeenCalledTimes(4);
+		});
+
 		it("loads older history on an upward wheel or key once the reader is at the top", () => {
 			log.scroll = 4000;
 			const onLoadOlder = vi.fn();
@@ -1519,18 +1553,18 @@ describe("ChatWorkspace timeline", () => {
 			fireEvent.wheel(conversation, { deltaY: -120 });
 			expect(onLoadOlder).toHaveBeenCalledTimes(1);
 			fireEvent.keyDown(conversation, { key: "PageUp" });
-			expect(onLoadOlder).toHaveBeenCalledTimes(2);
+			expect(onLoadOlder).toHaveBeenCalledTimes(1);
 
 			// A code block that can still scroll up takes the wheel.
 			const code = document.createElement("pre");
 			Object.defineProperty(code, "scrollTop", { configurable: true, value: 40 });
 			conversation.firstElementChild!.appendChild(code);
 			fireEvent.wheel(code, { deltaY: -120 });
-			expect(onLoadOlder).toHaveBeenCalledTimes(2);
+			expect(onLoadOlder).toHaveBeenCalledTimes(1);
 
 			view.rerender(<ChatWorkspace snapshot={page(2)} hasOlder loadingOlder onLoadOlder={onLoadOlder} />);
 			fireEvent.wheel(conversation, { deltaY: -120 });
-			expect(onLoadOlder).toHaveBeenCalledTimes(2);
+			expect(onLoadOlder).toHaveBeenCalledTimes(1);
 		});
 	});
 

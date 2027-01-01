@@ -7488,15 +7488,29 @@ export function Timeline({
 	// A history too short to scroll never produces the scroll that loads older
 	// pages, so keep loading them until the chat fills the view or runs out. Once
 	// per page: a page that failed or added nothing is not asked for again here;
-	// an upward wheel at the top and the button above the first turn still ask.
+	// the button above the first turn still retries.
 	const olderPages = useRef({ hasOlder, loadingOlder, onLoadOlder });
 	olderPages.current = { hasOlder, loadingOlder, onLoadOlder };
 	// The oldest loaded row: an older page moves it (or oldestSequence when a page
 	// held only hidden items), while live rows and turns do not.
-	const oldestRow = `${groups[0]?.key ?? ""}:${groups[0]?.items[0]?.id ?? ""}:${snapshot.oldestSequence}`;
+	const oldestRow = `${uiSessionId}:${groups[0]?.key ?? ""}:${groups[0]?.items[0]?.id ?? ""}:${snapshot.oldestSequence}`;
 	const oldestRowRef = useRef(oldestRow);
 	oldestRowRef.current = oldestRow;
-	const fillRequestedFor = useRef<string | undefined>(undefined);
+	const requestedFor = useRef<string | undefined>(undefined);
+	const upward = useRef<{ session: string; at: number; lead: number; pending?: string } | undefined>(undefined);
+	const requestOlder = useCallback((manual = false) => {
+		const { hasOlder, loadingOlder, onLoadOlder } = olderPages.current;
+		if (!hasOlder || loadingOlder || !onLoadOlder || (!manual && requestedFor.current === oldestRowRef.current)) return;
+		requestedFor.current = oldestRowRef.current;
+		onLoadOlder();
+	}, []);
+	useEffect(() => {
+		const motion = upward.current;
+		const node = scroller.current;
+		if (!motion?.pending || loadingOlder || motion.pending === oldestRow || motion.session !== uiSessionId) return;
+		motion.pending = undefined;
+		if (node?.clientHeight && performance.now() - motion.at < 150 && node.scrollTop < motion.lead) requestOlder();
+	}, [loadingOlder, oldestRow, requestOlder, uiSessionId]);
 	const loadOlderToFill = useCallback(() => {
 		const node = scroller.current;
 		const { hasOlder, loadingOlder, onLoadOlder } = olderPages.current;
@@ -7504,10 +7518,8 @@ export function Timeline({
 		if (!node || !hasOlder || loadingOlder || !onLoadOlder || node.clientHeight === 0) return;
 		// Within 2px, an upward scroll cannot register as one (see onScroll).
 		if (node.scrollHeight - node.clientHeight > 2) return;
-		if (fillRequestedFor.current === oldestRowRef.current) return;
-		fillRequestedFor.current = oldestRowRef.current;
-		onLoadOlder();
-	}, []);
+		requestOlder();
+	}, [requestOlder]);
 	useEffect(() => loadOlderToFill(), [loadOlderToFill, oldestRow, hasOlder, loadingOlder]);
 
 	useEffect(() => {
@@ -7672,12 +7684,14 @@ export function Timeline({
 		const node = scroller.current;
 		if (!node) return;
 		const top = node.scrollTop;
-		const movedUp = top < lastScrollTop.current - 1;
+		const own = isOwnScroll(top);
+		const travel = lastScrollTop.current - top;
+		const movedUp = travel > 1;
 		lastScrollTop.current = top;
 		const distance = node.scrollHeight - top - node.clientHeight;
 		// Moved off where a tick click parked it, by anything but our own writes: the
 		// click is over, and its re-aim must not pull the view back.
-		if (markerParkedAt.current !== undefined && Math.abs(top - markerParkedAt.current) > 1 && !isOwnScroll(top)) {
+		if (markerParkedAt.current !== undefined && Math.abs(top - markerParkedAt.current) > 1 && !own) {
 			markerParkedAt.current = undefined;
 			cancelMarkerReaim();
 		}
@@ -7687,7 +7701,7 @@ export function Timeline({
 		// (so a small nudge up is not pulled straight back). A scroll that only clamps
 		// to the end after content shrank is not the reader leaving.
 		// Any scroll of the reader's own ends a settled turn's hold on their row.
-		if (!isOwnScroll(top)) {
+		if (!own) {
 			releaseSettleHold();
 			// The reader moved: the next resize anchors where they are now.
 			resizeRunAnchor.current = undefined;
@@ -7698,7 +7712,7 @@ export function Timeline({
 				viewportResize.current = undefined;
 			}
 		}
-		if (isOwnScroll(top) || findPausedFollow.current) {
+		if (own || findPausedFollow.current) {
 			// Ours: no change.
 		} else if (distance >= 64 || (movedUp && distance > 2)) {
 			if (pinnedRef.current) releaseFollow();
@@ -7714,13 +7728,16 @@ export function Timeline({
 			skipRelatchFollow.current = true;
 			setPinnedNow(true);
 		}
-		// Older history loads as the reader scrolls up within a screen of the top,
-		// before they reach it. A history too short to scroll loads on its own
-		// (loadOlderToFill); the button above the first turn shows the loading state
-		// and retries a page that failed.
-		// A scroll that only clamps to the end after content shrank (a reload dropping
-		// the oldest rows) is not the reader moving up, and must not load a page above them.
-		if (movedUp && distance > 2 && !isOwnScroll(top) && top < node.clientHeight && hasOlder && !loadingOlder) onLoadOlder?.();
+		if (!own && hasOlder) {
+			if (movedUp && distance > 2 && !findPausedFollow.current && markerParkedAt.current === undefined) {
+				const at = performance.now();
+				const elapsed = at - (upward.current?.at ?? -Infinity);
+				const speed = elapsed < 150 ? travel / Math.max(16, elapsed) : 0;
+				const lead = Math.min(8 * node.clientHeight, 3 * node.clientHeight + speed * 700);
+				upward.current = { session: uiSessionId, at, lead, pending: loadingOlder && requestedFor.current === oldestRow ? oldestRow : undefined };
+				if (top < lead) requestOlder();
+			} else if (travel < -1) upward.current = undefined;
+		}
 		if (initialLayoutDone.current && !pendingReading.current) {
 			const row = pinnedRef.current ? undefined : virtualizer.getVirtualItemForOffset(top);
 			rememberReadingPosition(uiSessionId, row ? { key: row.key, offset: row.start - top } : undefined);
@@ -7737,7 +7754,7 @@ export function Timeline({
 		for (let element = target instanceof Element ? target : null; element && element !== node; element = element.parentElement) {
 			if (element.scrollTop > 0) return;
 		}
-		onLoadOlder();
+		requestOlder();
 	}
 
 	function onViewportWheel(event: ReactWheelEvent<HTMLDivElement>) {
@@ -7748,6 +7765,7 @@ export function Timeline({
 		// moves the log, so it must not unpin it.
 		// Either direction is newer navigation than a tick click's pending re-aim.
 		if (event.deltaY !== 0) cancelMarkerReaim();
+		if (event.deltaY > 0) upward.current = undefined;
 		if (event.deltaY < 0) {
 			noteReaderIntent();
 			holdScrollFollow(READER_INTENT_HOLD_MS);
@@ -8086,7 +8104,7 @@ export function Timeline({
 								size="sm"
 								variant="quiet"
 								loading={loadingOlder} loadingLabel="Loading"
-								onClick={onLoadOlder}
+								onClick={() => requestOlder(true)}
 							>
 								Load earlier messages
 							</Button>
