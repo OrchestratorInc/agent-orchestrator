@@ -3575,7 +3575,7 @@ function CloudReviewsSection({
 	const providerPRs = openPRSummaries.flatMap((pr, index) => {
 		const details = reads[index].enabled ? openPRDetails[index]?.data?.details : undefined;
 		const merged = details && mergeCloudPRDetails(pr, details);
-		return merged?.detailsObservedAt && !merged.unavailableSections?.some((key) => key === "threads" || key === "reviews") ? [merged] : [];
+		return merged?.detailsObservedAt ? [merged] : [];
 	});
 	const cloudSession = {
 		...session,
@@ -3924,6 +3924,7 @@ function MergedReviewsSection({
 		<ReviewCommentsSection
 			actions={actions}
 			blocks={blocks}
+			cloud={Boolean(session.cloud)}
 			hostId={hostId}
 			loading={isLoading}
 			noPR={prsLoaded && blocks.length === 0}

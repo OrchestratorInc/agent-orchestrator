@@ -26,7 +26,7 @@ import { blockReasonLabel, PRActionButton, PRMergeOutsideAO, PRStateMenu, stackB
 import { AppLink } from "./AppLink";
 import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } from "./PRCardDetails";
 import { Button } from "./ui/button";
-import { PRAvatar, PRComments, prCommentCount, prShowsComment } from "./PRComments";
+import { PRAvatar, PRComments, prCommentCount, prCommentsIncomplete, prShowsComment } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 import { PRFiles } from "./PRFiles";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
@@ -568,7 +568,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const viewInDiff = session.cloud && onViewInDiff ? (target: { line?: number; path: string; threadId?: string }) => onViewInDiff({ ...target, source: prSource }) : onViewInDiff;
 	const missing = pr.unavailableSections ?? [];
 	const showNotice = cloudDetails.failed || missing.length > 0;
-	const commentsIncomplete = cloudDetails.failed || missing.some((key) => key === "threads" || key === "reviews" || key === "conversation");
+	const commentsIncomplete = cloudDetails.failed || prCommentsIncomplete(pr);
 	const comments = commentsIncomplete ? 0 : prCommentCount(pr);
 	// The PR's own commits as the provider counts them, once its details are read.
 	const commitCount = prCommitCount(pr);

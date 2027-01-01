@@ -26,6 +26,10 @@ type Thread = NonNullable<SessionPRSummary["threads"]>[number];
 type Comment = Thread["comments"][number];
 type Review = NonNullable<SessionPRSummary["review"]["reviews"]>[number];
 
+export function prCommentsIncomplete(pr: SessionPRSummary): boolean {
+	return pr.unavailableSections?.some((key) => key === "threads" || key === "reviews" || key === "conversation") ?? false;
+}
+
 /** Everything the Comments section lists for a PR: top-level comments, reviews with a body, and review threads. */
 export function prCommentCount(pr: SessionPRSummary): number {
 	return (pr.conversation?.length ?? 0)

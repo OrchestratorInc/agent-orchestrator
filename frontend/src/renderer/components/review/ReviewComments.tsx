@@ -16,7 +16,7 @@ import { cn } from "../../lib/utils";
 import { useReviewSentKeys, useReviewSentStore } from "../../stores/review-sent-store";
 import { AgentAvatar } from "../AgentAvatar";
 import { RutoIllustration } from "../illustrations/RutoIllustration";
-import { PRAvatar } from "../PRComments";
+import { PRAvatar, prCommentsIncomplete } from "../PRComments";
 import { PRCommentComposer } from "../PRCommentComposer";
 import { PRMarkdown } from "../PRMarkdown";
 import { Button } from "../ui/button";
@@ -72,6 +72,7 @@ export { summaryPreview };
 export function ReviewCommentsSection({
 	actions,
 	blocks,
+	cloud,
 	hostId,
 	loading,
 	noPR,
@@ -80,6 +81,7 @@ export function ReviewCommentsSection({
 }: {
 	actions: ReviewCommentActions;
 	blocks: ReviewPRBlock[];
+	cloud: boolean;
 	hostId?: string;
 	loading: boolean;
 	noPR: boolean;
@@ -95,12 +97,13 @@ export function ReviewCommentsSection({
 		const confirmed = new Set(blocks.flatMap((block) => block.comments.filter((comment) => comment.resolved).map((comment) => resolvedKey(block, comment))));
 		setResolvedHere((current) => ([...current].some((key) => confirmed.has(key)) ? new Set([...current].filter((key) => !confirmed.has(key))) : current));
 	}, [blocks]);
+	const incomplete = (block: ReviewPRBlock) => block.provider ? prCommentsIncomplete(block.provider) : cloud;
 	const total = blocks.reduce(
 		(count, block) => count + block.comments.filter((comment) => reviewCommentIsOpen(comment) && !resolvedHere.has(resolvedKey(block, comment))).length,
 		0,
 	);
 	return (
-		<InspectorSection fill={noPR} meta={total > 0 ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
+		<InspectorSection fill={noPR} meta={total > 0 && !blocks.some(incomplete) ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
 			{noPR ? (
 				<div className="flex flex-1 flex-col items-center justify-center px-5 py-6 text-center">
 					<RutoIllustration className="mb-3" scene="reviewComments" size="panel" />
@@ -114,6 +117,7 @@ export function ReviewCommentsSection({
 						<ReviewPRBlockView
 							actions={readOnly ? readOnlyActions(actions) : actions}
 							block={block}
+							incomplete={incomplete(block)}
 							hostId={hostId}
 							key={block.key}
 							onResolved={(comment) => setResolvedHere((current) => new Set(current).add(resolvedKey(block, comment)))}
@@ -138,6 +142,7 @@ function ReviewPRBlockView({
 	actions,
 	block,
 	hostId,
+	incomplete,
 	onResolved,
 	resolvedHere,
 	sessionId,
@@ -145,6 +150,7 @@ function ReviewPRBlockView({
 	actions: ReviewCommentActions;
 	block: ReviewPRBlock;
 	hostId?: string;
+	incomplete: boolean;
 	onResolved: (comment: ReviewComment) => void;
 	resolvedHere: ReadonlySet<string>;
 	sessionId: string;
@@ -256,7 +262,9 @@ function ReviewPRBlockView({
 	);
 	// The PR's threads could not be read: say so above whatever the summary already gave,
 	// which stays while Retry runs.
-	const detailsFailedRow = detailsMissing ? (
+	const detailsFailedRow = incomplete && block.provider ? (
+		<p className={cn(inspectorEmptyClass, "m-0 px-3 py-2")} role="status">{t("pr.details.partial", { sections: t("pr.tab.comments") })}</p>
+	) : detailsMissing ? (
 		<div className={cn("flex min-w-0 items-center justify-between gap-2 px-3 py-2", comments.length > 0 ? "border-b border-border/60" : "border-t border-border/60")}>
 			<p className={cn(inspectorEmptyClass, "m-0")} role="status">{t(prDetailsStatusMessage[detailsStatus])}</p>
 			{detailsStatus === "unavailable" ? <Button onClick={retryDetails} size="xs" variant="quiet">{t("inspector.review.retry")}</Button> : null}
@@ -275,7 +283,7 @@ function ReviewPRBlockView({
 						<span className="break-words text-label font-semibold leading-snug text-foreground">{block.title}</span>
 						<span className="text-caption tabular-nums text-passive">
 							{meta}
-							{detailsMissing ? null : ` · ${label}`}
+							{detailsMissing || incomplete ? null : ` · ${label}`}
 						</span>
 					</span>
 					<span className="flex shrink-0 items-center gap-1">{toolbar}</span>
@@ -300,7 +308,7 @@ function ReviewPRBlockView({
 					<span className="text-caption tabular-nums text-passive transition-colors group-hover:text-muted-foreground">{meta}</span>
 				</span>
 				{/* Open, the tabs carry the counts; folded, the header says what is waiting. */}
-				{!open ? (
+				{!open && !incomplete ? (
 					<span className={cn("mt-0.5 shrink-0 whitespace-nowrap text-caption", openComments.length > 0 ? "font-medium text-status-in-review" : "text-passive")}>
 						{openComments.length > 0 ? t("inspector.review.openCount", { count: openComments.length }) : t("inspector.review.allResolved")}
 					</span>
@@ -317,13 +325,13 @@ function ReviewPRBlockView({
 							<TabsPrimitive.Trigger asChild value="open">
 								<Button data-active={view === "open"} size="xs" variant="quiet">
 									{t("inspector.review.tabOpen")}
-									<span className="tabular-nums text-passive">{openComments.length}</span>
+									{incomplete ? null : <span className="tabular-nums text-passive">{openComments.length}</span>}
 								</Button>
 							</TabsPrimitive.Trigger>
 							<TabsPrimitive.Trigger asChild value="resolved">
 								<Button data-active={view === "resolved"} size="xs" variant="quiet">
 									{t("inspector.review.tabResolved")}
-									<span className="tabular-nums text-passive">{resolvedComments.length}</span>
+									{incomplete ? null : <span className="tabular-nums text-passive">{resolvedComments.length}</span>}
 								</Button>
 							</TabsPrimitive.Trigger>
 						</TabsPrimitive.List>
@@ -350,7 +358,7 @@ function ReviewPRBlockView({
 										/>
 									))}
 								</div>
-							) : (
+							) : incomplete ? null : (
 								<p className={cn(inspectorEmptyClass, "m-0 px-3 py-3.5")}>
 									{view === "open" ? t("inspector.review.noOpenComments") : t("inspector.review.nothingResolved")}
 								</p>

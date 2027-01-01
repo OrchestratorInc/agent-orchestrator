@@ -124,14 +124,17 @@ describe("PRTabPane for an AO Cloud PR", () => {
 		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps individual checks and comments visible when checks, reviewers and threads are incomplete", async () => {
+	it("keeps checks, comments and submitted reviews when requested reviewers are missing", async () => {
+		summary.prs = [cloudPR({ review: { ...cloudPR().review, reviews: [{ reviewerId: "sam", verdict: "approved", autoInjectReview: false, submittedAt: "2026-12-01T00:00:00Z" }] } })];
 		cloudCp.getPullRequestDetails.mockResolvedValue({
-			description: "Recovered body", checks: [{ name: "build", status: "passed" }], requestedReviewers: [], threads: [], commits: [], labels: [],
+			description: "Recovered body", checks: [{ name: "build", status: "passed" }], requestedReviewers: [{ login: "outdated" }], threads: [], commits: [], labels: [],
 			conversation: [{ id: "c1", author: "grace", body: "Please test resizing.", createdAt: "2026-12-01T00:00:00Z" }],
-			detailsObservedAt: "2026-12-01T00:01:00Z", unavailableSections: ["checks", "reviewers", "threads"],
+			detailsObservedAt: "2026-12-01T00:01:00Z", unavailableSections: ["checks", "requestedReviewers", "threads"],
 		});
 		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
 		expect(await pane.findByText("build")).toBeVisible();
+		expect(pane.getByText("sam")).toBeVisible();
+		expect(pane.queryByText("outdated")).toBeNull();
 		expect(pane.getByRole("alert")).toHaveTextContent(/reviewers/i);
 		expect(pane.queryByText(/No reviewers|Ready to merge/)).toBeNull();
 		expect(pane.queryByRole("progressbar", { name: "Checks" })).toBeNull();

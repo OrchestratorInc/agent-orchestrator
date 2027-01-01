@@ -5047,6 +5047,21 @@ describe("SessionInspector summary reviews", () => {
     }],
   });
 
+  it("keeps requested reviewers without calling unavailable provider comments empty", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      detailsObservedAt: "2026-06-15T12:00:00Z", requestedReviewers: [{ login: "sam" }],
+      unavailableSections: ["threads", "reviews", "commits", "conversation"],
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    const block = await screen.findByTestId("review-pr-block");
+    expect(await within(block).findByRole("button", { name: "Reviewers" })).toBeVisible();
+    expect(block).not.toHaveTextContent("No comments yet");
+    expect(block).toHaveTextContent("Some PR details are unavailable");
+  });
+
   it("shows an empty Comments list for a PR nobody has reviewed", async () => {
     serveProviderPR(prSummary(3, "open", { detailsObservedAt: "2026-06-15T12:00:00Z" }), [reviewState(3, "needs_review", "abc123")]);
 

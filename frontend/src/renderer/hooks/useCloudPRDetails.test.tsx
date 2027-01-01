@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { CloudCpError, type CloudCpPullRequestDetails, type CloudCpPullRequestSummary } from "../lib/cloud-cp";
@@ -51,6 +51,21 @@ describe("useCloudPRDetails", () => {
 		expect(result.current.failed).toBe(false);
 	});
 
+	it("separates unavailable submitted reviews from requests, labels and the commit total", () => {
+		const review = { ...live.review, decision: "approved" as const, reviews: [
+			{ reviewerId: "sam", verdict: "approved" as const, submittedAt: observed, autoInjectReview: false },
+		] };
+		const merged = mergeCloudPRDetails(pr, {
+			...details, summary: { ...live, review }, unavailableSections: ["threads", "reviews", "commits", "conversation"],
+			commits: [], conversation: [], threads: [],
+		});
+		expect(merged).toMatchObject({
+			requestedReviewers: details.requestedReviewers, labels: details.labels, commitCount: 1, description: details.description,
+			ci: { checks: details.checks }, review: { decision: "none", reviews: [] }, mergeability: { state: "unknown" },
+		});
+		expect(mergeCloudPRDetails(pr, { ...details, unavailableSections: [] })).toEqual(mergeCloudPRDetails(pr, details));
+	});
+
 	it("drops details immediately on a new head, session, or loss of access and shares the read", async () => {
 		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce(details).mockReturnValue(new Promise(() => {}));
 		const { result, rerender } = renderHook(({ selected, session }) => [
@@ -70,6 +85,49 @@ describe("useCloudPRDetails", () => {
 		} finally {
 			offering.features = ["pull-request-actions"];
 		}
+	});
+
+	it("guards Retry against an older or tied head, even across a denial, within this query only", async () => {
+		const read = (headSha: string, seconds: number): CloudCpPullRequestDetails => {
+			const at = `2026-12-01T00:00:0${seconds}Z`;
+			return {
+				...details, description: `Head ${headSha}`, detailsObservedAt: at, unavailableSections: [],
+				summary: { ...live, headSha, observedAt: at, updatedAt: at, ciObservedAt: at, reviewObservedAt: at },
+			};
+		};
+		const partial = { ...read("def", 2), unavailableSections: ["threads", "reviews", "commits", "conversation"] };
+		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce(partial);
+		const { result, rerender } = renderHook((session) => useCloudPRDetails(pr, session), { wrapper, initialProps: cloudSession });
+		await waitFor(() => expect(result.current.pr?.headSha).toBe("def"));
+		const retry = async (response: CloudCpPullRequestDetails | CloudCpError) => {
+			const pending = Promise.withResolvers<CloudCpPullRequestDetails>();
+			cloudCp.getPullRequestDetails.mockReturnValueOnce(pending.promise);
+			act(() => result.current.retry());
+			await waitFor(() => expect(result.current.retrying).toBe(true));
+			if (response instanceof Error) pending.reject(response);
+			else pending.resolve(response);
+			await waitFor(() => expect(result.current.retrying).toBe(false));
+		};
+		for (const response of [read("abc", 1), read("abc", 2), read("def", 1), { ...read("abc", 1), detailsObservedAt: read("abc", 3).detailsObservedAt }]) {
+			await retry(response);
+			expect(result.current.pr).toMatchObject({
+				headSha: "def", description: "Head def", mergeability: { state: "unknown" }, unavailableSections: partial.unavailableSections,
+			});
+		}
+		await retry(new CloudCpError("denied", { status: 403 }));
+		expect(result.current.failed).toBe(true);
+		expect(result.current.pr?.description).toBeUndefined();
+		expect(result.current.pr?.mergeability.state).toBe("unknown");
+		await retry(read("abc", 1));
+		expect(result.current.pr?.description).toBeUndefined();
+		expect(result.current.pr?.mergeability.state).toBe("unknown");
+		await retry(read("def", 3));
+		expect(result.current.pr?.mergeability.state).toBe("mergeable");
+		cloudCp.getPullRequestDetails.mockResolvedValueOnce(read("abc", 1));
+		rerender({ ...cloudSession, id: "s-2" });
+		expect(result.current.pr?.description).toBeUndefined();
+		await waitFor(() => expect(result.current.pr?.description).toBe("Head abc"));
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(9);
 	});
 
 	it("rejects foreign and out-of-date observations, even if the details envelope is newer", () => {
