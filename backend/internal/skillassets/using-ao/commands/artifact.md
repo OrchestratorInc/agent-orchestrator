@@ -139,9 +139,8 @@ ao artifact share proof/index.html
   the link public or shared it with someone, `share` refuses (exit 5): only the
   user can change that link, from the app. Tell them the file changed.
 - Slides (`.slides.html`) and sheets (`.sheet.html`) can't be published yet:
-  `share` refuses them (exit 5) while the More Artifacts preview is on, and
-  always in an Orchestrator Cloud session. Do not publish a copy under another
-  name; tell the user. `unshare` still works for one published earlier.
+  `share` refuses them (exit 5) while the More Artifacts preview is on. Do not
+  publish a copy under another name; tell the user. `unshare` still works for one published earlier.
 - `unshare` unpublishes the link: it stops opening at once. It takes the link's
   `shareId` in place of the path, also once the session is deleted.
 - `ao session delete <id> --delete-artifacts` unpublishes the session's links

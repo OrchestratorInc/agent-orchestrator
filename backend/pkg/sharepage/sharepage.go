@@ -61,7 +61,7 @@ func IsPage(name string) bool {
 }
 
 // SlidesOrSheetMessage says why a file IsSlidesOrSheet names is not published.
-const SlidesOrSheetMessage = "Slides and sheets can't be published yet"
+const SlidesOrSheetMessage = "slides and sheets can't be published yet"
 
 var slidesOrSheetPattern = regexp.MustCompile(`(?i)\.(slides|sheet)\.html?$`)
 
