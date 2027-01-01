@@ -22128,6 +22128,76 @@ paths:
         to
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/slack-messages:
+    post:
+      operationId: sendSlackMessage
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendSlackMessageRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendSlackMessageResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Send a message in Slack as the orchestrator's bot, when its user asked
+        for it (V2)
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/stop-turn:
     post:
       operationId: stopSessionTurn
@@ -33624,6 +33694,8 @@ components:
           type: string
         hasMoreBefore:
           type: boolean
+        keepsSlackChannelsApart:
+          type: boolean
         latestSequence:
           format: int64
           type: integer
@@ -40094,6 +40166,29 @@ components:
       required:
       - text
       - clientMessageId
+      type: object
+    SendSlackMessageRequest:
+      properties:
+        text:
+          description: The message.
+          minLength: 1
+          type: string
+        to:
+          description: A channel the orchestrator's Slack bot is in, by name or ID,
+            or me for the user's own direct messages.
+          minLength: 1
+          type: string
+      required:
+      - to
+      - text
+      type: object
+    SendSlackMessageResponse:
+      properties:
+        to:
+          description: 'The channel as #name, or me for the user''s own direct messages.'
+          type: string
+      required:
+      - to
       type: object
     Session:
       properties:

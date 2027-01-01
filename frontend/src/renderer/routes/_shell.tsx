@@ -37,6 +37,7 @@ import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
+import { SlackConnectHost } from "../components/SlackConnectHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
 import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks, getWindowChatDraftRisks, hasWindowChatDraftHolds, windowChatDraftHoldsSettled } from "../lib/chat-draft-boundary";
@@ -80,7 +81,7 @@ import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
-import { ShownWorkspacesProvider, useSidebarLists } from "../hooks/useSidebarLists";
+import { ShownRemoteWorkspacesProvider, ShownWorkspacesProvider, useSidebarLists } from "../hooks/useSidebarLists";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -284,6 +285,7 @@ function ShellLayoutWithSettings() {
 			{/* Outside ShellLayout, so a running move stays in its dialog while the daemon restarts. */}
 			<MoveSessionDialog />
 			<MoveSessionsDialog />
+			<SlackConnectHost />
 		</SettingsProvider>
 	);
 }
@@ -2318,7 +2320,7 @@ function ShellLayout() {
 					projectId={replacementErrorProjectId}
 					workspaces={workspaces}
 				/>
-					{shellReady ? <CommandPalette /> : null}
+					{shellReady ? <ShownRemoteWorkspacesProvider value={sidebarLists.remoteWorkspaces}><CommandPalette /></ShownRemoteWorkspacesProvider> : null}
 				</div>
 				</TerminalCacheProvider>
 				</>) : quitConfirmDialog}

@@ -1282,6 +1282,7 @@ func (c *ConversationsController) readPage(ctx context.Context, session domain.S
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
 	response.SupportsSteerExcerpts = true
+	response.KeepsSlackChannelsApart = true
 	return response, nil
 }
 
