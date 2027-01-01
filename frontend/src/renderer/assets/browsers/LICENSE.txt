@@ -1,0 +1,9 @@
+chrome, chromium, edge, brave, firefox, safari and vivaldi SVGs are from
+alrra/browser-logos (https://github.com/alrra/browser-logos), MIT License,
+Copyright (c) Cătălin Mariș.
+
+arc and zen SVGs are from Simple Icons (https://simpleicons.org), CC0 1.0,
+filled with each brand's Simple Icons color.
+
+All logos are trademarks of their respective owners and identify the browser
+the user imports from.

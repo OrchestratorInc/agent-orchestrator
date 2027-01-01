@@ -56,10 +56,10 @@ func TestMCPOffersComputerUseToolsWhenTheSessionHasIt(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	// The SDK lists tools sorted by name.
-	if strings.Join(names, " ") != "click get_window_state html_preview html_render media_post" {
+	if strings.Join(names, " ") != "ask_user click get_window_state html_preview html_render media_post" {
 		t.Fatalf("tools = %v", names)
 	}
-	click, window := listed[0], listed[1]
+	click, window := listed[1], listed[2]
 	if window.InputSchema.Required[0] != "pid" || window.Annotations["readOnlyHint"] != true || click.Annotations["destructiveHint"] != true {
 		t.Fatalf("get_window_state = %+v, click = %+v", window, click)
 	}
@@ -80,7 +80,7 @@ func TestMCPHasNoComputerUseToolsWithoutIt(t *testing.T) {
 			setup(t)
 			t.Setenv("AO_SESSION_ID", "aa-47")
 			replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("click", map[string]any{"element_token": "s1:2"}))
-			if len(withoutCatalog(replies[0].Result.Tools)) != 3 {
+			if len(withoutCatalog(replies[0].Result.Tools)) != 4 {
 				t.Fatalf("tools = %+v", replies[0].Result.Tools)
 			}
 			if replies[1].Error == nil || !strings.Contains(replies[1].Error.Message, `unknown tool "click"`) {

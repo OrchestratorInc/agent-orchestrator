@@ -1,4 +1,5 @@
-import { Image, StyleSheet, Text, View } from "react-native";
+import { Image } from "expo-image";
+import { StyleSheet, Text, View } from "react-native";
 import { harnessInitial } from "./harnessLogo";
 import { logoFor } from "./harnessLogoAssets";
 import type { Theme } from "./theme";
@@ -23,7 +24,8 @@ export function AgentLogo({ harness, size = 24 }: { harness?: string | null; siz
 					source={source}
 					// `contain`, matching desktop's object-contain, so a wide mark such as
 					// amp's wordmark keeps its shape.
-					resizeMode="contain"
+					contentFit="contain"
+					cachePolicy="memory"
 					style={{ width: size, height: size }}
 					accessibilityIgnoresInvertColors
 				/>

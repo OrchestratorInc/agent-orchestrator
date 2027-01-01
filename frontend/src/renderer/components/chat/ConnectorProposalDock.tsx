@@ -86,7 +86,7 @@ export function ConnectorProposalDock({ sessionId, hostId, asked, waiting, resta
 						role="group"
 						aria-label={t("chat.connectorRestart.dock")}
 						data-connector-restart
-						className="animate-in fade-in-0 slide-in-from-bottom-1 duration-200 mb-2 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface p-3 text-sm shadow-sm"
+						className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate mb-2 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface p-3 text-sm shadow-sm"
 					>
 						<div className="flex min-w-0 flex-col gap-0.5">
 							<p className="font-medium text-foreground">{t("chat.connectorRestart.title", { name: restart.ready })}</p>
@@ -97,8 +97,8 @@ export function ConnectorProposalDock({ sessionId, hostId, asked, waiting, resta
 							<Button type="button" variant="secondary" size="sm" disabled={restarting.isPending} onClick={() => restart.offer()}>
 								{t("chat.connectorRestart.later")}
 							</Button>
-							<Button type="button" variant="accent" size="sm" disabled={restart.busy || restarting.isPending} onClick={() => restarting.mutate()}>
-								{t(restarting.isPending ? "chat.connectorRestart.restarting" : "chat.connectorRestart.restart")}
+							<Button loading={restarting.isPending} loadingLabel={t("chat.connectorRestart.restarting")} type="button" variant="accent" size="sm" disabled={restart.busy} onClick={() => restarting.mutate()}>
+								{t("chat.connectorRestart.restart")}
 							</Button>
 						</div>
 					</div>
@@ -118,7 +118,7 @@ export function ConnectorProposalDock({ sessionId, hostId, asked, waiting, resta
 				role="group"
 				aria-label={t("chat.connectorProposal.dock")}
 				data-connector-proposal={proposal.key}
-				className="animate-in fade-in-0 slide-in-from-bottom-1 duration-200 mb-2 flex flex-col gap-3 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface p-3 text-sm shadow-sm"
+				className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate mb-2 flex flex-col gap-3 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface p-3 text-sm shadow-sm"
 			>
 				<div className="flex flex-col gap-0.5">
 					<p className="font-medium text-foreground">{t("chat.connectorProposal.title")}</p>

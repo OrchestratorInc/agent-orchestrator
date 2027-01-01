@@ -11,7 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/skillbridge"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
 
 type skillAgent struct {
@@ -186,6 +186,40 @@ func TestSkillsForAnAgentThatTakesNoFolder(t *testing.T) {
 	m.agents = singleAgent{agent: skillAgent{layout: skillbridge.AgentsLayout}}
 	if strings.Contains(prompt(domain.HarnessAgy), "## User skills") {
 		t.Fatal("an agent that takes a folder was pointed at the list too")
+	}
+}
+
+func TestReceivedSkillsGiveWayToInstalledOnes(t *testing.T) {
+	m, store, _, home := newSkillBridgeManager(t, skillAgent{layout: skillbridge.AgentsLayout})
+	rec := agySession(store, domain.SessionModeChat)
+	received := filepath.Join(m.dataDir, "received-skills", "0123456789abcdef0123456789abcdef")
+	seedSkill(t, received, "deploy")
+	seedSkill(t, received, "review")
+	installed := skillbridge.UserRoots(home)[1]
+	seedSkill(t, installed, "deploy")
+	paths := func(sharing bool) map[string]string {
+		t.Helper()
+		m.SetSkillSharingEnabled(func(context.Context) bool { return sharing })
+		agent, _ := m.agents.Agent(rec.Harness)
+		m.syncSkills(context.Background(), agent, rec.ID, t.TempDir(), nil)
+		found := map[string]string{}
+		for _, skill := range skillbridge.ReadIndex(m.dataDir, string(rec.ID)) {
+			found[skill.Name] = filepath.Base(filepath.Dir(skill.Path))
+		}
+		return found
+	}
+	device := filepath.Base(received)
+	if got := paths(false); !reflect.DeepEqual(got, map[string]string{"review": device}) {
+		t.Fatalf("sharing off: skills = %v, want only the received one no installed skill has the name of", got)
+	}
+	if got := paths(true); !reflect.DeepEqual(got, map[string]string{"deploy": "skills", "review": device}) {
+		t.Fatalf("sharing on: skills = %v, want the installed deploy", got)
+	}
+	if err := os.RemoveAll(received); err != nil {
+		t.Fatal(err)
+	}
+	if got := paths(false); len(got) != 0 || bridgedSkills(t, m, rec.ID) != nil {
+		t.Fatalf("taken back: skills = %v, copies %v", got, bridgedSkills(t, m, rec.ID))
 	}
 }
 

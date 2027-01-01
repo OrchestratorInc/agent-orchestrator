@@ -26,10 +26,18 @@ it("keeps side conversations accessible while their parent is idle", () => {
 
 const restrictions: Array<Partial<WorkspaceSession> & { host?: string }> = [
 	{ host: "remote" }, { mode: "tui" }, { cloud: { orgId: "org" } }, { isTerminated: true },
+	{ cloud: { orgId: "org", sideChats: { available: false, reason: "worker_update_required" } } },
+	{ cloud: { orgId: "org", sideChats: { available: true } }, mode: "tui" },
+	{ cloud: { orgId: "org", sideChats: { available: true } }, isTerminated: true },
 ];
 it.each(restrictions)("keeps local live Chat restrictions: %j", (restriction) => {
 	const { result } = renderHook(() => useSideChatsAvailable({ ...session, ...restriction }, restriction.host));
 	expect(result.current).toBe(false);
+});
+
+it("allows a Cloud Chat session whose control plane offers side chats to this person", () => {
+	const { result } = renderHook(() => useSideChatsAvailable({ ...session, cloud: { orgId: "org", sideChats: { available: true } } }));
+	expect(result.current).toBe(true);
 });
 
 it.each([false, true])("is available whether Developer mode is on or not (on: %s)", (developerMode) => {
@@ -65,24 +73,36 @@ describe("Side chat tab", () => {
 		expect(result.current.showTab).toBe(true);
 	});
 
-	it("returns to Summary when a creation fails and no side chat exists", () => {
+	it("drops the tab, not the choice, when a creation fails and no side chat exists", () => {
 		const { result } = renderHook(() => useSideChatTab(key, true));
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
 		act(() => useUiStore.getState().setInspectorView(key, "sideChat"));
 		act(() => result.current.onSideChatsChange({ present: false, creating: true }));
 		expect(view()).toBe("sideChat");
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
-		expect(view()).toBe("summary");
+		expect(view()).toBe("sideChat");
 		expect(result.current.showTab).toBe(false);
 	});
 
-	it("returns to Summary when the last side chat closes", () => {
+	it("drops the tab, not the choice, when the last side chat closes", () => {
 		const { result } = renderHook(() => useSideChatTab(key, true));
 		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
 		act(() => useUiStore.getState().setInspectorView(key, "sideChat"));
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
-		expect(view()).toBe("summary");
+		expect(view()).toBe("sideChat");
 		expect(result.current.showTab).toBe(false);
+	});
+
+	it("hides a selected Side chat tab while the surface cannot host side chats, and offers it again after", () => {
+		const { result } = renderHook(() => useSideChatTab(key, true));
+		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
+		act(() => useUiStore.getState().setInspectorView(key, "sideChat"));
+		// A shared session's role turns to viewer.
+		act(() => result.current.onSideChatsChange({ present: false, creating: false, unavailable: true }));
+		expect(result.current.showTab).toBe(false);
+		expect(view()).toBe("sideChat");
+		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
+		expect(result.current.showTab).toBe(true);
 	});
 
 	it("never shows the tab where side chats are unavailable", () => {

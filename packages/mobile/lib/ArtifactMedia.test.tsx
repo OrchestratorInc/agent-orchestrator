@@ -31,7 +31,7 @@ vi.mock("./haptics", () => ({ haptics: { tap: vi.fn() } }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: () => ({}) }));
 vi.mock("./tokens", () => ({ fontScaleCap: {}, iconSize: {}, space: {}, type: {} }));
-vi.mock("./ui", () => ({ EmptyState: "EmptyState" }));
+vi.mock("./ui", () => ({ Button: "Button", EmptyState: "EmptyState" }));
 vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0 }));
 
 import { ArtifactMedia } from "./ArtifactMedia";

@@ -10,7 +10,7 @@ import (
 
 type contextRecordingSessions struct{ cancellable []bool }
 
-func (s *contextRecordingSessions) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+func (s *contextRecordingSessions) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
 	s.cancellable = append(s.cancellable, ctx.Done() != nil)
 	return nil, nil
 }

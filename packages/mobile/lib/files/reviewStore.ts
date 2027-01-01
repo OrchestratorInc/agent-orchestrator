@@ -159,10 +159,6 @@ export function addReviewComment(key: string, comment: Omit<ReviewComment, "id" 
 	return created;
 }
 
-export function updateReviewComment(key: string, id: string, feedback: string) {
-	emit(key, reviewComments(key).map((comment) => comment.id === id ? { ...comment, feedback } : comment));
-}
-
 export function markReviewCommentsSent(key: string, ids: readonly string[]) {
 	const sent = new Set(ids);
 	emit(key, reviewComments(key).map((comment) => sent.has(comment.id) ? { ...comment, status: "sent" as const } : comment));

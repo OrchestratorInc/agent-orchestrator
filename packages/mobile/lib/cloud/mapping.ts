@@ -1,5 +1,6 @@
 import type { DashboardPR, DashboardSession, OrchestratorLink, ProjectInfo } from "../api";
 import type { MachineAppearance } from "../machineAppearance";
+import { parseOrchestratorIdentity, type OrchestratorIdentity } from "../orchestrator/identity";
 import { cloudLifecycleStage, cloudStageLabel, cloudStartFailed, cloudStartupProblem } from "./lifecycle";
 import type { CloudProject, CloudSession, CloudSessionPullRequest } from "./types";
 
@@ -94,9 +95,20 @@ export function cloudStandaloneAgentRow(session: CloudSession): DashboardSession
 	return cloudSessionRow({ ...session, projectId: "" });
 }
 
+/** A project's orchestrator as V2 shows it. Cloud sets the mode per project, so a V1 one has none here. */
+export function cloudOrchestratorIdentity(project: CloudProject): OrchestratorIdentity | undefined {
+	return project.orchestratorMode === "v2" ? parseOrchestratorIdentity(project.identity) : undefined;
+}
+
+/** The caller's own orchestrator that Cloud still runs as V1: opening it in V2 switches it. */
+export function staysV1(project: CloudProject): boolean {
+	return Boolean(project.privateOrchestrator) && project.orchestratorMode === "v1";
+}
+
 /** A cloud orchestrator as the Projects tab's orchestrator link. */
-export function cloudOrchestratorLink(session: CloudSession, projectName: string): OrchestratorLink {
+export function cloudOrchestratorLink(session: CloudSession, projectName: string, identity?: OrchestratorIdentity): OrchestratorLink {
 	return {
+		...(identity ? { identity } : {}),
 		id: session.id,
 		projectId: session.projectId,
 		projectName,
@@ -105,6 +117,7 @@ export function cloudOrchestratorLink(session: CloudSession, projectName: string
 		harness: session.harness,
 		mode: session.interfaceMode === "tui" ? "tui" : "chat",
 		updatedAt: session.updatedAt,
+		readAt: session.readAt ?? null,
 		runtimeState: session.runtimeState ?? session.observedState ?? null,
 		hasRuntime: session.runtimeConnected,
 		isTerminal: session.isTerminated,
@@ -113,7 +126,10 @@ export function cloudOrchestratorLink(session: CloudSession, projectName: string
 }
 
 export function cloudProjectInfo(project: CloudProject): ProjectInfo {
+	const identity = cloudOrchestratorIdentity(project);
 	return {
+		...(identity ? { identity } : {}),
+		...(staysV1(project) ? { opensInV2: true } : {}),
 		id: project.id,
 		name: project.displayName,
 		kind: project.standalone || !project.repositoryUrl ? "scratch" : "single_repo",
@@ -134,10 +150,10 @@ export type CloudEnvironment = {
 /** Reuse a mapped row while its source is unchanged, so a poll re-renders only rows that moved. */
 function stableRows<S extends { id: string }, R>() {
 	let cache = new Map<string, { key: string; row: R }>();
-	return (sources: readonly S[], map: (source: S) => R, extra = ""): R[] => {
+	return (sources: readonly S[], map: (source: S) => R, extra?: (source: S) => unknown): R[] => {
 		const next = new Map<string, { key: string; row: R }>();
 		const rows = sources.map((source) => {
-			const key = JSON.stringify(source) + extra;
+			const key = JSON.stringify(extra ? [source, extra(source)] : source);
 			const old = cache.get(source.id);
 			const entry = old?.key === key ? old : { key, row: map(source) };
 			next.set(source.id, entry);
@@ -160,6 +176,7 @@ export function createCloudEnvironment() {
 	const orchestratorRows = stableRows<CloudSession, OrchestratorLink>();
 	return (projects: readonly CloudProject[], sessions: readonly CloudSession[]): CloudEnvironment => {
 		const names = new Map(projects.map((project) => [project.id, project.displayName]));
+		const identities = new Map(projects.map((project) => [project.id, cloudOrchestratorIdentity(project)]));
 		// A standalone agent's project is never listed as a project.
 		const agents = new Set(projects.filter((project) => project.standaloneAgent).map((project) => project.id));
 		return {
@@ -178,8 +195,8 @@ export function createCloudEnvironment() {
 			),
 			orchestrators: orchestratorRows(
 				sessions.filter((session) => session.kind === "orchestrator" && !session.isTerminated),
-				(session) => cloudOrchestratorLink(session, names.get(session.projectId) ?? "Project"),
-				JSON.stringify([...names]),
+				(session) => cloudOrchestratorLink(session, names.get(session.projectId) ?? "Project", identities.get(session.projectId)),
+				(session) => [names.get(session.projectId), identities.get(session.projectId)],
 			),
 		};
 	};

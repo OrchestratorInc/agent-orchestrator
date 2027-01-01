@@ -23,7 +23,10 @@ const HookTimeoutSeconds = 30
 // with Claude's documented source matcher. "startup" alone misses --resume
 // relaunches (and /clear, compact, fork), so the native session id is not
 // confirmed under the new RuntimeLaunchID until the next user prompt (#4122).
-var claudeSessionStartMatcher = "startup|resume|clear|compact|fork"
+var (
+	claudeSessionStartMatcher = "startup|resume|clear|compact|fork"
+	claudeArtifactToolMatcher = "^Artifact$"
+)
 
 // claudeManagedHooks is the source of truth for the hooks AO installs:
 // SessionStart (startup/resume/clear/compact/fork), UserPromptSubmit, the tool-use
@@ -62,6 +65,21 @@ var claudeManagedHooks = []hooksjson.HookSpec{
 	{Event: "SessionEnd", Command: claudeHookCommandPrefix + "session-end"},
 }
 
+var claudeChatManagedHooks = []hooksjson.HookSpec{
+	{Event: "SessionStart"},
+	{Event: "UserPromptSubmit"},
+	{Event: "PreToolUse", Matcher: &claudeArtifactToolMatcher, Command: claudeHookCommandPrefix + "pre-tool-use"},
+	{Event: "PostToolUse", Command: claudeHookCommandPrefix + "post-tool-use"},
+	{Event: "PostToolUseFailure", Command: claudeHookCommandPrefix + "post-tool-use-failure"},
+	{Event: "PermissionRequest"},
+	{Event: "Stop"},
+	{Event: "StopFailure"},
+	{Event: "Notification"},
+	{Event: "SubagentStart"},
+	{Event: "SubagentStop", Command: claudeHookCommandPrefix + "subagent-stop"},
+	{Event: "SessionEnd"},
+}
+
 // claudeHooks manages AO's hooks in the workspace-local
 // .claude/settings.local.json file.
 var claudeHooks = hooksjson.Manager{
@@ -73,12 +91,24 @@ var claudeHooks = hooksjson.Manager{
 	Managed:               claudeManagedHooks,
 }
 
+var claudeChatHooks = hooksjson.Manager{
+	Label:                 "claude-code",
+	CommandPrefix:         claudeHookCommandPrefix,
+	LegacyCommandPrefixes: []string{"ao hooks continue "},
+	Timeout:               HookTimeoutSeconds,
+	Path:                  claudeSettingsPath,
+	Managed:               claudeChatManagedHooks,
+}
+
 func claudeSettingsPath(workspacePath string) string {
 	return filepath.Join(workspacePath, claudeSettingsDirName, claudeSettingsFileName)
 }
 
 // GetAgentHooks installs AO's Claude Code hooks, preserving user-defined hooks and unrelated settings.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	if cfg.ChatMode {
+		return claudeChatHooks.Install(ctx, cfg.WorkspacePath)
+	}
 	return claudeHooks.Install(ctx, cfg.WorkspacePath)
 }
 
