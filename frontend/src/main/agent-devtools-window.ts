@@ -37,7 +37,8 @@ export type AgentDevToolsDeps = {
 	isCloudAgentViewer: (url: string) => boolean;
 	/** Called when a window closes because its front end could not load. */
 	onLoadFailed: () => void;
-	onDisconnected: (decide: (reopen: boolean) => void) => void;
+	onDisconnected: (decide: (reopen: boolean) => void, startup?: boolean) => void;
+	onPageConnected: (listener: (id: string) => void) => () => void;
 	/** Calls listener with a window's id once its page connection is lost, or never came up (connected: false); with no id, all are. Returns how to stop. */
 	onPageDisconnected?: (listener: (window: string | undefined, connected: boolean) => void) => () => void;
 };
@@ -154,9 +155,7 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			window.close();
 			if (explain) deps.onLoadFailed();
 		};
-		const stopPageDisconnected = deps.onPageDisconnected?.((id, connected) => {
-			if (id !== undefined && id !== windowId) return;
-			if (id === undefined || !connected) return drop(!connected);
+		const offerReopen = (startup: boolean) => {
 			if (live(urls.key) !== window) return;
 			// A disconnected front end cannot finish an unload reliably. Remove
 			// the dead window even if minimized, then offer a fresh connection.
@@ -169,9 +168,21 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 				if (!reopen) return;
 				if (!open(viewerUrl, page, title)) return deps.onLoadFailed();
 				for (const listener of stateListeners) listener();
-			});
+			}, startup);
+		};
+		// The HTML can load even when a required script never starts the socket.
+		const startup = setTimeout(() => offerReopen(true), 30_000);
+		const stopPageConnected = deps.onPageConnected(id => {
+			if (id === windowId) clearTimeout(startup);
+		});
+		const stopPageDisconnected = deps.onPageDisconnected?.((id, connected) => {
+			if (id !== undefined && id !== windowId) return;
+			if (id === undefined || !connected) return drop(!connected);
+			offerReopen(false);
 		});
 		window.on("closed", () => {
+			clearTimeout(startup);
+			stopPageConnected();
 			stopPageDisconnected?.();
 			policies.delete(contentsId);
 			if (windows.get(urls.key) === window) windows.delete(urls.key);

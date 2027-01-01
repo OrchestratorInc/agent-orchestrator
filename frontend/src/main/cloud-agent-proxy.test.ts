@@ -454,6 +454,8 @@ describe("cloud agent proxy", () => {
 		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
 		const disconnected = vi.fn();
 		proxy.onPageDisconnected(disconnected);
+		const connected = vi.fn();
+		proxy.onPageConnected(connected);
 		const connectInspector = async (window: number) => {
 			const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF?window=${window}`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
 			await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
@@ -464,6 +466,7 @@ describe("cloud agent proxy", () => {
 		await connectInspector(3);
 		// The same window after a reload, before its last connection is gone.
 		const replacement = await connectInspector(3);
+		expect(connected.mock.calls).toEqual([["1"], ["2"], ["3"], ["3"]]);
 		const oldClosed = new Promise<void>((resolve) => old.once("close", () => resolve()));
 		upstreams[0]!.close();
 		await oldClosed;

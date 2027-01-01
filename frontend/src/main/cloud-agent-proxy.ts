@@ -29,6 +29,7 @@ export type CloudAgentProxy = {
 	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
+	onPageConnected: (listener: (id: string) => void) => () => void;
 	/** Calls listener with a DevTools window's id when its page connection is lost, or failed before it was up (connected: false), and with no id when the proxy closes under all of them. Not when the window left first. */
 	onPageDisconnected: (listener: PageDisconnected) => () => void;
 	close: () => Promise<void>;
@@ -144,6 +145,7 @@ async function workerReconnecting(response: Response): Promise<boolean> {
  * goes only there, and a session named on any other gets no agent browser.
  */
 export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver, stalledMs = stalledWriteMs, heartbeatMs = 4_000): CloudAgentProxy {
+	const connected = new Set<(id: string) => void>();
 	const disconnected = new Set<PageDisconnected>();
 	// Each DevTools window's current connection: a reload can outrun the end of its last one.
 	const pageConnections = new Map<string, () => void>();
@@ -284,6 +286,9 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				if (socket.destroyed) return void upstream.terminate();
 				(devtools ? devtoolsWss : wss).handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
+					if (window && pageConnections.get(window) === pageLost) {
+						for (const listener of connected) listener(window);
+					}
 					const watchWrite = relay(accepted, upstream, stalledMs, pageLost);
 					// A paused service leaves an idle inspector socket open. Check it
 					// from main even when the inspector renderer is minimized.
@@ -361,6 +366,10 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	};
 
 	return {
+		onPageConnected: (listener) => {
+			connected.add(listener);
+			return () => { connected.delete(listener); };
+		},
 		onPageDisconnected: (listener) => {
 			disconnected.add(listener);
 			return () => { disconnected.delete(listener); };

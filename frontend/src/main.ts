@@ -1755,11 +1755,12 @@ async function createWindowInternal(): Promise<void> {
 			createWindow: (options) => new BrowserWindow(options),
 			session: () => session.fromPartition("ao-agent-devtools"),
 			isCloudAgentViewer: (url) => cloudAgentProxy.isAgentBrowserUrl(url),
+			onPageConnected: (listener) => cloudAgentProxy.onPageConnected(listener),
 			onPageDisconnected: (listener) => cloudAgentProxy.onPageDisconnected(listener),
-			onDisconnected: (decide) => {
+			onDisconnected: (decide, startup) => {
 				const messages = trayCatalogs[cachedUiLocale] ?? trayCatalogs.en;
 				void dialog.showMessageBox({
-					message: messages["browser.devToolsDisconnected"],
+					message: messages[startup ? "browser.devToolsFailed" : "browser.devToolsDisconnected"],
 					buttons: [messages["comment.reopen"], messages["common.close"]],
 					cancelId: 1,
 				}).then(({ response }) => decide(response === 0), () => decide(false));

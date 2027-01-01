@@ -47,9 +47,11 @@ function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-
 	const windows: ReturnType<typeof fakeWindow>[] = [];
 	const onLoadFailed = vi.fn();
 	const onDisconnected = vi.fn();
+	const connections = new Set<(id: string) => void>();
 	const disconnected = new Set<(window: string | undefined, connected: boolean) => void>();
 	const devtools = createAgentDevTools({
 		onLoadFailed, onDisconnected,
+		onPageConnected: (listener) => { connections.add(listener); return () => void connections.delete(listener); },
 		onPageDisconnected: (listener) => { disconnected.add(listener); return () => void disconnected.delete(listener); },
 		createWindow: () => {
 			const window = fakeWindow();
@@ -60,7 +62,9 @@ function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-
 		session: () => session,
 		isCloudAgentViewer,
 	});
-	return { devtools, windows, onLoadFailed, onDisconnected, disconnect: (index: number | undefined, connected: boolean) => {
+	return { devtools, windows, onLoadFailed, onDisconnected, connect: (index: number) => {
+		for (const listener of connections) listener(windowId(windows[index]!));
+	}, disconnect: (index: number | undefined, connected: boolean) => {
 		const id = index === undefined ? undefined : windowId(windows[index]!);
 		for (const listener of [...disconnected]) listener(id, connected);
 	} };
@@ -180,6 +184,30 @@ describe("agent DevTools window", () => {
 		expect(devtools.open(moved, PAGE)).toBe(true);
 		expect(windows).toHaveLength(2);
 		expect(windows[1]?.loaded[0]).toContain(":9999/devtools/inspector.html");
+	});
+
+	it("offers a fresh window if navigation succeeds but no page socket connects", async () => {
+		vi.useFakeTimers();
+		try {
+			const { devtools, windows, onDisconnected, connect } = setup();
+			devtools.open(VIEWER, PAGE);
+			await windows[0]!.webContents.loadURL.mock.results[0]!.value;
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(windows[0]!.destroyed).toBe(true);
+			expect(devtools.isOpen(VIEWER, PAGE)).toBe(false);
+			expect(onDisconnected).toHaveBeenCalledOnce();
+			onDisconnected.mock.calls[0]![0](true);
+			expect(windowId(windows[1]!)).not.toBe(windowId(windows[0]!));
+			expect(onDisconnected.mock.calls[0]![1]).toBe(true);
+			connect(1);
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(devtools.isOpen(VIEWER, PAGE)).toBe(true);
+			devtools.closeAll();
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(onDisconnected).toHaveBeenCalledOnce();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("offers to reopen a disconnected inspector even while minimized", () => {
