@@ -242,7 +242,7 @@ export function groupConversationByTurn(
 		const segments = splitAtSteers(group, cutAt.get(group));
 		for (const segment of segments) {
 			const first = segment.items[0];
-			if (first && answeredQuestionRequestId(first) && segment.turnId) answerPositions.set(segment.turnId, first.sequence);
+			if (first?.kind === "activity" && answeredQuestionRequestId(first) && segment.turnId) answerPositions.set(segment.turnId, first.sequence);
 			if (segment.turnId) segment.anchor = answerPositions.get(segment.turnId) ?? group.anchor;
 		}
 		return segments;

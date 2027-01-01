@@ -155,10 +155,10 @@ describe("mobile Chat timeline model", () => {
 	// The daemon's anchorSequence for a message a provider switch released from a held
 	// queue: its prompt was recorded before the "Switched" row, but it ran on the new agent,
 	// so the whole turn, its answer included, reads below that row (#9719).
-	it("places a turn released by a provider switch below its Switched row", () => {
+	it.each([undefined, "input-answer:q"])("places a turn released by a provider switch below its Switched row (%s)", (clientMessageId) => {
 		const value = snapshot();
 		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant"): ConversationItem =>
-			({ kind: "message", id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text: id, streaming: false, createdAt: "" });
+			({ kind: "message", id, turnId, sequence, revision: 1, role, clientMessageId: id === "u-held" ? clientMessageId : undefined, origin: role === "user" ? "human" : "provider", text: id, streaming: false, createdAt: "" });
 		value.turns = [
 			{ id: "done", state: "completed", providerTurnId: "p1", requestedAt: "2026-12-05T00:00:00Z" },
 			{ id: "limited", state: "failed", providerTurnId: "p2", requestedAt: "2026-12-05T00:00:01Z" },
