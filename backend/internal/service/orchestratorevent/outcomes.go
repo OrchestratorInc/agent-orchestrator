@@ -337,7 +337,8 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 				continue
 			}
 			if f.ForPR() {
-				if prs++; prs > maxStatusPRWatches {
+				prs++
+				if prs > maxStatusPRWatches {
 					continue
 				}
 			}

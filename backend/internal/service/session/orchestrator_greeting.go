@@ -228,14 +228,50 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 		s.askFirstFocus(ctx, project, sess.ID, !first)
 		return
 	}
+	review := project.Config.Identity.PendingObjectiveReview()
+	if review != nil && !first {
+		// The note about its new objective speaks first instead of the summary.
+		if ready := s.objectiveReviewReady.Load(); ready != nil {
+			(*ready)()
+		}
+		return
+	}
 	text := orchestratorStartupSummary(project)
 	clientMessageID := OrchestratorGreetingMessagePrefix + project.ID
 	if first {
 		text = orchestratorGreetingPrompt(project)
+		if teller, ok := s.store.(objectiveReviewTeller); ok && review != nil {
+			if err := teller.ObjectiveReviewTold(ctx, project.ID, project.Config.Identity.Objective); err != nil && s.logger != nil {
+				s.logger.Warn("session: record the objective a greeting covers", "projectID", project.ID, "error", err)
+			}
+		}
 	} else {
 		clientMessageID += ":" + uuid.NewString()
 	}
 	s.sendOrchestratorNote(ctx, project.ID, sess.ID, text, clientMessageID)
+}
+
+// objectiveReviewTeller records which objective an orchestrator was told of.
+type objectiveReviewTeller interface {
+	ObjectiveReviewTold(ctx context.Context, id, objective string) error
+}
+
+// OnObjectiveReviewReady calls fn when an orchestrator that came back has a change of objective to hear of.
+func (s *Service) OnObjectiveReviewReady(fn func()) {
+	s.objectiveReviewReady.Store(&fn)
+}
+
+// SendObjectiveReview sends the hidden note about a change of objective. A retry with the same key asks once.
+func (s *Service) SendObjectiveReview(ctx context.Context, project domain.ProjectID, id domain.SessionID, text, key string) error {
+	sender, ok := s.manager.(clientMessageSender)
+	if !ok {
+		return errors.New("this session manager cannot send a note once")
+	}
+	err := sender.SendWithClientMessageID(ctx, id, text, OrchestratorGreetingMessagePrefix+string(project)+":objective:"+key)
+	if errors.Is(err, domain.ErrClientMessageConflict) {
+		return nil
+	}
+	return err
 }
 
 // sendOrchestratorNote sends a hidden note in the background, once the orchestrator's chat is up.
@@ -412,7 +448,7 @@ func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
 			in.Name = n
 		}
 		in.Objective = identity.Objective
-		in.NeedsRules = identity.ObjectiveRules == ""
+		in.NeedsRules = identity.ObjectiveRules == "" || identity.ObjectiveRulesFor != ""
 		in.Ready = identity.ObjectiveTemplate != "" && identity.ObjectiveRules != ""
 		in.Watching = identity.PRWatch
 	}

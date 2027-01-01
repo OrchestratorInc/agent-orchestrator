@@ -105,6 +105,18 @@ SET status = 'canceled', closed_at = sqlc.arg(closed_at)
 WHERE project_id = sqlc.arg(project_id) AND status = 'open' AND target_kind = 'pr' AND requested_by = 'orchestrator'
   AND NOT (match_event = 'needs_user' AND COALESCE(json_extract(NULLIF(pr_seen, ''), '$.needs.worked'), 0));
 
+-- name: ReopenOrchestratorPRWatchesCanceledAt :execrows
+-- The watches CancelOpenOrchestratorPRWatchesByProject canceled at one time, unless the PR is watched for that event again.
+UPDATE orchestrator_follow_ups
+SET status = 'open', closed_at = NULL, due_at = NULL, outcome = ''
+WHERE orchestrator_follow_ups.project_id = sqlc.arg(project_id) AND orchestrator_follow_ups.status = 'canceled' AND orchestrator_follow_ups.target_kind = 'pr' AND orchestrator_follow_ups.requested_by = 'orchestrator'
+  AND orchestrator_follow_ups.closed_at = sqlc.arg(canceled_at)
+  AND NOT EXISTS (
+      SELECT 1 FROM orchestrator_follow_ups AS o
+      WHERE o.project_id = orchestrator_follow_ups.project_id AND o.status = 'open' AND o.target_kind = 'pr'
+        AND o.match_event = orchestrator_follow_ups.match_event AND lower(o.related_ref) = lower(orchestrator_follow_ups.related_ref)
+  );
+
 -- name: SetOrchestratorPRWatchSeen :exec
 UPDATE orchestrator_follow_ups
 SET pr_seen = sqlc.arg(pr_seen)

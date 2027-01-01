@@ -55,7 +55,7 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 	}
 	if settings.Identity != nil {
 		identity := *settings.Identity
-		identity.PRWatchLimit = 0
+		identity.PRWatchLimit, identity.ObjectiveReview, identity.PreviousSetup = 0, nil, nil
 		settings.Identity = &identity
 	}
 	config, err := jsonAsYAML(settings)

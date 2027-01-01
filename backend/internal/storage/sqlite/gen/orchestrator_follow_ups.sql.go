@@ -1008,6 +1008,32 @@ func (q *Queries) RearmOrchestratorPRWatch(ctx context.Context, id string) (int6
 	return result.RowsAffected()
 }
 
+const reopenOrchestratorPRWatchesCanceledAt = `-- name: ReopenOrchestratorPRWatchesCanceledAt :execrows
+UPDATE orchestrator_follow_ups
+SET status = 'open', closed_at = NULL, due_at = NULL, outcome = ''
+WHERE orchestrator_follow_ups.project_id = ?1 AND orchestrator_follow_ups.status = 'canceled' AND orchestrator_follow_ups.target_kind = 'pr' AND orchestrator_follow_ups.requested_by = 'orchestrator'
+  AND orchestrator_follow_ups.closed_at = ?2
+  AND NOT EXISTS (
+      SELECT 1 FROM orchestrator_follow_ups AS o
+      WHERE o.project_id = orchestrator_follow_ups.project_id AND o.status = 'open' AND o.target_kind = 'pr'
+        AND o.match_event = orchestrator_follow_ups.match_event AND lower(o.related_ref) = lower(orchestrator_follow_ups.related_ref)
+  )
+`
+
+type ReopenOrchestratorPRWatchesCanceledAtParams struct {
+	ProjectID  string
+	CanceledAt sql.NullTime
+}
+
+// The watches CancelOpenOrchestratorPRWatchesByProject canceled at one time, unless the PR is watched for that event again.
+func (q *Queries) ReopenOrchestratorPRWatchesCanceledAt(ctx context.Context, arg ReopenOrchestratorPRWatchesCanceledAtParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, reopenOrchestratorPRWatchesCanceledAt, arg.ProjectID, arg.CanceledAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setOrchestratorFollowUpFiredTurn = `-- name: SetOrchestratorFollowUpFiredTurn :exec
 UPDATE orchestrator_follow_ups
 SET fired_turn_id = ?1

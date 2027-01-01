@@ -324,9 +324,11 @@ func TestOrchestratorPromptV2CarriesTheObjectiveRules(t *testing.T) {
 	if !strings.Contains(watching, "There is no limit on how many PRs you watch") || strings.Contains(watching, "--pr-watch-limit") {
 		t.Errorf("the PR watch section should say there is no limit:\n%s", watching)
 	}
-	stale, staleKey := build(func(i *domain.OrchestratorIdentity) { i.SetObjective("Ship the payments page.") })
-	if strings.Contains(stale, "Check the queue each morning") || !strings.Contains(stale, "--morning-brief on") || !strings.Contains(stale, write) || staleKey == ruledKey {
-		t.Errorf("a changed objective should ask to rewrite its rules:\n%s", stale)
+	stale, staleKey := build(func(i *domain.OrchestratorIdentity) {
+		i.Objective, i.ObjectiveRulesFor = "Ship the payments page.", "Land the checkout PRs."
+	})
+	if !strings.Contains(stale, "Check the queue each morning") || !strings.Contains(stale, "which was: Land the checkout PRs.") || strings.Contains(stale, write) || staleKey == watchingKey {
+		t.Errorf("a changed objective should keep its rules and say which one they were for:\n%s", stale)
 	}
 }
 

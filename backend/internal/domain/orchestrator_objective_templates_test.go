@@ -79,21 +79,21 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 func TestObjectiveRoutinesPreserveUserSchedules(t *testing.T) {
 	now := time.Now()
 	cfg := ProjectConfig{Routines: []OrchestratorRoutine{{ID: "rt_user", Name: "Daily notes"}}}
-	cfg.UpdateObjectiveRoutines(false, new(true), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(true)}, now)
 	if len(cfg.Routines) != 2 {
 		t.Fatal(cfg.Routines)
 	}
 	cfg.Routines[1].Paused = true
-	cfg.UpdateObjectiveRoutines(false, new(true), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(true)}, now)
 	if len(cfg.Routines) != 2 || !cfg.Routines[1].Paused {
 		t.Fatal(cfg.Routines)
 	}
-	cfg.UpdateObjectiveRoutines(false, new(false), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(false)}, now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].ID != "rt_user" {
 		t.Fatal(cfg.Routines)
 	}
 	cfg.Routines[0].Name = MorningBriefRoutineName
-	cfg.UpdateObjectiveRoutines(true, new(true), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Ship it"), MorningBrief: new(true)}, now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].ID != "rt_user" {
 		t.Fatal(cfg.Routines)
 	}
@@ -112,17 +112,18 @@ func TestObjectiveCustomSchedule(t *testing.T) {
 	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
 		t.Fatal(cfg.Routines)
 	}
-	cfg.UpdateObjectiveRoutines(false, new(true), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(true)}, now)
 	if len(cfg.Routines) != 1 || !cfg.Routines[0].DeliversDigest {
 		t.Fatal(cfg.Routines)
 	}
-	cfg.UpdateObjectiveRoutines(false, new(false), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(false)}, now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
 		t.Fatal(cfg.Routines)
 	}
-	cfg.UpdateObjectiveRoutines(false, new(true), now)
-	cfg.UpdateObjectiveRoutines(true, nil, now)
-	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(true)}, now)
+	cfg.Routines[0].Paused = true
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Keep CI green")}, now)
+	if len(cfg.Routines) != 1 || !cfg.Routines[0].DeliversDigest || !cfg.Routines[0].Paused {
 		t.Fatal(cfg.Routines)
 	}
 }
@@ -132,19 +133,17 @@ func TestObjectiveTemplateReplacesManagedRoutineBesideUserRoutines(t *testing.T)
 	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Keep CI green."}}
 	cfg.SeedObjectiveRoutines("", now)
 	cfg.Routines = append(cfg.Routines, OrchestratorRoutine{ID: "rt_user", Name: "Daily notes"})
-	cfg.Identity.ObjectiveTemplate = "pr-reviewer"
-	cfg.UpdateObjectiveRoutines(true, nil, now)
-	if len(cfg.Routines) != 2 || cfg.Routines[0].ID != "rt_user" || !cfg.Routines[1].ObjectiveManaged || !cfg.Routines[1].DeliversDigest {
-		t.Fatalf("routines = %+v, want the user's routine and the template's brief", cfg.Routines)
+	daily := cfg.Routines[0].ID
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Review my PRs"), ObjectiveTemplate: new("pr-reviewer")}, now)
+	if len(cfg.Routines) != 2 || cfg.Routines[0].ID != daily || !cfg.Routines[0].DeliversDigest || !strings.Contains(cfg.Routines[0].Instruction, "every open PR") || cfg.Routines[1].ID != "rt_user" {
+		t.Fatalf("routines = %+v, want the daily check to do the template's brief, and the user's routine", cfg.Routines)
 	}
-	brief := cfg.Routines[1].ID
-	cfg.UpdateObjectiveRoutines(false, nil, now)
-	if len(cfg.Routines) != 2 || cfg.Routines[1].ID != brief {
+	cfg.EditIdentity(OrchestratorIdentityEdit{Name: new("Ops")}, now)
+	if len(cfg.Routines) != 2 || cfg.Routines[0].ID != daily {
 		t.Fatalf("routines = %+v, want an unchanged save to keep the brief", cfg.Routines)
 	}
-	cfg.UpdateObjectiveRoutines(false, new(false), now)
-	cfg.Identity.ObjectiveTemplate = "qa-engineer"
-	cfg.UpdateObjectiveRoutines(true, new(false), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(false)}, now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Test my PRs"), ObjectiveTemplate: new("qa-engineer")}, now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].ID != "rt_user" {
 		t.Fatalf("routines = %+v, want only the user's routine with the brief turned off", cfg.Routines)
 	}

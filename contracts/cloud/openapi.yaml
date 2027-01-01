@@ -16627,6 +16627,9 @@ components:
         objectiveRules:
           type: string
           description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
+        objectiveRulesStale:
+          type: boolean
+          description: True while objectiveRules are still the ones of the objective before this one. They stay in force until the orchestrator saves new ones.
         prWatch:
           type: boolean
           description: Whether the orchestrator has the PR watch tool.
@@ -16909,7 +16912,12 @@ components:
         a control plane whose offering lists orchestrator.objectives. They
         need an objective: objectiveRules that are not empty, prWatch true
         or morningBrief true without one are refused with 422
-        validation_error. An empty objectiveRules clears them. prWatchLimit is
+        validation_error. An empty objectiveRules clears them. A changed
+        objective keeps objectiveRules, prWatch, the orchestrator's PR
+        watches and its routines until the orchestrator replaces them, and
+        has it look at them again. An empty objective removes the ones that
+        came with it, and keeps what the user made or asked for. Saving the
+        previous objective again brings its setup back. prWatchLimit is
         accepted from older clients and ignored. morningBrief true adds the objective-managed
         daily 9 am brief and false removes it. objectiveTemplate, sent only
         with an objective and only to a control plane whose offering lists

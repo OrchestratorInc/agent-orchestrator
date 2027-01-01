@@ -602,8 +602,7 @@ func TestTurningPRWatchOffStopsItsWatches(t *testing.T) {
 	if open() != 2 {
 		t.Fatal("the watches are not polled")
 	}
-	identity.PRWatch = false
-	if _, err := f.store.SetProjectIdentity(f.ctx, "proj", identity, nil); err != nil {
+	if _, err := f.store.SetProjectIdentity(f.ctx, "proj", domain.OrchestratorIdentityEdit{PRWatch: new(false)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.followUp(watch.ID); got.Status != domain.FollowUpCanceled {
@@ -614,32 +613,57 @@ func TestTurningPRWatchOffStopsItsWatches(t *testing.T) {
 	}
 }
 
-func TestANewObjectiveOrArchivingEndsTheWatches(t *testing.T) {
-	for _, how := range []string{"new objective", "archive"} {
-		t.Run(how, func(t *testing.T) {
-			f := newFlow(t)
-			identity := domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
-			f.editConfig(func(c *domain.ProjectConfig) { c.Identity = &identity })
-			svc := f.followUps()
-			svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
-			watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge", RequestedBy: domain.FollowUpRequestedByOrchestrator})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if how == "archive" {
-				if ok, err := f.store.ArchiveProject(f.ctx, "proj", f.now); err != nil || !ok {
-					t.Fatalf("archive = %v, %v", ok, err)
-				}
-			} else {
-				// One change that keeps PR Watch on but is for another objective.
-				identity.Objective = "Cut cloud costs"
-				if _, err := f.store.SetProjectIdentity(f.ctx, "proj", identity, nil); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if got := f.followUp(watch.ID); got.Status != domain.FollowUpCanceled {
-				t.Fatalf("watch = %s, want canceled", got.Status)
-			}
-		})
+func TestAnObjectivesWatchesEndWithItAndComeBack(t *testing.T) {
+	f := newFlow(t)
+	f.editConfig(func(c *domain.ProjectConfig) {
+		c.Identity = &domain.OrchestratorIdentity{SetUp: true, Objective: "Review PRs", ObjectiveRules: "- review", PRWatch: true}
+	})
+	svc := f.followUps()
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
+	watch := func(pr string, by domain.FollowUpRequester) string {
+		t.Helper()
+		created, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: pr, State: "closed", Instruction: "Check merge", RequestedBy: by})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.ID
+	}
+	own, users := watch("acme/web#1", domain.FollowUpRequestedByOrchestrator), watch("acme/web#2", domain.FollowUpRequestedByUser)
+	set := func(objective string, want domain.FollowUpStatus) {
+		t.Helper()
+		if _, err := f.store.SetProjectIdentity(f.ctx, "proj", domain.OrchestratorIdentityEdit{Objective: &objective}); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.followUp(own).Status; got != want {
+			t.Fatalf("objective %q: its own watch is %s, want %s", objective, got, want)
+		}
+		if got := f.followUp(users).Status; got != domain.FollowUpOpen {
+			t.Fatalf("objective %q: the user's watch is %s", objective, got)
+		}
+	}
+	set("Cut cloud costs", domain.FollowUpOpen)
+	set("", domain.FollowUpCanceled)
+	if open, err := f.store.ListOpenPRWatches(f.ctx); err != nil || len(open) != 1 || open[0].ID != users {
+		t.Fatalf("looked at without an objective: %+v, %v; want the user's watch", open, err)
+	}
+	set("Review PRs", domain.FollowUpOpen)
+}
+
+func TestArchivingEndsTheWatches(t *testing.T) {
+	f := newFlow(t)
+	f.editConfig(func(c *domain.ProjectConfig) {
+		c.Identity = &domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
+	})
+	svc := f.followUps()
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
+	watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge", RequestedBy: domain.FollowUpRequestedByOrchestrator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.store.ArchiveProject(f.ctx, "proj", f.now); err != nil || !ok {
+		t.Fatalf("archive = %v, %v", ok, err)
+	}
+	if got := f.followUp(watch.ID); got.Status != domain.FollowUpCanceled {
+		t.Fatalf("watch = %s, want canceled", got.Status)
 	}
 }

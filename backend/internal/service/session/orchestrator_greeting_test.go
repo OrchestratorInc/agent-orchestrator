@@ -86,6 +86,51 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 	}
 }
 
+type reviewTellerStore struct {
+	*fakeStore
+	told []string
+}
+
+func (s *reviewTellerStore) ObjectiveReviewTold(_ context.Context, _, objective string) error {
+	s.told = append(s.told, objective)
+	return nil
+}
+
+func TestAGreetingCoversAChangedObjectiveAndAReturnLeavesItToTheNote(t *testing.T) {
+	st := &reviewTellerStore{fakeStore: newFakeStore()}
+	project := domain.ProjectRecord{ID: "qa"}
+	project.Config.Identity = &domain.OrchestratorIdentity{SetUp: true, Objective: "Test my PRs", ObjectiveReview: &domain.ObjectiveReview{At: time.Now()}}
+	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
+	svc := &Service{store: st, manager: c}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+	ready := 0
+	svc.OnObjectiveReviewReady(func() { ready++ })
+	sess := domain.Session{SessionRecord: domain.SessionRecord{ID: "qa-1", ProjectID: "qa", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+
+	svc.greetOrchestrator(t.Context(), project, sess, false)
+	select {
+	case note := <-c.notes:
+		t.Fatalf("a summary came besides the note about the objective: %v", note)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if ready != 1 || len(st.told) != 0 {
+		t.Fatalf("on a return: looked %d times, told %v; want the change left to the note", ready, st.told)
+	}
+
+	svc.greetOrchestrator(t.Context(), project, sess, true)
+	select {
+	case note := <-c.notes:
+		if !strings.Contains(note[0], "Test my PRs") {
+			t.Fatalf("greeting = %s", note[0])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no greeting")
+	}
+	if ready != 1 || len(st.told) != 1 || st.told[0] != "Test my PRs" {
+		t.Fatalf("on a first greeting: looked %d times, told %v", ready, st.told)
+	}
+}
+
 func TestOrchestratorStartupSummaryTellsOutcomesNotMechanics(t *testing.T) {
 	project := domain.ProjectRecord{ID: "pr-reviewer"}
 	project.Config.Identity = &domain.OrchestratorIdentity{Name: "PR Reviewer", Objective: "Review my PRs.", PRWatch: true, SetUp: true}
