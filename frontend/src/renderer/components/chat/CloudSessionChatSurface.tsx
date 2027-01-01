@@ -3034,11 +3034,11 @@ export function CloudSessionChatSurface({
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const openArtifactFromChat = useCallback((path: string) => {
 		if (cloudOrgId && !artifactAtPath(session.artifactFiles, path)) {
-			void retryCloudArtifactFiles(queryClient, baseUrl, cloudOrgId, session.id, cloud?.shared);
+			void retryCloudArtifactFiles(queryClient, baseUrl, cloudOrgId, session.id, cloud?.shared, userId);
 		}
 		if (onOpenArtifact) onOpenArtifact({ path });
 		else requestWorkspaceFileOpen(session.id, path, undefined, "artifact");
-	}, [baseUrl, cloud?.shared, cloudOrgId, onOpenArtifact, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
+	}, [baseUrl, cloud?.shared, cloudOrgId, onOpenArtifact, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id, userId]);
 	// A file link in the transcript opens the file it names in the workspace, as
 	// the same file from the Files tab does (one tab for both). A file the agent
 	// wrote to this session's artifact directory opens in Artifacts instead, since

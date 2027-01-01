@@ -1197,14 +1197,67 @@ export const SHARED_ARTIFACT_RETRY_MS = 60_000;
 const sharedArtifactReads = new WeakMap<QueryClient, {
 	last: Map<string, CloudCpSessionArtifact[]>;
 	failed: Map<string, { version: string; at: number }>;
+	pending: Set<string>;
 }>();
 
-function sharedArtifactReadKey(baseUrl: string, orgId: string, sessionId: string) {
-	return `${baseUrl}\n${orgId}\n${sessionId}`;
+function getSharedArtifactReads(queryClient: QueryClient) {
+	let reads = sharedArtifactReads.get(queryClient);
+	if (!reads) {
+		reads = { last: new Map(), failed: new Map(), pending: new Set() };
+		sharedArtifactReads.set(queryClient, reads);
+	}
+	return reads;
 }
 
-export function retryCloudArtifactFiles(queryClient: QueryClient, baseUrl: string, orgId: string, sessionId: string, shared = false) {
-	if (shared) sharedArtifactReads.get(queryClient)?.failed.delete(sharedArtifactReadKey(baseUrl, orgId, sessionId));
+function sharedArtifactReadKey(baseUrl: string, orgId: string, sessionId: string, userId = "") {
+	return `${baseUrl}\n${orgId}\n${sessionId}\n${userId}`;
+}
+
+function patchSharedArtifactSession(
+	queryClient: QueryClient,
+	workspaceKey: readonly unknown[],
+	orgId: string,
+	sessionId: string,
+	update: Partial<Pick<WorkspaceSummary["sessions"][number], "artifactFiles" | "artifactFilesPending" | "artifactFilesError">>,
+) {
+	queryClient.setQueryData<WorkspaceSummary[]>(workspaceKey, (current) => {
+		if (!current) return current;
+		let changed = false;
+		const next = current.map((workspace) => {
+			if (workspace.cloudOrgId !== orgId) return workspace;
+			let workspaceChanged = false;
+			const sessions = workspace.sessions.map((session) => {
+				if (session.id !== sessionId) return session;
+				workspaceChanged = true;
+				changed = true;
+				return { ...session, ...update };
+			});
+			return workspaceChanged ? { ...workspace, sessions } : workspace;
+		});
+		return changed ? next : current;
+	});
+}
+
+export function retryCloudArtifactFiles(queryClient: QueryClient, baseUrl: string, orgId: string, sessionId: string, shared = false, userId?: string) {
+	if (shared) {
+		const reads = getSharedArtifactReads(queryClient);
+		if (userId) {
+			const readKey = sharedArtifactReadKey(baseUrl, orgId, sessionId, userId);
+			reads.failed.delete(readKey);
+			reads.pending.add(readKey);
+			const workspaceKey = [...sharedCloudWorkspacesQueryKey, baseUrl, userId];
+			patchSharedArtifactSession(queryClient, workspaceKey, orgId, sessionId, { artifactFilesPending: true, artifactFilesError: undefined });
+			void queryClient.invalidateQueries({ queryKey: cloudArtifactSessionFilesQueryKey(baseUrl, orgId, sessionId) });
+			return queryClient.invalidateQueries({ queryKey: workspaceKey, exact: true });
+		}
+		const prefix = `${baseUrl}\n${orgId}\n${sessionId}\n`;
+		for (const key of reads.failed.keys()) {
+			if (key.startsWith(prefix)) {
+				reads.failed.delete(key);
+				reads.pending.add(key);
+			}
+		}
+	}
 	void queryClient.invalidateQueries({ queryKey: cloudArtifactSessionFilesQueryKey(baseUrl, orgId, sessionId) });
 	return queryClient.invalidateQueries({ queryKey: shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
 }
@@ -1220,35 +1273,45 @@ async function withSharedArtifactFiles(
 	queryClient: QueryClient,
 	client: Pick<CloudCpClient, "listSessionArtifacts">,
 	baseUrl: string,
+	userId: string,
 	session: CloudCpSession,
 ): Promise<CloudCpSession> {
 	if ((session.artifactCount ?? 0) === 0) return session;
-	let reads = sharedArtifactReads.get(queryClient);
-	if (!reads) {
-		reads = { last: new Map(), failed: new Map() };
-		sharedArtifactReads.set(queryClient, reads);
-	}
-	const key = sharedArtifactReadKey(baseUrl, session.orgId, session.id);
+	const reads = getSharedArtifactReads(queryClient);
+	const key = sharedArtifactReadKey(baseUrl, session.orgId, session.id, userId);
+	const workspaceKey = [...sharedCloudWorkspacesQueryKey, baseUrl, userId];
 	const version = cloudArtifactVersion(session);
 	const withLastFiles = () => {
 		const files = reads.last.get(key);
 		return files ? { ...session, artifactFiles: files } : { ...session, artifactFilesError: true };
 	};
 	const failed = reads.failed.get(key);
-	if (failed?.version === version && Date.now() - failed.at < SHARED_ARTIFACT_RETRY_MS) return withLastFiles();
+	if (!reads.pending.has(key) && failed?.version === version && Date.now() - failed.at < SHARED_ARTIFACT_RETRY_MS) return withLastFiles();
+	reads.pending.add(key);
 	try {
 		const artifactFiles = await queryClient.fetchQuery({
-			queryKey: cloudArtifactFilesQueryKey(baseUrl, session.orgId, session.id, version),
+			queryKey: [...cloudArtifactFilesQueryKey(baseUrl, session.orgId, session.id, version), "shared", userId],
 			staleTime: Infinity,
 			retry: 1,
 			queryFn: ({ signal }) =>
 				withCloudArtifactListSlot(async () => (await client.listSessionArtifacts(session.orgId, session.id, { signal })).artifacts),
 		});
+		reads.pending.delete(key);
 		reads.failed.delete(key);
 		reads.last.set(key, artifactFiles);
+		patchSharedArtifactSession(queryClient, workspaceKey, session.orgId, session.id, { artifactFiles, artifactFilesPending: undefined, artifactFilesError: undefined });
 		return { ...session, artifactFiles };
 	} catch {
+		reads.pending.delete(key);
 		reads.failed.set(key, { version, at: Date.now() });
+		const files = reads.last.get(key);
+		patchSharedArtifactSession(
+			queryClient,
+			workspaceKey,
+			session.orgId,
+			session.id,
+			files ? { artifactFiles: files, artifactFilesPending: undefined, artifactFilesError: undefined } : { artifactFilesPending: undefined, artifactFilesError: true },
+		);
 		return withLastFiles();
 	}
 }
@@ -1282,13 +1345,19 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			}
 			// The first list does not wait for artifact files: one slow read held back every shared project.
 			const first = queryClient.getQueryData(queryKey) === undefined;
+			const sharedReads = getSharedArtifactReads(queryClient);
 			const reads: Promise<CloudCpSession>[] = [];
 			const workspaces = await Promise.all([...byProject.values()].map(async (items) => {
 				const item = items[0]!;
 				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id);
-				const files = sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, session));
+				const files = sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, userId, session));
 				if (first) reads.push(...files.filter((_, index) => (sessions[index]?.artifactCount ?? 0) > 0));
-				const withFiles = first ? sessions : await Promise.all(files);
+				const withFiles = first
+					? sessions.map((session) => {
+						const cached = sharedReads.last.get(sharedArtifactReadKey(baseUrl, session.orgId, session.id, userId));
+						return cached ? { ...session, artifactFiles: cached } : session;
+					})
+					: await Promise.all(files);
 				const workspace = toCloudWorkspace(item.project, withFiles, item.project.orgId);
 				const share = workspaceShareOf(items);
 				return {

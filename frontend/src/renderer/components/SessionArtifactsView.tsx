@@ -904,7 +904,7 @@ export function SessionArtifactsView({
 	const shareAccess = useReconciledShareLinks();
 	// A remote host's daemon lists no links: this computer's records mark its files.
 	const hostShareLinks = useHostShareLinks();
-	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp(cloud);
+	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudCpUserId } = useCloudCp(cloud);
 	// Only the person who started a cloud session shares its files.
 	const cloudUserId = useCloudMeUserId(cloud);
 	const cloudOwner = Boolean(cloudUserId) && session.cloud?.createdByUserId === cloudUserId;
@@ -1082,8 +1082,8 @@ export function SessionArtifactsView({
 	const listFailed = Boolean(session.artifactFilesError);
 	const retryArtifactList = useCallback(() => {
 		if (!cloud || !cloudOrgId) return;
-		void retryCloudArtifactFiles(queryClient, cloudBaseUrl, cloudOrgId, session.id, session.cloud?.shared);
-	}, [cloud, cloudBaseUrl, cloudOrgId, queryClient, session.id, session.cloud?.shared]);
+		void retryCloudArtifactFiles(queryClient, cloudBaseUrl, cloudOrgId, session.id, session.cloud?.shared, cloudCpUserId);
+	}, [cloud, cloudBaseUrl, cloudCpUserId, cloudOrgId, queryClient, session.id, session.cloud?.shared]);
 	useEffect(() => {
 		if (!untilListed.current || (!listed && (listPending || listFailed))) return;
 		untilListed.current = false;
