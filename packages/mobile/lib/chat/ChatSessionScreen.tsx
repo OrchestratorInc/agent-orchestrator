@@ -5,7 +5,7 @@ import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
-import { ApiError, ensureOrchestratorChat, getProject, getSessionReviews, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, triggerSessionReview, type DashboardSession, type OrchestratorLink } from "../api";
+import { ApiError, ensureOrchestratorChat, getAgentModels, getProject, getSessionReviews, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, triggerSessionReview, type DashboardSession, type OrchestratorLink } from "../api";
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
@@ -37,7 +37,8 @@ import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath 
 import { useForkOptions } from "./useForkOptions";
 import { questionInChat, useOpeningQuestion } from "./orchestratorQuestion";
 import { ReviewQuestionContext, reviewUnderWay, type ReviewQuestionActions } from "./reviewQuestion";
-import { defaultReviewerHarness, inheritedReviewerConfig } from "../reviewerControls";
+import { reviewerSheetRoute } from "../sheetResult";
+import { spawnModelLabel } from "../spawnModel";
 import { useWaitsOnAgents } from "./useWaitsOnAgents";
 import { requestDockModel } from "./requestDockModel";
 import { useConnectorRequests } from "./useConnectorRequests";
@@ -728,16 +729,9 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const openAtQuestion = useOpeningQuestion(JSON.stringify([machine, session.id]), orchestratorFace ? conversation.snapshot : undefined, conversation.fresh);
 	const reviewQuestion = useMemo<ReviewQuestionActions | undefined>(() => config && currentHostId ? {
 		hostId: currentHostId,
-		reviewerFor: async (offer) => {
-			const project = await getProject(config, offer.projectId);
-			const harness = offer.reviewerHarness || defaultReviewerHarness(project?.config?.reviewers, offer.harness);
-			const inherited = inheritedReviewerConfig(project?.config, harness);
-			const own = offer.reviewerConfig ?? {};
-			const model = own.model || (own.mode ? undefined : inherited.model);
-			const mode = own.mode || (own.model ? undefined : inherited.mode);
-			const effort = own.effort || inherited.effort;
-			return { harness, agentConfig: { ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(effort ? { effort } : {}) } };
-		},
+		projectConfig: async (projectId) => (await getProject(config, projectId))?.config ?? {},
+		modelName: async (projectId, harness, model) => spawnModelLabel(harness, (await getAgentModels(config, harness, projectId)).models ?? [], model),
+		pickReviewer: (offer, picked, onPick) => router.push(reviewerSheetRoute({ hostId: currentHostId, projectId: offer.projectId, workerHarness: offer.harness, picked, onSelect: onPick })),
 		start: async (pr, reviewer) => {
 			await triggerSessionReview(config, pr.sessionId, { ...reviewer, prUrl: pr.url, rejectReviewedHead: true }).catch(async (cause: unknown) => {
 				// One started elsewhere is the review that was asked for.
@@ -745,7 +739,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				if (!reviews || !reviewUnderWay(reviews.runs, pr)) throw cause;
 			});
 		},
-	} : undefined, [config, currentHostId]);
+	} : undefined, [config, currentHostId, router]);
 	const request = useKeepUnchanged(requestDockModel(conversation.snapshot, {
 		inputInChat: Boolean(chatQuestion),
 		approval: conversation.pendingActions.includes("approval"),

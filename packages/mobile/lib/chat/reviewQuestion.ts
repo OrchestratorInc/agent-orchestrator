@@ -1,8 +1,11 @@
 import { createContext } from "react";
-import type { ReviewerAgentConfig, ReviewRun } from "../api";
+import type { ProjectDetail, ReviewerAgentConfig, ReviewRun } from "../api";
+import type { PickedReviewer } from "../reviewerControls";
 import { getSyncItem, removeSyncItem, setSyncItem } from "../syncStorage";
 import type { InputAnswers } from "./orchestratorQuestion";
 import type { ConversationActivity } from "./types";
+
+export type { PickedReviewer } from "../reviewerControls";
 
 export type OfferedPR = { sessionId: string; url: string; number: number; title?: string; draft?: boolean; additions?: number; deletions?: number };
 
@@ -16,17 +19,25 @@ export function reviewOffer(activity: ConversationActivity): ReviewOffer | undef
 	return offer?.projectId && offer.prs?.length ? offer : undefined;
 }
 
+/** The offer of a question that is over. One that settled every later pull request too keeps its plain record. */
+export function settledReview(activity: ConversationActivity): ReviewOffer | undefined {
+	return activity.status === "pending" || typeof activity.inputResponse?.content?.remember === "boolean" ? undefined : reviewOffer(activity);
+}
+
 export type ReviewQuestionActions = {
 	/** The computer it asks; what it started is forgotten with it. */
 	hostId: string;
-	reviewerFor(offer: ReviewOffer): Promise<OfferedReviewer>;
+	projectConfig(projectId: string): Promise<NonNullable<ProjectDetail["config"]>>;
+	modelName(projectId: string, harness: string, model: string): Promise<string>;
+	/** Opens the reviewer sheet, which hands back each change as it is made. */
+	pickReviewer(offer: ReviewOffer, picked: PickedReviewer, onPick: (picked: PickedReviewer) => void): void;
 	start(pr: OfferedPR, reviewer: OfferedReviewer): Promise<void>;
 };
 
 /** How this chat's machine reviews; absent while it has no connection. */
 export const ReviewQuestionContext = createContext<ReviewQuestionActions | undefined>(undefined);
 
-type StartedReviews = { hostId: string; reviewer: OfferedReviewer; urls: string[] };
+export type StartedReviews = { hostId: string; reviewer: OfferedReviewer; urls: string[] };
 
 const STARTED_KEY = "ao.reviewQuestion.started.v1";
 const KEPT_STARTED = 20;
@@ -54,8 +65,30 @@ function withoutRequest(requestId: string): [string, StartedReviews][] {
 	return [...startedReviews()].filter(([id]) => id !== requestId);
 }
 
-export function startedReviewer(requestId: string): OfferedReviewer | undefined {
-	return startedReviews().get(requestId)?.reviewer;
+export function startedReviewsOf(requestId: string): StartedReviews | undefined {
+	return startedReviews().get(requestId);
+}
+
+/** What is chosen on an open question, kept while its card is off screen: the pull requests left out, so one that joins is in, and the reviewer. */
+export type ReviewDraft = { left: readonly string[]; picked?: PickedReviewer };
+
+const drafts = new Map<string, ReviewDraft>();
+const KEPT_DRAFTS = 20;
+
+export function reviewDraft(requestId: string): ReviewDraft {
+	return drafts.get(requestId) ?? { left: [] };
+}
+
+export function keepReviewDraft(requestId: string, change: Partial<ReviewDraft>): ReviewDraft {
+	const next = { ...reviewDraft(requestId), ...change };
+	drafts.delete(requestId);
+	drafts.set(requestId, next);
+	if (drafts.size > KEPT_DRAFTS) drafts.delete(drafts.keys().next().value!);
+	return next;
+}
+
+export function forgetReviewDraft(requestId: string): void {
+	drafts.delete(requestId);
 }
 
 export function forgetStartedReviews(requestId: string): void {
@@ -95,17 +128,17 @@ export function reviewUnderWay(runs: readonly ReviewRun[], pr: OfferedPR): boole
 	return runs.some((run) => run.prUrl === pr.url && UNDER_WAY.includes(run.status));
 }
 
-/** Starts what is not started yet. Throws with every refusal, keeping the ones that did start, and when the machine was forgotten meanwhile. */
-export async function startOfferedReviews(requestId: string, offer: ReviewOffer, reviewer: OfferedReviewer, { hostId, start }: Pick<ReviewQuestionActions, "hostId" | "start">, problemOf: (cause: unknown) => string): Promise<void> {
+/** Starts the chosen pull requests that are not started yet. Throws with every refusal, keeping the ones that did start, and when the machine was forgotten meanwhile. */
+export async function startOfferedReviews(requestId: string, offer: ReviewOffer, chosen: readonly OfferedPR[], reviewer: OfferedReviewer, { hostId, start }: Pick<ReviewQuestionActions, "hostId" | "start">, problemOf: (cause: unknown) => string): Promise<void> {
 	const forgotten = timesForgotten.get(hostId);
-	const left = offer.prs.filter((pr) => !startedReviews().get(requestId)?.urls.includes(pr.url));
-	const results = await Promise.allSettled(left.map(async (pr) => {
+	const waiting = chosen.filter((pr) => !startedReviews().get(requestId)?.urls.includes(pr.url));
+	const results = await Promise.allSettled(waiting.map(async (pr) => {
 		await start(pr, reviewer);
 		if (timesForgotten.get(hostId) !== forgotten) return;
 		writeStartedReviews([...withoutRequest(requestId), [requestId, { hostId, reviewer, urls: [...(startedReviews().get(requestId)?.urls ?? []), pr.url] }]]);
 	}));
 	if (timesForgotten.get(hostId) !== forgotten) throw new Error("This computer was removed from the phone.");
-	const problems = results.flatMap((result, index) => result.status === "rejected" ? [offer.prs.length > 1 ? `#${left[index].number}: ${problemOf(result.reason)}` : problemOf(result.reason)] : []);
+	const problems = results.flatMap((result, index) => result.status === "rejected" ? [offer.prs.length > 1 ? `#${waiting[index].number}: ${problemOf(result.reason)}` : problemOf(result.reason)] : []);
 	if (problems.length) throw new Error(problems.join("\n"));
 }
 

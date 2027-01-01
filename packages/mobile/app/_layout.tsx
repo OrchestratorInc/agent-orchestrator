@@ -72,6 +72,7 @@ const SHEET_ROUTES: readonly { name: string; detents: readonly number[] | "fitTo
 const PICKER_SHEETS = [
 	{ name: "sheets/agent", title: "Agent" },
 	{ name: "sheets/model", title: "Model" },
+	{ name: "sheets/reviewer", title: "Reviewer" },
 	{ name: "sheets/files-branch", title: "Branch" },
 	{ name: "sheets/files-changes", title: "Changes" },
 	{ name: "sheets/account", title: "Account" },

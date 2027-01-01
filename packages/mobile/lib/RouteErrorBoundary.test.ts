@@ -78,6 +78,7 @@ const sheetRoutes = [
 	"sheets/orchestrator-intro.tsx",
 	"sheets/orchestrator-setup.tsx",
 	"sheets/review-actions.tsx",
+	"sheets/reviewer.tsx",
 	"files/[sessionId]/review.tsx",
 	"share.tsx",
 ];

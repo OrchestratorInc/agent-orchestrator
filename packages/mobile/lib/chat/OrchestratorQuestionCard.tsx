@@ -181,7 +181,7 @@ function OptionRow({ label, detail, multi, picked, disabled = false, sending = f
 	const feedback = usePressFeedback("button");
 	const fill = picked ? { backgroundColor: withAlpha(tint ?? t.accent, 0.26) } : undefined;
 	const content = <>
-		{multi ? <View style={[styles.box, picked && styles.boxOn]}>{picked ? <Feather name="check" size={iconSize.xs} color={t.onAccent} /> : null}</View> : null}
+		{multi ? <PickBox picked={picked} /> : null}
 		<View style={styles.optionText}>
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, !onPress && !picked && styles.muted]}>{label}</Text>
 			{detail ? <Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.detail}>{detail}</Text> : null}
@@ -203,6 +203,12 @@ function OptionRow({ label, detail, multi, picked, disabled = false, sending = f
 			{content}
 		</Pressable>
 	);
+}
+
+export function PickBox({ picked }: { picked: boolean }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	return <View style={[styles.box, picked && styles.boxOn]}>{picked ? <Feather name="check" size={iconSize.xs} color={t.onAccent} /> : null}</View>;
 }
 
 /** "Something else": a quiet row that turns into a field. */

@@ -103,8 +103,8 @@ import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { ReaderOpens, useDisclosure } from "./disclosure";
 import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
-import { reviewOffer } from "./reviewQuestion";
-import { ReviewQuestionCard } from "./ReviewQuestionCard";
+import { reviewOffer, settledReview, type ReviewOffer } from "./reviewQuestion";
+import { AnsweredReview, ReviewQuestionCard } from "./ReviewQuestionCard";
 import { askedAndAnswered, givenAnswers, questionEnding, questionInChat } from "./orchestratorQuestion";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
@@ -1975,6 +1975,8 @@ const TimelineItem = memo(function TimelineItem({
 		if (question && offer) return <QuestionPlace id={item.id} style={[styles.assistantRow, joined]}><ReviewQuestionCard key={item.id} activity={item} offer={offer} onResolve={question.onResolve} /></QuestionPlace>;
 		if (question?.id === item.id) return <QuestionPlace id={item.id} style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} onResolve={question.onResolve} /></QuestionPlace>;
 		if (question && item.status === "pending") return null;
+		const settled = item.status === "pending" ? undefined : settledReview(item);
+		if (settled) return <View style={[styles.assistantRow, joined]}><AnsweredReviewRow activity={item} offer={settled} /></View>;
 		if (inOrchestratorTurn && item.status !== "pending") return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
 		if (item.status !== "pending") return <AnsweredRequest activity={item} harness={harness} />;
 		return <UserInputCard activity={item} busy={inputPending} onResolve={onResolveInput} handledBelow={item.sequence === answeredBelow} />;
@@ -3047,6 +3049,10 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 
 /** Request ids of the questions whose answer still waits in the queue behind the running turn. */
 const QueuedAnswers = createContext<ReadonlySet<string>>(new Set());
+
+function AnsweredReviewRow({ activity, offer }: { activity: ConversationActivity; offer: ReviewOffer }) {
+	return <AnsweredReview activity={activity} offer={offer} queued={useContext(QueuedAnswers).has(activity.requestId ?? "")} />;
+}
 
 /** An agent's question that is no longer open, with its answer or how it ended (the desktop's ElicitationHistory). */
 function AnsweredRequest({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
