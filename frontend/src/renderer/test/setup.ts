@@ -344,6 +344,7 @@ if (typeof window !== "undefined") {
 			save: async () => true,
 		},
 		artifactMedia: { save: async () => null },
+		slides: { exportPdf: async () => false },
 		sessionShareUrls: {
 			remember: async () => undefined,
 			recall: async () => ({}),

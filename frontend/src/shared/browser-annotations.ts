@@ -5,6 +5,8 @@ const MAX_PAGE_URL_LENGTH = 600;
 const PAGE_DETAIL_LIMITS = { selector: 400, text: MAX_TEXT_FIELD_LENGTH, name: 180 };
 const SHORT_PAGE_DETAIL_LIMITS = { selector: 120, text: 120, name: 60 };
 const MAX_SELECTOR_DEPTH = 6;
+/** Joins the selector of a component or frame to one inside it. */
+export const SHADOW_COMBINATOR = " >>> ";
 
 export type BrowserAnnotationSize = { width: number; height: number };
 export type BrowserAnnotationRect = BrowserAnnotationSize & { x: number; y: number };
@@ -171,8 +173,10 @@ export type BrowserAnnotationSubmitPayload = {
 	/** Annotating has started again since this batch was sent off. */
 	annotating?: true;
 };
+/** The tab in front: what the annotation toolbar shows. */
 export type BrowserAnnotationStatePayload = {
 	viewId: string;
+	enabled: boolean;
 	count: number;
 	screenshotCount: number;
 	hasDraft: boolean;
@@ -194,7 +198,7 @@ export type BrowserAnnotationActionInput = BrowserAnnotationBatchRef & {
 	viewId: string;
 	action: "capture" | "preview-original" | "restore-preview" | "discard-all" | "submit";
 };
-export type BrowserAnnotationCancelReason = "escape" | "cancel" | "navigation" | "disabled";
+export type BrowserAnnotationCancelReason = "escape" | "cancel" | "navigation" | "disabled" | "failed";
 export type BrowserAnnotationPageCancelPayload = { reason: BrowserAnnotationCancelReason; run?: number };
 export type BrowserAnnotationCancelPayload = { viewId: string; reason: BrowserAnnotationCancelReason };
 
@@ -609,13 +613,28 @@ function quotedField(value: string): string {
 	}
 }
 
+/** The frame the element's page is in, when this page may look into it. */
+export function frameOf(element: Element): Element | null {
+	return element.ownerDocument.defaultView?.frameElement ?? null;
+}
+
 function selectorFor(element: Element): string {
-	if (element.id) return `${element.tagName.toLowerCase()}#${cssEscape(element.id)}`;
+	const root = element.getRootNode() as ShadowRoot;
+	const within = selectorWithin(root, element);
+	const outer = root.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? root.host : frameOf(element);
+	return outer ? `${selectorFor(outer)}${SHADOW_COMBINATOR}${within}` : within;
+}
+
+function selectorWithin(root: ParentNode, element: Element): string {
+	const isUnique = (selector: string) => root.querySelectorAll(selector).length === 1;
+	const byId = `${element.tagName.toLowerCase()}#${cssEscape(element.id)}`;
+	if (element.id && isUnique(byId)) return byId;
 	const testId = element.getAttribute("data-testid");
-	if (testId) return `${element.tagName.toLowerCase()}[data-testid="${cssEscape(testId)}"]`;
+	const byTestId = `${element.tagName.toLowerCase()}[data-testid="${cssEscape(testId ?? "")}"]`;
+	if (testId && isUnique(byTestId)) return byTestId;
 	const parts: string[] = [];
 	let current: Element | null = element;
-	while (current && current.nodeType === Node.ELEMENT_NODE && parts.length < MAX_SELECTOR_DEPTH) {
+	while (current && current.nodeType === Node.ELEMENT_NODE && (parts.length < MAX_SELECTOR_DEPTH || !isUnique(parts.join(" > ")))) {
 		const tag = current.tagName.toLowerCase();
 		if (tag === "html") break;
 		let part = tag;

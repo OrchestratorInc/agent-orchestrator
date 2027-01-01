@@ -71,11 +71,14 @@ export function cancelAnnotation(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   reason: BrowserAnnotationCancelPayload["reason"],
+  inFront = true,
   saveDraft = false,
 ): void {
   if (!entry.annotationEnabled) return;
   entry.annotationEnabled = false;
+  void entry.picker?.sync();
   entry.view.webContents.send("browser:annotation:setMode", { enabled: false, ...(saveDraft ? { saveDraft } : {}) });
+  if (!inFront) return;
   shellContents(options).send("browser:annotation:canceled", {
     viewId: entry.state.viewId,
     reason,
@@ -88,7 +91,7 @@ export function sendAnnotationMode(entry: BrowserEntry, session?: BrowserAnnotat
   if (enabled) entry.annotationPage = annotationPageKey(entry);
   entry.view.webContents.send("browser:annotation:setMode", {
     enabled,
-    ...(enabled ? { run: entry.annotationRun } : {}),
+    ...(enabled && entry.annotationRun ? { run: entry.annotationRun } : {}),
     ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.annotationUrl ?? entry.remote?.url } : {}),
     ...(session ? { session } : {}),
     ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
@@ -135,6 +138,12 @@ export function storeAnnotationSession(
   return { pageKey, token };
 }
 
+export function setTabAnnotating(entry: BrowserEntry, enabled: boolean): void {
+  entry.annotationEnabled = enabled;
+  void entry.picker?.sync();
+  sendAnnotationMode(entry, annotationSessionFor(entry));
+}
+
 export function pushAnnotationState(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
@@ -143,6 +152,7 @@ export function pushAnnotationState(
   const pageKey = annotationPageKey(entry);
   const payload: BrowserAnnotationStatePayload = {
     viewId: entry.state.viewId,
+    enabled: entry.annotationEnabled,
     count: annotationSession?.annotations.length ?? 0,
     screenshotCount: annotationSession?.screenshots.length ?? 0,
     hasDraft: Boolean(annotationSession?.draft),

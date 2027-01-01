@@ -153,7 +153,7 @@ The same command list runs on every platform. Use `sh` syntax on macOS/Linux and
 
 Cleanup steps use `preRemove`. They run in order after processes stop and before permanent worktree removal. They have no execution time limit unless you set one for a step (1 to 120 minutes); a step that runs out of time fails like any other. Daemon shutdown cancels them. A failed step preserves the worktree. Save a fix, then use **Retry cleanup** for terminated sessions. Dirty worktrees remain intact. Replacing an orchestrator is the exception: its cleanup gets 90 seconds, and Orchestrator removes the old worktree even if a step fails or runs out of time. Cleanup does not run on ordinary agent exit or app quit, and it excludes scratch workspaces.
 
-Edit inline worker and orchestrator rules in **Project Settings → Instructions**, or configure `agentRules`, `agentRulesFile`, `orchestratorRules`, and `orchestratorRulesFile` in project config. If both inline text and a file are set for a role, Orchestrator combines them. Rules files are read when a session starts, so an edit applies to sessions started after it.
+Edit inline worker and orchestrator rules in **Project Settings → Instructions**. In Orchestrator V2 they are in **Orchestrator settings** instead: **Your instructions** on **General**, and the workers' **Instructions** on **Agents**. You can also configure `agentRules`, `agentRulesFile`, `orchestratorRules`, and `orchestratorRulesFile` in project config. If both inline text and a file are set for a role, Orchestrator combines them. Rules files are read when a session starts, so an edit applies to sessions started after it.
 
 For example, these fields link local setup files, install dependencies, and load worker rules. This is a configuration fragment; keep any other existing fields when applying it:
 
@@ -197,7 +197,7 @@ Reviewers never receive `agentRules` or `orchestratorRules`. Worker instructions
 
 Orchestrator reads `reviewerRulesFile` for every review pass from the project's default branch, as resolved for `defaultBranch` (the remote-tracking branch when present, or the local branch fallback for local-only repositories), never from the pull request, so a change cannot edit the rules it is reviewed against. For multi-repo workspace projects, it reads the file from the workspace root repository. Orchestrator does not guarantee a fetch before reading the file, so commit edits to the default branch and fetch before reviewing; inline `reviewerRules` edits take effect immediately from the next review pass, including for a reviewer that is already running. If Orchestrator cannot read the file there, the review run fails preflight before a reviewer starts.
 
-Set reviewer rules in project config or from the CLI. **Project Settings → Instructions** does not edit them yet.
+Set reviewer rules in project config or from the CLI. Settings does not edit them yet.
 
 ```bash
 ao project set-config <project-id> --reviewer-rules-file docs/review-rules.md

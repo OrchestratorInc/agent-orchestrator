@@ -19,11 +19,10 @@ import {
 } from "./utils";
 import { clearStaleFavicon } from "./favicons";
 import {
-  annotationSessionFor,
-  sendAnnotationMode,
   cancelAnnotation,
   isSameAnnotationPage,
   pushAnnotationState,
+  setTabAnnotating,
 } from "./annotations";
 import { ensureDebugger, handleNetworkDebuggerEvent } from "./network-capture";
 
@@ -113,6 +112,7 @@ export function hardenWebContents(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   isCurrent: () => boolean,
+  isActive: () => boolean,
   openSessionLink: (url: string) => void,
   openArtifactLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
@@ -194,7 +194,7 @@ export function hardenWebContents(
       return;
     }
     if (mainFrame && !isSameAnnotationPage(contents.getURL(), targetUrl)) {
-      cancelAnnotation(options, entry, "navigation");
+      cancelAnnotation(options, entry, "navigation", isActive());
     }
   };
   const blockUnsafeRedirect = (
@@ -227,7 +227,7 @@ export function hardenWebContents(
       return;
     }
     if (mainFrame && !isSameAnnotationPage(contents.getURL(), targetUrl)) {
-      cancelAnnotation(options, entry, "navigation");
+      cancelAnnotation(options, entry, "navigation", isActive());
     }
   };
   contents.on("will-navigate", blockUnsafeNavigation);
@@ -307,11 +307,11 @@ export function wireNavEvents(
   contents.on("did-stop-loading", () => {
     entry.navigatingUrl = undefined;
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
-    const annotationSession = annotationSessionFor(entry);
-    sendAnnotationMode(entry, annotationSession);
+    void entry.picker?.sync(true);
+    setTabAnnotating(entry, entry.annotationEnabled);
     if (isActive()) {
       if (entry.annotationEnabled) contents.focus();
-      pushAnnotationState(options, entry, annotationSession);
+      pushAnnotationState(options, entry);
     }
     recordHistory(contents.getURL(), contents.getTitle(), false);
     update();
@@ -340,7 +340,7 @@ export function wireNavEvents(
       if (isMainFrame === false) return;
       entry.navigatingUrl = undefined;
       if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
-      cancelAnnotation(options, entry, "navigation");
+      cancelAnnotation(options, entry, "navigation", isActive());
       if (isActive()) hideFailedPage();
       syncTabs();
       entry.state = {
@@ -386,6 +386,7 @@ export function wireAutomationEvents(
 ): void {
   contents.debugger?.on("detach", () => {
     entry.focusEmulation = undefined;
+    entry.picker?.handleDetach();
   });
   contents.debugger?.on("message", (_event, method, params) => {
     handleNetworkDebuggerEvent(
@@ -393,6 +394,7 @@ export function wireAutomationEvents(
       method,
       params as Record<string, unknown>,
     );
+    entry.picker?.handleDebuggerEvent(method, params as Record<string, unknown>);
   });
 }
 
