@@ -3178,6 +3178,61 @@ describe("HarnessSettingsSection", () => {
 		}));
 	});
 
+	it.each(["upgrade", "patch"])("keeps a manual OpenCode %s on the selected machine and major", async (action) => {
+		const readiness = { agents: [
+			agentReadiness("opencode", "OpenCode", { installation: "installed", authentication: "authorized" }),
+			agentReadiness("opencode-v2", "OpenCode", { installation: "not_installed", authentication: "unknown" }),
+		] };
+		const installers = readiness.agents.map(({ id }) => ({
+			agentId: id, methods: [{ id: "npm", label: "npm", available: true, recommended: true, updateAvailable: true }],
+		}));
+		const job = { target: action === "upgrade" ? "opencode-v2" : "opencode", method: "npm", status: "installing", startedAt: "2026-10-07T00:00:00Z" };
+		let started = false;
+		hostMocks.connected = ["remote-1"];
+		hostMocks.remoteGET.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/readiness") return { data: readiness };
+			if (path === "/api/v1/agents/installers") return { data: { agents: installers } };
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: started ? [job] : [] } };
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [] } };
+			if (path === "/api/v1/agents/{agent}/update-advisory") return { data: {
+				agentId: "opencode", status: "behind_latest", currentVersion: "1.19.5", latestVersion: "1.19.6", maintenanceMethod: "npm",
+			} };
+			return { data: undefined };
+		});
+		const install = "/api/v1/agents/{agent}/install";
+		hostMocks.remotePOST.mockImplementation(async (path: string) => {
+			if (path !== install) return { data: readiness };
+			started = true;
+			return { data: job };
+		});
+		try {
+			renderSection();
+			await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: "remote-1" }));
+			await within(await findListRow("opencode")).findByRole("img", { name: "v2 available" });
+			expect(document.querySelector('button[data-agent="opencode-v2"]')).toBeNull();
+			const page = within(await findAgentRow("opencode"));
+			const patch = await page.findByRole("button", { name: "Update to v1.19.6" });
+			expect(started).toBe(false);
+			if (action === "upgrade") {
+				await userEvent.click(page.getByRole("button", { name: "Upgrade" }));
+			} else {
+				await userEvent.click(patch);
+				await userEvent.click(screen.getByRole("menuitem", { name: "Update to v1.19.6" }));
+			}
+			await waitFor(() => expect(hostMocks.remotePOST).toHaveBeenCalledWith(install, {
+				params: { path: { agent: job.target } },
+				body: action === "upgrade" ? { method: "npm", operation: "install" } : { method: "npm", operation: "update", expectedVersion: "1.19.6" },
+			}));
+			expect(apiClient.POST).not.toHaveBeenCalledWith(install, expect.anything());
+			expect(page.queryByRole("button", { name: "Upgrade" })).toBeNull();
+		} finally {
+			hostMocks.connected = [];
+			hostMocks.remoteGET.mockReset();
+			hostMocks.remotePOST.mockReset();
+		}
+	});
+
 	it("treats a separate OpenCode major as ordinarily not installed", async () => {
 		const reason = 'OpenCode 2 requires OpenCode 2, but "/usr/local/bin/opencode" reports OpenCode 1 (1.18.33); select the matching harness or put OpenCode 2 on PATH';
 		const mismatch = agentReadiness("opencode-v2", "OpenCode 2", {

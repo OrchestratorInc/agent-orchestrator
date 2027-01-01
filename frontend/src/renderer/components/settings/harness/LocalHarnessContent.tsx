@@ -246,7 +246,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const needsAuthentication = (agentId: AgentId): boolean => needsHarnessLogin(agentAuthPlans.get(agentId), readinessAgents.get(agentId)?.authentication.state);
 	const normalizedSearch = search.trim().toLowerCase();
 	const focused = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
-	const targetAgentId = focused && !installed.has(focused) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
+	const upgraded = operationAttempts["opencode-v2"]?.operation === "install" && installed.has("opencode-v2");
+	const targetAgentId = focused && (!installed.has(focused) || (focused === "opencode" && upgraded)) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
 	const listed = new Set(withOneOpenCode(AGENT_OPTIONS.map((agentId) => readinessAgents.get(agentId) ?? unknownAgentReadiness(agentId, agentLabel(agentId)))).map((agent) => agent.id));
 	const rows = AGENT_OPTIONS.filter((agentId) => agentId === targetAgentId || (listed.has(agentId) && agentId !== otherOpenCode(targetAgentId ?? "")))
 		.filter((agentId) => agentId === targetAgentId || agentId === authWorkflow?.agentId || agentLabel(agentId).toLowerCase().includes(normalizedSearch))
@@ -453,6 +454,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const previous = observedInstalled.current;
 		observedInstalled.current = installed;
 		if (!previous) return;
+		if (selectedAgentRef.current === "opencode" && !previous.has("opencode-v2") && installed.has("opencode-v2") && targetAgentId !== "opencode") {
+			openDetail("opencode-v2");
+		}
 		setExpandedDiagnostics((current) => {
 			let changed = false;
 			const next = { ...current };
@@ -464,7 +468,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			}
 			return changed ? next : current;
 		});
-	}, [agents.data, installed]);
+	}, [agents.data, installed, targetAgentId]);
 
 	const updateJob = (job: InstallJob) => {
 		setActionErrors((current) => ({ ...current, [job.target as AgentId]: undefined }));
@@ -937,8 +941,14 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	});
 	const healthReport = (details: HarnessDetails) => healthText(details, { hostId, authCheckError: authCheckErrors[details.agentId], t });
 
+	const openCode2 = installed.has("opencode") && readinessAgents.get("opencode-v2")?.installation.state === "not_installed"
+		? describe("opencode-v2") : undefined;
+	const upgradeFor = (agentId: AgentId) => agentId === "opencode" && openCode2?.installMethod ? openCode2 : undefined;
 	const accountTab = (details: HarnessDetails) => {
 		const { agentId, rowAuthWorkflow } = details;
+		const upgrade = details.busy ? undefined : upgradeFor(agentId);
+		const installId = upgrade?.agentId ?? agentId;
+		const operationId = upgrade?.busy || upgrade?.failed ? installId : agentId;
 		const authPlan = agentAuthPlans.get(agentId);
 		const documentationOnly = authPlan?.launchMode === "documentation";
 		// Signing the computer's own login in (again) offers the custom base URL
@@ -946,6 +956,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const customEndpoint = details.isInstalled ? authPlan?.customEndpoint : undefined;
 		return <HarnessAccountTab
 			details={details}
+			upgrade={upgrade}
 			hostId={hostId}
 			loginPanel={uiLoginAgent === agentId ? <HarnessLoginPanel
 				key={agentId}
@@ -1004,13 +1015,13 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			authWorkflowActive={Boolean(authWorkflow) || uiLoginAgent !== null}
 			signedIn={signedInAgent === agentId}
 			keyWarning={keyWithdrawWarning === agentId ? t("settings.apiKeys.removedWithdrawFailed") : undefined}
-			copied={copiedAgent === agentId}
-			diagnosticsExpanded={expandedDiagnostics[agentId] === true}
-			onToggleDiagnostics={() => setExpandedDiagnostics((current) => ({ ...current, [agentId]: !current[agentId] }))}
-			updateError={currentNoticeError(agentId)}
-			onCopyDiagnostics={(job) => void copyDiagnostics(agentId, job)}
-			onInstall={(methodId) => void startAgentOperation(agentId, methodId, "install")}
-			onSelectMethod={(methodId) => setSelectedMethods((current) => ({ ...current, [agentId]: methodId }))}
+			copied={copiedAgent === operationId}
+			diagnosticsExpanded={expandedDiagnostics[operationId] === true}
+			onToggleDiagnostics={() => setExpandedDiagnostics((current) => ({ ...current, [operationId]: !current[operationId] }))}
+			updateError={currentNoticeError(operationId)}
+			onCopyDiagnostics={(job) => void copyDiagnostics(operationId, job)}
+			onInstall={(methodId) => void startAgentOperation(installId, methodId, "install")}
+			onSelectMethod={(methodId) => setSelectedMethods((current) => ({ ...current, [installId]: methodId }))}
 			onCopyCommand={(command) => void copyText(agentId, command)}
 			onUpdate={() => requestUpdate(agentId)}
 			onViewSessions={(waiting) => setInUseSessions({ agentId, inUse: waiting })}
@@ -1019,7 +1030,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			onLogin={() => void startAuth(agentId)}
 			onConnect={() => setConnectRequest(agentId)}
 			onLogout={() => setLogoutRequest(agentId)}
-			onVerify={() => void verifyInstall(agentId)}
+			onVerify={() => void verifyInstall(operationId)}
 			onCloseAuth={() => { if (rowAuthWorkflow) void closeAuth(rowAuthWorkflow); }}
 			onRetryAuth={() => {
 				if (!rowAuthWorkflow) return;
@@ -1090,6 +1101,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				agentIds={rows}
 				row={(agentId) => {
 					const details = describe(agentId);
+					const upgrade = upgradeFor(agentId);
+					const progress = upgrade?.busy ? upgrade : details;
 					return {
 						statusId: `harness-list-status-${agentId}`,
 						status: details.statusLabel,
@@ -1097,12 +1110,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 						avatarClassName: !details.isInstalled ? "opacity-45 grayscale" : details.isUnusedBuiltIn && "grayscale",
 						muted: !details.isInstalled || details.isUnusedBuiltIn,
 						// One status slot: progress replaces the update icon while an install, update or login runs.
-						mark: details.busy ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.progressLabel}</span></span>
+						mark: progress.busy ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{progress.progressLabel}</span></span>
 							: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
 							: details.perplexityNotConnected ? <HarnessStatusDot tone="error" />
-							: details.isInstalled && details.updateAvailable ? <CircleArrowUp
+							: details.isInstalled && (upgrade || details.updateAvailable) ? <CircleArrowUp
 								className="size-icon-md shrink-0 text-settings-muted"
-								aria-label={t("settings.harness.versionAvailable", { version: versionLabel(details.advisory!.latestVersion!) })}
+								aria-label={t("settings.harness.versionAvailable", { version: upgrade ? "v2" : versionLabel(details.advisory!.latestVersion!) })}
 								role="img"
 							/>
 							: details.listTone === "error" ? <HarnessStatusDot tone="error" /> : null,
