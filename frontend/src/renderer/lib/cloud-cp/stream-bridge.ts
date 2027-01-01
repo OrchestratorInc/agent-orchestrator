@@ -6,6 +6,7 @@
 // payloads — and the same resolve/onError contract — as the typed client's
 // subscribeSessionEvents.
 
+import { COMPUTER_REQUESTS_STREAM_SILENT_MS } from "../../../../../packages/shared/cloud/computer-requests";
 import type { CloudCpProxyRequestInit, CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
 import { aoBridge } from "../bridge";
 import { CloudCpAuthError, CloudCpError } from "./errors";
@@ -256,8 +257,14 @@ async function subscribeEventStream<T>(basePath: string, options: EventStreamOpt
 	await new Promise<void>((resolve) => {
 		let settled = false;
 		let unsubscribe: () => void = () => undefined;
-		const finish = () => { if (settled) return; settled = true; unsubscribe(); signal?.removeEventListener("abort", abort); resolve(); };
+		let silent: ReturnType<typeof setTimeout> | undefined;
+		const finish = () => { if (settled) return; settled = true; clearTimeout(silent); unsubscribe(); signal?.removeEventListener("abort", abort); resolve(); };
 		const abort = () => { bridge.closeStream(streamId); finish(); };
+		const heard = () => {
+			if (!onComputerRequests || settled) return;
+			clearTimeout(silent);
+			silent = setTimeout(abort, COMPUTER_REQUESTS_STREAM_SILENT_MS);
+		};
 		function deliver({ event, data }: CloudCpSseFrame): void {
 			// An event earlier in the same chunk may have aborted the subscription: nothing after it goes out.
 			if (settled) return;
@@ -266,10 +273,11 @@ async function subscribeEventStream<T>(basePath: string, options: EventStreamOpt
 		}
 		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
 			if (settled) return;
-			if (event.type === "chunk") { for (const frame of parser.push(event.data)) deliver(frame); return; }
+			if (event.type === "chunk") { heard(); for (const frame of parser.push(event.data)) deliver(frame); return; }
 			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame); finish(); return; }
 			fail(new CloudCpError(event.message, { status: 0 })); finish();
 		});
+		heard();
 		onOpen?.();
 		if (signal !== undefined) signal.addEventListener("abort", abort, { once: true });
 	});

@@ -8,6 +8,7 @@ const listeners = new Set<() => void>();
 const streamKey = (baseUrl: string, account: string) => `${trim(baseUrl)} ${account}`;
 
 export const computerRequestsQueryKey = (baseUrl: string, account: string) => ["computer-requests", trim(baseUrl), account] as const;
+export const computerRequestQueryKey = (baseUrl: string, account: string, id?: string) => ["computer-request", trim(baseUrl), account, ...(id ? [id] : [])] as const;
 
 /** What a notification stream says of the account's waiting tasks: connected tells it, until ended. */
 export function computerRequestsStream(queryClient: QueryClient, baseUrl: string, account: string) {
@@ -19,6 +20,7 @@ export function computerRequestsStream(queryClient: QueryClient, baseUrl: string
 			live.set(key, stream);
 			notify();
 			void queryClient.invalidateQueries({ queryKey: computerRequestsQueryKey(baseUrl, account) });
+			void queryClient.invalidateQueries({ queryKey: computerRequestQueryKey(baseUrl, account) });
 		},
 		ended: () => {
 			if (live.get(key) !== stream) return;

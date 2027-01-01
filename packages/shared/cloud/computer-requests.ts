@@ -29,9 +29,12 @@ export type ComputerRequest = {
 export type ComputerSignInLink = { url: string; code: string; expiresAt: string };
 
 export const COMPUTER_REQUESTS_PATH = "/api/cloud/v1/me/computer-requests";
-export const COMPUTER_REQUESTS_POLL_MS = 5_000;
-/** How often the desktop app asks while no stream tells it of changes. */
+/** How often an app asks while no stream tells it of changes. */
 export const COMPUTER_REQUESTS_FALLBACK_POLL_MS = 30_000;
+/** AO Cloud writes to an open stream every 15 s at least, so one this silent is a dead connection. */
+export const COMPUTER_REQUESTS_STREAM_SILENT_MS = 45_000;
+/** How often to ask how the sign-in of a link on screen goes: only the machine knows, and nothing tells. */
+export const COMPUTER_SIGN_IN_POLL_MS = 3_000;
 /** How often to ask an AO Cloud that has no such route whether it does now. */
 export const COMPUTER_REQUESTS_ABSENT_POLL_MS = 10 * 60_000;
 
@@ -41,6 +44,11 @@ export const computerRequestsAbsent = (status: number) => status === 404 || stat
 /** What the owner should see next: a task to answer, else one they allowed that has not run. */
 export function nextComputerRequest(requests: readonly ComputerRequest[]): ComputerRequest | undefined {
 	return requests.find((request) => request.state === "waiting") ?? requests.find((request) => request.state === "allowed");
+}
+
+/** Whether a request's sign-in link may still be used, as last read. */
+export function signInPending(request: Pick<ComputerRequest, "signedOut" | "signIn"> | undefined): boolean {
+	return !request || (request.signedOut && (request.signIn === undefined || request.signIn === "pending" || request.signIn === "done"));
 }
 
 /** The details that change what runs, beside its text. */

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
-	COMPUTER_REQUESTS_FALLBACK_POLL_MS, COMPUTER_REQUESTS_POLL_MS, computerRequestDetails, nextComputerRequest, signInLinkSite,
+	COMPUTER_REQUESTS_FALLBACK_POLL_MS, COMPUTER_SIGN_IN_POLL_MS, computerRequestDetails, nextComputerRequest, signInLinkSite, signInPending,
 	type ComputerRequest, type ComputerSignInLink,
 } from "../../../../packages/shared/cloud/computer-requests";
 import { visibleText } from "../../../../packages/shared/cloud/visible-text";
@@ -12,15 +12,13 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { aoBridge } from "../lib/bridge";
 import { answerComputerRequest, computerSignInLink, getComputerRequest, listComputerRequests } from "../lib/computer-requests";
-import { computerRequestsQueryKey, useComputerRequestsLive } from "../lib/computer-request-events";
+import { computerRequestQueryKey, computerRequestsQueryKey, useComputerRequestsLive } from "../lib/computer-request-events";
 import { openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { useUiStore } from "../stores/ui-store";
 import { CloudMark } from "./CloudMark";
 import { Button } from "./ui/button";
 
 const NOTIFICATION_CHARS = 500;
-const SIGN_IN_POLL_MS = 3_000;
-const ONLINE_POLL_MS = 15_000;
 /** Longer than a double-click, so its second click never answers what the first one brought up. */
 const SETTLE_MS = 700;
 
@@ -130,11 +128,19 @@ function ComputerRequestCard({ request: listed, baseUrl, account, index, total, 
 	const [link, setLink] = useState<ComputerSignInLink>();
 	const [refusedSignedOut, setRefusedSignedOut] = useState(false);
 	const checksSignIn = listed.signedOut || refusedSignedOut;
+	const told = useComputerRequestsLive(baseUrl, account);
 	const live = useQuery({
-		queryKey: ["computer-request", baseUrl, account, listed.id],
+		queryKey: computerRequestQueryKey(baseUrl, account, listed.id),
 		queryFn: () => getComputerRequest(baseUrl, account, listed.id),
-		refetchInterval: link ? SIGN_IN_POLL_MS : checksSignIn ? COMPUTER_REQUESTS_POLL_MS : ONLINE_POLL_MS,
+		refetchInterval: ({ state }) => (link && signInPending(state.data) ? COMPUTER_SIGN_IN_POLL_MS
+			: told && state.status === "success" ? false : COMPUTER_REQUESTS_FALLBACK_POLL_MS),
 	});
+	const { refetch } = live;
+	useEffect(() => {
+		const check = () => void refetch();
+		window.addEventListener("focus", check);
+		return () => window.removeEventListener("focus", check);
+	}, [refetch]);
 	const offline = live.data?.offline === true;
 	const signedOut = checksSignIn && (live.data?.signedOut ?? true);
 	const outcome = live.data?.signIn;

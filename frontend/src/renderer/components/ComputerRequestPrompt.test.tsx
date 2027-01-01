@@ -155,6 +155,15 @@ it("lists the tasks again when its stream says so, and on a timer only without o
 		mocks.requests = [task];
 		await act(async () => stream.changed());
 		expect(await screen.findByText("Run the slow tests")).toBeVisible();
+		const reads = () => mocks.fetch.mock.calls.filter(([url]) => url.endsWith("/computer-requests/r1")).length;
+		await wait();
+		const read = reads();
+		await wait();
+		expect(reads()).toBe(read);
+		mocks.one = { ...task, offline: true };
+		await act(async () => { window.dispatchEvent(new Event("focus")); });
+		await waitFor(() => expect(reads()).toBe(read + 1));
+		expect(await screen.findByText(/is offline/)).toBeVisible();
 		const later = screen.getByRole("button", { name: "Later" });
 		await waitFor(() => expect(later).toBeEnabled());
 		fireEvent.click(later);

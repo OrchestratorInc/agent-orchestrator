@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
-	COMPUTER_REQUESTS_POLL_MS, computerRequestDetails, signInLinkSite, type ComputerRequest, type ComputerSignInLink,
+	COMPUTER_SIGN_IN_POLL_MS, computerRequestDetails, signInLinkSite, signInPending, type ComputerRequest, type ComputerSignInLink,
 } from "../../../shared/cloud/computer-requests";
 import { visibleText } from "../../../shared/cloud/visible-text";
 import { backOr } from "../backNavigation";
@@ -14,9 +14,9 @@ import { font, space, type } from "../tokens";
 import { Button, SHEET_SCROLL_CONTENT, SheetHeader } from "../ui";
 import { useForeground } from "../useForeground";
 import { useCloud } from "./CloudProvider";
+import { useComputerRequestReads } from "./computerRequestStream";
 import { cloudErrorMessage, isCloudError } from "./errors";
 
-const SIGN_IN_POLL_MS = 3_000;
 const SIGN_IN_PROBLEMS: Partial<Record<NonNullable<ComputerRequest["signIn"]>, string>> = {
 	wrong_account: "It was signed in with a different account, so nothing was changed. Get a new link and use this account.",
 	expired: "The sign-in link ran out. Get a new one.",
@@ -38,31 +38,34 @@ export function ComputerRequestSheet({ id }: { id: string }) {
 	const [error, setError] = useState<string>();
 	const [gone, setGone] = useState(false);
 
-	const read = useCallback(async (signal?: AbortSignal) => {
+	const read = useCallback(async (signal?: AbortSignal): Promise<ComputerRequest | undefined> => {
 		try {
 			const latest = await client.getComputerRequest(id, signal);
 			if (!signal?.aborted) setRequest(latest);
+			return latest;
 		} catch (cause) {
 			if (signal?.aborted) return;
 			if (isCloudError(cause) && cause.status === 404) setGone(true);
 			else setError(cloudErrorMessage(cause));
 		}
 	}, [client, id]);
+	const watching = foreground && !gone;
+	useComputerRequestReads(watching, useCallback(async (signal) => (await read(signal) ? "read" : "failed"), [read]));
 
 	useEffect(() => {
-		if (!foreground || gone) return;
+		if (!watching || !link) return;
 		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout>;
 		const poll = async () => {
-			await read(controller.signal);
-			if (!controller.signal.aborted) timer = setTimeout(() => void poll(), link ? SIGN_IN_POLL_MS : COMPUTER_REQUESTS_POLL_MS);
+			const latest = await read(controller.signal);
+			if (!controller.signal.aborted && signInPending(latest)) timer = setTimeout(() => void poll(), COMPUTER_SIGN_IN_POLL_MS);
 		};
 		void poll();
 		return () => {
 			controller.abort();
 			clearTimeout(timer);
 		};
-	}, [foreground, gone, link, read]);
+	}, [link, read, watching]);
 
 	const run = async (kind: "allow" | "deny" | "link", work: () => Promise<void>) => {
 		setBusy(kind);

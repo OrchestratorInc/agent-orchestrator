@@ -1,13 +1,14 @@
 import { useIsFocused, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { View } from "react-native";
 import {
-	COMPUTER_REQUESTS_ABSENT_POLL_MS, COMPUTER_REQUESTS_POLL_MS, computerRequestsAbsent, nextComputerRequest, type ComputerRequest,
+	COMPUTER_REQUESTS_ABSENT_POLL_MS, computerRequestsAbsent, nextComputerRequest, type ComputerRequest,
 } from "../../../shared/cloud/computer-requests";
 import { visibleText } from "../../../shared/cloud/visible-text";
 import { InlineBanner } from "../InlineBanner";
 import { useForeground } from "../useForeground";
 import { useCloud } from "./CloudProvider";
+import { useComputerRequestReads } from "./computerRequestStream";
 import { CloudError } from "./errors";
 
 // Shared by every page, so opening one doesn't ask an older Cloud again.
@@ -23,27 +24,18 @@ export function ComputerRequestBanner({ sessionId }: { sessionId?: string }) {
 	const accountId = account?.id;
 	const [listed, setListed] = useState<{ accountId?: string; requests: ComputerRequest[] }>();
 
-	useEffect(() => {
-		if (!watching) return;
-		const controller = new AbortController();
-		let timer: ReturnType<typeof setTimeout>;
-		const poll = async () => {
-			if (Date.now() >= absentUntil) {
-				try {
-					const { requests } = await client.listComputerRequests(controller.signal);
-					if (!controller.signal.aborted) setListed({ accountId, requests: requests ?? [] });
-				} catch (error) {
-					if (error instanceof CloudError && computerRequestsAbsent(error.status)) absentUntil = Date.now() + COMPUTER_REQUESTS_ABSENT_POLL_MS;
-				}
-			}
-			if (!controller.signal.aborted) timer = setTimeout(() => void poll(), COMPUTER_REQUESTS_POLL_MS);
-		};
-		void poll();
-		return () => {
-			controller.abort();
-			clearTimeout(timer);
-		};
-	}, [accountId, client, watching]);
+	useComputerRequestReads(watching, useCallback(async (signal, told) => {
+		if (!told && Date.now() < absentUntil) return "absent";
+		try {
+			const { requests } = await client.listComputerRequests(signal);
+			if (!signal.aborted) setListed({ accountId, requests: requests ?? [] });
+			return "read";
+		} catch (error) {
+			if (!(error instanceof CloudError) || !computerRequestsAbsent(error.status)) return "failed";
+			absentUntil = Date.now() + COMPUTER_REQUESTS_ABSENT_POLL_MS;
+			return "absent";
+		}
+	}, [accountId, client]));
 
 	if (status !== "ready" || !listed || listed.accountId !== accountId) return null;
 	const requests = sessionId ? listed.requests.filter((item) => item.sessionId === sessionId) : listed.requests;
