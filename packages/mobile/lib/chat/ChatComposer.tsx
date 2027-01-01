@@ -304,8 +304,8 @@ function Composer({
 	 * the composer (a shared Cloud session's); a tap lists them.
 	 */
 	presence?: { accessibilityLabel: string; onPress(): void; content: ReactNode };
-	/** The draft and caret as they change, for a shared session's composer lease. */
-	onDraftChange?(text: string, caret: number | undefined): void;
+	/** The draft and caret as they change, for a shared session's composer. `restored` is a stored draft the field just put back. */
+	onDraftChange?(text: string, caret: number | undefined, restored: boolean): void;
 	/** `typed` is the draft as typed, where `text` adds Ultracode's prefix to it. */
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
@@ -459,7 +459,12 @@ function Composer({
 	// clear after a send) reaches a shared session's composer lease.
 	const draftChange = useRef(onDraftChange);
 	draftChange.current = onDraftChange;
-	useEffect(() => { draftChange.current?.(text, cursor); }, [text, cursor]);
+	const restoredText = useRef("");
+	useEffect(() => {
+		const restored = text !== "" && text === restoredText.current;
+		if (text) restoredText.current = "";
+		draftChange.current?.(text, cursor, restored);
+	}, [text, cursor]);
 	// Not component state: an Android pick can resolve after this composer has
 	// unmounted (see composerAttachments.ts).
 	const attachmentKey = machine ? `${machine}.${sessionId}` : sessionId;
@@ -621,6 +626,7 @@ function Composer({
 				if (sending) sentReferences.current = draft.references ?? [];
 				// Text typed before the read finished wins, and so does its caret.
 				if (!latestText.current) {
+					restoredText.current = text;
 					setCursor(undefined);
 					if (!sending) pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
 				}

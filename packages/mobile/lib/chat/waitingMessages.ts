@@ -9,3 +9,6 @@ export type WaitingMessages = {
 };
 
 export const WaitingMessagesContext = createContext<WaitingMessages | undefined>(undefined);
+
+/** Sequences of the open requests only someone else may answer, in a Cloud session several people write in. */
+export const OthersRequestsContext = createContext<ReadonlySet<number> | undefined>(undefined);

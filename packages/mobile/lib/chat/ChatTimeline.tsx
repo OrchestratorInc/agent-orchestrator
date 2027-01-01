@@ -192,7 +192,7 @@ import {
 	type PageSeams,
 } from "./timelineModel";
 import { isAbortError } from "../request";
-import { WaitingMessagesContext, type WaitingMessages } from "./waitingMessages";
+import { OthersRequestsContext, WaitingMessagesContext, type WaitingMessages } from "./waitingMessages";
 import { stepOutcome } from "./stepOutcome";
 import { duration, fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
@@ -699,7 +699,7 @@ function Timeline({
 	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
 	const firstNewId = useMemo(() => visit && firstNewReplyId(beforeOrchestrator ? items.filter((item) => !beforeOrchestrator.has(item.id)) : items, visit), [beforeOrchestrator, items, visit]);
-	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
+	const asked = questionInChat(snapshot, Boolean(orchestrator.face), useContext(OthersRequestsContext));
 	const askedId = asked?.id;
 	const queuedAnswersRef = useRef<ReadonlySet<string>>(new Set());
 	const queuedAnswers = useMemo(() => {
@@ -1843,6 +1843,8 @@ const TimelineItem = memo(function TimelineItem({
 } & Joins) {
 	const styles = useThemedStyles(makeStyles);
 	const waiting = useContext(WaitingMessagesContext);
+	const handledBelow = item.sequence === answeredBelow;
+	const forOthers = useContext(OthersRequestsContext)?.has(item.sequence) ?? false;
 	// A cloud session's chat frames its control plane's pages; no other chat does.
 	const cloudChat = useCloudChat();
 	// The long-press menu hosts the bubble in a SwiftUI view sized to its
@@ -1854,10 +1856,11 @@ const TimelineItem = memo(function TimelineItem({
 	const rowEstimate = windowWidth - 2 * space.xl;
 	const userRow = useMenuRowWidth(rowEstimate);
 	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
-	// In a V2 orchestrator's turns the person's bubbles take its colour, under white text.
+	const waits = item.turnId ? waiting?.turns.get(item.turnId) : undefined;
+	// In a V2 orchestrator's turns the person's bubbles take its colour, under white text; a waiting one is an outline.
 	const { on: orchestratorOn, botReplies, tint: orchestratorTint } = useOrchestratorChat();
 	const inOrchestratorTurn = useContext(OrchestratorTurnContext);
-	const tint = inOrchestratorTurn ? orchestratorTint : undefined;
+	const tint = inOrchestratorTurn && !waits ? orchestratorTint : undefined;
 	const question = useContext(OrchestratorQuestionContext);
 	const harness = useContext(ConversationHarness);
 	const tintedBubble = tint ? { backgroundColor: tint } : undefined;
@@ -1871,7 +1874,6 @@ const TimelineItem = memo(function TimelineItem({
 			const reports = piggybackedUpdates(item);
 			if (item.continuation) return reports.length > 0 ? <><WorkerUpdateRows updates={reports} /><ContinuedMarker /></> : <ContinuedMarker />;
 			if (editor) return <View style={styles.userRow}>{editor}</View>;
-			const waits = item.turnId ? waiting?.turns.get(item.turnId) : undefined;
 			const delivery = waits ? undefined : deliveryCopy(item.delivery);
 			const embedded = item.content?.filter((content) => content.type === "resource" && content.name) ?? [];
 			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
@@ -1900,7 +1902,7 @@ const TimelineItem = memo(function TimelineItem({
 						target={body.trim() && !delivery ? { conversationId, messageId: item.id, revision: item.revision, role: "user", turnId: item.turnId, text: body, start: item.text.indexOf(body) } : undefined}
 						copyText={editableMessageText(humanVisibleText(item.text)).body}
 						size={[{ maxWidth: bubbleWidth }, quotes && { width: bubbleWidth }]}
-						bubble={[styles.userBubble, styles.wholeBubble, tintedBubble, joinedOwn]}
+						bubble={[styles.userBubble, styles.wholeBubble, tintedBubble, joinedOwn, waits && styles.waitingBubble]}
 					>{content}</MessageBubble> : <MessageContextMenu canEdit={Boolean(onEdit)} onAction={(action) => {
 						if (action === "edit") onEdit?.(item);
 						else { void Clipboard.setStringAsync(editableMessageText(humanVisibleText(item.text)).body.trim()); haptics.success(); }
@@ -1932,14 +1934,14 @@ const TimelineItem = memo(function TimelineItem({
 		);
 	}
 	if (item.activityKind === "approval") {
-		return <ApprovalCard activity={item} busy={approvalPending} onDecide={onDecide} handledBelow={item.sequence === answeredBelow} />;
+		return <ApprovalCard activity={item} busy={approvalPending} onDecide={onDecide} handledBelow={handledBelow || forOthers} />;
 	}
 	if (item.activityKind === "user_input") {
 		if (question?.id === item.id) return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} onResolve={question.onResolve} /></View>;
-		if (question && item.status === "pending") return null;
+		if (question && item.status === "pending" && !forOthers) return null;
 		if (inOrchestratorTurn && item.status !== "pending") return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
 		if (item.status !== "pending") return <AnsweredRequest activity={item} harness={harness} />;
-		return <UserInputCard activity={item} busy={inputPending} onResolve={onResolveInput} handledBelow={item.sequence === answeredBelow} />;
+		return <UserInputCard activity={item} busy={inputPending} onResolve={onResolveInput} handledBelow={handledBelow || forOthers} />;
 	}
 	if (item.activityKind === "system" && item.detail?.event === "compaction") {
 		return <CompactionMarker activity={item} />;

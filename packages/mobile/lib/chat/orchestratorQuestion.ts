@@ -85,9 +85,9 @@ function newestQuestion(items: readonly ConversationItem[]): ConversationActivit
 	}, undefined);
 }
 
-/** The open question an orchestrator's chat asks in the conversation, instead of over the message box. */
-export function questionInChat(snapshot: ConversationSnapshot | undefined, orchestratorChat: boolean): ConversationActivity | undefined {
-	const input = orchestratorChat && snapshot ? newestQuestion(snapshot.items) : undefined;
+/** The open question an orchestrator's chat asks in the conversation, instead of over the message box. `others` are requests only someone else may answer. */
+export function questionInChat(snapshot: ConversationSnapshot | undefined, orchestratorChat: boolean, others?: ReadonlySet<number>): ConversationActivity | undefined {
+	const input = orchestratorChat && snapshot ? newestQuestion(others?.size ? snapshot.items.filter((item) => !others.has(item.sequence)) : snapshot.items) : undefined;
 	return input?.requestId && cardQuestions(input, snapshot?.harness) ? input : undefined;
 }
 

@@ -45,7 +45,8 @@ export type SharedDraftState = {
 	/** They keep it to themselves: others see only that they are typing. */
 	hidden: boolean;
 	setHidden(hidden: boolean): void;
-	noteDraft(text: string, caret?: number): void;
+	/** `restored` is text the field put back from an earlier visit, which its writer did not type for the people here now. */
+	noteDraft(text: string, caret?: number, restored?: boolean): void;
 };
 
 export function useSharedDraft({ client, orgId, sessionId, active }: Where & { active: boolean }): SharedDraftState {
@@ -54,13 +55,24 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 	const typedAt = useRef(0);
 	const publishTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	const [writing, setWriting] = useState(false);
+	const [writingIn, setWritingIn] = useState<string>();
 	const opened = useRef<string | undefined>(undefined);
 	// Hidden unless this person chose to share: a field that cannot report pastes may show a short password.
 	const [choice, setChoice] = useState<boolean>();
 	const hidden = choice ?? true;
 	const now = useRef({ active, hidden });
 	now.current = { active, hidden };
+	// Another session's draft starts afresh, before its field can add to this one's.
+	const drafting = useRef(sessionId);
+	if (drafting.current !== sessionId) {
+		drafting.current = sessionId;
+		draft.current = keptDrafts.get(sessionId) ?? EMPTY_SHARED_DRAFT;
+		caret.current = 0;
+		typedAt.current = 0;
+		clearTimeout(publishTimer.current);
+		clearTimeout(idleTimer.current);
+		publishTimer.current = undefined;
+	}
 	useEffect(() => {
 		let gone = false;
 		void AsyncStorage.getItem(HIDDEN_KEY).catch(() => null).then((stored) => { if (!gone) setChoice((current) => current ?? stored !== "0"); });
@@ -121,10 +133,10 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 		};
 	}, [publish, sessionId]);
 
-	const noteDraft = useCallback((text: string, position?: number) => {
+	const noteDraft = useCallback((text: string, position?: number, fromEarlier = false) => {
 		const edited = text !== draft.current.text;
 		// Text this visit has not seen written may hold a paste.
-		const restored = !keptDrafts.has(sessionId) && text.length >= PASTE_CHARS;
+		const restored = text !== "" && (fromEarlier ? edited : !keptDrafts.has(sessionId) && text.length >= PASTE_CHARS);
 		// What someone wrote while alone was not meant for whoever opens the session next.
 		const writtenAlone = edited && !now.current.active && text !== "";
 		draft.current = restored || writtenAlone
@@ -132,7 +144,7 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 			: editSharedDraft(draft.current, text, PASTE_CHARS);
 		if (text !== "" || keptDrafts.has(sessionId)) keptDrafts.set(sessionId, draft.current);
 		caret.current = Math.min(position ?? text.length, text.length);
-		setWriting(text.trim() !== "");
+		setWritingIn(text.trim() !== "" ? sessionId : undefined);
 		if (text.trim() === "") {
 			clearTimeout(idleTimer.current);
 			void publish();
@@ -161,7 +173,7 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 		setChoice(next);
 		void AsyncStorage.setItem(HIDDEN_KEY, next ? "1" : "0").catch(() => undefined);
 	}, []);
-	return { writing, hidden, setHidden, noteDraft };
+	return { writing: writingIn === sessionId, hidden, setHidden, noteDraft };
 }
 
 /** Whether this person sent the turn, when its message is above the loaded history. */

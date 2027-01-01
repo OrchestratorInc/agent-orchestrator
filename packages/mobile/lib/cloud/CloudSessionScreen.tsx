@@ -59,7 +59,7 @@ import {
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useAppSnapshot } from "../store";
 import type { ConversationItem } from "../chat/types";
-import { WaitingMessagesContext, type WaitingMessages } from "../chat/waitingMessages";
+import { OthersRequestsContext, WaitingMessagesContext, type WaitingMessages } from "../chat/waitingMessages";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { space } from "../tokens";
@@ -774,25 +774,29 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}, [readOnly, sendAnswer]);
 
 	// The blocking request takes the composer's place until it is answered.
-	const chatQuestion = questionInChat(snapshot ?? undefined, Boolean(orchestratorFace));
 	const askedByOthers = (turnId: string | undefined) => Boolean(snapshot?.items.some((item) => item.kind === "message" && item.role === "user" && item.turnId === turnId));
+	const isOwn = (turnId: string | undefined) => Boolean(turnId && ownTurns.has(turnId));
+	const mayBeOwn = (turnId: string | undefined) => directsEveryTurn || isOwn(turnId) || !askedByOthers(turnId);
+	const openRequests = snapshot?.items.filter((item) => item.kind === "activity" && item.status === "pending" && (item.activityKind === "approval" || item.activityKind === "user_input")) ?? [];
+	const chatQuestion = questionInChat(snapshot ?? undefined, Boolean(orchestratorFace), new Set(openRequests.filter((item) => !mayBeOwn(askingTurn(item))).map((item) => item.sequence)));
 	const requestAmong = (answerable: (turnId: string | undefined) => boolean) => requestDockModel(snapshot ? {
 		...snapshot,
-		items: snapshot.items.filter((item) => item.kind !== "activity" || item.status !== "pending" || answerable(item.turnId ?? item.detail?.askedInTurnId)),
+		items: snapshot.items.filter((item) => item.kind !== "activity" || item.status !== "pending" || answerable(askingTurn(item))),
 	} : undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
-	const isOwn = (turnId: string | undefined) => Boolean(turnId && ownTurns.has(turnId));
 	// Someone else's request never hides one this person may answer, or may turn out to.
-	const request = (directsEveryTurn ? null : requestAmong(isOwn) ?? requestAmong((turnId) => isOwn(turnId) || !askedByOthers(turnId))) ?? requestAmong(() => true);
+	const request = (directsEveryTurn ? null : requestAmong(isOwn) ?? requestAmong(mayBeOwn)) ?? requestAmong(() => true);
 	requestSequence.current = request?.sequence;
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
 	// Only whoever sent a turn's message, and the owner, answer what it asks for.
 	const requested = request ? snapshot?.items.find((item) => item.sequence === request.sequence) : undefined;
-	const requestTurnId = requested?.turnId ?? (requested?.kind === "activity" ? requested.detail?.askedInTurnId : undefined);
+	const requestTurnId = askingTurn(requested);
 	// A long turn's message can be above the loaded history: who sent it is read on its own.
-	const directedTurnId = requestTurnId ?? turnLifecycle?.runningTurnId ?? undefined;
+	const directedTurnId = requestTurnId ?? askingTurn(chatQuestion) ?? turnLifecycle?.runningTurnId ?? undefined;
 	const authorLoaded = snapshot?.items.some((item) => item.kind === "message" && item.role === "user" && item.turnId === directedTurnId);
 	const sentEarlier = useSentEarlier({ client, orgId, sessionId, me, turnId: directsEveryTurn || authorLoaded ? undefined : directedTurnId, before: snapshot?.items.find((item) => item.turnId === directedTurnId)?.sequence ?? requested?.sequence });
 	const directsTurn = (turnId: string) => directsEveryTurn || ownTurns.has(turnId) || (sentEarlier && turnId === directedTurnId);
+	const othersRequestsKey = openRequests.filter((item) => !directsTurn(askingTurn(item) ?? "")).map((item) => item.sequence).join();
+	const othersRequests = useMemo(() => othersRequestsKey ? new Set(othersRequestsKey.split(",").map(Number)) : undefined, [othersRequestsKey]);
 	const waitingFor = request && !directsEveryTurn && !(requestTurnId && directsTurn(requestTurnId))
 		? answererNames(snapshot?.items ?? [], requestTurnId, together.people.find((person) => person.userId === conversation.session?.createdByUserId)?.name)
 		: undefined;
@@ -1239,6 +1243,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 						<MessageFileSourceContext.Provider value={fileSource}>
 							<TurnRecoveryContext.Provider value={turnRecovery}>
 							<WaitingMessagesContext.Provider value={waitingMessages}>
+							<OthersRequestsContext.Provider value={othersRequests}>
 							<MessageActionsContext.Provider value={messageActions}>
 							<CloudChatScope value>
 							<ChatTimeline
@@ -1271,6 +1276,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 							/>
 							</CloudChatScope>
 							</MessageActionsContext.Provider>
+							</OthersRequestsContext.Provider>
 							</WaitingMessagesContext.Provider>
 							</TurnRecoveryContext.Provider>
 						</MessageFileSourceContext.Provider>
@@ -1332,7 +1338,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					reader={together.lookingAt ? <SharedDraftReader person={together.lookingAt} draft={together.readDraft} onBack={() => together.lookAt(undefined)} /> : undefined}
 					queuedInChat={waitingInChat}
 					presence={presence}
-					onDraftChange={collaboration ? together.draft.noteDraft : lease.noteDraft}
+					onDraftChange={(text, caret, restored) => {
+						// Noted before it is known whether others are here too, so that what was written until then stays private.
+						together.draft.noteDraft(text, caret, restored);
+						if (!collaboration) lease.noteDraft(text, caret);
+					}}
 					onSendStart={noteSendStart}
 					quoteRequest={quoteRequest?.composerKey === sessionId ? quoteRequest : undefined}
 					onQuoteHandled={quoteHandled}
@@ -1378,6 +1388,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 
 const NO_SKILLS: never[] = [];
 const NO_MODELS: never[] = [];
+
+/** The turn a request belongs to; an async question only remembers the one that asked it. */
+function askingTurn(item: ConversationItem | undefined): string | undefined {
+	return item?.turnId ?? (item?.kind === "activity" ? item.detail?.askedInTurnId : undefined);
+}
 
 /** Who may answer what a turn's agent asks for: whoever sent its message, and the owner while they are here. */
 function answererNames(items: readonly ConversationItem[], turnId: string | undefined, owner: string | undefined): string {

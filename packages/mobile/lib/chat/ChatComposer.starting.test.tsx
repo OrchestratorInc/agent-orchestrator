@@ -114,3 +114,11 @@ it("keeps a long account name to one line, so the pill does not grow for the swi
 	await act(async () => { renderer = create(<ChatComposer {...props("completed")} switchingAccount="alexandra.montgomery@northwind-example.com" />); });
 	expect(field().props.placeholder).toBe("Switching to alexandra.montgomery@…");
 });
+
+it("says that a draft it restored is not being typed now", async () => {
+	storage.getItem.mockResolvedValueOnce("4821");
+	const onDraftChange = vi.fn();
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} machine="phone" onDraftChange={onDraftChange} />); });
+	act(() => field().props.onChangeText("4821 ok"));
+	expect(onDraftChange.mock.calls.map(([text, , restored]) => [text, restored])).toEqual([["", false], ["4821", true], ["4821 ok", false]]);
+});
