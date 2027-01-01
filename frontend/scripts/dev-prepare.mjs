@@ -335,7 +335,7 @@ function reuseDaemon(binary, platform) {
 // Bring node_modules back in line first: dev:warm clones a cached install for
 // this lockfile, or runs npm ci.
 function ensureDependencies({ dryRun, env }) {
-	const patchScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "patch-pierre-diffs.mjs");
+	const patchScript = path.join(frontend, "scripts", "patch-pierre-diffs.mjs");
 	const applyPatch = () => {
 		if (dryRun || !existsSync(patchScript)) return true;
 		const result = spawnSync(process.execPath, [patchScript], { cwd: frontend, env, stdio: "inherit", windowsHide: true });
