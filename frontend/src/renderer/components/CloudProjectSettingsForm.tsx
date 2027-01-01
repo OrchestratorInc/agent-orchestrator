@@ -207,24 +207,24 @@ function PullRequestApprovalSwitch({ project, locked }: { project: CloudCpProjec
 		// Takes no signal: leaving the page would end the read below with the placeholder as its answer.
 		queryFn: async () => {
 			const response = await client.getProject(project.orgId, project.id, { signal: AbortSignal.timeout(APPROVAL_READ_TIMEOUT_MS) });
-			return response.project.config?.allowPullRequestApproval ?? false;
+			return response.project.config?.allowPullRequestApprovalAndMerge ?? false;
 		},
 		staleTime: 0,
 		gcTime: Infinity,
 		retry: false,
 	};
-	const allowed = useQuery({ ...approvals, initialData: project.config?.allowPullRequestApproval ?? false });
+	const allowed = useQuery({ ...approvals, initialData: project.config?.allowPullRequestApprovalAndMerge ?? false });
 	const mutationKey = ["cloud-project-approvals-save", baseUrl, project.orgId, project.id];
 	const saving = useMutationState({ filters: { mutationKey, status: "pending" }, select: (mutation) => mutation.state.variables === true });
 	const save = useMutation({
 		mutationKey,
-		mutationFn: (allowPullRequestApproval: boolean) => client.updateProjectSettings(project.orgId, project.id, { config: { allowPullRequestApproval } }),
+		mutationFn: (allowPullRequestApprovalAndMerge: boolean) => client.updateProjectSettings(project.orgId, project.id, { config: { allowPullRequestApprovalAndMerge } }),
 		onSuccess: async (response) => {
 			await queryClient.cancelQueries({ queryKey: approvals.queryKey });
-			const allowPullRequestApproval = response.project.config?.allowPullRequestApproval ?? false;
-			queryClient.setQueryData(approvals.queryKey, allowPullRequestApproval);
+			const allowPullRequestApprovalAndMerge = response.project.config?.allowPullRequestApprovalAndMerge ?? false;
+			queryClient.setQueryData(approvals.queryKey, allowPullRequestApprovalAndMerge);
 			queryClient.setQueryData<CloudCpProject>(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), (current) =>
-				current && { ...current, config: { ...current.config, allowPullRequestApproval } });
+				current && { ...current, config: { ...current.config, allowPullRequestApprovalAndMerge } });
 		},
 		onError: async (error, wanted) => {
 			const forbidden = error instanceof CloudCpError && error.status === 403 && error.code === "forbidden";
@@ -242,7 +242,7 @@ function PullRequestApprovalSwitch({ project, locked }: { project: CloudCpProjec
 	const label = t("settings.project.pullRequestApproval");
 	return <SettingsRow label={label} description={t("settings.project.pullRequestApprovalDescription")}>
 		<Switch id="project-pull-request-approval" aria-label={label} disabled={locked || saving.length > 0 || allowed.isFetching}
-			checked={saving.includes(true) || allowed.data || (allowed.isError && project.config?.allowPullRequestApproval === true)}
+			checked={saving.includes(true) || allowed.data || (allowed.isError && project.config?.allowPullRequestApprovalAndMerge === true)}
 			onCheckedChange={(checked) => save.mutate(checked)} />
 	</SettingsRow>;
 }

@@ -830,12 +830,12 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
 	});
 
-	describe("letting agents approve pull requests", () => {
-		const label = "Allow agents to approve pull requests";
+	describe("letting agents approve and merge pull requests", () => {
+		const label = "Allow agents to approve and merge pull requests";
 		const serve = (role: string, features: string[]) => mocks.me.mockResolvedValue({ organizations: [{ id: "org", name: "Org", role }], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features } });
 
-		it("is not shown while the control plane does not offer it", async () => {
-			serve("owner", []);
+		it.each([[], ["project.pullRequestApproval"]].map(features => ({ features })))("is hidden without the combined permission ($features)", async ({ features }) => {
+			serve("owner", features);
 			mount("general");
 			await screen.findByRole("switch", { name: "Add Orchestrator as a commit co-author" });
 			await waitFor(() => expect(mocks.me).toHaveBeenCalled());
@@ -843,22 +843,22 @@ describe("Cloud project settings", () => {
 		});
 
 		it("is off until an owner or admin turns it on, and can be turned off again", async () => {
-			serve("admin", ["project.pullRequestApproval"]);
+			serve("admin", ["project.pullRequestApprovalAndMerge"]);
 			mount("general");
 			const toggle = await screen.findByRole("switch", { name: label });
 			expect(toggle).not.toBeChecked();
 			await userEvent.click(toggle);
-			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApproval: true } }));
+			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApprovalAndMerge: true } }));
 			await userEvent.click(toggle);
-			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApproval: false } }));
+			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApprovalAndMerge: false } }));
 		});
 
 		it("goes back, saying why, and locks when the server refuses it, without holding back another edit", async () => {
-			serve("admin", ["project.pullRequestApproval"]);
+			serve("admin", ["project.pullRequestApprovalAndMerge"]);
 			const save = mocks.patch.getMockImplementation()!;
 			mocks.patch.mockImplementation(async (org: string, id: string, patch: CloudCpProjectSettingsRequest) => {
-				if (patch.config?.allowPullRequestApproval === undefined) return save(org, id, patch);
-				serve("member", ["project.pullRequestApproval"]);
+				if (patch.config?.allowPullRequestApprovalAndMerge === undefined) return save(org, id, patch);
+				serve("member", ["project.pullRequestApprovalAndMerge"]);
 				throw new CloudCpError("You do not have permission to perform this action.", { status: 403, code: "forbidden" });
 			});
 			useUiStore.setState({ globalToast: null, globalToasts: [] });
@@ -872,12 +872,12 @@ describe("Cloud project settings", () => {
 			expect(toggle).not.toBeChecked();
 			expect(coAuthor).not.toBeChecked();
 			expect(useUiStore.getState().globalToast).toMatchObject({
-				title: "Only an organization owner or admin can let agents approve pull requests, so this setting was not changed.", tone: "error",
+				title: "Only an organization owner or admin can allow agents to approve and merge pull requests. The setting was not changed.", tone: "error",
 			});
 		});
 
 		it("shows what the server has when the answer to turning it on is lost", async () => {
-			serve("admin", ["project.pullRequestApproval"]);
+			serve("admin", ["project.pullRequestApprovalAndMerge"]);
 			const save = mocks.patch.getMockImplementation()!;
 			mocks.patch.mockImplementationOnce(async (org: string, id: string, patch: CloudCpProjectSettingsRequest) => {
 				await save(org, id, patch);
@@ -889,12 +889,12 @@ describe("Cloud project settings", () => {
 			await waitFor(() => expect(toggle).toBeEnabled());
 			expect(toggle).toBeChecked();
 			await userEvent.click(toggle);
-			await waitFor(() => expect(project.config.allowPullRequestApproval).toBe(false));
+			await waitFor(() => expect(project.config.allowPullRequestApprovalAndMerge).toBe(false));
 		});
 
 		it.each([false, true])("never claims off while the server cannot say so (was on: %s)", async (allowed) => {
-			project.config = { ...project.config, allowPullRequestApproval: allowed };
-			serve("admin", ["project.pullRequestApproval"]);
+			project.config = { ...project.config, allowPullRequestApprovalAndMerge: allowed };
+			serve("admin", ["project.pullRequestApprovalAndMerge"]);
 			useUiStore.setState({ globalToast: null, globalToasts: [] });
 			mount("general");
 			const toggle = await screen.findByRole("switch", { name: label });
@@ -906,13 +906,13 @@ describe("Cloud project settings", () => {
 			expect(toggle).toBeChecked();
 			expect(useUiStore.getState().globalToast?.title).toMatch(/^Could not confirm this change/);
 			await userEvent.click(toggle);
-			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApproval: false } }));
+			await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowPullRequestApprovalAndMerge: false } }));
 			await waitFor(() => expect(toggle).not.toBeChecked());
 		});
 
 		it("keeps showing on while a failed change to off is being checked, for a limited time, and the form stays usable", async () => {
-			project.config = { ...project.config, allowPullRequestApproval: true };
-			serve("admin", ["project.pullRequestApproval"]);
+			project.config = { ...project.config, allowPullRequestApprovalAndMerge: true };
+			serve("admin", ["project.pullRequestApprovalAndMerge"]);
 			const deadline = new AbortController();
 			const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
 			try {
@@ -940,8 +940,8 @@ describe("Cloud project settings", () => {
 		const showSection = (view: ReturnType<typeof mount>, section: "general" | "agents") => view.rerender(<QueryClientProvider client={queryClient}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section={section} onSaveState={vi.fn()} /></TooltipProvider></QueryClientProvider>);
 
 		it("stays on and locked until off is confirmed, also when the page is left and opened again", async () => {
-			project.config = { ...project.config, allowPullRequestApproval: true };
-			serve("admin", ["project.pullRequestApproval"]);
+			project.config = { ...project.config, allowPullRequestApprovalAndMerge: true };
+			serve("admin", ["project.pullRequestApprovalAndMerge"]);
 			const save = mocks.patch.getMockImplementation()!;
 			let answer: (() => void) | undefined;
 			mocks.patch.mockImplementationOnce((org: string, id: string, patch: CloudCpProjectSettingsRequest) => new Promise((resolve) => { answer = () => resolve(save(org, id, patch)); }));
@@ -971,8 +971,8 @@ describe("Cloud project settings", () => {
 			{ wanted: true, applied: false, title: "Save failed" },
 			{ wanted: false, applied: true, title: undefined },
 		])("tells what the server answered when the page is left during the check (turned on: $wanted)", async ({ wanted, applied, title }) => {
-			project.config = { ...project.config, allowPullRequestApproval: !wanted };
-			serve("admin", ["project.pullRequestApproval"]);
+			project.config = { ...project.config, allowPullRequestApprovalAndMerge: !wanted };
+			serve("admin", ["project.pullRequestApprovalAndMerge"]);
 			useUiStore.setState({ globalToast: null, globalToasts: [] });
 			const view = mount("general");
 			const toggle = await screen.findByRole("switch", { name: label });
@@ -995,13 +995,13 @@ describe("Cloud project settings", () => {
 		});
 
 		it("shows on when its own read fails but the project says on", async () => {
-			serve("admin", ["project.pullRequestApproval"]);
+			serve("admin", ["project.pullRequestApprovalAndMerge"]);
 			const view = mount("general");
 			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeEnabled());
 			expect(screen.getByRole("switch", { name: label })).not.toBeChecked();
 			showSection(view, "agents");
 			await waitFor(() => expect(screen.queryByRole("switch", { name: label })).not.toBeInTheDocument());
-			project = { ...project, config: { ...project.config, allowPullRequestApproval: true } };
+			project = { ...project, config: { ...project.config, allowPullRequestApprovalAndMerge: true } };
 			await act(() => queryClient.refetchQueries({ queryKey: ["cloud-project-settings"] }));
 			mocks.get.mockRejectedValue(new CloudCpError("offline", { status: 0, code: "network" }));
 			showSection(view, "general");
@@ -1010,7 +1010,7 @@ describe("Cloud project settings", () => {
 		});
 
 		it("is not put back by a late answer to another save", async () => {
-			serve("admin", ["project.pullRequestApproval"]);
+			serve("admin", ["project.pullRequestApprovalAndMerge"]);
 			mocks.orgCoderConfig = { baseUrl: "https://coder.test", templateId: "tpl-1" };
 			const save = mocks.patch.getMockImplementation()!;
 			let answer: (() => void) | undefined;
@@ -1024,14 +1024,14 @@ describe("Cloud project settings", () => {
 			await waitFor(() => expect(answer).toBeDefined());
 			const toggle = screen.getByRole("switch", { name: label });
 			await userEvent.click(toggle);
-			await waitFor(() => expect(project.config.allowPullRequestApproval).toBe(true));
+			await waitFor(() => expect(project.config.allowPullRequestApprovalAndMerge).toBe(true));
 			await act(async () => answer?.());
 			await waitFor(() => expect(queryClient.isMutating()).toBe(0));
 			expect(toggle).toBeChecked();
 		});
 
 		it("goes by the role in the project's organization, not in the active one", async () => {
-			const offering = { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: ["project.pullRequestApproval"] };
+			const offering = { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: ["project.pullRequestApprovalAndMerge"] };
 			mocks.me.mockResolvedValue({ activeOrganizationId: "active", organizations: [{ id: "active", name: "Active", role: "owner", offering }, { id: "org", name: "Project's", role: "member", offering }] });
 			mount("general");
 			await screen.findByRole("switch", { name: label });
@@ -1040,7 +1040,7 @@ describe("Cloud project settings", () => {
 		});
 
 		it("is locked for a member", async () => {
-			serve("member", ["project.pullRequestApproval"]);
+			serve("member", ["project.pullRequestApprovalAndMerge"]);
 			mount("general");
 			await screen.findByRole("switch", { name: label });
 			await waitFor(() => expect(queryClient.isFetching()).toBe(0));
