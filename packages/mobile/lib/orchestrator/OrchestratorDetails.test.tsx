@@ -96,6 +96,8 @@ describe("OrchestratorDetails", () => {
 		expect(backend.saveIdentity).toHaveBeenLastCalledWith("release", { objective: "Ship faster." });
 		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Ship hourly");
 		expect(tree.root.findAllByProps({ testID: "details-routine-rt_1" })).not.toHaveLength(0);
+		const schedule = tree.root.findAll((node) => (node.type as unknown) === "Text" && node.props.children === "Every day at 9:00")[0];
+		expect(schedule?.props.numberOfLines).toBeUndefined();
 		backend.listRoutines.mockResolvedValue([]);
 
 		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("   "));

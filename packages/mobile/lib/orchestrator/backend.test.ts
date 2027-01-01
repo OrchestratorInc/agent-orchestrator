@@ -10,7 +10,7 @@ vi.mock("../cloud/mapping", async (original) => ({ ...(await original<typeof imp
 
 import { CloudError } from "../cloud/errors";
 import { CLOUD_AGENT_NEEDED } from "./ensureChat";
-import { canManageCloudOrchestrator, cloudOrchestrators, sameTimeZone } from "./backend";
+import { canManageCloudOrchestrator, cloudOrchestrators } from "./backend";
 
 const input = { name: "QA", color: "blue.drummer", objective: "Test it.", objectiveTemplate: "qa-engineer" };
 const backendWith = (client: object, features: string[] = []) => cloudOrchestrators({ client: client as never, orgId: "org", connections: [], features, scoped: () => ({ upsertProject: vi.fn() }) });
@@ -72,11 +72,5 @@ describe("Cloud orchestrators", () => {
 		expect(canManageCloudOrchestrator({ privateOrchestrator: true }, "member")).toBe(true);
 		expect(canManageCloudOrchestrator({}, "member")).toBe(false);
 		expect(canManageCloudOrchestrator({}, "admin")).toBe(true);
-	});
-
-	it("knows one zone by its old and new names", () => {
-		expect(sameTimeZone("Asia/Calcutta", "Asia/Kolkata")).toBe(true);
-		expect(sameTimeZone("Asia/Calcutta", "Europe/Berlin")).toBe(false);
-		expect(sameTimeZone("Africa/Casablanca", "Africa/Lagos")).toBe(false);
 	});
 });

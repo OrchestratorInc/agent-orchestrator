@@ -4,6 +4,7 @@
 import * as Crypto from "expo-crypto";
 import { useMemo } from "react";
 import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getProjects, listProjectRepos, listProjectRoutines, removeProjectRepo, setOrchestratorAgent, setOrchestratorIdentity, setRoutinePaused, type NewOrchestratorInput, type OrchestratorRoutine, type ProjectInfo } from "../api";
+import { routineScheduleText } from "./routineSchedule";
 import { defaultCloudAgent } from "../cloud/agents";
 import { useCloud, type CloudScopedWrites } from "../cloud/CloudProvider";
 import { collectPages, type CloudClient } from "../cloud/client";
@@ -59,7 +60,8 @@ export function machineOrchestrators(config: ServerConfig): OrchestratorBackend 
 		listRepos: async (projectId) => (await listProjectRepos(config, projectId)).map(({ name, path, fixed }) => ({ name, fixed, ...(path ? { source: path } : {}) })),
 		addRepo: (projectId, path) => addProjectRepo(config, projectId, path),
 		removeRepo: (projectId, name) => removeProjectRepo(config, projectId, name),
-		listRoutines: (projectId) => listProjectRoutines(config, projectId),
+		listRoutines: async (projectId) => (await listProjectRoutines(config, projectId))
+			.map(({ timezone, ...routine }) => ({ ...routine, scheduleText: routineScheduleText({ scheduleText: routine.scheduleText, timezone }) })),
 		setRoutinePaused: (projectId, routineId, paused) => setRoutinePaused(config, projectId, routineId, paused),
 	};
 }
@@ -138,32 +140,13 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 			}
 		},
 		removeRepo: async (projectId, name) => { await client.removeProjectRepository(orgId, projectId, name); },
-		listRoutines: async (projectId) => {
-			const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-			return (await client.listProjectRoutines(orgId, projectId)).routines
-				.filter((routine) => !routine.objectiveManaged)
-				.map(({ id, name, scheduleText, timezone, paused, lastResult }) => ({
-					id, name, paused, ...(lastResult ? { lastResult } : {}),
-					scheduleText: !timezone || sameTimeZone(timezone, here) ? scheduleText : `${scheduleText} (${timezone})`,
-				}));
-		},
+		listRoutines: async (projectId) => (await client.listProjectRoutines(orgId, projectId)).routines
+			.filter((routine) => !routine.objectiveManaged)
+			.map(({ id, name, scheduleText, timezone, paused, lastResult }) => ({
+				id, name, paused, ...(lastResult ? { lastResult } : {}), scheduleText: routineScheduleText({ scheduleText, timezone }),
+			})),
 		setRoutinePaused: async (projectId, routineId, paused) => { await client.pauseProjectRoutine(orgId, projectId, routineId, paused); },
 	};
-}
-
-const WEEK_MS = 7 * 24 * 60 * 60_000;
-
-/** The same clock all year, so the old and new names of one zone (Asia/Calcutta, Asia/Kolkata) match. */
-export function sameTimeZone(a: string, b: string): boolean {
-	if (a === b) return true;
-	const clock = (timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
-	try {
-		const [first, second, now] = [clock(a), clock(b), Date.now()];
-		// Every week, not two dates: Morocco leaves its usual offset for Ramadan alone.
-		return Array.from({ length: 53 }, (_, week) => now + week * WEEK_MS).every((at) => first.format(at) === second.format(at));
-	} catch {
-		return false;
-	}
 }
 
 /** Orchestrator Cloud's orchestrators, once signed in. */
