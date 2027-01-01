@@ -1411,10 +1411,12 @@ function ChatWorkspaceContent({
 	// its surviving agent itself. Until it settles, "stopped" is not a state to act on.
 	const startupReconnecting = snapshot.controller.state === "stopped" && !resumingAgent && !terminated &&
 		session?.statusReadiness === "checking";
+	// The daemon can stop the agent before the switch it accepted is reported here.
+	const accountSwitching = Boolean(agentSwitch?.account?.switching);
 	// The controller is really gone: not a handoff, a wake, a resume or a restart
 	// the daemon is still reconnecting. The stopped banner shows on exactly this.
 	const controllerStopped = snapshot.controller.state === "stopped" &&
-		!(controllerTransitioning || agentResuming || suppressStopped || resumingAgent || startupReconnecting);
+		!(controllerTransitioning || accountSwitching || agentResuming || suppressStopped || resumingAgent || startupReconnecting);
 	// A running turn cannot be running without a controller: it settles instead of
 	// spinning forever (#6064).
 	const turn = activeTurn(snapshot, { controllerStopped });
@@ -3132,7 +3134,7 @@ function ChatWorkspaceContent({
 		quietConnect: loadingQuietly || (Boolean(openingStartedAt) && !firstTurnSettled(snapshot)),
 		provisionState: orchestratorStarting ? "provisioning" : session?.provisionState,
 		needsResume: session?.needsResume,
-		transitioning: controllerTransitioning || agentResuming,
+		transitioning: controllerTransitioning || accountSwitching || agentResuming,
 		automaticWakePending: suppressStopped,
 		reconnecting: startupReconnecting,
 		// A hidden notice must not keep re-checking: that would resume an archived chat unasked.
@@ -3700,7 +3702,7 @@ function ChatWorkspaceContent({
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: orchestratorBlocksComposer
 												? setupPlaceholder
-												: accountMoving
+												: accountMoving || accountSwitching
 												? t("chat.accountSwitching")
 												: controllerTransitioning || newWorkDisabled
 												? ""
