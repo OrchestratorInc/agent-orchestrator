@@ -8103,7 +8103,7 @@ export function Timeline({
 								turn.turnId &&
 								retryControl &&
 								retryableTurn &&
-								turn.turnId !== composerRecoveryTurnId &&
+								!(composerRecoveryTurnId && (turn.turnId === composerRecoveryTurnId || retryableTurn.usageLimit)) &&
 									turn.outcome?.state === "failed"
 									? {
 											onRetry: () => {
