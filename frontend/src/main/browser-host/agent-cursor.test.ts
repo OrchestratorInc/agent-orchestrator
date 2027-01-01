@@ -121,12 +121,24 @@ describe("createAgentCursor", () => {
 		expect(page.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
 	});
 
-	it("hides the cursor around screenshots only when shown, and handles overlapping captures", async () => {
+	it("suspends new activity even when capture starts hidden, and skips the frame wait", async () => {
 		const { page, mouse, cursor, sendCommand, events } = fakePage();
-		await cursor.debugger.sendCommand("Page.captureScreenshot");
+		const finishHidden = Promise.withResolvers<string>();
+		sendCommand.mockReturnValueOnce(finishHidden.promise);
+		const hiddenShot = cursor.debugger.sendCommand("Page.captureScreenshot");
 		expect(page.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+		expect(events()).toEqual([{ seq: 1, kind: "suspend", hidden: true }]);
+		// Mid-capture mouse activity arrives after suspend:true, so the overlay mounts hidden.
+		void mouse("mouseMoved");
+		finishHidden.resolve("ok");
+		await expect(hiddenShot).resolves.toBe("ok");
+		expect(events()).toEqual([
+			{ seq: 1, kind: "suspend", hidden: true },
+			{ seq: 2, kind: "move", x: 10, y: 20 },
+			{ seq: 3, kind: "suspend", hidden: false },
+		]);
 
-		await mouse("mouseMoved");
+		// Overlapping captures keep suspension active until every capture settles.
 		const finishA = Promise.withResolvers<string>();
 		const finishB = Promise.withResolvers<string>();
 		const a = cursor.hiddenDuring(() => finishA.promise);
@@ -134,19 +146,16 @@ describe("createAgentCursor", () => {
 		await Promise.resolve();
 		await Promise.resolve();
 		expect(page.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(1);
-		expect(events().filter((e) => e.kind === "suspend")).toEqual([{ seq: 2, kind: "suspend", hidden: true }]);
+		const suspendsBefore = events().filter((e) => e.kind === "suspend");
+		expect(suspendsBefore.at(-1)).toMatchObject({ kind: "suspend", hidden: true });
 
 		finishA.resolve("a");
 		await expect(a).resolves.toBe("a");
-		// Still hidden while capture B is in flight.
-		expect(events().filter((e) => e.kind === "suspend")).toHaveLength(1);
+		expect(events().filter((e) => e.kind === "suspend")).toHaveLength(suspendsBefore.length);
 
 		finishB.resolve("b");
 		await expect(b).resolves.toBe("b");
-		expect(events().filter((e) => e.kind === "suspend")).toEqual([
-			{ seq: 2, kind: "suspend", hidden: true },
-			{ seq: 3, kind: "suspend", hidden: false },
-		]);
+		expect(events().filter((e) => e.kind === "suspend").at(-1)).toMatchObject({ kind: "suspend", hidden: false });
 
 		// Page.captureScreenshot itself hides before calling real.sendCommand.
 		sendCommand.mockClear();
@@ -157,16 +166,22 @@ describe("createAgentCursor", () => {
 		);
 	});
 
-	it("hard-clears a fading cursor before a screenshot and still captures if hiding hangs", async () => {
+	it("hard-clears a fading cursor, captures if hiding hangs, and restores visibility if a timed-out hide finishes late", async () => {
 		vi.useFakeTimers();
 		const { page, mouse, cursor, events } = fakePage();
 		await mouse("mouseMoved");
 		cursor.fade();
-		page.executeJavaScriptInIsolatedWorld.mockReturnValue(new Promise(() => {}));
+		const lateScript = Promise.withResolvers<undefined>();
+		page.executeJavaScriptInIsolatedWorld.mockReturnValue(lateScript.promise);
 		const shot = cursor.debugger.sendCommand("Page.captureScreenshot");
 		await vi.advanceTimersByTimeAsync(400);
 		await expect(shot).resolves.toBe("result");
 		expect(events().map((e) => e.kind)).toEqual(["move", "fade", "clear", "suspend", "suspend"]);
+
+		// Late rAF completes after capture resumed -> re-sends suspend:false so the cursor is not stuck hidden.
+		lateScript.resolve(undefined);
+		await Promise.resolve();
+		expect(events().at(-1)).toMatchObject({ kind: "suspend", hidden: false });
 	});
 });
 
@@ -367,5 +382,17 @@ describe("browser-view-host agent cursor wiring", () => {
 		expect(page.executeJavaScriptInIsolatedWorld.mock.invocationCallOrder[0]!).toBeLessThan(
 			page.capturePage.mock.invocationCallOrder[0]!,
 		);
+
+		// A timed-out annotation capture still releases cursor suspension so future activity is visible.
+		vi.useFakeTimers();
+		try {
+			page.capturePage.mockImplementationOnce(() => new Promise(() => {}));
+			const timedOut = handlers.get("browser:annotation:capture")!({ sender: { id: page.id } });
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(await timedOut).toBe(false);
+			expect(page.cursorEvents().filter((e) => e.kind === "suspend").at(-1)).toMatchObject({ hidden: false });
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

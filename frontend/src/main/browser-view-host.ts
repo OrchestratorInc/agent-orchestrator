@@ -3540,15 +3540,16 @@ export function createBrowserViewHost(
     try {
       const contents = entry.view.webContents;
       const timedOut = Symbol("annotation-snapshot-timeout");
+      let timer: ReturnType<typeof setTimeout> | undefined;
       // The picker's highlight stays on screen until the page draws without it.
       const capture = () =>
-        contents.executeJavaScript(TWO_FRAMES).catch(() => undefined).then(() => contents.capturePage());
-      const image = await Promise.race([
-        entry.agentCursor?.hiddenDuring(capture) ?? capture(),
-        new Promise<typeof timedOut>((resolve) => {
-          setTimeout(() => resolve(timedOut), ANNOTATION_SNAPSHOT_TIMEOUT_MS);
-        }),
-      ]);
+        Promise.race([
+          contents.executeJavaScript(TWO_FRAMES).catch(() => undefined).then(() => contents.capturePage()),
+          new Promise<typeof timedOut>((resolve) => {
+            timer = setTimeout(() => resolve(timedOut), ANNOTATION_SNAPSHOT_TIMEOUT_MS);
+          }),
+        ]).finally(() => clearTimeout(timer));
+      const image = await (entry.agentCursor?.hiddenDuring(capture) ?? capture());
       if (image === timedOut || image.isEmpty()) return undefined;
       return image;
     } catch {
@@ -3584,8 +3585,12 @@ export function createBrowserViewHost(
     throwIfAborted(signal);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
-    try {
-      return await new Promise<NativeImage>((resolve, reject) => {
+    const capture = () =>
+      new Promise<NativeImage>((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"));
+          return;
+        }
         timer = setTimeout(
           () =>
             reject(
@@ -3601,9 +3606,10 @@ export function createBrowserViewHost(
             browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"),
           );
         signal?.addEventListener("abort", onAbort, { once: true });
-        const capture = () => entry.view.webContents.capturePage();
-        void (entry.agentCursor?.hiddenDuring(capture) ?? capture()).then(resolve, reject);
+        void entry.view.webContents.capturePage().then(resolve, reject);
       });
+    try {
+      return await (entry.agentCursor?.hiddenDuring(capture) ?? capture());
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       if (onAbort) signal?.removeEventListener("abort", onAbort);

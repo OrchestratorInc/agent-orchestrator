@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentCursorEvent } from "./shared/browser-agent-cursor";
 
@@ -159,5 +161,15 @@ describe("agent cursor overlay", () => {
 
 		window.dispatchEvent(new Event("pagehide"));
 		expect(hosts()).toHaveLength(0);
+	});
+
+	it("mirrors the brand colour tokens from styles/tokens.css", () => {
+		send({ kind: "move", x: 10, y: 10 });
+		flushFrame();
+		const tokens = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
+		const token = (name: string) => tokens.match(new RegExp(`${name}:\\s*([^;]+);`))![1]!.trim();
+		const css = sheets.at(-1)!;
+		expect(css).toContain(`--cursor-brand:${token("--color-brand-logo")}`);
+		expect(css).toContain(`--cursor-fg:${token("--color-brand-logo-foreground")}`);
 	});
 });

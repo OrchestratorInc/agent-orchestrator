@@ -2,27 +2,33 @@ import { ipcRenderer, webFrame } from "electron";
 import { cssEase, EASE_OUT, MOTION_MS } from "./renderer/lib/motion";
 import { AGENT_CURSOR_CHANNEL, AGENT_CURSOR_HOST_ATTRIBUTE, type AgentCursorEvent } from "./shared/browser-agent-cursor";
 
-// Points closer together than this are one path (a drag or multi-point move).
+// Events closer together than this belong to one path (a drag or multi-point move).
 const PATH_GAP_MS = 40;
-const RIPPLE_MS = 360;
 const MAX_ACTIVE_RIPPLES = 2;
 const SVG = "http://www.w3.org/2000/svg";
 const ARROW_PATH = "M2 2 L8.2 19 L11.1 11.1 L19 8.2 Z";
 const EASE = cssEase(EASE_OUT);
+// Mirror --color-brand-logo and --color-brand-logo-foreground from styles/tokens.css;
+// agent-cursor-overlay.test.ts fails if they drift.
+const BRAND_COLOR = "#338ad3";
+const BRAND_FOREGROUND = "#ffffff";
 
 // Adopted, not a <style> element: a page's CSP can block those.
 const STYLES = `
+	:host{--cursor-brand:${BRAND_COLOR};--cursor-fg:${BRAND_FOREGROUND}}
 	.layer{opacity:1;transition:opacity ${MOTION_MS.slow}ms ${EASE}}
 	.layer.fading{opacity:0}
 	.arrow{position:absolute;top:0;left:0;width:22px;height:22px;margin:-2px 0 0 -2px;transform-origin:2px 2px;transition:transform ${MOTION_MS.normal}ms ${EASE}}
-	.arrow.path{transition:transform ${PATH_GAP_MS}ms linear}
+	.arrow.path{transition:transform ${MOTION_MS.quick}ms ${EASE}}
 	.arrow.snap{transition:none}
 	.arrow svg{display:block;width:100%;height:100%;overflow:visible;transform-origin:2px 2px;transition:transform ${MOTION_MS.quick}ms ${EASE}}
 	.arrow.pressed svg{transform:scale(.86)}
-	.ripple{position:absolute;top:0;left:0;width:32px;height:32px;margin:-16px 0 0 -16px;box-sizing:border-box;border:2px solid #338ad3;border-radius:50%;background:rgb(51 138 211 / .22)}
+	.arrow .shadow{fill:none;stroke:rgb(0 0 0 / .28);stroke-width:3.2;stroke-linejoin:round}
+	.arrow .body{fill:var(--cursor-brand);stroke:var(--cursor-fg);stroke-width:1.5;stroke-linejoin:round}
+	.ripple{position:absolute;top:0;left:0;width:32px;height:32px;margin:-16px 0 0 -16px;box-sizing:border-box;border:2px solid var(--cursor-brand);border-radius:50%;background:color-mix(in srgb,var(--cursor-brand) 22%,transparent)}
 	@media (prefers-reduced-motion:reduce){
 		.layer,.arrow,.arrow.path,.arrow svg{transition:none}
-		.ripple{background:#338ad3;border-color:#fff}
+		.ripple{background:var(--cursor-brand);border-color:var(--cursor-fg)}
 	}
 `;
 
@@ -86,11 +92,12 @@ function mount(): boolean {
 	const svg = document.createElementNS(SVG, "svg");
 	svg.setAttribute("viewBox", "0 0 22 22");
 	const shadow = document.createElementNS(SVG, "path");
-	for (const [k, v] of [["d", ARROW_PATH], ["transform", "translate(0 1)"], ["fill", "none"], ["stroke", "rgb(0 0 0 / .28)"], ["stroke-width", "3.2"], ["stroke-linejoin", "round"]])
-		shadow.setAttribute(k, v);
+	shadow.setAttribute("class", "shadow");
+	shadow.setAttribute("d", ARROW_PATH);
+	shadow.setAttribute("transform", "translate(0 1)");
 	const path = document.createElementNS(SVG, "path");
-	for (const [k, v] of [["d", ARROW_PATH], ["fill", "#338ad3"], ["stroke", "#fff"], ["stroke-width", "1.5"], ["stroke-linejoin", "round"]])
-		path.setAttribute(k, v);
+	path.setAttribute("class", "body");
+	path.setAttribute("d", ARROW_PATH);
 	svg.append(shadow, path);
 	arrow.append(svg);
 	layer.append(arrow);
@@ -117,11 +124,10 @@ function spawnRipple(x: number, y: number, scale: number, delay: number): void {
 	const frames = still
 		? [{ opacity: 0.85, transform: `scale(${scale * 0.38})` }, { opacity: 0.85, transform: `scale(${scale * 0.38})` }]
 		: [{ opacity: 1, transform: `scale(${scale * 0.25})` }, { opacity: 0, transform: `scale(${scale})` }];
-	const dur = still ? MOTION_MS.slow : RIPPLE_MS;
 	const done = (): void => { clearTimeout(timer); ripple.remove(); };
-	const timer = setTimeout(done, dur + delay + 100);
+	const timer = setTimeout(done, MOTION_MS.slow + delay + 100);
 	if (typeof ripple.animate === "function") {
-		const anim = ripple.animate(frames, { duration: dur, easing: still ? "linear" : EASE, delay, fill: "forwards" });
+		const anim = ripple.animate(frames, { duration: MOTION_MS.slow, easing: EASE, delay, fill: "forwards" });
 		anim.onfinish = done;
 		anim.oncancel = done;
 	} else {
@@ -141,6 +147,7 @@ function flush(): void {
 		fadeTimer = undefined;
 		layer?.classList.remove("fading");
 	}
+	host!.style.visibility = suspended ? "hidden" : "visible";
 	const scale = zoomScale();
 	lastPos = { x: frame.x, y: frame.y };
 	place(frame.x, frame.y, frame.snap || fresh, frame.onPath, frame.pressed, scale);

@@ -75,19 +75,24 @@ export function createAgentCursor(contents: AgentCursorContents, real: AgentBrow
 		if (contents.isDestroyed?.() || typeof contents.executeJavaScriptInIsolatedWorld !== "function") return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const bounded = new Promise<void>((resolve) => { timer = setTimeout(resolve, HIDE_TIMEOUT_MS); timer.unref?.(); });
+		const script = contents.executeJavaScriptInIsolatedWorld(CAPTURE_WORLD_ID, [{ code: WAIT_HIDDEN_JS }]);
+		// If a timed-out rAF hides the host after capture resumed, restore visibility.
+		void script.then(() => { if (hideDepth === 0) send({ seq: ++seq, kind: "suspend", hidden: false }); }, () => undefined);
 		try {
-			await Promise.race([contents.executeJavaScriptInIsolatedWorld(CAPTURE_WORLD_ID, [{ code: WAIT_HIDDEN_JS }]), bounded]);
+			await Promise.race([script, bounded]);
 		} catch { /* A capture with the cursor in it is better than no capture. */ } finally { clearTimeout(timer); }
 	};
 	const hiddenDuring = async <T>(capture: () => Promise<T>): Promise<T> => {
-		if (state === "hidden" && hideDepth === 0) return capture();
+		const wasVisible = state !== "hidden";
 		if (state === "fading") clear();
 		if (++hideDepth === 1) {
 			send({ seq: ++seq, kind: "suspend", hidden: true });
+			hiding = wasVisible ? waitHidden() : undefined;
+		} else if (wasVisible && !hiding) {
 			hiding = waitHidden();
 		}
 		try {
-			await hiding;
+			if (hiding) await hiding;
 			return await capture();
 		} finally {
 			if (--hideDepth === 0) {
