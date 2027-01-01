@@ -2522,7 +2522,7 @@ export interface paths {
         put?: never;
         /**
          * @deprecated
-         * @description Render links are retired. Use getSessionRender.
+         * @description Use getSessionRender. Servers that have retired render links return 410. The 200 response describes older servers only.
          */
         post: operations["createSessionRenderAccess"];
         delete?: never;
@@ -4301,7 +4301,7 @@ export interface paths {
         };
         /**
          * @deprecated
-         * @description Render links no longer serve pages. Use getSessionRender.
+         * @description Use getSessionRender. Servers that have retired render links return 410 even for previously issued links. The optional parameters and 200, 304 and 401 responses describe older servers only.
          */
         get: operations["getSessionRenderPage"];
         put?: never;
@@ -10018,6 +10018,13 @@ export interface components {
         SessionArtifactAccess: {
             /** @description Path on this control plane ending in "/", for example /api/cloud/v1/artifact-files/<token>/. */
             filesPrefix: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        /** @deprecated */
+        SessionRenderAccess: {
+            /** @description Render access path returned only by legacy servers. */
+            url: string;
             /** Format: date-time */
             expiresAt: string;
         };
@@ -18226,6 +18233,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description A render access path from a legacy server. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRenderAccess"];
+                };
+            };
             410: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -21194,8 +21210,13 @@ export interface operations {
     };
     getSessionRenderPage: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+                source?: components["parameters"]["RenderSource"];
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
             path: {
                 token: string;
             };
@@ -21203,6 +21224,32 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The page, or with source=1 the HTML as the agent wrote it, as text/plain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "text/plain": string;
+                };
+            };
+            /** @description The page has not changed since the given ETag. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The access token is invalid or expired (render_access_invalid). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             410: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
