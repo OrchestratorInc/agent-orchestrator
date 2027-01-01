@@ -164,6 +164,23 @@ describe("Android chat controls row", () => {
 		expect(menu("chat-model").props.expanded).toBe(true);
 	});
 
+	it("uses only the wheel when available and restores the provider menu when it goes away", () => {
+		const onOption = vi.fn(async () => []);
+		const props = { snapshot: snapshot(), models, options: [fast], onSettings: vi.fn(), onOption };
+		const slider = createEffortSliderSwitch();
+		act(() => { renderer = create(<ChatTurnSettingsControl {...props} modelWheel={{ slider }} />); });
+		expect(rows("chat-model")).toHaveLength(0);
+		open("chat-model");
+		expect(slider.isOpen()).toBe(true);
+		open("chat-model");
+		expect(slider.isOpen()).toBe(false);
+		act(() => renderer!.update(<ChatTurnSettingsControl {...props} />));
+		open("chat-model");
+		expect(menu("chat-model").props.expanded).toBe(true);
+		act(() => rows("chat-model").find((row) => row.props.label === "Fast mode")!.props.onClick());
+		expect(onOption).toHaveBeenCalledWith("fast", { enabled: true });
+	});
+
 	// The speedometer lit to the level, which opens the composer's slider.
 	it("draws the effort's speedometer, which opens the composer's slider", () => {
 		const { slider } = render();

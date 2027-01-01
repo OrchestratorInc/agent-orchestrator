@@ -1,3 +1,4 @@
+import { notifyManager } from "@tanstack/react-query";
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { CloudErrorDetails } from "../CloudErrorDetails";
 import type { SendInput } from "../../lib/ui-usage-registry";
@@ -1348,7 +1349,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const onFlush = () => flushPendingDraftPersist();
 		const onBeforeUnload = (event: BeforeUnloadEvent) => {
 			flushPendingDraftPersist();
-			const windowRisks = flushAndGetWindowChatDraftRisks();
+			const windowRisks = flushAndGetWindowChatDraftRisks({ unload: true });
 			if (windowRisks.length === 0) return;
 			aoBridge.app?.setChatDraftRisk?.(windowRisks, chatDraftDialogCopy(windowRisks));
 			event.preventDefault();
@@ -1685,6 +1686,7 @@ export const ChatComposer = memo(function ChatComposer({
 					pullRequests: t("mention.section.pullRequests"),
 					artifacts: t("artifacts.title"),
 					people: t("composerMenu.people"),
+					orchestrators: t("mention.section.orchestrators"),
 					sessionCount: (count) => t("composerMenu.sessionCount", { count }),
 					artifactCount: (count) => t("composerMenu.artifactCount", { count }),
 				},
@@ -3330,20 +3332,26 @@ export const ChatComposer = memo(function ChatComposer({
 
 		const textPastes = [...pendingTextPastes.current];
 		const desktopAnnotations = [...pendingDesktopAnnotations.current];
+		const showPreparedSend = (files: PreparedSend["files"]) => {
+			if (preparedSend.current || !onPrepareSend || !draftScope || recoveringDelivery || savingQueuedEdit || contextReferences.length > 0) return;
+			const id = crypto.randomUUID();
+			// The box empties in the commit that draws the message, never a frame before it.
+			notifyManager.batch(() => {
+				const drop = onPrepareSend(id, { text: body, files, mentions: sendMentions, steer: Boolean(forceSteer) });
+				if (!drop) return;
+				preparedSend.current = { id, drop };
+				notifyManager.schedule(() => {
+					if (preparedSend.current?.id === id) setPreparingSend(true);
+				});
+			});
+		};
 		// Artifacts still being read attach first, then settle with the other files.
 		// One that could not be read stops the send and keeps the draft, as a file
 		// that fails to stage does; its error says which.
 		if (pendingArtifactReads.current.size > 0 && (await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
 		if (fileAttachments.hasPendingWork()) {
 			const files = [...fileAttachments.attachments, ...fileAttachments.pendingAttachments];
-			if (onPrepareSend && draftScope && !recoveringDelivery && !savingQueuedEdit && contextReferences.length === 0) {
-				const id = crypto.randomUUID();
-				const drop = onPrepareSend(id, { text: body, files, mentions: sendMentions, steer: Boolean(forceSteer) });
-				if (drop) {
-					preparedSend.current = { id, drop };
-					setPreparingSend(true);
-				}
-			}
+			showPreparedSend(files);
 			await fileAttachments.toSettledPayload();
 			if (preparedSend.current && fileAttachments.getAttachments().length < files.length) return;
 		}
@@ -3420,6 +3428,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// so the send is not refused, and retried, for a file that no longer exists.
 		const renewPaths = settledPaths.filter((path) => !isCloudAttachmentReference(path));
 		if (onUpdateAttachmentLeases && renewPaths.length > 0 && !recoveringDelivery) {
+			showPreparedSend(settledAttachments);
 			const missing = await onUpdateAttachmentLeases([], renewPaths).catch(() => [] as string[]);
 			if (missing.length > 0) {
 				const gone = new Set(missing);
@@ -3675,8 +3684,10 @@ export const ChatComposer = memo(function ChatComposer({
 		let mutationFinished = false;
 		setSubmitting(true);
 		try {
-			if (needsRestoreNativePayloads && !await restoreNativePayloads()) return;
-			if (!isChatComposerMutationCurrent(draftScope, mutationToken)) return;
+			if ((needsRestoreNativePayloads && !await restoreNativePayloads()) || !isChatComposerMutationCurrent(draftScope, mutationToken)) {
+				dropPreview?.();
+				return;
+			}
 			if (delivery.kind === "steer") {
 				if (!onSteer) throw new Error("Steering is unavailable");
 				const steerAttachments = prepared.recovered || nativePayloads.length === 0 ? undefined : nativePayloads;
@@ -4931,7 +4942,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{settings}
 					</div>
 
-					<div role="group" aria-label="Send message controls" className={cn("flex h-7 shrink-0 items-center", dictating ? "gap-1" : "gap-2")}>
+					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center gap-2">
 						{canDictate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>

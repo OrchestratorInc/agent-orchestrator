@@ -89,7 +89,7 @@ func TestAOMCPServerFollowsComputerUseSetting(t *testing.T) {
 	env := map[string]string{EnvSessionID: "mer-1"}
 	for _, on := range []bool{false, true} {
 		enabled = on
-		servers := m.aoMCPServers(context.Background(), domain.HarnessClaudeCode, env)
+		servers := m.aoMCPServers(context.Background(), domain.HarnessClaudeCode, domain.KindWorker, env)
 		if len(servers) != 1 {
 			t.Fatalf("ao tool servers = %v", servers)
 		}
@@ -102,11 +102,11 @@ func TestAOMCPServerFollowsComputerUseSetting(t *testing.T) {
 	}
 	// A session started with computer use on another computer is bound to it.
 	m.SetComputerUseRemote(func(context.Context) (string, string) { return "host-mac", "Studio Mac" })
-	if servers := m.aoMCPServers(context.Background(), domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-2"}); servers[0].Env[config.EnvComputerUseTarget] != "host-mac" {
+	if servers := m.aoMCPServers(context.Background(), domain.HarnessClaudeCode, domain.KindWorker, map[string]string{EnvSessionID: "mer-2"}); servers[0].Env[config.EnvComputerUseTarget] != "host-mac" {
 		t.Fatalf("remote target env = %v", servers[0].Env)
 	}
 	cli := map[string]string{EnvSessionID: "mer-3"}
-	if servers := m.sessionMCPServers(context.Background(), domain.HarnessUnreal, "mer", "/work", cli); len(servers) != 0 || cli[config.EnvComputerUseTarget] != "host-mac" {
+	if servers := m.sessionMCPServers(context.Background(), domain.HarnessUnreal, domain.KindWorker, "mer", "/work", cli); len(servers) != 0 || cli[config.EnvComputerUseTarget] != "host-mac" {
 		t.Fatalf("CLI-only chat: servers = %v, target = %q", servers, cli[config.EnvComputerUseTarget])
 	}
 }
@@ -221,7 +221,7 @@ func TestStartingSessionSeesOneComputerUseTarget(t *testing.T) {
 	bound := map[string]string{}
 	m.SetComputerUseBinding(func(sessionID, target string) { bound[sessionID] = target })
 	hostID, label = "", ""
-	servers := m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-9"})
+	servers := m.aoMCPServers(ctx, domain.HarnessClaudeCode, domain.KindWorker, map[string]string{EnvSessionID: "mer-9"})
 	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "host-mac" {
 		t.Fatalf("tool server target = %q, want the computer the prompt names", got)
 	}
@@ -234,7 +234,7 @@ func TestStartingSessionSeesOneComputerUseTarget(t *testing.T) {
 		t.Fatalf("restart target = %q, want the current setting", hostID)
 	}
 	// Another session starting now reads the new setting.
-	servers = m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-10"})
+	servers = m.aoMCPServers(ctx, domain.HarnessClaudeCode, domain.KindWorker, map[string]string{EnvSessionID: "mer-10"})
 	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "local" {
 		t.Fatalf("new session target = %q, want local", got)
 	}
@@ -264,7 +264,7 @@ func TestSlowStartKeepsItsComputerUseTarget(t *testing.T) {
 	hostID = ""
 	// Another session starting in between must not drop the slow one's snapshot.
 	m.computerUseTargetFor(ctx, "other-1")
-	servers := m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "slow-1"})
+	servers := m.aoMCPServers(ctx, domain.HarnessClaudeCode, domain.KindWorker, map[string]string{EnvSessionID: "slow-1"})
 	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "host-mac" {
 		t.Fatalf("tool server target after a slow start = %q, want host-mac", got)
 	}
@@ -295,7 +295,7 @@ func TestFailedStartDoesNotPinTheNextStartsTarget(t *testing.T) {
 	if err != nil || strings.Contains(sp, `"Studio Mac"`) {
 		t.Fatalf("retry prompt = %v, %q, want this computer", err, sp)
 	}
-	servers := m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-7"})
+	servers := m.aoMCPServers(ctx, domain.HarnessClaudeCode, domain.KindWorker, map[string]string{EnvSessionID: "mer-7"})
 	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "local" {
 		t.Fatalf("retry tool server target = %q, want local", got)
 	}
@@ -346,15 +346,15 @@ func TestRestoredChatKeepsItsComputer(t *testing.T) {
 	if err != nil || !strings.Contains(sp, `"Studio Mac"`) || strings.Contains(sp, "Build PC") {
 		t.Fatalf("restored prompt = %v, %q", err, sp)
 	}
-	servers := m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-1"})
+	servers := m.aoMCPServers(ctx, domain.HarnessClaudeCode, domain.KindWorker, map[string]string{EnvSessionID: "mer-1"})
 	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "host-mac" {
 		t.Fatalf("restored tool server target = %q, want host-mac", got)
 	}
-	servers = m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-2"})
+	servers = m.aoMCPServers(ctx, domain.HarnessClaudeCode, domain.KindWorker, map[string]string{EnvSessionID: "mer-2"})
 	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "local" {
 		t.Fatalf("chat bound to this computer starts on %q, want local", got)
 	}
-	servers = m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-3"})
+	servers = m.aoMCPServers(ctx, domain.HarnessClaudeCode, domain.KindWorker, map[string]string{EnvSessionID: "mer-3"})
 	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "host-pc" {
 		t.Fatalf("new chat starts on %q, want the setting's host-pc", got)
 	}

@@ -1,0 +1,174 @@
+/* A document in the artifact viewer. Its type is the Markdown view's (markdown-file.css). */
+.doc-editor {
+	position: relative;
+	overflow-wrap: break-word;
+	white-space: break-spaces;
+	font-variant-ligatures: none;
+	outline: none;
+}
+
+.doc-editor[contenteditable="true"] {
+	cursor: text;
+}
+
+.markdown-body.doc-editor {
+	padding-bottom: 0;
+}
+
+/* The footnotes are drawn after a line that only points at them. */
+.markdown-body.doc-footnotes {
+	padding-block: 0;
+}
+
+.markdown-body.doc-footnotes > .footnotes {
+	margin-top: var(--space-4);
+}
+
+.doc-footnotes > p:first-child {
+	display: none;
+}
+
+.doc-editor .markdown-alert-title {
+	gap: var(--space-2);
+	padding-inline: var(--space-2);
+}
+
+.doc-editor .markdown-alert-title > svg {
+	width: var(--space-4);
+	height: var(--space-4);
+}
+
+.doc-editor pre {
+	white-space: pre-wrap;
+}
+
+/* Only on the line being written in, but on an empty document always. */
+.doc-editor:is(.ProseMirror-focused, [data-empty-doc]) .prosekit-placeholder::before {
+	float: left;
+	height: 0;
+	color: var(--color-text-muted);
+	content: attr(data-placeholder);
+	pointer-events: none;
+}
+
+.doc-editor [data-loose] > li > div > p {
+	margin-top: var(--space-4);
+}
+
+.doc-editor :is(ul, ol):not([data-loose]) > li > p,
+.doc-editor :is(ul, ol):not([data-loose]) > li > div > p {
+	margin-block: 0;
+}
+
+.doc-editor .doc-editor__check > div > :last-child {
+	margin-bottom: 0;
+}
+
+.doc-editor :is(td, th) {
+	position: relative;
+}
+
+.markdown-body.ao-markdown.doc-editor table th {
+	white-space: pre;
+}
+
+.doc-editor :is(td, th) > p {
+	margin: 0;
+}
+
+.doc-editor .selectedCell::after {
+	position: absolute;
+	inset: 0;
+	background-color: color-mix(in oklch, var(--color-text-markdown-link) 18%, transparent);
+	content: "";
+	pointer-events: none;
+}
+
+.doc-editor__kept {
+	position: relative;
+	white-space: normal;
+}
+
+.doc-editor__inline {
+	white-space: normal;
+}
+
+.doc-editor__code {
+	position: relative;
+}
+
+.doc-editor__code > [data-part] {
+	font-family: var(--font-family-base);
+}
+
+.doc-source-preview.markdown-body {
+	padding: var(--space-2);
+}
+
+.doc-source-preview > :last-child {
+	margin-bottom: 0;
+}
+
+/* Where typing would go in between two blocks that hold no text. */
+.doc-editor .ProseMirror-gapcursor {
+	position: absolute;
+	display: none;
+	pointer-events: none;
+}
+
+.doc-editor.ProseMirror-focused .ProseMirror-gapcursor {
+	display: block;
+}
+
+.doc-editor .ProseMirror-gapcursor::after {
+	position: absolute;
+	top: -2px;
+	display: block;
+	width: var(--space-5);
+	border-top: 1px solid var(--color-text-primary);
+	content: "";
+}
+
+/* What is typed for the menu of blocks. */
+.doc-editor .prosekit-autocomplete-match {
+	border-radius: var(--radius-xs);
+	background-color: var(--bgColor-neutral-muted);
+}
+
+/* A part of a line is drawn as a line of its own, which is not one here. */
+.doc-editor__inline p {
+	display: contents;
+}
+
+.doc-editor .ProseMirror-selectednode {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+
+.doc-editor .ProseMirror-selectednode::selection,
+.doc-editor .ProseMirror-selectednode *::selection,
+.doc-editor .ProseMirror-hideselection *::selection {
+	background: transparent;
+}
+
+.doc-editor.ProseMirror-hideselection {
+	caret-color: transparent;
+}
+
+.doc-editor img.ProseMirror-separator {
+	display: inline;
+	border: none;
+	margin: 0;
+}
+
+/* Not in the file as it shows. */
+.doc-editor__unsaved {
+	outline: 1px dashed var(--color-warning);
+	outline-offset: var(--space-1);
+	border-radius: var(--radius-xs);
+}
+
+/* The selected words, while a menu for them has the focus. */
+.doc-editor .prosekit-virtual-selection {
+	background-color: color-mix(in oklch, var(--color-text-markdown-link) 28%, transparent);
+}

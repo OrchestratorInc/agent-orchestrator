@@ -1,8 +1,12 @@
 package orchestratorv2
 
 import (
+	"os"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
@@ -21,6 +25,18 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 	for _, prompt := range []string{local, cloud} {
 		if strings.Contains(prompt, "{{") || strings.Contains(prompt, "\n\n\n") || !strings.Contains(prompt, "You are Ada,") {
 			t.Errorf("prompt renders badly:\n%s", prompt)
+		}
+	}
+}
+
+func TestCloudAppsSendTheSameReactionNote(t *testing.T) {
+	shared, err := os.ReadFile("../../../packages/shared/chat/reaction.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{strconv.Quote(ReactionNote), strconv.Quote(ReactionIDPrefix)} {
+		if !strings.Contains(string(shared), want) {
+			t.Errorf("packages/shared/chat/reaction.ts lacks %s", want)
 		}
 	}
 }
@@ -78,6 +94,25 @@ func TestReviewsNeedAYesForTheExactPRAndAgent(t *testing.T) {
 		}
 		if strings.Contains(c.text, "is ignored") || strings.Contains(c.text, "Run ao review trigger") {
 			t.Errorf("%s: still has the wording from before reviews could name a PR and agent", name)
+		}
+	}
+}
+
+func TestPromptChoosesHowToAskByWhetherWorkWaits(t *testing.T) {
+	for name, host := range map[string]Host{"local": Local, "cloud": Cloud} {
+		prompt := SystemPrompt(PromptInput{Host: host, Questions: true})
+		_, asking, ok := strings.Cut(prompt, "## Asking the User")
+		if !ok {
+			t.Fatalf("%s: no section on asking the user", name)
+		}
+		asking, _, _ = strings.Cut(asking, "\n## ")
+		for _, want := range []string{"`ask_user`", "`" + quickreply.ToolName + "`", "plain text"} {
+			if !strings.Contains(strings.ToLower(asking), want) {
+				t.Errorf("%s: asking the user does not name %q:\n%s", name, want, asking)
+			}
+		}
+		if !strings.Contains(WakeEnding, quickreply.ToolName) || !strings.Contains(TaggedWakeEnding, quickreply.ToolName) {
+			t.Errorf("%s: a wake does not say its question can carry quick replies", name)
 		}
 	}
 }
