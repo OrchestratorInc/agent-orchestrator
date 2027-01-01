@@ -6968,6 +6968,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/slack-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a message in Slack as the orchestrator's bot, when its user asked for it (V2) */
+        post: operations["sendSlackMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/stop-turn": {
         parameters: {
             query?: never;
@@ -7767,6 +7784,23 @@ export interface paths {
         head?: never;
         /** Save whether the daemon keeps its own traffic off the internet from its next start */
         patch: operations["updateLocalOnly"];
+        trace?: never;
+    };
+    "/api/v1/settings/more-artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Switch the More Artifacts preview, which edits slides in the artifact viewer */
+        patch: operations["updateMoreArtifacts"];
         trace?: never;
     };
     "/api/v1/settings/notifications-revamp": {
@@ -11464,6 +11498,7 @@ export interface components {
             conversationId: string;
             harness?: string;
             hasMoreBefore: boolean;
+            keepsSlackChannelsApart?: boolean;
             /** Format: int64 */
             latestSequence: number;
             mcpServers?: components["schemas"]["ConversationMCPServerPayload"][];
@@ -14007,6 +14042,16 @@ export interface components {
             resources?: components["schemas"]["ConversationResourceContentRequest"][];
             text: string;
         };
+        SendSlackMessageRequest: {
+            /** @description The message. */
+            text: string;
+            /** @description A channel the orchestrator's Slack bot is in, by name or ID, or me for the user's own direct messages. */
+            to: string;
+        };
+        SendSlackMessageResponse: {
+            /** @description The channel as #name, or me for the user's own direct messages. */
+            to: string;
+        };
         Session: {
             activity: components["schemas"]["DomainActivity"];
             autoInjectCI: boolean;
@@ -14911,6 +14956,8 @@ export interface components {
             localOnly: boolean;
             /** @description AO_LOCAL_ONLY turned Local only on, so the saved choice cannot turn it off. */
             localOnlyForced: boolean;
+            /** @description Preview: slides are edited in the artifact viewer, and new sessions are told how to write them (Settings, General, in Developer mode). */
+            moreArtifacts: boolean;
             /** @description Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user. */
             notificationsRevamp: boolean;
             /**
@@ -15697,6 +15744,9 @@ export interface components {
             path: string;
             /** @description Opaque memory root identifier from workspace/resolve. */
             rootId?: string;
+        };
+        UpdateMoreArtifactsRequest: {
+            enabled: null | boolean;
         };
         UpdateNotificationsRevampRequest: {
             enabled: null | boolean;
@@ -43716,6 +43766,96 @@ export interface operations {
             };
         };
     };
+    sendSlackMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendSlackMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendSlackMessageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     stopSessionTurn: {
         parameters: {
             query?: never;
@@ -46471,6 +46611,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateMoreArtifacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMoreArtifactsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
             };
             /** @description Bad Request */
             400: {

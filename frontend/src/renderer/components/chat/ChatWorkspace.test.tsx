@@ -5,6 +5,7 @@ import { isMacPlatform } from "../../lib/platform";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference } from "../../../shared/chat-file-reference";
+import { NewChatOffer } from "./WorkerUpdates";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { toSnapshot } from "./CloudSessionChatSurface";
 import { ChatComposer } from "./ChatComposer";
@@ -2580,6 +2581,65 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("😂")).toBeNull();
 		expect(screen.getByText("👍")).toBeInTheDocument();
 		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("leaves nothing in the chat after a reaction the orchestrator stays silent on", () => {
+		const createdAt = "2026-08-11T10:01:00Z";
+		const turn = (id: string) => ({ id, state: "completed" as const, requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt });
+		const said = (id: string, turnId: string, sequence: number, text: string) => ({ kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt });
+		const chat = (reply: string) => (
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace sessionRole="orchestrator" orchestratorV2 snapshot={{
+						...chatFixtureEmpty, latestSequence: 3, turns: [turn("t1"), turn("t2")],
+						items: [
+							said("answer", "t1", 1, "Deploying now."),
+							{ kind: "message", id: "reaction", turnId: "t2", sequence: 2, revision: 0, role: "user", origin: "human", text: "👍", streaming: false, createdAt,
+								content: [{ type: "excerpt", text: "Deploying now.", annotationId: "bot-reaction:1", sourceMessageId: "answer", sourceRevision: 0, snapshot: { version: 1, captureMode: "exact", rawText: "Deploying now.", sourceRange: { start: 0, end: 14, offsetUnit: "utf-16" } } }] },
+							said("reply", "t2", 3, reply),
+						],
+					}} excerptsEnabled onSend={vi.fn()} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>
+		);
+		const { rerender } = render(chat("[silent]"));
+		expect(document.querySelectorAll("[data-bubble-row]")).toHaveLength(1);
+		expect(document.querySelectorAll("[data-bubble-turn]")).toHaveLength(1);
+		expect(screen.getByText("👍").closest("[data-bubble-row]")).toHaveTextContent("Deploying now.");
+		rerender(chat("Type your approval to deploy."));
+		expect(screen.getByText("Type your approval to deploy.")).toBeVisible();
+	});
+
+	it("draws a Cloud reaction that joined running work on its message, and what was said to it", () => {
+		const createdAt = "2026-08-11T10:01:00Z";
+		const turn = (id: string, hasEventPrompt = false) => ({ id, hasEventPrompt, state: "completed" as const, requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt });
+		const said = (id: string, turnId: string, sequence: number, text: string) => ({ kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt });
+		const quote = { type: "excerpt", text: "Deploying now.", annotationId: "bot-reaction:1", sourceMessageId: "answer", sourceRevision: 0, snapshot: { version: 1 as const, captureMode: "exact" as const, rawText: "Deploying now.", sourceRange: { start: 0, end: 14, offsetUnit: "utf-16" as const } } };
+		const chat = (...answer: ReturnType<typeof said>[]) => (
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace sessionRole="orchestrator" orchestratorV2 snapshot={{
+						...chatFixtureEmpty, latestSequence: 6, turns: [turn("t1"), turn("t2", true)],
+						items: [
+							said("answer", "t1", 1, "Deploying now."),
+							{ kind: "message", id: "wake", turnId: "t2", sequence: 2, revision: 0, role: "user", origin: "automation", text: "CI finished", streaming: false, createdAt },
+							said("private", "t2", 3, "Checking the workers."),
+							{ kind: "activity", id: "reaction", turnId: "t2", sequence: 4, revision: 0, activityKind: "system", status: "completed", summary: "Steered: 👍", createdAt,
+								detail: { event: "steer", origin: "human", text: "👍", clientMessageId: "c1", content: [quote] } },
+							...answer,
+							said("reply", "t2", 6, "[silent]"),
+						],
+					}} excerptsEnabled onSend={vi.fn()} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>
+		);
+		const { rerender } = render(chat());
+		expect(screen.getByText("👍").closest("[data-bubble-row]")).toHaveTextContent("Deploying now.");
+		expect(document.querySelectorAll("[data-bubble-row]")).toHaveLength(1);
+		expect(screen.queryByText("Checking the workers.")).toBeNull();
+		rerender(chat(said("question", "t2", 5, "What would you change?")));
+		expect(screen.getByText("What would you change?")).toBeVisible();
+		expect(screen.queryByText("Checking the workers.")).toBeNull();
 	});
 
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
@@ -11027,6 +11087,16 @@ describe("ChatWorkspace shell tabs", () => {
 		} finally {
 			observers.restore();
 		}
+	});
+
+	it("keeps a new chat's offer until the user writes", () => {
+		const chat = (items: ConversationSnapshot["items"], historyUnknown = false) => <NewChatOffer.Provider value="Use it in Slack"><ChatWorkspace snapshot={{ ...chatFixtureEmpty, items }} historyUnread historyUnknown={historyUnknown} /></NewChatOffer.Provider>;
+		const { rerender } = render(chat([], true));
+		expect(screen.queryByText("Use it in Slack")).toBeNull();
+		rerender(chat([]));
+		expect(screen.getByText("Use it in Slack")).toBeInTheDocument();
+		rerender(chat([humanMessage("Hello")]));
+		expect(screen.queryByText("Use it in Slack")).toBeNull();
 	});
 
 	it.each([{ hideHeader: true }, { primarySessionSurface: false }])("does not add a level-one heading on a secondary chat %j", (props) => {

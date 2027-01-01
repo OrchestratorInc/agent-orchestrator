@@ -19,6 +19,7 @@ import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { AgentAvatar } from "./AgentAvatar";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { WithArtifactView } from "./WithArtifactView";
 import { BotMascot } from "./bots/BotMascot";
 import { PreviewCard, PreviewCardContent, PreviewCardDescription, PreviewCardPicture } from "./PreviewCard";
 import { showsInV2 } from "./projectbots/ProjectBotsSidebar";
@@ -234,7 +235,7 @@ function SessionCard({ lookup, sessionId, onOpen, side, align, detail }: { looku
 function ArtifactCardPicture({ row }: { row: ArtifactRow }) {
 	return (
 		<PreviewCardPicture>
-			{isSnapshotPreview(row) ? <ArtifactSnapshotThumbnail row={row} size="16:10" /> : <ArtifactThumbnail excerpt row={row} />}
+			{isSnapshotPreview(row) ? <ArtifactSnapshotThumbnail row={row} size="16:10" /> : <WithArtifactView row={row}>{(view) => <ArtifactThumbnail excerpt row={row} view={view} />}</WithArtifactView>}
 		</PreviewCardPicture>
 	);
 }

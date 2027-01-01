@@ -964,6 +964,8 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 
 /** The project this chat's session belongs to, so a sender from another one says so. */
 export const ChatProject = createContext<string | undefined>(undefined);
+/** Drawn at the end of a chat until the user first writes in it. */
+export const NewChatOffer = createContext<ReactNode>(null);
 
 /** This chat's own title, the headline of its opening brief ({@link OpeningBrief}). */
 export const OpeningBriefTitle = createContext<string | undefined>(undefined);

@@ -60,6 +60,14 @@ func IsPage(name string) bool {
 	return strings.HasSuffix(lower, ".html") || strings.HasSuffix(lower, ".htm")
 }
 
+// SlidesOrSheetMessage says why a file IsSlidesOrSheet names is not published.
+const SlidesOrSheetMessage = "slides and sheets can't be published yet"
+
+var slidesOrSheetPattern = regexp.MustCompile(`(?i)\.(slides|sheet)\.html?$`)
+
+// IsSlidesOrSheet reports whether a file is one published links have no viewer for yet.
+func IsSlidesOrSheet(name string) bool { return slidesOrSheetPattern.MatchString(name) }
+
 func attributes(tag string) map[string]string {
 	found := map[string]string{}
 	for _, match := range attributePattern.FindAllStringSubmatch(tag, -1) {

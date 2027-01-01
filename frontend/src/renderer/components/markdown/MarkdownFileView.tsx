@@ -93,6 +93,7 @@ export function MarkdownFileView({
 	artifactOrigin,
 	snapshotSource,
 	presentation = "document",
+	documentLook = false,
 }: {
 	sessionId: string;
 	hostId?: string;
@@ -105,14 +106,17 @@ export function MarkdownFileView({
 	/** Origin serving the artifact directory, for artifact markdown images. */
 	artifactOrigin?: string;
 	snapshotSource?: Extract<FilesSource,{kind:"snapshot"}>;
-	/** Thumbnails share document styling without nested links or controls. */
-	presentation?: "document" | "thumbnail";
+	/** Thumbnails share document styling without nested links or controls. A card is one of a document its viewer edits. A part is only its content, for a document that has the rest around it. */
+	presentation?: "document" | "thumbnail" | "card" | "part";
+	/** The look of documents, from the More Artifacts switch. */
+	documentLook?: boolean;
 }) {
 	const { t } = useTranslation();
 	const fontsReady = useMarkdownFontsReady();
-	const thumbnail = presentation === "thumbnail";
-	const body = useMemo(() => stripMarkdownFrontmatter(content), [content]);
-	const long = !thumbnail && body.length > DRAW_WHOLE_CHARS;
+	const card = presentation === "card";
+	const thumbnail = presentation === "thumbnail" || card;
+	const body = useMemo(() => presentation === "part" ? content : stripMarkdownFrontmatter(content), [content, presentation]);
+	const long = !thumbnail && presentation !== "part" && body.length > DRAW_WHOLE_CHARS;
 	const chunks = useMemo(() => long ? splitMarkdown(body) : NO_CHUNKS, [body, long]);
 	const definitions = useMemo(() => markdownDefinitions(long ? body : ""), [body, long]);
 	const headings = useMemo(() => headingIndex(chunks), [chunks]);
@@ -198,6 +202,11 @@ export function MarkdownFileView({
 					</code>
 				),
 
+			...(documentLook ? { table: ({ node: _node, ...rest }) => <div className="markdown-table board-scrollbar"><table {...rest} /></div> } : {}),
+
+			// Never reachable in a card, and not greyed out, as in the document.
+			...(card ? { input: ({ node: _node, disabled: _disabled, ...rest }) => <input {...rest} readOnly /> } : {}),
+
 			img: ({ src, alt }) => <MarkdownImage interactive={!thumbnail} src={typeof src === "string" ? src : undefined} alt={alt} />,
 
 			// A dispatcher, not a single link renderer: a same-page heading fragment
@@ -207,7 +216,7 @@ export function MarkdownFileView({
 			// a link that would silently do nothing (or worse, navigate the app
 			// shell).
 			a: ({ href, children, node: _node, ...rest }) => {
-				if (thumbnail) return <span>{children}</span>;
+				if (thumbnail) return <span data-card-link={card ? "" : undefined}>{children}</span>;
 				if (!href) return <>{children}</>;
 				if (href.startsWith("#")) {
 					return (
@@ -233,9 +242,16 @@ export function MarkdownFileView({
 				return <span>{children}</span>;
 			},
 		}),
-		[onFragmentClick, t, thumbnail],
+		[card, documentLook, onFragmentClick, t, thumbnail],
 	);
 	const remarkPlugins = renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS;
+	if (presentation === "part") {
+		return (
+			<MarkdownFileContext.Provider value={contextValue}>
+				<Markdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components}>{content}</Markdown>
+			</MarkdownFileContext.Provider>
+		);
+	}
 	return (
 		<MarkdownFileContext.Provider value={contextValue}>
 			<div className={cn("ao-document-surface min-h-full select-text", thumbnail && "h-full")} inert={thumbnail || undefined}>
@@ -243,7 +259,7 @@ export function MarkdownFileView({
 				    into the left gutter (`margin-left: -20px`), so the inline padding
 				    must be wider than that or the scroll container clips the icon.
 				    Once the fonts are ready, inherit the surrounding pane's visibility. */}
-				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} data-drawn-in-part={long ? "" : undefined} ref={bodyRef} style={fontsReady ? undefined : { visibility: "hidden" }}>
+				<div className={cn("markdown-body ao-markdown", documentLook && "ao-document", thumbnail && "min-h-full")} data-drawn-in-part={long ? "" : undefined} ref={bodyRef} style={fontsReady ? undefined : { visibility: "hidden" }}>
 					{thumbnail ? (
 						<Markdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components}>
 							{body.slice(0, 4000)}
