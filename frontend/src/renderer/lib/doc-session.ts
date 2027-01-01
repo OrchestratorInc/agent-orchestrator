@@ -66,7 +66,7 @@ function remember(known: Map<string, string>, file: DocFile): void {
 	});
 }
 
-export function openDocSession(base: DocFile, state: EditorState, view: DocSession["view"]): DocSession {
+export function openDocSession<View extends DocSession["view"]>(base: DocFile, state: EditorState, view: View): DocSession & { view: View } {
 	const known = new Map<string, string>();
 	remember(known, base);
 	return { base, origin: base, known, stands: new Map(), left: new Set(), leftOf: null, closed: false, saving: 0, sending: null, failures: 0, state, timer: undefined, unsavedSince: 0, view };

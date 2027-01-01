@@ -96,7 +96,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
-	const sessionRef = useRef<DocSession | null>(null);
+	const sessionRef = useRef<(DocSession & { view: EditorView }) | null>(null);
 	const [editor, setEditor] = useState<Editor | null>(null);
 	const [state, setState] = useState<EditorState | null>(null);
 	const [sourceEdit, setSourceEdit] = useState<SourceEdit | null>(null);

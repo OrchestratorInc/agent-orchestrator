@@ -568,7 +568,7 @@ export function SheetWorkbook({ content, editor, edits, onHistory, readOnly, vie
 								const { target } = event;
 								if (target.matches(".ic-workbook-container")) queueMicrotask(() => focusGrid());
 								const opened = target.matches(".ic-editor-container textarea");
-								if (opened) openedOn.current = { ...(openedOn.current ?? { tabs: view.tabs, index, at: active }), field: target as HTMLTextAreaElement };
+								if (opened) openedOn.current = { ...(openedOn.current ?? { tabs: view.tabs, index, at: active }), field: target as Element as HTMLTextAreaElement };
 								else {
 									if (openedOn.current) discardUnsaved();
 									openedOn.current = null;

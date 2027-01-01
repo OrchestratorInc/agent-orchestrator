@@ -118,9 +118,10 @@ export function ArtifactSelectionAsk({
 		};
 	}, [containerRef, lostKey, lostQuote, ranges]);
 
+	const selects = !writing || picking;
 	useEffect(() => {
 		const container = containerRef.current;
-		if (!container || (writing && !picking)) return;
+		if (!container || !selects) return;
 		let timer: number | null = null;
 		// The selection is final once the pointer or the Shift+arrow key is
 		// released; a drag can end outside the artifact.
@@ -154,7 +155,7 @@ export function ArtifactSelectionAsk({
 			container.removeEventListener("keyup", capture);
 			document.removeEventListener("pointerdown", onPointerDown, true);
 		};
-	}, [containerRef, path, picking && writing, ranges, writing]);
+	}, [containerRef, path, ranges, selects, writing]);
 
 	// Comment mode: the block under the pointer is outlined, and a click opens a comment on all of it.
 	const [hovered, setHovered] = useState<HTMLElement | null>(null);
