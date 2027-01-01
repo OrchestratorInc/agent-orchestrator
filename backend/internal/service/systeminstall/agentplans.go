@@ -437,7 +437,19 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 	installScript := plan.Script
 	plan.Script = nil
 	if operation == AgentOperationReinstall {
-		if record, ok := s.readManagedRecord(plan.Target); ok && s.managedRecordMatchesPlan(record, plan) {
+		current := ""
+		if s.managedRoot != "" {
+			current = s.currentManagedRelease(s.managedTargetDir(plan.Target))
+		}
+		record, ok := s.readManagedRecord(plan.Target)
+		if current != "" && (!ok || (s.managedRecordMatchesPlan(record, plan) && record.Dir != current)) {
+			plan.Unsupported = true
+			plan.Command = nil
+			plan.Script = nil
+			plan.Reason = "The managed installation record does not match the current release; restart Orchestrator to repair it before reinstalling."
+			return plan
+		}
+		if ok && s.managedRecordMatchesPlan(record, plan) {
 			managed := s.planManagedOMP(plan, record.Version)
 			if managed.Unsupported {
 				return managed
