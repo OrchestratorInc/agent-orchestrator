@@ -23,7 +23,11 @@ func RequireOriginStack(t testing.TB, err error, pkg string) {
 		t.Fatalf("%T carries no creation stack", err)
 	}
 	frame, _ := runtime.CallersFrames(stacked.StackTrace()).Next()
-	if want := modulePrefix + pkg + "."; !strings.HasPrefix(frame.Function, want) {
+	want := modulePrefix + pkg + "."
+	if strings.HasPrefix(pkg, "pkg/") {
+		want = strings.TrimSuffix(modulePrefix, "internal/") + pkg + "."
+	}
+	if !strings.HasPrefix(frame.Function, want) {
 		t.Fatalf("stack starts in %s, want a %s function", frame.Function, want)
 	}
 }
@@ -33,7 +37,7 @@ func RequireOriginStack(t testing.TB, err error, pkg string) {
 func RequireStackless(t testing.TB, sentinel error) {
 	t.Helper()
 	var stacked interface{ StackTrace() []uintptr }
-	if errors.As(sentinel, &stacked) {
+	if errors.As(sentinel, &stacked) && len(stacked.StackTrace()) > 0 {
 		t.Fatalf("sentinel %q carries an initialization stack", sentinel)
 	}
 }

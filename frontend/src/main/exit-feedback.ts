@@ -123,7 +123,7 @@ export function createExitFeedbackFacts(deps: {
 	return {
 		start(): void {
 			if (timer) return;
-			timer = deps.setInterval(() => void refresh(), deps.pollMs ?? 10_000);
+			timer = deps.setInterval(() => void refresh(), deps.pollMs ?? 60_000);
 			timer.unref?.();
 			void refresh();
 		},

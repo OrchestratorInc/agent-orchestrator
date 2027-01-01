@@ -37,6 +37,7 @@ func (s *Store) UpsertReview(ctx context.Context, r domain.Review) error {
 		AgentSessionID:         r.AgentSessionID,
 		ReviewerActivityState:  string(r.ReviewerActivityState),
 		ReviewerLaunchID:       r.ReviewerLaunchID,
+		WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID,
 		InterfaceMode:          string(r.InterfaceMode),
 		ProviderConversationID: r.ProviderConversationID,
 		ControllerGeneration:   r.ControllerGeneration,
@@ -72,7 +73,7 @@ func (s *Store) RestoreReviewLaunchState(ctx context.Context, review domain.Revi
 		AgentSessionID: review.AgentSessionID, ReviewerActivityState: string(review.ReviewerActivityState),
 		ReviewerLaunchID: review.ReviewerLaunchID, ProviderConversationID: review.ProviderConversationID,
 		ControllerGeneration: review.ControllerGeneration, ControllerError: review.ControllerError, IsArchived: review.IsArchived,
-		UpdatedAt: now, ID: review.ID,
+		WorkspaceCheckoutRunID: review.WorkspaceCheckoutRunID, UpdatedAt: now, ID: review.ID,
 	})
 	return n > 0, err
 }
@@ -141,7 +142,7 @@ func (s *Store) ListLiveReviewerHandles(ctx context.Context) ([]domain.ReviewerH
 	out := make([]domain.ReviewerHandle, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, domain.ReviewerHandle{
-			ReviewID: row.ID, SessionID: row.SessionID, Harness: row.Harness, HandleID: row.ReviewerHandleID,
+			ReviewID: row.ID, SessionID: row.SessionID, Harness: row.Harness, HandleID: row.ReviewerHandleID, LaunchID: row.ReviewerLaunchID,
 		})
 	}
 	return out, nil
@@ -254,6 +255,8 @@ func (s *Store) InsertReviewRun(ctx context.Context, r domain.ReviewRun) error {
 		CreatedAt:          r.CreatedAt,
 		AutoInjectReview:   r.AutoInjectReview,
 		ReviewerModel:      r.ReviewerModel,
+		ReviewerEffort:     r.ReviewerEffort,
+		Instructions:       r.Instructions,
 	})
 	if isSQLiteUnique(err) {
 		return errors.Errorf("insert review run for session %s pr %s sha %s: %w", r.SessionID, r.PRURL, r.TargetSHA, domain.ErrDuplicateReviewRun)
@@ -279,6 +282,7 @@ func (s *Store) TransitionReviewRun(ctx context.Context, id string, from []domai
 		GithubReviewID:     p.githubReviewID,
 		AutoInjectReview:   p.autoInjectReview,
 		ReviewerModel:      p.reviewerModel,
+		ReviewerEffort:     p.reviewerEffort,
 		FailureReason:      p.failureReason,
 		CancelledBy:        p.cancelledBy,
 		LaunchID:           p.launchID,
@@ -391,6 +395,7 @@ type reviewRunPatchSQL struct {
 	githubReviewID     sql.NullString
 	autoInjectReview   sql.NullBool
 	reviewerModel      sql.NullString
+	reviewerEffort     sql.NullString
 	failureReason      string
 	cancelledBy        string
 	launchID           string
@@ -420,6 +425,9 @@ func reviewRunPatchParams(p domain.ReviewRunPatch) reviewRunPatchSQL {
 	}
 	if p.ReviewerModel != nil {
 		out.reviewerModel = sql.NullString{String: *p.ReviewerModel, Valid: true}
+	}
+	if p.ReviewerEffort != nil {
+		out.reviewerEffort = sql.NullString{String: *p.ReviewerEffort, Valid: true}
 	}
 	out.launchingAt = timePtrToNullTime(p.LaunchingAt)
 	out.startedAt = timePtrToNullTime(p.StartedAt)
@@ -571,6 +579,18 @@ func (s *Store) MarkReviewRunNoticeSent(ctx context.Context, id string) (bool, e
 	return n > 0, nil
 }
 
+// ClearReviewRunNotice settles a pending "review done" notice without sending
+// it (for example when AutoInjectReview is disabled on the reviewed session).
+func (s *Store) ClearReviewRunNotice(ctx context.Context, id string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.ClearReviewRunNotice(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // ReviewNoticeChatDelivery returns the state, error and whether the Chat turn
 // carrying clientMessageID started. found=false means no such message exists
 // in the worker's conversation.
@@ -626,6 +646,7 @@ func reviewFromGetReviewBySessionRow(r gen.GetReviewBySessionRow) domain.Review 
 		AgentSessionID:         r.AgentSessionID,
 		ReviewerActivityState:  domain.ActivityState(r.ReviewerActivityState),
 		ReviewerLaunchID:       r.ReviewerLaunchID,
+		WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID,
 		InterfaceMode:          domain.ReviewerInterfaceMode(r.InterfaceMode),
 		ProviderConversationID: r.ProviderConversationID,
 		ControllerGeneration:   r.ControllerGeneration,
@@ -647,6 +668,7 @@ func reviewFromGetReviewBySessionAndHarnessRow(r gen.GetReviewBySessionAndHarnes
 		AgentSessionID:         r.AgentSessionID,
 		ReviewerActivityState:  domain.ActivityState(r.ReviewerActivityState),
 		ReviewerLaunchID:       r.ReviewerLaunchID,
+		WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID,
 		InterfaceMode:          domain.ReviewerInterfaceMode(r.InterfaceMode),
 		ProviderConversationID: r.ProviderConversationID,
 		ControllerGeneration:   r.ControllerGeneration,
@@ -668,6 +690,7 @@ func reviewFromListReviewsBySessionRow(r gen.ListReviewsBySessionRow) domain.Rev
 		AgentSessionID:         r.AgentSessionID,
 		ReviewerActivityState:  domain.ActivityState(r.ReviewerActivityState),
 		ReviewerLaunchID:       r.ReviewerLaunchID,
+		WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID,
 		InterfaceMode:          domain.ReviewerInterfaceMode(r.InterfaceMode),
 		ProviderConversationID: r.ProviderConversationID,
 		ControllerGeneration:   r.ControllerGeneration,
@@ -689,6 +712,7 @@ func reviewFromReview(r gen.GetReviewByIDRow) domain.Review {
 		AgentSessionID:         r.AgentSessionID,
 		ReviewerActivityState:  domain.ActivityState(r.ReviewerActivityState),
 		ReviewerLaunchID:       r.ReviewerLaunchID,
+		WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID,
 		InterfaceMode:          domain.ReviewerInterfaceMode(r.InterfaceMode),
 		ProviderConversationID: r.ProviderConversationID,
 		ControllerGeneration:   r.ControllerGeneration,
@@ -700,7 +724,7 @@ func reviewFromReview(r gen.GetReviewByIDRow) domain.Review {
 }
 
 func reviewFromListRecoverableChatReviewsRow(r gen.ListRecoverableChatReviewsRow) domain.Review {
-	return domain.Review{ID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID, Harness: r.Harness, PRURL: r.PRURL, ReviewerHandleID: r.ReviewerHandleID, AgentSessionID: r.AgentSessionID, ReviewerActivityState: domain.ActivityState(r.ReviewerActivityState), ReviewerLaunchID: r.ReviewerLaunchID, InterfaceMode: domain.ReviewerInterfaceMode(r.InterfaceMode), ProviderConversationID: r.ProviderConversationID, ControllerGeneration: r.ControllerGeneration, ControllerError: r.ControllerError, IsArchived: r.IsArchived, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	return domain.Review{ID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID, Harness: r.Harness, PRURL: r.PRURL, ReviewerHandleID: r.ReviewerHandleID, AgentSessionID: r.AgentSessionID, ReviewerActivityState: domain.ActivityState(r.ReviewerActivityState), ReviewerLaunchID: r.ReviewerLaunchID, WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID, InterfaceMode: domain.ReviewerInterfaceMode(r.InterfaceMode), ProviderConversationID: r.ProviderConversationID, ControllerGeneration: r.ControllerGeneration, ControllerError: r.ControllerError, IsArchived: r.IsArchived, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 func reviewRunFromRow(r gen.ReviewRun) domain.ReviewRun {
@@ -735,6 +759,8 @@ func reviewRunFromRow(r gen.ReviewRun) domain.ReviewRun {
 		DeliveredAt:             deliveredAt,
 		AutoInjectReview:        r.AutoInjectReview,
 		ReviewerModel:           r.ReviewerModel,
+		ReviewerEffort:          r.ReviewerEffort,
+		Instructions:            r.Instructions,
 		WorkerNotice:            reviewWorkerNotice(r.WorkerNotice, r.WorkerNoticeAttempts),
 		WorkerNoticeAttempts:    int(r.WorkerNoticeAttempts),
 		WorkerNoticeError:       r.WorkerNoticeError,

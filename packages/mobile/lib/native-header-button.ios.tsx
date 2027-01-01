@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Circle, Image, ZStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityAddTraits,
@@ -16,6 +15,7 @@ import { glassCircle } from "./glass";
 import { nativeHeaderGlyphs, type NativeHeaderButtonProps } from "./native-header-button.types";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { iconSize, touchTarget } from "./tokens";
+import { InlineHost } from "./native-host";
 
 export type { NativeHeaderButtonIcon, NativeHeaderButtonProps } from "./native-header-button.types";
 
@@ -44,7 +44,7 @@ export function NativeHeaderButton({ icon, label, onPress, badge = 0 }: NativeHe
 	);
 
 	return (
-		<Host style={{ width: GLASS_CIRCLE_SIZE, height: GLASS_CIRCLE_SIZE }} colorScheme={scheme}>
+		<InlineHost style={{ width: GLASS_CIRCLE_SIZE, height: GLASS_CIRCLE_SIZE }} colorScheme={scheme}>
 			<ZStack
 				modifiers={[
 					frame({ width: GLASS_CIRCLE_SIZE, height: GLASS_CIRCLE_SIZE }),
@@ -77,6 +77,6 @@ export function NativeHeaderButton({ icon, label, onPress, badge = 0 }: NativeHe
 					</ZStack>
 				) : glyph}
 			</ZStack>
-		</Host>
+		</InlineHost>
 	);
 }

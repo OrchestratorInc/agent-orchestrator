@@ -29,6 +29,8 @@
 #   AO_INSTALL_BASE_URL  release download base, for mirrors and tests
 #                        (default: https://github.com/OrchestratorInc/agent-orchestrator/releases)
 #   AO_INSTALL_API_URL   release API base (default: https://api.github.com/repos/OrchestratorInc/agent-orchestrator)
+#   AO_INSTALL_NIGHTLY_PROBE_TIMEOUT   seconds per nightly asset check (default: 15)
+#   AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT  seconds for all nightly asset checks (default: 60)
 
 set -eu
 
@@ -39,6 +41,10 @@ REPO_URL="${AO_INSTALL_BASE_URL:-https://github.com/OrchestratorInc/agent-orches
 API_URL="${AO_INSTALL_API_URL:-https://api.github.com/repos/OrchestratorInc/agent-orchestrator}"
 HOST_ROOT="${HOME:?HOME is not set}/.ao/host"
 BIN_DIR="${AO_INSTALL_BIN_DIR:-$HOME/.local/bin}"
+NIGHTLY_PROBE_TIMEOUT="$(printf '%s' "${AO_INSTALL_NIGHTLY_PROBE_TIMEOUT:-15}" | sed 's/^0*//')"
+NIGHTLY_LOOKUP_TIMEOUT="$(printf '%s' "${AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT:-60}" | sed 's/^0*//')"
+case "$NIGHTLY_PROBE_TIMEOUT" in ''|*[!0-9]*) NIGHTLY_PROBE_TIMEOUT=15 ;; esac
+case "$NIGHTLY_LOOKUP_TIMEOUT" in ''|*[!0-9]*) NIGHTLY_LOOKUP_TIMEOUT=60 ;; esac
 # Absolute, so the printed `<bin>/ao setup` and PATH line work from any folder.
 case "$BIN_DIR" in /*) ;; *) BIN_DIR="$(pwd)/$BIN_DIR" ;; esac
 
@@ -130,11 +136,34 @@ tls_only() { # url
 }
 fetch() { # url output
 	# shellcheck disable=SC2046 # tls_only prints separate flags, no spaces in any
-	run_child curl $(tls_only "$1") -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
+	run_child curl $(tls_only "$1") -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1" || return
+	# With --retry, macOS 27's curl exits 0 on an HTTP error such as a 404, but writes no file.
+	[ -s "$2" ]
 }
-exists() { # url: a HEAD request, nothing downloaded
+exists() { # url [max_time]: a HEAD request, nothing downloaded
+	probe_max="${2:-$NIGHTLY_PROBE_TIMEOUT}"
+	connect_max="$probe_max"
+	[ "$connect_max" -le 20 ] || connect_max=20
+	probe_http=""
+	probe_rc=0
 	# shellcheck disable=SC2046 # as in fetch
-	run_child curl $(tls_only "$1") -fsIL --retry 2 --connect-timeout 20 -o /dev/null "$1"
+	run_child curl $(tls_only "$1") -sIL --connect-timeout "$connect_max" --max-time "$probe_max" -o /dev/null -w '%{http_code}' "$1" >"$stage/probe.code" || probe_rc=$?
+	case "$1" in
+		file://*)
+			[ "$probe_rc" -ne 37 ] || return 22
+			return "$probe_rc"
+			;;
+	esac
+	if [ "$probe_rc" -ne 0 ]; then
+		return "$probe_rc"
+	fi
+	probe_code=""
+	[ -s "$stage/probe.code" ] && probe_code="$(cat "$stage/probe.code")"
+	case "$probe_code" in
+		2??) return 0 ;;
+		404) return 22 ;;
+		*) probe_http="$probe_code"; return 1 ;;
+	esac
 }
 # Signals the download and reaps it, so it neither keeps running nor lingers as a
 # zombie (a container without an init). One that ignores TERM is killed after 5 s.
@@ -228,10 +257,37 @@ api_digest() {
 newest_nightly() {
 	fetch "$API_URL/releases?per_page=30" "$stage/releases.json" || die "could not list releases from $API_URL"
 	tags="$(tr ',{}[]' '\n\n\n\n\n' < "$stage/releases.json" | sed -n 's/.*"tag_name": *"\([^"]*-nightly\.[^"]*\)".*/\1/p')"
+	deadline=$(( $(date +%s) + NIGHTLY_LOOKUP_TIMEOUT ))
+	probe_err=0
+	last_http=""
 	for tag in $tags; do
-		exists "$REPO_URL/download/$tag/$asset" && return 0
+		remaining=$(( deadline - $(date +%s) ))
+		if [ "$remaining" -le 0 ]; then
+			die "timed out looking up nightly release from $REPO_URL"
+		fi
+		probe_max="$NIGHTLY_PROBE_TIMEOUT"
+		[ "$remaining" -lt "$probe_max" ] && probe_max="$remaining"
+		rc=0
+		exists "$REPO_URL/download/$tag/$asset" "$probe_max" || rc=$?
+		case "$rc" in
+			0) return 0 ;;
+			22) ;;
+			*)
+				probe_err="$rc"
+				last_http="$probe_http"
+				break
+				;;
+		esac
 	done
-	die "no nightly release has $asset yet"
+	case "$probe_err" in
+		0) die "no nightly release has $asset yet" ;;
+		28) die "timed out looking up nightly release from $REPO_URL" ;;
+		*)
+			if [ -n "$last_http" ]; then
+				die "could not check nightly release at $REPO_URL (HTTP $last_http)"
+			fi
+			die "could not check nightly release at $REPO_URL (curl exited $probe_err)" ;;
+	esac
 }
 
 if [ -n "$bundle" ]; then
@@ -343,7 +399,7 @@ awk -v list="$stage/list" '
 mkdir "$stage/unpacked"
 tar -xzf "$archive" -C "$stage/unpacked"
 resources="$stage/unpacked/resources"
-for required in daemon/ao daemon/ao-chat-host daemon/ao-mcp acp-runtime/node/bin/node tmux/bin/tmux; do
+for required in daemon/ao daemon/ao-chat-host daemon/ao-mcp acp-runtime/node/bin/node; do
 	[ -f "$resources/$required" ] || die "the package is incomplete: resources/$required is missing"
 	[ -x "$resources/$required" ] || die "the package is broken: resources/$required is not executable"
 done
@@ -365,7 +421,6 @@ runs_here "$resources/daemon/ao" version
 new_version="$(printf '%s' "$ran" | awk 'NR == 1 {print $1}')"
 [ -n "$new_version" ] || die "the downloaded ao did not report a version"
 runs_here "$resources/acp-runtime/node/bin/node" --version
-runs_here "$resources/tmux/bin/tmux" -V
 
 # --- install --------------------------------------------------------------
 # Same layout as scripts/setup-self-hosted.sh, so either can upgrade the other.
@@ -401,8 +456,8 @@ ao_processes() {
 		for p in /proc/[0-9]*; do
 			exe="$(readlink "$p/exe" 2>/dev/null)" || continue
 			case "${exe##*/}" in ao|ao-*|'ao (deleted)') printf '%s %s\n' "${p#/proc/}" "${exe% (deleted)}" ;; *)
-				# The bundled tmux and Node run from a release too, and tmux outlives
-				# the daemon that started it.
+				# The bundled Node runs from a release too, and so does the tmux an
+				# older release brought, which outlives the daemon that started it.
 				case "$exe" in "$host_real"/releases/*) printf '%s %s\n' "${p#/proc/}" "${exe% (deleted)}" ;; esac ;;
 			esac
 		done
@@ -415,8 +470,8 @@ ao_processes() {
 		# proves nothing: lsof exits 1 when one process cannot be read, or nothing
 		# matches, though the rest of the scan is complete.
 		scan="$("$lsof_bin" -a -u "$(id -u)" -d txt -Fpcn 2>/dev/null)" || true
-		# Programs named ao, and any other (the bundled tmux and Node) that runs
-		# from a release: tmux outlives the daemon that started it.
+		# Programs named ao, and any other that runs from a release: the bundled
+		# Node, and the tmux an older release brought.
 		printf '%s\n' "$scan" | awk -v self="$$" -v releases="$host_real/releases/" '
 			/^p/ { pid = substr($0, 2); if (pid == self) seen = 1 }
 			/^c/ { cmd = substr($0, 2) }
@@ -479,8 +534,8 @@ case "$status_json" in
 esac
 
 # --- put ao on PATH (prepared now, published after the switch) ---------------
-# A small script, not a symlink: the daemon finds its Node runtime and tmux next
-# to the path it was started from, and macOS reports that path unresolved.
+# A small script, not a symlink: the daemon finds its Node runtime next to the
+# path it was started from, and macOS reports that path unresolved.
 # Through ~/.ao/host/current it also keeps working across upgrades.
 link="$BIN_DIR/ao"
 link_target="$HOST_ROOT/current/resources/daemon/ao"
@@ -637,7 +692,7 @@ if [ "$link" = "$BIN_DIR/ao" ]; then
 	fi
 fi
 
-# Sessions run in git worktrees; the package brings its own Node and tmux, not git.
+# Sessions run in git worktrees; the package brings its own Node, not git.
 command -v git >/dev/null 2>&1 || warn "git was not found. Orchestrator needs it for projects and worktrees: install git before running ao setup."
 
 printf '\n%sOrchestrator %s is installed.%s\n\n' "$BOLD" "$new_version" "$RESET"

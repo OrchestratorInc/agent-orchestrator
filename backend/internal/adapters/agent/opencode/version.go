@@ -33,6 +33,11 @@ func (e *IncompatibleVersionError) Error() string {
 	return fmt.Sprintf("opencode: selected harness requires OpenCode %d, but %q reports OpenCode %d (%s); select the matching harness or put OpenCode %d on PATH", e.ExpectedMajor, e.Path, e.FoundMajor, e.FoundVersion, e.ExpectedMajor)
 }
 
+// Is matches ports.ErrOnlyOpenCode2 when OpenCode 1 was asked for.
+func (e *IncompatibleVersionError) Is(target error) bool {
+	return target == ports.ErrOnlyOpenCode2 && e.FoundMajor == 2
+}
+
 // ReplacedOpenCode1Message explains an OpenCode 1 check that found only
 // OpenCode 2 at a default location: an OpenCode 2 install outside AO's private
 // locations wrote its `opencode` over OpenCode 1's. It returns "" for any other

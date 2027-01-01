@@ -41,7 +41,7 @@ var (
 		"project_setup_failed": true, "agent_start_failed": true, "conversation_restore_failed": true,
 	}
 	cloudHarnessPriority = []string{"codex", "claude-code", "cursor", "opencode"}
-	cloudActivityKinds   = map[string]bool{"command": true, "file_change": true, "reasoning": true, "plan": true, "mcp_tool": true}
+	cloudActivityKinds   = map[string]bool{"command": true, "file_change": true, "reasoning": true, "plan": true, "mcp_tool": true, "ao_action": true}
 )
 
 type cloudAccount struct {
@@ -236,9 +236,24 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "send":
 		var req sendAPIRequest
 		if err = json.Unmarshal(payload, &req); err == nil {
-			err = c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(parts[1])+"/messages", map[string]string{"text": req.Message}, uuid.NewString(), nil)
+			err = c.cloudSessionCall(ctx, http.MethodPost, parts[1], "/messages", map[string]string{"text": req.Message})
 		}
 		out = struct{}{}
+	case method == http.MethodPost && route == "sessions":
+		out, err = c.cloudStartSession(ctx, payload)
+	case method == http.MethodGet && route == "session-folders":
+		out, err = c.cloudFolders(ctx, query.Get("project"))
+	case len(parts) >= 3 && parts[0] == "projects" && parts[2] == "session-folders":
+		out, err = c.cloudFolderChange(ctx, method, parts[1], parts[3:], payload)
+	case method == http.MethodGet && session && len(parts) == 3 && parts[2] == "subagent-result":
+		out, err = c.cloudSubagentResult(ctx, parts[1])
+	case method == http.MethodPost && session && len(parts) == 6 && parts[2] == "conversation" && (parts[3] == "approvals" || parts[3] == "inputs") && parts[5] == "resolve":
+		verb := map[string]string{"approvals": "/decide", "inputs": "/resolve"}[parts[3]]
+		out, err = struct{}{}, c.cloudSessionCall(ctx, http.MethodPost, parts[1], "/"+parts[3]+"/"+url.PathEscape(parts[4])+verb, json.RawMessage(payload))
+	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "stop-turn":
+		out, err = struct{}{}, c.cloudSessionCall(ctx, http.MethodPost, parts[1], "/interrupt", nil)
+	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "kill":
+		out, err = killSessionResponse{SessionID: parts[1], Freed: true}, c.cloudSessionCall(ctx, http.MethodDelete, parts[1], "", nil)
 	case method == http.MethodPost && session && len(parts) == 4 && parts[2] == "conversation" && parts[3] == "messages":
 		out, err = c.cloudMessage(ctx, parts[1], payload)
 	case method == http.MethodPost && route == "orchestrators/delegate":
@@ -343,6 +358,9 @@ func (s cloudSessionWire) dto(org string) sessionDTO {
 }
 
 func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (sessionListResponse, error) {
+	if query.Get("kind") == "subagent" {
+		return c.cloudSubagents(ctx, query)
+	}
 	out := sessionListResponse{Sessions: []sessionDTO{}}
 	if query.Get("parentSessionId") != "" {
 		return out, nil
@@ -371,6 +389,11 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 	}
 	rel := "/sessions/" + url.PathEscape(id)
 	if err := c.cloudCall(ctx, http.MethodGet, rel, nil, "", &res); err != nil {
+		if cloudNotFound(err) {
+			if subagent, findErr := c.cloudSubagent(ctx, id); findErr == nil {
+				return sessionResponse{Session: subagent.dto()}, nil
+			}
+		}
 		return sessionResponse{}, err
 	}
 	dto := res.Session.dto(c.cloud.orgID)
@@ -415,10 +438,14 @@ type cloudEventPayload struct {
 	SenderDisplayName string            `json:"senderDisplayName"`
 	RequestID         string            `json:"requestId"`
 	Summary           string            `json:"summary"`
+	Message           string            `json:"message"`
+	URL               string            `json:"url"`
+	Schema            json.RawMessage   `json:"schema"`
 	Error             string            `json:"error"`
 	QueuedTurnID      string            `json:"queuedTurnId"`
 	Reason            string            `json:"reason"`
 	Content           []json.RawMessage `json:"content"`
+	Decisions         []pendingDecision `json:"decisions"`
 	Activity          *struct {
 		ID      string         `json:"id"`
 		Kind    string         `json:"kind"`
@@ -461,6 +488,11 @@ func (c *commandContext) cloudEvents(ctx context.Context, id string, query url.V
 	query.Set("limit", cloudEventPageLimit)
 	var page cloudEventPage
 	err := c.cloudCall(ctx, http.MethodGet, "/sessions/"+url.PathEscape(id)+"/chat-events?"+query.Encode(), nil, "", &page)
+	if cloudNotFound(err) {
+		if subagent, findErr := c.cloudSubagent(ctx, id); findErr == nil {
+			return c.cloudSubagentEvents(ctx, subagent, query)
+		}
+	}
 	return page, err
 }
 
@@ -536,7 +568,7 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 			}
 		case "chat.activity":
 			a := p.Activity
-			if a == nil || a.ID == "" || p.TurnID == "" || !cloudActivityKinds[a.Kind] {
+			if a == nil || a.ID == "" || !cloudActivityKinds[a.Kind] || p.TurnID == "" && a.Kind != "ao_action" {
 				continue
 			}
 			key := p.TurnID + ":" + a.ID
@@ -569,9 +601,27 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 			}
 			approval := &cloudEntry{Kind: "activity", ID: "cloud-approval-" + p.RequestID, TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
 				ActivityKind: "approval", Status: "pending", Summary: cmp.Or(p.Summary, "Permission required"), RequestID: p.RequestID, CreatedAt: at}
+			if len(p.Decisions) > 0 {
+				approval.Detail = map[string]any{"decisions": p.Decisions}
+			}
 			approvals[p.RequestID] = approval
 			entries = append(entries, approval)
-		case "chat.approval_decided":
+		case "chat.input_requested":
+			if p.RequestID == "" {
+				continue
+			}
+			question := &cloudEntry{Kind: "activity", ID: "cloud-input-" + p.RequestID, TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
+				ActivityKind: "user_input", Status: "pending", Summary: cmp.Or(p.Message, "Agent needs input"), RequestID: p.RequestID, CreatedAt: at,
+				Detail: map[string]any{"message": p.Message}}
+			if len(p.Schema) > 0 {
+				question.Detail["schema"] = p.Schema
+			}
+			if p.URL != "" {
+				question.Detail["url"] = p.URL
+			}
+			approvals[p.RequestID] = question
+			entries = append(entries, question)
+		case "chat.approval_decided", "chat.input_resolved":
 			if approval := approvals[p.RequestID]; approval != nil {
 				approval.Status = "completed"
 				approval.Revision++
@@ -634,14 +684,14 @@ func (c *commandContext) cloudConversation(ctx context.Context, id string, query
 	page, err := c.cloudEvents(ctx, id, url.Values{
 		"before": {cmp.Or(query.Get("beforeSequence"), cloudMaxSequence)},
 		"types": {"chat.user_message,chat.assistant_delta,chat.turn_started,chat.turn_completed,chat.turn_interrupted," +
-			"chat.turn_aborted,chat.approval_requested,chat.approval_decided,chat.activity,chat.turn_steered"},
+			"chat.turn_aborted,chat.approval_requested,chat.approval_decided,chat.input_requested,chat.input_resolved,chat.activity,chat.turn_steered"},
 	})
 	if err != nil {
 		return nil, err
 	}
 	events := page.Events
 	if n := len(events); n > 0 && query.Get("beforeSequence") != "" {
-		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_decided"}})
+		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_decided,chat.input_resolved"}})
 		if err != nil {
 			return nil, err
 		}
@@ -844,6 +894,9 @@ func (c *commandContext) cloudProjectGet(ctx context.Context, id string) (projec
 }
 
 func (c *commandContext) cloudHarness(ctx context.Context, preferred string) (string, error) {
+	if agent := strings.TrimSpace(preferred); agent != "" {
+		return agent, nil
+	}
 	var res struct {
 		ProviderConnections []struct {
 			Provider        string `json:"provider"`
@@ -858,23 +911,110 @@ func (c *commandContext) cloudHarness(ctx context.Context, preferred string) (st
 	for _, p := range res.ProviderConnections {
 		connected[p.Provider] = connected[p.Provider] || p.Label == "default" && p.ValidationState == "valid"
 	}
-	for _, harness := range append([]string{preferred}, cloudHarnessPriority...) {
+	for _, harness := range cloudHarnessPriority {
 		if connected[harness] {
 			return harness, nil
 		}
 	}
-	return "", cloudRefusal("connect a coding agent in Orchestrator Cloud first")
+	return "", cloudRefusal("choose an agent in the project settings or connect a coding agent in Orchestrator Cloud with a valid default connection (" + strings.Join(cloudHarnessPriority, ", ") + ")")
 }
 
-func (c *commandContext) cloudCreateSession(ctx context.Context, body map[string]string, key string) (string, error) {
-	body["interfaceMode"] = "chat"
+func (c *commandContext) cloudCreateSession(ctx context.Context, body map[string]string, key string) (cloudSessionWire, error) {
+	body["interfaceMode"] = cmp.Or(body["interfaceMode"], "chat")
 	var res struct {
-		Session struct {
-			ID string `json:"id"`
-		} `json:"session"`
+		Session cloudSessionWire `json:"session"`
 	}
 	err := c.cloudCall(ctx, http.MethodPost, "/sessions", body, key, &res)
-	return res.Session.ID, err
+	return res.Session, err
+}
+
+func (c *commandContext) cloudStartSession(ctx context.Context, payload []byte) (any, error) {
+	var req spawnRequest
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return nil, err
+	}
+	if req.Kind == "subagent" {
+		return c.cloudStartSubagent(ctx, payload)
+	}
+	mode, ok := cloudSubagentModes[req.ApprovalMode]
+	switch {
+	case !ok:
+		return nil, usageError{fmt.Errorf("--permission %s is not available on Orchestrator Cloud: use default, accept-edits, auto or bypass-permissions", req.ApprovalMode)}
+	case req.Kind != "" && req.Kind != "worker":
+		return nil, cloudRefusal("ao spawn starts only workers on Orchestrator Cloud; ao task start starts the project's orchestrator")
+	case req.ProjectID == "":
+		return nil, cloudRefusal("--standalone is not available on Orchestrator Cloud")
+	case req.BaseBranch != "":
+		return nil, cloudRefusal("--base is not available on Orchestrator Cloud; continue an existing branch with --branch")
+	case req.AccountID != "":
+		return nil, cloudRefusal("--account is not available on Orchestrator Cloud")
+	case req.IssueID != "":
+		return nil, cloudRefusal("--issue is not available on Orchestrator Cloud; put the issue's link in --prompt")
+	case req.BrowserTemporary:
+		return nil, cloudRefusal("--temporary-browser is not available on Orchestrator Cloud")
+	case req.ApprovalMode == "auto" && req.Mode == "tui":
+		return nil, usageError{errors.New("--permission auto needs --mode chat on Orchestrator Cloud")}
+	case req.Folder != "" && c.fromSession != "":
+		return nil, errCloudFolderAgent
+	}
+	harness, err := c.cloudHarness(ctx, req.Harness)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]string{
+		"projectId": req.ProjectID, "kind": "worker", "harness": harness, "displayName": req.DisplayName, "prompt": req.Prompt,
+	}
+	for key, value := range map[string]string{
+		"mode": mode, "interfaceMode": req.Mode, "branch": req.Branch, "model": req.Model, "reasoningEffort": req.Effort,
+		"requestedOutput": req.RequestedOutput, "folder": req.Folder, "approvalMode": req.ApprovalMode,
+	} {
+		if value != "" {
+			body[key] = value
+		}
+	}
+	session, err := c.cloudCreateSession(ctx, body, cmp.Or(req.ClientRequestID, uuid.NewString()))
+	if err != nil {
+		return nil, err
+	}
+	dto := session.dto(c.cloud.orgID)
+	return spawnResult{Session: spawnedSession{ID: dto.ID, URL: dto.URL, Harness: dto.Harness, Model: dto.Model, Effort: dto.Effort,
+		Status: dto.Status, DisplayName: dto.DisplayName, ProvisionState: dto.ProvisionState, ProvisionError: dto.ProvisionError, IsTerminated: dto.IsTerminated}}, nil
+}
+
+var errCloudFolderAgent = cloudRefusal("an agent can change only the folders of its own project; ask that Cloud project's orchestrator, or change them in the app")
+
+func cloudHasNoFolders(err error) bool {
+	var refused apiResponseError
+	return errors.As(err, &refused) && refused.StatusCode == http.StatusNotFound && refused.ErrorBody.Code == ""
+}
+
+func (c *commandContext) cloudFolders(ctx context.Context, projectID string) (sessionFolderList, error) {
+	folders := sessionFolderList{Folders: []sessionFolderDTO{}}
+	err := c.cloudCall(ctx, http.MethodGet, "/session-folders?"+url.Values{"projectId": {projectID}}.Encode(), nil, "", &folders)
+	if cloudHasNoFolders(err) {
+		err = nil
+	}
+	return folders, err
+}
+
+func (c *commandContext) cloudFolderChange(ctx context.Context, method, projectID string, rest []string, payload []byte) (any, error) {
+	if c.fromSession != "" {
+		return nil, errCloudFolderAgent
+	}
+	rel := "/projects/" + url.PathEscape(projectID) + "/session-folders"
+	for _, part := range rest {
+		rel += "/" + url.PathEscape(part)
+	}
+	var body any
+	if len(payload) > 0 {
+		body = json.RawMessage(payload)
+	}
+	answer := json.RawMessage("{}")
+	err := c.cloudCall(ctx, method, rel, body, "", &answer)
+	if cloudHasNoFolders(err) {
+		err = cloudRefusal("this Orchestrator Cloud does not have session folders yet")
+	}
+	return answer, err
 }
 
 func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any, error) {
@@ -887,27 +1027,16 @@ func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return nil, err
 	}
-	harness := req.Agent
-	if harness == "" {
-		project, err := c.cloudProject(ctx, req.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		harness = project.Config.Worker.Agent
-	}
-	if harness == "" {
-		var err error
-		if harness, err = c.cloudHarness(ctx, ""); err != nil {
-			return nil, err
-		}
+	if req.Agent == "" {
+		return nil, cloudRefusal("a cloud worker needs an agent: pass --worker --agent <agent>")
 	}
 	name := []rune(oneLine(req.Brief))
 	name = name[:min(len(name), 100)]
-	id, err := c.cloudCreateSession(ctx, map[string]string{
-		"projectId": req.ProjectID, "kind": "worker", "harness": harness,
-		"displayName": cmp.Or(strings.TrimSpace(string(name)), harness), "prompt": req.Brief,
+	session, err := c.cloudCreateSession(ctx, map[string]string{
+		"projectId": req.ProjectID, "kind": "worker", "harness": req.Agent,
+		"displayName": cmp.Or(strings.TrimSpace(string(name)), req.Agent), "prompt": req.Brief,
 	}, req.ClientRequestID)
-	return map[string]string{"workerId": id}, err
+	return map[string]string{"workerId": session.ID}, err
 }
 
 func (c *commandContext) cloudOrchestrator(ctx context.Context, payload []byte) (any, error) {
@@ -927,7 +1056,9 @@ func (c *commandContext) cloudOrchestrator(ctx context.Context, payload []byte) 
 		}
 	}
 	if len(live) > 0 {
-		return reply(slices.MaxFunc(live, func(a, b cloudSessionWire) int { return a.CreatedAt.Compare(b.CreatedAt) }).ID), nil
+		return reply(slices.MaxFunc(live, func(a, b cloudSessionWire) int {
+			return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+		}).ID), nil
 	}
 	project, err := c.cloudProject(ctx, req.ProjectID)
 	if err != nil {
@@ -937,11 +1068,11 @@ func (c *commandContext) cloudOrchestrator(ctx context.Context, payload []byte) 
 	if err != nil {
 		return nil, err
 	}
-	id, err := c.cloudCreateSession(ctx, map[string]string{
+	session, err := c.cloudCreateSession(ctx, map[string]string{
 		"projectId": req.ProjectID, "kind": "orchestrator", "harness": harness, "displayName": "Orchestrator", "prompt": "",
 		"defaultInterfaceMode": "chat",
 	}, uuid.NewString())
-	return reply(id), err
+	return reply(session.ID), err
 }
 
 func (c *commandContext) cloudArtifactFile(ctx context.Context, id, path string) (*http.Response, error) {

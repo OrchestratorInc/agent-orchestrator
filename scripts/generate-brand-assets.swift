@@ -1,8 +1,9 @@
 // Regenerates every Orchestrator icon, logo and mascot file from two sources
 // (see assets/brand/README.md):
-//   the Ruto section below      the mark's geometry and shading; written out
-//                               as assets/brand/ruto.svg
-//   assets/brand/AO.icon/icon.json  the Liquid Glass settings, an Icon Composer document
+//   the Ruto section below      the mark's geometry and colours, and the
+//                               name's outlines; written out as the SVGs in
+//                               assets/brand
+//   assets/brand/AO.icon/icon.json  the app icon's tile and layout, an Icon Composer document
 // Needs macOS 26+ with Xcode 26+ (ictool, actool). Run from anywhere:
 //   swift scripts/generate-brand-assets.swift
 // Outputs are committed. Never edit one by hand: change a source and rerun.
@@ -49,179 +50,160 @@ func write(_ data: Data, to relative: String) {
 
 // MARK: - Ruto
 
-// Ruto as drawn on the pre-glass desktop icon, traced onto its 1024 grid
-// (that icon's tile spans x 104-918). The rims are mitred chamfers built from
-// the outline: every edge gets an outer line, a band and an inner ridge,
-// coloured by which way the edge faces. Writes assets/brand/ruto.svg.
+// Ruto, the mark, drawn flat on a 1024 grid: one Sky body, two Ink eyes and a
+// round-capped baton behind the hand. Only the baton changes with the
+// background, Ink on light and white on dark. The eyes are never holes on a
+// light background. assets/brand/README.md, "Using the mark", has the rules.
 
-typealias Point = (x: Double, y: Double)
+let sky = "#43B8F9", ink = "#121111", white = "#f6f5f4"
+// Clockwise from the top left corner: the rounded top, the raised arm and
+// hand, four legs, the trunk.
+let bodyPath = "M295 352a28 28 0 0 1 28-28H663a28 28 0 0 1 28 28V476H727L746 412L808 430L787 529L745 561H691"
+    + "V763H628V698H591V763H528V698H458V763H395V698H358V763H295V571H262V661H241L207 627V490Q207 476 221 476H295Z"
+let eyes = [CGRect(x: 376, y: 434, width: 48, height: 54), CGRect(x: 562, y: 434, width: 48, height: 54)]
+let eyeWidth = 48.0
+// Shapes carry a stroke in their own colour, which softens every corner by
+// half its width.
+let softening = 7.0
+let baton = (x1: 772.0, y1: 468.0, x2: 836.0, y2: 240.0, width: 30.0)
+// Everything Ruto covers, and the rows the body alone covers, head to feet.
+// Boxes and lockups centre on the body, not on everything Ruto covers: the
+// baton and the raised arm pull that centre up and to the right, away from
+// where the eye puts Ruto.
+let markBounds = CGRect(x: 203.5, y: 225, width: 647.5, height: 541.5)
+let bodyRows = (top: 320.5, bottom: 766.5)
+let bodyMiddle = (x: 493.0, y: (bodyRows.top + bodyRows.bottom) / 2)
 
-func arc(_ cx: Double, _ cy: Double, _ r: Double, _ from: Double, _ to: Double) -> [Point] {
-    let steps = max(2, Int(abs(to - from) / 7.5))
-    return (0...steps).map { i in
-        let angle = (from + (to - from) * Double(i) / Double(steps)) * .pi / 180
-        return (cx + r * cos(angle), cy + r * sin(angle))
-    }
+// "Orchestrator" in Geist SemiBold with kerning and -0.02em tracking, as
+// outlines in font units (1000 to the em) so no output needs the font: the
+// baseline is y 0, capitals are 710 tall, lowercase 534, and the ink spans
+// x 43 to 5891.
+let wordmark = (capHeight: 710.0, xHeight: 534.0, inkLeft: 43.0, inkRight: 5891.0, path: "M381 16Q276 16 200 -29Q124 -74 84 -156Q43 -239 43 -354Q43 -469 84 -552Q124 -636 200 -681Q276 -726 381 -726Q487 -726 563 -681Q639 -636 680 -552Q720 -469 720 -354Q720 -239 680 -156Q639 -74 563 -29Q487 16 381 16ZM381 -97Q478 -97 532 -164Q586 -232 586 -354Q586 -476 532 -544Q478 -613 381 -613Q286 -613 232 -544Q177 -476 177 -354Q177 -232 232 -164Q286 -97 381 -97ZM813 0V-534H933L936 -430Q952 -484 983 -509Q1014 -534 1064 -534H1113V-424H1063Q1002 -424 972 -396Q941 -369 941 -308V0ZM1394 12Q1314 12 1255 -22Q1196 -57 1164 -120Q1131 -183 1131 -267Q1131 -351 1164 -414Q1196 -477 1255 -512Q1314 -546 1394 -546Q1496 -546 1564 -493Q1631 -440 1643 -345L1511 -338Q1503 -389 1472 -416Q1440 -442 1394 -442Q1332 -442 1298 -396Q1264 -350 1264 -267Q1264 -184 1298 -138Q1332 -92 1394 -92Q1441 -92 1472 -119Q1504 -146 1511 -203L1643 -197Q1632 -101 1564 -44Q1497 12 1394 12ZM1712 0V-710H1840V-463Q1862 -505 1902 -526Q1942 -546 1992 -546Q2081 -546 2127 -490Q2173 -433 2173 -343V0H2045V-312Q2045 -442 1954 -442Q1901 -442 1870 -408Q1840 -374 1840 -309V0ZM2511 12Q2431 12 2372 -22Q2313 -57 2281 -120Q2249 -183 2249 -267Q2249 -351 2281 -414Q2313 -477 2372 -512Q2430 -546 2508 -546Q2584 -546 2641 -512Q2698 -478 2730 -414Q2761 -350 2761 -260V-231H2382Q2385 -161 2420 -126Q2455 -90 2512 -90Q2599 -90 2623 -164L2754 -156Q2732 -78 2668 -33Q2603 12 2511 12ZM2382 -317H2629Q2624 -382 2592 -414Q2559 -445 2508 -445Q2456 -445 2423 -412Q2390 -379 2382 -317ZM3058 12Q2936 12 2876 -39Q2816 -90 2810 -168L2941 -174Q2948 -132 2974 -109Q3001 -86 3059 -86Q3104 -86 3128 -100Q3151 -115 3151 -146Q3151 -164 3142 -176Q3134 -188 3110 -197Q3085 -206 3038 -215Q2957 -229 2911 -250Q2865 -270 2846 -301Q2828 -332 2828 -378Q2828 -452 2886 -499Q2943 -546 3054 -546Q3131 -546 3180 -522Q3230 -497 3256 -456Q3281 -416 3285 -366L3155 -360Q3153 -398 3129 -423Q3105 -448 3052 -448Q3007 -448 2984 -430Q2960 -412 2960 -382Q2960 -350 2982 -334Q3005 -319 3065 -309Q3147 -297 3195 -276Q3243 -255 3264 -224Q3284 -192 3284 -148Q3284 -71 3222 -30Q3161 12 3058 12ZM3560 0Q3480 0 3442 -36Q3405 -73 3405 -153V-435H3321V-534H3405V-659H3533V-534H3674V-435H3533V-165Q3533 -127 3550 -113Q3566 -99 3599 -99H3674V0ZM3758 0V-534H3878L3881 -430Q3897 -484 3928 -509Q3959 -534 4009 -534H4058V-424H4008Q3947 -424 3916 -396Q3886 -369 3886 -308V0ZM4266 12Q4182 12 4131 -26Q4080 -64 4080 -134Q4080 -203 4123 -242Q4166 -281 4254 -298L4431 -333Q4431 -447 4328 -447Q4282 -447 4255 -426Q4228 -404 4219 -364L4089 -370Q4105 -454 4167 -500Q4229 -546 4328 -546Q4442 -546 4500 -488Q4559 -431 4559 -324V-130Q4559 -109 4566 -101Q4574 -93 4589 -93H4606V0Q4589 4 4559 4Q4516 4 4486 -14Q4456 -32 4448 -81V-82Q4428 -40 4380 -14Q4331 12 4266 12ZM4292 -81Q4356 -81 4394 -118Q4431 -155 4431 -216V-246L4293 -218Q4250 -209 4232 -192Q4213 -174 4213 -146Q4213 -81 4292 -81ZM4839 0Q4759 0 4722 -36Q4684 -73 4684 -153V-435H4600V-534H4684V-659H4812V-534H4953V-435H4812V-165Q4812 -127 4828 -113Q4845 -99 4878 -99H4953V0ZM5250 12Q5171 12 5112 -22Q5052 -57 5020 -120Q4987 -182 4987 -267Q4987 -352 5020 -414Q5052 -477 5112 -512Q5171 -546 5250 -546Q5329 -546 5388 -512Q5447 -477 5480 -414Q5512 -352 5512 -267Q5512 -182 5480 -120Q5447 -57 5388 -22Q5329 12 5250 12ZM5250 -92Q5311 -92 5345 -138Q5379 -184 5379 -267Q5379 -350 5345 -396Q5311 -442 5250 -442Q5188 -442 5154 -396Q5120 -350 5120 -267Q5120 -184 5154 -138Q5188 -92 5250 -92ZM5591 0V-534H5711L5714 -430Q5730 -484 5761 -509Q5792 -534 5842 -534H5891V-424H5841Q5780 -424 5750 -396Q5719 -369 5719 -308V0Z")
+
+func number(_ value: Double, places: Int = 1) -> String {
+    var text = String(format: "%.\(places)f", value)
+    while text.contains(".") && (text.hasSuffix("0") || text.hasSuffix(".")) { text.removeLast() }
+    return text
 }
 
-func legBottom(_ left: Double, _ right: Double) -> [Point] {
-    arc(right - 7, 756, 7, 0, 90) + arc(left + 7, 756, 7, 90, 180)
+func batonMarkup(_ colour: String) -> String {
+    "<line x1=\"\(number(baton.x1))\" y1=\"\(number(baton.y1))\" x2=\"\(number(baton.x2))\" y2=\"\(number(baton.y2))\""
+        + " stroke=\"\(colour)\" stroke-width=\"\(number(baton.width))\" stroke-linecap=\"round\"/>"
 }
 
-let outline: [Point] = arc(323, 352, 28, 180, 270) + arc(663, 352, 28, 270, 360)
-    + [(691, 476), (727, 476)] // shoulder, then the raised arm
-    + arc(751, 416, 6, 195, 286) + arc(804, 432, 6, 286, 374)
-    + [(787, 529), (745, 561), (691, 561)]
-    + legBottom(628, 691) + [(628, 698), (591, 698)]
-    + legBottom(528, 591) + [(528, 698), (459, 698)]
-    + legBottom(394, 459) + [(394, 698), (357, 698)]
-    + legBottom(295, 357)
-    + [(295, 571), (272, 571), (272, 598), (281, 605)] // trunk
-    + arc(275, 655, 6, 0, 90) + [(241, 661), (207, 627)]
-    + arc(221, 490, 14, 180, 270) + [(295, 476)]
-let pupils: [CGRect] = [CGRect(x: 381, y: 437, width: 43, height: 48), CGRect(x: 568, y: 437, width: 43, height: 48)]
-// The baton: round cap centre, tilt in degrees, width and length into the hand.
-let baton = (x: 835.5, y: 236.0, angle: 16.95, width: 17.5, length: 218.0)
-// Everything Ruto covers, for crops.
-let markBounds = CGRect(x: 207, y: 227, width: 637, height: 536)
-
-typealias Bands = [(from: Double, to: Double, up: String, left: String, right: String, down: String)]
-let bodyBands: Bands = [
-    (0, 1.5, "#B6F0FF", "#68CCF7", "#0A8CD2", "#0981C2"),
-    (1.5, 8, "#9CDEFA", "#5FC4F7", "#0B80CA", "#0C78BC"),
-    (8, 10, "#D2F2FE", "#A0E0FE", "#31B6FC", "#34B5F8"),
-]
-// The eye walls slope down into the dark pupils.
-let eyeBands: Bands = [
-    (0, 8, "#88DCFD", "#6CCCFC", "#1E94D8", "#1484C8"),
-    (8, 10, "#B7EBFE", "#B7EEFE", "#2FA1E2", "#31A3E2"),
-]
-
-func number(_ value: Double) -> String {
-    let text = String(format: "%.1f", value)
-    return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+func shape(_ colour: String, _ data: String, evenOdd: Bool = false) -> String {
+    "<path fill=\"\(colour)\" stroke=\"\(colour)\" stroke-width=\"\(number(softening))\" stroke-linejoin=\"round\""
+        + (evenOdd ? " fill-rule=\"evenodd\"" : "") + " d=\"\(data)\"/>"
 }
 
-func pathData(_ points: [Point]) -> String {
-    "M" + points.map { "\(number($0.x)) \(number($0.y))" }.joined(separator: "L") + "Z"
+let eyesPath = eyes.map { "M\(number($0.minX)) \(number($0.minY))V\(number($0.maxY))H\(number($0.maxX))V\(number($0.minY))Z" }.joined()
+let eyesMarkup = "<path fill=\"\(ink)\" d=\"\(eyesPath)\"/>"
+let bodyMarkup = shape(sky, bodyPath) + eyesMarkup
+
+/// The colour mark, in two groups so a reader can move the baton on its own.
+func colourMark(baton colour: String) -> String {
+    "<g id=\"baton\">" + batonMarkup(colour) + "</g><g id=\"body\">" + bodyMarkup + "</g>"
 }
 
-func signedArea(_ points: [Point]) -> Double {
-    zip(points, points.dropFirst() + [points[0]]).reduce(0) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y } / 2
+/// A document on the 1024 grid, or on a view box of its own.
+func svg(_ content: String, viewBox: String? = nil) -> String {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\"" + (viewBox.map { " viewBox=\"\($0)\"" } ?? " width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\"")
+        + ">" + content + "</svg>"
 }
 
-/// Drops repeated points; orients outlines clockwise on screen and holes the other way.
-func contour(_ points: [Point], hole: Bool) -> [Point] {
-    var out: [Point] = []
-    for point in points where out.last.map({ hypot(point.x - $0.x, point.y - $0.y) > 0.5 }) ?? true { out.append(point) }
-    if let first = out.first, let last = out.last, hypot(first.x - last.x, first.y - last.y) < 0.5 { out.removeLast() }
-    return (signedArea(out) < 0) != hole ? out.reversed() : out
+/// A square view box in which Ruto takes `fill` of the width and the body is
+/// centred top to bottom, with the baton in the space above it.
+func crop(fill: Double) -> String {
+    let side = Double(markBounds.width) / fill
+    return [Double(markBounds.midX) - side / 2, bodyMiddle.y - side / 2, side, side].map { number($0, places: 2) }.joined(separator: " ")
 }
 
-/// The outward normal of each edge.
-func normals(_ points: [Point]) -> [Point] {
-    points.indices.map { i in
-        let a = points[i], b = points[(i + 1) % points.count]
-        let length = hypot(b.x - a.x, b.y - a.y)
-        return ((b.y - a.y) / length, (a.x - b.x) / length)
-    }
-}
+let colourOnLight = colourMark(baton: ink), colourOnDark = colourMark(baton: white)
+// One colour, with the eyes as holes: for dark backgrounds only. There is no
+// one-colour mark for light backgrounds.
+func solid(_ colour: String) -> String { batonMarkup(colour) + shape(colour, bodyPath + eyesPath, evenOdd: true) }
+// Template, monochrome and notification icons, which the system tints.
+let silhouette = svg(solid("#000"))
 
-/// The contour moved inward by a depth, corners mitred.
-func inset(_ points: [Point], _ normals: [Point], _ depth: Double) -> [Point] {
-    points.indices.map { i in
-        let a = normals[(i + normals.count - 1) % normals.count], b = normals[i]
-        let k = 1 + a.x * b.x + a.y * b.y
-        return (points[i].x - depth * (a.x + b.x) / k, points[i].y - depth * (a.y + b.y) / k)
-    }
-}
+// The app icon, and nothing else, gives Ruto depth, as if lit from the top
+// left: the face shades from light to deep Sky, the top and left edges carry a
+// lit rim and the bottom and right a shaded one, and the eyes sit in a recess.
+// The outline is the flat drawing's and the eyes stay solid Ink.
+let iconRuto: String = {
+    let rim = number(7), recess = 6.0, lit = "#86D5FE", shaded = "#1785CE"
+    let slope = "x1=\"300\" y1=\"330\" x2=\"640\" y2=\"770\" gradientUnits=\"userSpaceOnUse\""
+    let stop = { (offset: String, colour: String) in "<stop offset=\"\(offset)\" stop-color=\"\(colour)\"/>" }
+    let whole = "width=\"1024\" height=\"1024\""
+    let defs = "<defs><path id=\"ruto\" d=\"\(bodyPath)\"/><clipPath id=\"ruto-clip\"><use href=\"#ruto\"/></clipPath>"
+        + "<clipPath id=\"ruto-inset\"><use href=\"#ruto\" transform=\"translate(\(rim) \(rim))\"/></clipPath>"
+        + "<linearGradient id=\"ruto-face\" \(slope)>" + stop("0", "#74CEFD") + stop(".45", sky) + stop("1", "#2CA4EE") + "</linearGradient>"
+        + "<linearGradient id=\"ruto-edge\" \(slope)>" + stop("0", lit) + stop("1", shaded) + "</linearGradient>"
+        + "<radialGradient id=\"ruto-glow\" cx=\"312\" cy=\"342\" r=\"190\" gradientUnits=\"userSpaceOnUse\">"
+        + "<stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".28\"/><stop offset=\"1\" stop-color=\"#fff\" stop-opacity=\"0\"/></radialGradient></defs>"
+    let body = shape("url(#ruto-edge)", bodyPath) + "<g clip-path=\"url(#ruto-clip)\"><rect \(whole) fill=\"\(lit)\"/>"
+        + "<use href=\"#ruto\" transform=\"translate(\(rim) \(rim))\" fill=\"\(shaded)\"/>"
+        + "<g clip-path=\"url(#ruto-inset)\"><use href=\"#ruto\" transform=\"translate(-\(rim) -\(rim))\" fill=\"url(#ruto-face)\"/>"
+        + "<rect \(whole) fill=\"url(#ruto-glow)\"/></g></g>"
+    let recesses = eyes.map { eye -> String in
+        let outer = eye.insetBy(dx: -recess, dy: -recess)
+        let corner = { (x: CGFloat, y: CGFloat) in number(x) + " " + number(y) }
+        return "<path fill=\"\(shaded)\" d=\"M" + corner(outer.minX, outer.minY) + "H\(number(outer.maxX))L" + corner(eye.maxX, eye.minY)
+            + "H\(number(eye.minX))V\(number(eye.maxY))L" + corner(outer.minX, outer.maxY) + "Z\"/>"
+            + "<path fill=\"#8AD6FE\" d=\"M" + corner(outer.maxX, outer.maxY) + "H\(number(outer.minX))L" + corner(eye.minX, eye.maxY)
+            + "H\(number(eye.maxX))V\(number(eye.minY))L" + corner(outer.maxX, outer.minY) + "Z\"/>"
+    }.joined()
+    return defs + body + recesses + eyesMarkup
+}()
 
-/// The band colour for an edge facing `normal`, blended between the four
-/// keyed directions in a few steps so neighbouring edges share paths.
-func shade(_ normal: Point, _ band: (from: Double, to: Double, up: String, left: String, right: String, down: String)) -> String {
-    let keys = [band.right, band.down, band.left, band.up] // screen angles 0, 90, 180, 270
-    var angle = atan2(normal.y, normal.x) * 180 / .pi
-    if angle < 0 { angle += 360 }
-    let index = min(3, Int(angle / 90))
-    let t = ((angle - Double(index) * 90) / 90 * 6).rounded() / 6
-    let rgb = { (hex: String) in stride(from: 1, to: 7, by: 2).map { Double(Int(hex.dropFirst($0).prefix(2), radix: 16)!) } }
-    let a = rgb(keys[index]), b = rgb(keys[(index + 1) % 4])
-    return "#" + (0..<3).map { String(format: "%02X", Int((a[$0] + (b[$0] - a[$0]) * t).rounded())) }.joined()
-}
+// Icon Composer layers; icon.json switches the baton's colour by appearance.
+// Its glass clips the round caps of a stroke, so the baton layer is the same
+// shape as a filled outline.
+let rutoLayer = svg(iconRuto)
+let batonLayer: String = {
+    let dx = baton.x2 - baton.x1, dy = baton.y2 - baton.y1, radius = baton.width / 2
+    let length = (dx * dx + dy * dy).squareRoot(), nx = -dy / length * radius, ny = dx / length * radius
+    let point = { (x: Double, y: Double) in number(x, places: 2) + " " + number(y, places: 2) }
+    let cap = "A\(number(radius)) \(number(radius)) 0 0 0 "
+    return svg("<path fill=\"\(ink)\" d=\"M" + point(baton.x1 + nx, baton.y1 + ny) + "L" + point(baton.x2 + nx, baton.y2 + ny)
+        + cap + point(baton.x2 - nx, baton.y2 - ny) + "L" + point(baton.x1 - nx, baton.y1 - ny) + cap + point(baton.x1 + nx, baton.y1 + ny) + "Z\"/>")
+}()
 
-func bevel(_ contours: [([Point], Bands)]) -> String {
-    var paths: [String: String] = [:]
-    for (points, bands) in contours {
-        let normal = normals(points)
-        var rings: [Double: [Point]] = [:]
-        for band in bands { rings[band.from] = inset(points, normal, band.from); rings[band.to] = inset(points, normal, band.to) }
-        for i in points.indices {
-            let j = (i + 1) % points.count
-            for band in bands {
-                let outer = rings[band.from]!, inner = rings[band.to]!
-                paths[shade(normal[i], band), default: ""] += pathData([outer[i], outer[j], inner[j], inner[i]])
-            }
-        }
-    }
-    return paths.keys.sorted().map { "<path fill=\"\($0)\" stroke=\"\($0)\" stroke-width=\".5\" stroke-linejoin=\"round\" d=\"\(paths[$0]!)\"/>" }.joined()
-}
-
-let rutoOutline = contour(outline, hole: false)
-let eyeHoles = pupils.map { contour([(Double($0.minX), Double($0.minY)), (Double($0.minX), Double($0.maxY)),
-                                     (Double($0.maxX), Double($0.maxY)), (Double($0.maxX), Double($0.minY))], hole: true) }
-let outlineData = ([rutoOutline] + eyeHoles).map(pathData).joined()
-
-func batonRect(_ fill: String, from top: Double = -baton.width / 2, extra: String = "") -> String {
-    "<rect x=\"\(number(-baton.width / 2))\" y=\"\(number(top))\" width=\"\(number(baton.width))\" height=\"\(number(baton.length - top))\""
-        + " rx=\"\(number(baton.width / 2))\" fill=\"\(fill)\"\(extra) transform=\"translate(\(number(baton.x)) \(number(baton.y))) rotate(\(baton.angle))\"/>"
-}
-
-let rutoDefs = "<defs>"
-    + "<path id=\"ruto-outline\" fill-rule=\"evenodd\" d=\"\(outlineData)\"/>"
-    + "<clipPath id=\"ruto-clip\"><use href=\"#ruto-outline\"/></clipPath>"
-    + "<linearGradient id=\"ruto-face\" x1=\"300\" y1=\"330\" x2=\"520\" y2=\"779\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#76CEFE\"/><stop offset=\".5\" stop-color=\"#43B8F9\"/><stop offset=\".75\" stop-color=\"#32B1F7\"/><stop offset=\"1\" stop-color=\"#2AACF4\"/></linearGradient>"
-    + "<radialGradient id=\"ruto-corner\" cx=\"312\" cy=\"342\" r=\"110\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".2\"/><stop offset=\"1\" stop-color=\"#fff\" stop-opacity=\"0\"/></radialGradient>"
-    + "<linearGradient id=\"ruto-pupil\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#090A0B\"/><stop offset=\"1\" stop-color=\"#1A1B1C\"/></linearGradient>"
-    + "<linearGradient id=\"ruto-stick\" x2=\"1\"><stop offset=\"0\" stop-color=\"#414142\"/><stop offset=\".07\" stop-color=\"#EEECEE\"/><stop offset=\".3\" stop-color=\"#FEFDFC\"/><stop offset=\".55\" stop-color=\"#F2EEEA\"/><stop offset=\".75\" stop-color=\"#E7E4DE\"/><stop offset=\".87\" stop-color=\"#D5D2CA\"/><stop offset=\".94\" stop-color=\"#BBB5B0\"/><stop offset=\"1\" stop-color=\"#90908C\"/></linearGradient>"
-    + "<linearGradient id=\"ruto-sunk\" y2=\"1\" x2=\"0\"><stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".55\"/><stop offset=\"1\" stop-color=\"#fff\" stop-opacity=\"0\"/></linearGradient>"
-    + "</defs>"
-let batonMarkup = batonRect("url(#ruto-stick)")
-// Flat artwork shades the baton warm grey, like the old mascot, so it still
-// reads on light surfaces. The app icon keeps ruto-stick on its dark tile.
-let flatBaton = "<defs>"
-    // Bright on the upper side, dimming smoothly across the stick to the lower side.
-    + "<linearGradient id=\"ruto-stick-flat\" x2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\".5\" stop-color=\"#EEE7E0\"/><stop offset=\"1\" stop-color=\"#BBADA2\"/></linearGradient>"
-    + "</defs>"
-    + batonRect("url(#ruto-stick-flat)")
-let bodyMarkup = pupils.map { "<rect x=\"\(Int($0.minX))\" y=\"\(Int($0.minY))\" width=\"\(Int($0.width))\" height=\"\(Int($0.height))\" fill=\"url(#ruto-pupil)\"/>" }.joined()
-    + "<use href=\"#ruto-outline\" fill=\"url(#ruto-face)\"/>"
-    + "<rect x=\"200\" y=\"300\" width=\"300\" height=\"250\" fill=\"url(#ruto-corner)\" clip-path=\"url(#ruto-clip)\"/>"
-    + bevel([(rutoOutline, bodyBands)] + eyeHoles.map { ($0, eyeBands) })
-    // the baton shows faintly through the top of the hand
-    + "<g clip-path=\"url(#ruto-clip)\">" + batonRect("url(#ruto-sunk)", from: 168, extra: " opacity=\".8\"") + "</g>"
-
-let layerHeader = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\">"
-let source = layerHeader + rutoDefs + "<g id=\"baton\">" + flatBaton + "</g><g id=\"body\">" + bodyMarkup + "</g></svg>"
-
-// Icon Composer layers, one glass group each.
-let rutoLayer = layerHeader + rutoDefs + bodyMarkup + "</svg>"
-let batonLayer = layerHeader + rutoDefs + batonMarkup + "</svg>"
-/// The whole mark, cropped to a square around Ruto with `fill` of its width.
-func flat(fill: CGFloat) -> String {
-    let side = markBounds.width / fill
-    let viewBox = [markBounds.midX - side / 2, markBounds.midY - side / 2, side, side].map { number(Double($0)) }.joined(separator: " ")
-    return source.replacingOccurrences(of: "viewBox=\"0 0 1024 1024\"", with: "viewBox=\"\(viewBox)\"")
-        .replacingOccurrences(of: " width=\"1024\" height=\"1024\"", with: "")
-}
-// Flat logo for docs and the site: a tight square.
-let flatLogo = flat(fill: 0.92)
+// The marks to place by hand: Ruto as wide as the box.
+let markBox = crop(fill: 1)
+// For pages that follow the system appearance: the baton switches with it.
+let adaptiveMark = "<style>@media (prefers-color-scheme:dark){#baton line{stroke:\(white)}}</style>" + colourOnLight
+// Flat logo for docs and the site.
+let flatLogo = svg(adaptiveMark, viewBox: crop(fill: 0.92))
+let flatLogoOnDark = svg(colourOnDark, viewBox: crop(fill: 0.92))
+let favicon = svg(adaptiveMark, viewBox: markBox)
 // The app's mascot slot (sidebar brand, startup, first run): Ruto fills 80% of
 // the width, the optical size the brand row was designed around.
-let appMascot = flat(fill: 0.8)
-// One-colour silhouette (eyes cut out) for template, monochrome and
-// notification icons. The baton is drawn thicker so it survives small sizes.
-let silhouette = layerHeader + "<path fill=\"#000\" fill-rule=\"evenodd\" d=\"\(outlineData)\"/>"
-    + batonRect("#000", extra: " stroke=\"#000\" stroke-width=\"12\"") + "</svg>"
+let appMascot = svg(colourOnLight, viewBox: crop(fill: 0.8))
+let appMascotOnDark = svg(colourOnDark, viewBox: crop(fill: 0.8))
+
+/// Ruto with the name, in units where the mark is `markWidth` wide, inside
+/// the clear space of two eye-widths. Side by side, the name's optical centre,
+/// halfway between the middle of its capitals and of its lowercase, meets the
+/// middle of the body, which is also the middle of the box. Stacked, the name
+/// is centred under the body, which is also the middle of the box.
+func lockup(markWidth: Double, textSize: Double, gap: Double, stacked: Bool, dark: Bool) -> String {
+    let scale = markWidth / Double(markBounds.width), text = textSize / 1000
+    let clear = 2 * eyeWidth * scale
+    let markHeight = Double(markBounds.height) * scale, inkWidth = (wordmark.inkRight - wordmark.inkLeft) * text
+    let bodyTop = (bodyRows.top - Double(markBounds.minY)) * scale
+    let bodyLeft = (bodyMiddle.x - Double(markBounds.minX)) * scale
+    let width = stacked ? 2 * max(inkWidth / 2, bodyLeft, markWidth - bodyLeft) : markWidth + gap + wordmark.inkRight * text
+    let markLeft = stacked ? width / 2 - bodyLeft : 0
+    let textLeft = stacked ? (width - inkWidth) / 2 - wordmark.inkLeft * text : markWidth + gap
+    let baseline = stacked ? markHeight + gap + wordmark.capHeight * text
+        : (bodyMiddle.y - Double(markBounds.minY)) * scale + (wordmark.capHeight + wordmark.xHeight) / 4 * text
+    let height = stacked ? baseline : markHeight + bodyTop
+    let colour = dark ? white : ink
+    return svg("<g transform=\"translate(\(number(clear + markLeft - Double(markBounds.minX) * scale, places: 2)) \(number(clear - Double(markBounds.minY) * scale, places: 2))) scale(\(number(scale, places: 5)))\">"
+        + batonMarkup(colour) + bodyMarkup + "</g>"
+        + "<path fill=\"\(colour)\" transform=\"translate(\(number(clear + textLeft, places: 2)) \(number(clear + baseline, places: 2))) scale(\(number(text, places: 3)))\" d=\"\(wordmark.path)\"/>",
+        viewBox: "0 0 \(number(width + 2 * clear, places: 2)) \(number(height + 2 * clear, places: 2))")
+}
 
 // MARK: - Drawing
 
@@ -351,10 +333,13 @@ func color(_ value: String) -> CGColor {
     }
 }
 
-/// The tile background from icon.json, full-bleed (no squircle).
+/// The dark tile from icon.json, full-bleed (no squircle): the tile every
+/// pre-rendered icon uses. The bundle's default (light) tile is only drawn by
+/// the system, in the light appearance.
 func background(_ size: Int) -> CGImage {
     let context = canvas(size, size, opaque: true)
-    let fill = document["fill"] as! [String: Any]
+    let fills = document["fill-specializations"] as! [[String: Any]]
+    let fill = fills.first { $0["appearance"] as? String == "dark" }!["value"] as! [String: Any]
     let s = CGFloat(size)
     if let solid = fill["solid"] as? String {
         context.setFillColor(color(solid))
@@ -369,48 +354,23 @@ func background(_ size: Int) -> CGImage {
     return context.makeImage()!
 }
 
-/// A copy of AO.icon with its fill replaced, for the foreground matte.
-func bundle(named name: String, fill: String) -> URL {
-    let copy = temporary("\(name).icon")
-    try? fm.removeItem(at: copy)
-    try! fm.copyItem(at: iconBundle, to: copy)
-    var json = document
-    json["fill"] = ["solid": fill]
-    try! JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]).write(to: copy.appendingPathComponent("icon.json"))
-    return copy
-}
-
 // Icon Composer's renderer. `xcrun ictool` is a different, asset catalog tool.
 let iconComposerTool = URL(fileURLWithPath: run("/usr/bin/xcode-select", ["-p"]).trimmingCharacters(in: .whitespacesAndNewlines))
     .deletingLastPathComponent().appendingPathComponent("Applications/Icon Composer.app/Contents/Executables/ictool").path
 
-/// A real Icon Composer render (squircle mask applied by ictool).
-func ictool(_ icon: URL = iconBundle, platform: String, rendition: String = "Default", size: Int) -> CGImage {
+/// A real Icon Composer render of the dark tile (squircle mask applied by ictool).
+func ictool(platform: String, size: Int) -> CGImage {
     let output = temporary("\(UUID().uuidString).png")
-    run(iconComposerTool, [icon.path, "--export-image", "--output-file", output.path, "--platform", platform,
-                           "--rendition", rendition, "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
+    run(iconComposerTool, [iconBundle.path, "--export-image", "--output-file", output.path, "--platform", platform,
+                           "--rendition", "Dark", "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
     return load(output)
 }
 
-/// The glass-rendered mark alone on transparency, in the 1024 iOS layout.
-/// ictool always paints a tile, so render it on black and on white and solve
-/// for each pixel's alpha (difference matting); over black the colour is
-/// already premultiplied. Pixels near the tile edge are dropped so the
-/// tile's own rim highlight never leaks into the matte.
-func glassForeground() -> CGImage {
-    let size = 1024
-    let black = pixels(ictool(bundle(named: "black", fill: "srgb:0.00000,0.00000,0.00000,1.00000"), platform: "iOS", size: size))
-    let white = pixels(ictool(bundle(named: "white", fill: "srgb:1.00000,1.00000,1.00000,1.00000"), platform: "iOS", size: size))
-    var out = [UInt8](repeating: 0, count: size * size * 4)
-    for y in 96..<(size - 96) {
-        for x in 96..<(size - 96) {
-            let i = (y * size + x) * 4
-            let spread = (Int(white[i]) - Int(black[i]) + Int(white[i + 1]) - Int(black[i + 1]) + Int(white[i + 2]) - Int(black[i + 2])) / 3
-            let alpha = UInt8(max(0, min(255, 255 - spread)) * Int(black[i + 3]) / 255)
-            out[i] = min(black[i], alpha); out[i + 1] = min(black[i + 1], alpha); out[i + 2] = min(black[i + 2], alpha); out[i + 3] = alpha
-        }
-    }
-    return image(from: out, size, size)
+/// An SVG document drawn on a 1024 canvas.
+func rendered(_ svg: String) -> CGImage {
+    let context = canvas(1024, 1024)
+    draw(svg: svg, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    return context.makeImage()!
 }
 
 /// An SVG drawn where Icon Composer places a layer, on a 1024 canvas.
@@ -438,7 +398,15 @@ func ico(_ images: [CGImage]) -> Data {
 
 // MARK: - Icon Composer bundle
 
-write(Data(source.utf8), to: "assets/brand/ruto.svg")
+write(Data(svg(colourOnLight, viewBox: markBox).utf8), to: "assets/brand/ruto.svg")
+write(Data(svg(colourOnDark, viewBox: markBox).utf8), to: "assets/brand/ruto-on-dark.svg")
+write(Data(svg(solid(white), viewBox: markBox).utf8), to: "assets/brand/ruto-one-colour-on-dark.svg")
+for dark in [false, true] {
+    let suffix = dark ? "dark" : "light"
+    write(Data(lockup(markWidth: 96, textSize: 50, gap: 18, stacked: false, dark: dark).utf8), to: "assets/brand/lockup-horizontal-on-\(suffix).svg")
+    write(Data(lockup(markWidth: 120, textSize: 40, gap: 26, stacked: true, dark: dark).utf8), to: "assets/brand/lockup-stacked-on-\(suffix).svg")
+}
+write(Data(favicon.utf8), to: "assets/brand/favicon.svg")
 write(Data(rutoLayer.utf8), to: "assets/brand/AO.icon/Assets/ruto.svg")
 write(Data(batonLayer.utf8), to: "assets/brand/AO.icon/Assets/baton.svg")
 
@@ -480,8 +448,8 @@ do {
 // MARK: - Desktop
 
 // macOS before 26 and every other platform get a pre-rendered icon: the
-// Icon Composer render of the tile at the 824 pt macOS icon body, centered
-// on the 1024 canvas with the standard drop shadow (mask baked in).
+// Icon Composer render of the dark tile at the 824 pt macOS icon body,
+// centered on the 1024 canvas with the standard drop shadow (mask baked in).
 let desktop: CGImage = {
     let context = canvas(1024, 1024)
     context.setShadow(offset: CGSize(width: 0, height: -12), blur: 24, color: CGColor(gray: 0, alpha: 0.35))
@@ -490,23 +458,30 @@ let desktop: CGImage = {
 }()
 writePNG(desktop, "frontend/assets/icon.png")
 
-let iconset = temporary("icon.iconset")
-try fm.createDirectory(at: iconset, withIntermediateDirectories: true)
-for points in [16, 32, 128, 256, 512] {
-    for scale in [1, 2] {
-        let name = scale == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
-        try png(resized(desktop, points * scale, points * scale)).write(to: iconset.appendingPathComponent(name))
+func writeICNS(_ image: CGImage, _ relative: String) throws {
+    let iconset = temporary("\(UUID().uuidString).iconset")
+    try fm.createDirectory(at: iconset, withIntermediateDirectories: true)
+    for points in [16, 32, 128, 256, 512] {
+        for scale in [1, 2] {
+            let name = scale == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
+            try png(resized(image, points * scale, points * scale)).write(to: iconset.appendingPathComponent(name))
+        }
     }
+    run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", root.appendingPathComponent(relative).path])
+    print("wrote \(relative)")
 }
-run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", root.appendingPathComponent("frontend/assets/icon.icns").path])
-print("wrote frontend/assets/icon.icns")
+
+try writeICNS(desktop, "frontend/assets/icon.icns")
 
 write(ico([16, 24, 32, 48, 64, 72, 96, 128, 256].map { resized(desktop, $0, $0) }), to: "frontend/assets/icon.ico")
 
-// Unpackaged runs show an orange DEV badge so they never pass for the app.
+// Unpackaged runs show an orange Ruto with a DEV badge so they never pass for the app,
+// even at Dock size. Swapping red and blue turns the Sky body orange and leaves greys alone.
 do {
+    var bytes = pixels(desktop)
+    for i in stride(from: 0, to: bytes.count, by: 4) { bytes.swapAt(i, i + 2) }
     let context = canvas(1024, 1024)
-    draw(desktop, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    draw(image(from: bytes, desktop.width, desktop.height), in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
     let badge = CGRect(x: 352, y: 798, width: 320, height: 124)
     context.setShadow(offset: CGSize(width: 0, height: -4), blur: 12, color: CGColor(gray: 0, alpha: 0.35))
     context.setFillColor(CGColor(srgbRed: 1, green: 0.66, blue: 0.13, alpha: 1))
@@ -524,36 +499,39 @@ do {
     let size = text.size()
     text.draw(at: NSPoint(x: badge.midX - size.width / 2, y: 1024 - badge.midY - size.height / 2))
     NSGraphicsContext.restoreGraphicsState()
-    writePNG(context.makeImage()!, "frontend/assets/icon-dev.png")
+    let dev = context.makeImage()!
+    writePNG(dev, "frontend/assets/icon-dev.png")
+    try writeICNS(dev, "frontend/assets/icon-dev.icns")
 }
 
 // Browser Bridge extension. Chrome draws the toolbar icon (16 px, 32 px on
 // Retina) in a 16 dp slot beside other extensions' glyphs, where the tile's
 // margin and dark plate left Ruto a few pixels wide: those sizes are the flat
-// mark filling the square. The extensions page (48) and store (128) keep the tile.
+// mark as wide as the square. The extensions page (48) and store (128) keep the tile.
 do {
-    let context = canvas(1024, 1024)
-    draw(svg: source, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    let mark = context.makeImage()!
+    let mark = rendered(svg(colourOnLight, viewBox: markBox))
     for size in [16, 32] {
-        writePNG(fitted(mark, width: size, height: size, box: CGSize(width: size, height: size)), "frontend/src/browser-extension/icons/icon-\(size).png")
+        writePNG(resized(mark, size, size), "frontend/src/browser-extension/icons/icon-\(size).png")
     }
 }
 for size in [48, 128] {
     writePNG(resized(desktop, size, size), "frontend/src/browser-extension/icons/icon-\(size).png")
 }
 
-// The flat logo: docs OG images and the site's copy (assets/ao-logo.svg,
-// mirrored to orchestrator.inc by hand). The app UI uses ao-mascot.svg.
+// The flat logo: the sign-in page, the manual's header and the site's copy
+// (assets/ao-logo.svg, mirrored to orchestrator.inc by hand). The manual's
+// Open Graph images are dark, so they take the on-dark file. The app UI uses
+// ao-mascot.svg, and ao-mascot-on-dark.svg in dark themes.
 write(Data(flatLogo.utf8), to: "frontend/assets/ao-logo.svg")
 write(Data(flatLogo.utf8), to: "assets/ao-logo.svg")
+write(Data(flatLogo.utf8), to: "frontend/src/docs/public/docs/ao-logo.svg")
+write(Data(flatLogoOnDark.utf8), to: "frontend/assets/ao-logo-on-dark.svg")
 write(Data(appMascot.utf8), to: "frontend/assets/ao-mascot.svg")
+write(Data(appMascotOnDark.utf8), to: "frontend/assets/ao-mascot-on-dark.svg")
 
-// QR code centre: drawn on white paper, so the flat logo without a tile.
+// QR code centre: drawn on white paper, so the flat mark without a tile.
 do {
-    let context = canvas(1024, 1024)
-    draw(svg: flatLogo, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    let logo = context.makeImage()!
+    let logo = rendered(svg(colourOnLight))
     let bounds = opaqueBounds(logo)
     let height = Int((160 * bounds.height / bounds.width).rounded())
     writePNG(fitted(logo, width: 160, height: height, box: CGSize(width: 160, height: height)), "frontend/src/renderer/assets/ao-qr-logo.png")
@@ -561,10 +539,8 @@ do {
 
 // Menu bar template icons, built by their own script from the silhouette.
 do {
-    let context = canvas(1024, 1024)
-    draw(svg: silhouette, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
     let file = temporary("silhouette.png")
-    try png(context.makeImage()!).write(to: file)
+    try png(rendered(silhouette)).write(to: file)
     print(run("/usr/bin/xcrun", ["swift", root.appendingPathComponent("frontend/scripts/generate-awake-tray-icon.swift").path,
                                  root.appendingPathComponent("frontend/assets").path, file.path]), terminator: "")
     print("wrote frontend/assets/tray*Template*.png")
@@ -576,8 +552,10 @@ writePNG(resized(ictool(platform: "macOS", size: 1024), 192, 192), "docs/assets/
 
 // MARK: - Mobile
 
-let foreground = glassForeground()
-let white = CGColor(gray: 1, alpha: 1)
+// Ruto alone on transparency, where the icon places it, for dark surfaces:
+// with the icon's depth for the icons, flat for the splash screen.
+let foreground = placed(svg(batonMarkup(white) + iconRuto))
+let pureWhite = CGColor(gray: 1, alpha: 1)
 
 // iOS uses AO.icon; this full-bleed square (no rounding, no alpha) is Expo's
 // fallback icon. The system applies its own mask.
@@ -611,20 +589,36 @@ do {
 }
 do {
     let context = canvas(1024, 1024)
-    draw(tinted(placed(silhouette), white), in: context, rect: adaptiveRect)
+    draw(tinted(placed(silhouette), pureWhite), in: context, rect: adaptiveRect)
     writePNG(context.makeImage()!, "packages/mobile/assets/android-icon-monochrome.png")
 }
 
 // Android status bar: white silhouette on transparency, 96 px (xxxhdpi 24 dp).
-writePNG(fitted(tinted(placed(silhouette), white), width: 96, height: 96, box: CGSize(width: 84, height: 84)), "packages/mobile/assets/notification-icon.png")
+writePNG(fitted(tinted(placed(silhouette), pureWhite), width: 96, height: 96, box: CGSize(width: 84, height: 84)), "packages/mobile/assets/notification-icon.png")
 
-writePNG(fitted(foreground, width: 1024, height: 1024, box: CGSize(width: 760, height: 760)), "packages/mobile/assets/splash-icon.png")
+writePNG(fitted(placed(svg(colourOnDark)), width: 1024, height: 1024, box: CGSize(width: 760, height: 760)), "packages/mobile/assets/splash-icon.png")
 writePNG(resized(ictool(platform: "iOS", size: 1024), 256, 256), "packages/mobile/assets/favicon.png")
-// The flat artwork, like the desktop app's mascot: the glass render loses the
-// baton's edge and looks washed out on light themes. lib/ui.tsx MASCOT_ASPECT
-// is 200 / 256, and WAND_TIP_X/Y there locate the baton tip in this crop.
+// The in-app mascot, one pair of files per kind of theme. mascot-tight is
+// cropped to Ruto, for a slot with text right under his feet: lib/ui.tsx
+// MASCOT_ASPECT is its 200 / 256, and WAND_TIP_X/Y there locate the baton tip
+// in it. mascot is the square to centre beside text or in a tile, with Ruto
+// as large as in the tight file at the same width.
+let mascotFill = 200 / Double(markBounds.height) * Double(markBounds.width) / 256
+for (mark, suffix) in [(colourOnLight, ""), (colourOnDark, "-on-dark")] {
+    writePNG(fitted(rendered(svg(mark)), width: 256, height: 200, box: CGSize(width: 256, height: 200), threshold: 128), "packages/mobile/assets/mascot-tight\(suffix).png")
+    writePNG(resized(rendered(svg(mark, viewBox: crop(fill: mascotFill))), 256, 256), "packages/mobile/assets/mascot\(suffix).png")
+}
+
+// MARK: - Social
+
+// Profile picture: the app icon's Ruto on its tile, full-bleed, for a round
+// crop. The baton's tip, the farthest point from the middle, sits at 86% of
+// the circle's radius.
 do {
-    let context = canvas(1024, 1024)
-    draw(svg: source, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    writePNG(fitted(context.makeImage()!, width: 256, height: 200, box: CGSize(width: 256, height: 200), threshold: 128), "packages/mobile/assets/mascot.png")
+    let side = 1254, whole = CGRect(x: 0, y: 0, width: 1254, height: 1254)
+    let reach = hypot(baton.x2 - Double(markBounds.midX), baton.y2 - bodyMiddle.y) + baton.width / 2
+    let context = canvas(side, side, opaque: true)
+    draw(background(side), in: context, rect: whole)
+    draw(svg: svg(batonMarkup(white) + iconRuto, viewBox: crop(fill: Double(markBounds.width) * 0.86 / (2 * reach))), in: context, rect: whole)
+    writePNG(context.makeImage()!, "assets/social/ruto-twitter-avatar.png")
 }
