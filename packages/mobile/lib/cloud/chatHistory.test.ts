@@ -141,3 +141,11 @@ it("keeps only safe message fields and rejects damaged, mismatched and oversized
 	expect(readSavedChat({ ...saved, items: [...saved.items, ...saved.items] }, "s")).toBeUndefined();
 	expect(savedChatPage({ ...input, items: [{ ...message, text: "word ".repeat(80_000) }] }).items).toEqual([]);
 });
+it("counts messages instead of tool steps toward the page limit", async () => {
+	const { savedChatPage } = await import("../../../shared/cloud/saved-chat");
+	const messages = range(1, 151).map(({ sequence, createdAt }) => ({
+		kind: "message", id: String(sequence), sequence, revision: 1, role: "user", origin: "human", text: "Prompt", createdAt,
+	} as const));
+	const items = [...messages, ...Array.from({ length: 160 }, () => ({ kind: "activity" } as const))];
+	expect(savedChatPage({ sessionId: "s", harness: "codex", items }).items.map(m => m.id)).toEqual(messages.slice(1).map(m => m.id));
+});

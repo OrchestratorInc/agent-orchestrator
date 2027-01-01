@@ -13,7 +13,8 @@ export function savedChatPage({ sessionId, harness, items }: {
 	const turns = new Map<string, { id: string; requestedAt: string; state: "recovered" }>();
 	let bytes = 0;
 	const encoder = new TextEncoder();
-	for (const item of items.slice(-CLOUD_CHAT_LATEST_PAGE).reverse()) {
+	for (let index = items.length - 1; index >= 0 && messages.length < CLOUD_CHAT_LATEST_PAGE; index--) {
+		const item = items[index]!;
 		if (item.kind !== "message") continue;
 		const { id, turnId, sequence, revision, role, origin, text, createdAt } = item;
 		if ((origin !== "human" && origin !== "provider") || !text || sensitive.test(text)) continue;
