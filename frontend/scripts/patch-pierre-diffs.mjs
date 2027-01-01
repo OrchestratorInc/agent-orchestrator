@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MARKER = "// ao-patch:13849";
+const MARKER = "// ao-patch:13849-v2";
+const PREV_MARKER = "// ao-patch:13849";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const targetPath = path.resolve(here, "../node_modules/@pierre/diffs/dist/editor/editor.js");
 
@@ -29,7 +30,7 @@ const replacements = [
 	],
 	[
 		`\t\t\t\tthis.#isContentMouseDown = true;\n\t\t\t\tconst isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;`,
-		`\t\t\t\tthis.#isContentMouseDown = true;\n\t\t\t\tthis.#pendingFocusCaret = void 0;\n\t\t\t\tthis.#reconcilePrimaryClick = e.button === 0 && !e.shiftKey && !e.altKey && !isPrimaryModifier(e);\n\t\t\t\tconst isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;`,
+		`\t\t\t\tthis.#isContentMouseDown = true;\n\t\t\t\tthis.#pendingFocusCaret = void 0;\n\t\t\t\tthis.#reconcilePrimaryClick = e.button === 0 && !e.shiftKey && !e.altKey && !e.ctrlKey && !isPrimaryModifier(e);\n\t\t\t\tconst isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;`,
 	],
 	[
 		`\t#focus(position, preventScroll = true, shouldFocus) {\n\t\tthis.#contentHasFocus = true;\n\t\tif (position !== void 0) {\n\t\t\tthis.#shouldIgnoreSelectionChange = true;`,
@@ -44,6 +45,17 @@ if (!fs.existsSync(targetPath)) {
 
 let source = fs.readFileSync(targetPath, "utf8");
 if (source.includes(MARKER)) {
+	process.exit(0);
+}
+if (source.includes(PREV_MARKER)) {
+	const oldPredicate = "this.#reconcilePrimaryClick = e.button === 0 && !e.shiftKey && !e.altKey && !isPrimaryModifier(e);";
+	const newPredicate = "this.#reconcilePrimaryClick = e.button === 0 && !e.shiftKey && !e.altKey && !e.ctrlKey && !isPrimaryModifier(e);";
+	if (!source.includes(oldPredicate)) {
+		console.error(`patch-pierre-diffs: could not upgrade previous patch in ${targetPath}`);
+		process.exit(1);
+	}
+	source = source.replace(oldPredicate, newPredicate).replace(PREV_MARKER, MARKER);
+	fs.writeFileSync(targetPath, source);
 	process.exit(0);
 }
 
