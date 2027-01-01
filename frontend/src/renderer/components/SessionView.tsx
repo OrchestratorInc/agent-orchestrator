@@ -3556,7 +3556,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 					viewOnly={Boolean(session.cloud.automationRunId)}
 				/>
 			) : null}
-			<SessionTopbarActions route={sessionTopbarRoute} />
+			<SessionTopbarActions route={sessionTopbarRoute} viewedSession={session} />
 		</div>
 	);
 

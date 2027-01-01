@@ -60,6 +60,8 @@ type SessionTopbarActionsProps = {
 	 *  switch still rendering in the background never pairs the old view with
 	 *  the new route's actions. Defaults to the route. */
 	route?: SessionTopbarRoute;
+	/** The view's own read of that session, for one the workspace list leaves out. */
+	viewedSession?: WorkspaceSession;
 };
 
 export function SessionTopbarActions({
@@ -67,6 +69,7 @@ export function SessionTopbarActions({
 	compactActions = false,
 	startingOrchestrator = false,
 	route,
+	viewedSession,
 }: SessionTopbarActionsProps = {}) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -75,7 +78,7 @@ export function SessionTopbarActions({
 	const params = route ?? routeParams;
 	const hostId = params.hostId;
 	const currentSessionId = startingOrchestrator ? undefined : params.sessionId;
-	const workspaceQuery = useWorkspaceScope(params.projectId, params.sessionId, hostId);
+	const workspaceQuery = useWorkspaceScope(params.projectId, params.sessionId, hostId, viewedSession);
 	const workspaceScope = workspaceQuery.data;
 	const session = startingOrchestrator ? undefined : workspaceScope?.session;
 	const isOrchestrator = startingOrchestrator || (session ? isOrchestratorSession(session) : false);
@@ -87,6 +90,8 @@ export function SessionTopbarActions({
 	const orchestrator = workspaceScope?.orchestrator;
 	const inV2 = settings?.orchestratorMode === "v2";
 	const parent = shownParentOrchestrator(workspaceScope, useOrchestratorMode());
+	const knownSession = session ?? (project ? viewedSession : undefined);
+	const isKnownWorker = knownSession !== undefined && !isOrchestratorSession(knownSession);
 	const terminalOrchestratorId = inV2 ? undefined : workspaceScope?.terminalOrchestratorId;
 	const chatOrchestratorId = inV2 ? undefined : workspaceScope?.chatOrchestratorId;
 	const opensTerminal = settings && currentSessionId && routeParams.sessionId === currentSessionId && terminalOrchestratorId && window.localStorage.getItem(newerChatKey(currentSessionId)) === null ? terminalOrchestratorId : undefined;
@@ -152,7 +157,7 @@ export function SessionTopbarActions({
 			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
 			{/* A worker's way back to its orchestrator, unless the crumb before its tab is one. */}
-			{!isOrchestrator && supportsProjectActions && !parent && (!inV2 || session) ? (
+			{!isOrchestrator && supportsProjectActions && !parent && (!inV2 || isKnownWorker) ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<span className="inline-flex" style={noDragStyle}>

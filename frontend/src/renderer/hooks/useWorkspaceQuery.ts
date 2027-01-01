@@ -1824,6 +1824,7 @@ function selectWorkspaceScope(
 	workspaces: WorkspaceSummary[],
 	projectId: string | undefined,
 	sessionId: string | undefined,
+	unlisted?: WorkspaceSession,
 ): WorkspaceScope {
 	const session = sessionId
 		? workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === sessionId)
@@ -1850,7 +1851,7 @@ function selectWorkspaceScope(
 		session,
 		hasWorkerSessions: workspace ? workerSessions(workspace.sessions).length > 0 : false,
 		orchestrator: workspace ? newestActiveOrchestrator(workspace.sessions) : undefined,
-		parent: selectParentOrchestrator(workspaces, session),
+		parent: selectParentOrchestrator(workspaces, session ?? unlisted),
 		terminalOrchestratorId: workspace && session ? earlierTerminalOrchestrator(workspace.sessions, session)?.id : undefined,
 		chatOrchestratorId: workspace && session ? newerChatOrchestrator(workspace.sessions, session)?.id : undefined,
 	};
@@ -1859,11 +1860,12 @@ function selectWorkspaceScope(
 /**
  * Subscribe shell chrome to just the routed project and session. This avoids
  * redrawing the topbar for streamed activity from every other project.
+ * `unlisted` is the routed session as its own read returned it: Cloud lists only its newest.
  */
-export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId?: string) {
+export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId?: string, unlisted?: WorkspaceSession) {
 	const selectLocalScope = useMemo(
-		() => (workspaces: WorkspaceSummary[]) => selectWorkspaceScope(workspaces, projectId, sessionId),
-		[projectId, sessionId],
+		() => (workspaces: WorkspaceSummary[]) => selectWorkspaceScope(workspaces, projectId, sessionId, unlisted),
+		[projectId, sessionId, unlisted],
 	);
 	const local = useQuery({ ...workspaceQueryOptions, select: selectLocalScope, enabled: !hostId });
 	const remote = useQuery({ queryKey: remoteWorkspaceQueryKey(hostId ?? ""), queryFn: () => fetchRemoteWorkspaces(hostId ?? ""), select: selectLocalScope, enabled: Boolean(hostId) });
@@ -1876,11 +1878,11 @@ export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId
 	const cloudScope = useMemo(() => {
 		if (!ready || !org?.id || !cloud.data) return undefined;
 		const workspaces = cloud.data.map((project) => toCloudWorkspace(project, cloudSessions.data ?? [], org.id));
-		return selectWorkspaceScope(workspaces, projectId, sessionId);
-	}, [cloud.data, cloudSessions.data, org?.id, projectId, ready, sessionId]);
+		return selectWorkspaceScope(workspaces, projectId, sessionId, unlisted);
+	}, [cloud.data, cloudSessions.data, org?.id, projectId, ready, sessionId, unlisted]);
 	const sharedParent = useMemo(
-		() => sessionId && shared.data ? selectWorkspaceScope(shared.data, undefined, sessionId).parent : undefined,
-		[sessionId, shared.data],
+		() => ready && sessionId && shared.data ? selectWorkspaceScope(shared.data, undefined, sessionId).parent : undefined,
+		[ready, sessionId, shared.data],
 	);
 	// Match useWorkspaceQuery's local-first semantics: do not reveal cloud
 	// records before the local workspace query has resolved successfully.

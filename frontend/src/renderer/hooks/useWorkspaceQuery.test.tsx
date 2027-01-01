@@ -55,6 +55,7 @@ vi.mock("./useCloudOrg", () => ({
 }));
 
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
+import type { WorkspaceSession } from "../types/workspace";
 import { forgetLinkedCloudProjects, retainLinkedCloudProject, SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, retryCloudArtifactFiles, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { forgetSharedSessions, sessionWasSharedWithYou } from "../lib/shared-session-memory";
 
@@ -1108,6 +1109,17 @@ describe("useWorkspaceScope parent orchestrator", () => {
 		expect(result.current.data?.parent?.orchestrator?.id).toBe(orchestrator);
 	});
 
+	it("finds the parent of a Cloud worker the list leaves out, from the view's own read of it", async () => {
+		cloudState.ready = true;
+		cloudState.org = { id: "org-1" };
+		respondWith({});
+		listProjectsMock.mockResolvedValue({ items: [cloudProject] });
+		listSessionsMock.mockResolvedValue({ items: [] });
+		const viewed = { id: "cloud-worker", workspaceId: "cloud-1", kind: "worker", parentSessionId: "cloud-home", cloud: { orgId: "org-1" } } as WorkspaceSession;
+		const { result } = renderHook(() => useWorkspaceScope("cloud-1", "cloud-worker", undefined, viewed), { wrapper });
+		await waitFor(() => expect(result.current.data?.parent?.project).toMatchObject({ id: "cloud-1", identity: { name: "Nova" } }));
+	});
+
 	it("finds the parent of a worker in a Cloud project shared with this person", async () => {
 		cloudState.ready = true;
 		cloudState.org = { id: "org-1" };
@@ -1115,8 +1127,11 @@ describe("useWorkspaceScope parent orchestrator", () => {
 		listProjectsMock.mockResolvedValue({ items: [] });
 		listSharedProjectsMock.mockResolvedValue({ shared: [{ grant: { id: "g", role: "editor" }, project: { ...cloudProject, orgId: "org-owner" }, sharedByName: "Owner" }] });
 		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [cloudWorker, cloudHome] });
-		const { result } = renderHook(() => useWorkspaceScope(undefined, "cloud-worker"), { wrapper });
+		const { rerender, result } = renderHook(() => useWorkspaceScope(undefined, "cloud-worker"), { wrapper });
 		await waitFor(() => expect(result.current.data?.parent).toMatchObject({ project: { id: "cloud-1" }, orchestrator: { id: "cloud-home" } }));
+		cloudState.ready = false;
+		rerender();
+		expect(result.current.data?.parent).toBeUndefined();
 	});
 });
 

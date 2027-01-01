@@ -22,7 +22,7 @@ export function SessionOwnerCrumb({ ownerName, session }: { ownerName?: string; 
 }
 
 function ParentCrumb({ session }: { session: WorkspaceSession }) {
-	const parent = useParentOrchestrator(session.id, session.hostId);
+	const parent = useParentOrchestrator(session);
 	return parent ? <OrchestratorCrumb parent={parent} /> : null;
 }
 
