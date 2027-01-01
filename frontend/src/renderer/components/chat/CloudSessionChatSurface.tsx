@@ -1,4 +1,5 @@
 import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
+import { isReactionId, REACTION_NOTE } from "../../../../../packages/shared/chat/reaction";
 import { cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
@@ -1075,7 +1076,8 @@ export function cloudComposerMessage(
 	const message = numbered
 		? cloudMessageAttachments(displayText ?? text, displayText, [])
 		: cloudMessageAttachments(text, displayText, fileReferences);
-	const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+	const quoted = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+	const agentText = excerpts?.some((excerpt) => isReactionId(excerpt.id)) ? `${quoted}\n\n${REACTION_NOTE}` : quoted;
 	return {
 		sentText: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
 		displayText: message.displayText,

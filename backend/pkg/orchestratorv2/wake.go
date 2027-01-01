@@ -35,6 +35,12 @@ const UserStartedLead = "Context only: tasks the user started themselves or aske
 // UserSteerNote goes with a message the user sent while the orchestrator was doing background work.
 const UserSteerNote = "The user sent this while you were doing background work they cannot see. Answer them first, now, before any other command that is not needed for the answer: write it as plain text, which they see in the chat, without a tag such as " + DigestMarker + ". The chat already shows them you are working, so write nothing until you have the answer. Then finish the background work, and do not repeat the answer when you end it."
 
+// ReactionIDPrefix opens the ID of the excerpt a message carries when it is the user's emoji reaction to a chat message.
+const ReactionIDPrefix = "bot-reaction:"
+
+// ReactionNote goes with the user's emoji reaction. Cloud's apps send the same text from packages/shared/chat/reaction.ts.
+const ReactionNote = "The emoji in this message is a reaction the user tapped on the quoted message, not something they typed. Do what it calls for, then write back only if they need to know or do something: it answered or decided something and they must know the outcome, something failed, its meaning is unclear and matters (such as a 👎 on a proposal), or the quoted message waits for their approval in words, which a reaction does not give, so tell them to type it. Otherwise, as for thanks, agreement or a joke, reply with only " + SilentTag + ": no emoji, no thanks, no reason. This covers only the reaction: anything they typed that is still unanswered gets its answer as usual, without a tag, and work already under way goes on and ends as it would have."
+
 // RedeliveredNote ends a wake sent again because the user's message stopped it.
 const RedeliveredNote = "This is being sent again: a message from the user stopped you while you were working on it, and that message has been answered. Check what you already did, do not repeat it, and finish the rest."
 
