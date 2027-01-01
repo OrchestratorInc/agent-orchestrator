@@ -72,15 +72,18 @@ func TestLocalProviderCatalogReadsEachHarnessOwnCache(t *testing.T) {
 	}
 }
 
-func TestPiCatalogFingerprintIgnoresRewritesWithSameContents(t *testing.T) {
-	for _, agentID := range []string{"pi", "kimchi"} {
+func TestCatalogFingerprintIgnoresRewritesWithSameContents(t *testing.T) {
+	for _, agentID := range []string{"pi", "kimchi", "opencode", "kilocode", "mimo-code"} {
 		t.Run(agentID, func(t *testing.T) {
 			env := providerTestEnv(t)
-			dir := piCatalogDir(agentID, env)
-			if err := os.MkdirAll(dir, 0o700); err != nil {
+			path := filepath.Join(piCatalogDir(agentID, env), "models.json")
+			if listsRunnableModels(agentID) {
+				env["XDG_CACHE_HOME"] = t.TempDir()
+				path = providerCachePath(agentID, env)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			path := filepath.Join(dir, "models.json")
 			write := func(raw string, at time.Time) {
 				t.Helper()
 				if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
@@ -93,7 +96,7 @@ func TestPiCatalogFingerprintIgnoresRewritesWithSameContents(t *testing.T) {
 			start := time.Now().Add(-time.Hour)
 			write(`{"providers":{}}`, start)
 			before := providerCatalogFingerprint(agentID, env)
-			// --list-models rewrites the file with the same contents.
+			// Discovery rewrites the file with the same contents.
 			write(`{"providers":{}}`, start.Add(time.Minute))
 			if got := providerCatalogFingerprint(agentID, env); got != before {
 				t.Fatalf("same contents changed the fingerprint: %q -> %q", before, got)
