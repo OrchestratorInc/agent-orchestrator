@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Gauge, Play } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -33,6 +33,41 @@ export function UsageLimitMarker() {
 			<strong className="text-balance text-xs font-medium text-foreground">{t("chat.usageLimit.title")}</strong>
 		</div>
 	);
+}
+
+/** Floats the row at the right above the composer and tells the chat how much of its corner the row covers. */
+export function UsageLimitRow({ children }: { children: ReactNode }) {
+	const ref = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const row = ref.current;
+		const placement = row?.closest<HTMLElement>("[data-composer-placement]");
+		const scroller = placement?.querySelector<HTMLElement>(".chat-scroll-viewport");
+		if (!row || !placement || !scroller) return;
+		const clear = () => {
+			placement.removeAttribute("data-limit-row");
+			placement.style.removeProperty("--limit-row-width");
+			placement.style.removeProperty("--limit-row-height");
+		};
+		const measure = () => {
+			const box = row.getBoundingClientRect();
+			const view = scroller.getBoundingClientRect();
+			const width = Math.ceil(view.right - box.left);
+			const height = Math.ceil(view.bottom - box.top);
+			if (box.height === 0 || width <= 0 || height <= 0) return clear();
+			placement.style.setProperty("--limit-row-width", `${width}px`);
+			placement.style.setProperty("--limit-row-height", `${height}px`);
+			placement.setAttribute("data-limit-row", "");
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return clear;
+		const observer = new ResizeObserver(measure);
+		for (const element of [row, row.parentElement, scroller]) if (element) observer.observe(element);
+		return () => {
+			observer.disconnect();
+			clear();
+		};
+	});
+	return <div ref={ref} className="chat-composer-limit-row flex max-w-full flex-col items-end gap-2 self-end pb-2 empty:hidden">{children}</div>;
 }
 
 /** The timer updates presentation only; the daemon owns automatic resumption. */

@@ -4800,29 +4800,25 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	flex-direction: column;
 }
 
-/* Only as wide as what it says, so the transcript beside it stays readable. */
-.chat-composer-limit-row {
-	align-self: flex-end;
-	max-width: 100%;
-	margin-bottom: 0.5rem;
-	padding: 0.25rem;
-	border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
-	border-radius: var(--radius-lg);
-	background: var(--solid-bg-secondary, var(--color-bg-secondary));
-}
-
-.chat-composer-limit-row > span:first-child {
-	padding-left: 0.5rem;
-}
-
-p.chat-composer-limit-row {
-	padding-inline: 0.75rem;
-}
-
-.chat-composer-limit-row:has(> button:only-child) {
-	padding: 0;
-	border: 0;
-	background: none;
+/* The usage-limit row is plain text on the page: fade the chat only where the row sits, rounded at its left end. */
+[data-composer-placement][data-limit-row] .chat-scroll-viewport.edge-fade {
+	--limit-row-radius: 1.5rem;
+	--limit-row-fade: calc(var(--limit-row-radius) + 1.25rem);
+	--limit-row-x: calc(var(--limit-row-width) + 0.75rem - var(--limit-row-radius));
+	--limit-row-y: calc(var(--limit-row-height) - var(--limit-row-radius));
+	mask-image:
+		linear-gradient(to bottom, transparent, #000 var(--edge-fade-start), #000 calc(100% - var(--edge-fade-end)), transparent),
+		radial-gradient(circle at 100% 100%, transparent var(--limit-row-radius), #000 var(--limit-row-fade)),
+		linear-gradient(to top, transparent var(--limit-row-radius), #000 var(--limit-row-fade)),
+		linear-gradient(to left, transparent var(--limit-row-radius), #000 var(--limit-row-fade));
+	mask-position: 0 0, 0 0, 100% 0, 0 100%;
+	mask-size:
+		100% 100%,
+		calc(100% - var(--limit-row-x)) calc(100% - var(--limit-row-y)),
+		var(--limit-row-x) calc(100% - var(--limit-row-y)),
+		calc(100% - var(--limit-row-x)) var(--limit-row-y);
+	mask-repeat: no-repeat;
+	mask-composite: intersect, add, add;
 }
 
 [data-composer-placement="dock"] .chat-composer-floating-stack {

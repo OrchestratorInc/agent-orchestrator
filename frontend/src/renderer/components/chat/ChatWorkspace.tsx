@@ -317,7 +317,7 @@ import { ImportedAgentBlocked, ReauthBanner, ThreadStateBanner, VersionSwitchChi
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
-import { UsageLimitNotice } from "./UsageLimitNotice";
+import { UsageLimitNotice, UsageLimitRow } from "./UsageLimitNotice";
 import { UsageLimitSwitchHint } from "./UsageLimitSwitchHint";
 import {
 	ArtifactNotesCards,
@@ -3035,14 +3035,14 @@ function ChatWorkspaceContent({
 	const offersInNewChat = Boolean(newChatOffer) && primarySessionSurface && !historyPending && !historyUnknown && !hasOlder && !localEchos?.length && !snapshot.items.some((item) => isUserQueuePrompt(item) || isHumanSteer(item));
 	const composerBoxRef = useRef<HTMLDivElement>(null);
 	const limitedNotice = limitedTurn?.usageLimit ? (
-		<>
+		<UsageLimitRow>
 			{agentSwitch?.account?.progress ? (
-				<p role="status" className="chat-composer-limit-row text-xs text-muted-foreground">{agentSwitch.account.progress}</p>
+				<p role="status" className="text-right text-xs text-muted-foreground">{agentSwitch.account.progress}</p>
 			) : null}
 			{retryControl ? (
 				<UsageLimitNotice
 					key={limitedTurn.id}
-					className="chat-composer-limit-row justify-end"
+					className="justify-end"
 					usageLimit={limitedTurn.usageLimit}
 					limitedAt={limitedTurn.completedAt}
 					onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
@@ -3063,7 +3063,7 @@ function ChatWorkspaceContent({
 						: undefined}
 				/>
 			) : null}
-		</>
+		</UsageLimitRow>
 	) : undefined;
 
 	// Mirror whether an in-flow notice sits above the composer stack onto the
