@@ -98,7 +98,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, awaitsTurn, beforeOlderRowsMounted, contentEnd, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, awaitsTurn, beforeOlderRowsMounted, contentEnd, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, type ScrollPosition, scrollingThroughFold, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { ReaderOpens, useDisclosure } from "./disclosure";
@@ -207,8 +207,7 @@ import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
 import { AutomationView, ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, steeredAutomationOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
-import { samePullRequest } from "../../../shared/chat/pull-request-automation";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, samePullRequestLine, sharedFrom, steeredAutomationOf, stripSenderPrefix } from "./automationMessages";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { SessionStartupView } from "../session/sessionStartup";
@@ -222,7 +221,7 @@ type TimelineRow =
 	| { kind: "single"; key: string; items: [ConversationItem] }
 	| { kind: "activities"; key: string; items: ConversationActivity[] }
 	// One PR's review comments and failing CI that came in back to back: one line.
-	| { kind: "pullRequestFeedback"; key: string; pullRequest: PullRequestRef; items: ConversationItem[] };
+	| { kind: "pullRequestFeedback"; key: string; items: ConversationItem[] };
 
 /**
  * The groups, with each one that has not changed since the last render kept as
@@ -231,26 +230,31 @@ type TimelineRow =
  * reuseUnchangedRows). A memoized turn then skips its render.
  */
 function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
-	const previous = useRef(new Map<string, ConversationGroup>());
-	const next = new Map<string, ConversationGroup>();
-	const stable = groups.map((group) => {
-		const old = previous.current.get(group.key);
-		const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor && old.replyStart === group.replyStart &&
-			old.items.length === group.items.length && old.items.every((item, index) => item === group.items[index])
-			? old
-			: group;
-		next.set(group.key, kept);
-		return kept;
-	});
-	previous.current = next;
+	const previous = useRef<Map<string, ConversationGroup>>(null);
+	const { stable, byKey } = useMemo(() => {
+		const byKey = new Map<string, ConversationGroup>();
+		const stable = groups.map((group) => {
+			const old = previous.current?.get(group.key);
+			const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor && old.replyStart === group.replyStart &&
+				old.continuesTurn === group.continuesTurn && old.endsTurn === group.endsTurn &&
+				old.items.length === group.items.length && old.items.every((item, index) => item === group.items[index])
+				? old
+				: group;
+			byKey.set(group.key, kept);
+			return kept;
+		});
+		return { stable, byKey };
+	}, [groups]);
+	useLayoutEffect(() => { previous.current = byKey; }, [byKey]);
 	return stable;
 }
 
 /** The item ids older pages joined above (see nextPageSeams), for this list's life. */
 function usePageSeams(items: readonly ConversationItem[], snapshot: ConversationSnapshot): ReadonlySet<string> {
-	const seams = useRef<PageSeams>({ seams: new Set() });
-	seams.current = nextPageSeams(seams.current, items, carriedTurns(snapshot));
-	return seams.current.seams;
+	const previous = useRef<PageSeams>({ seams: new Set() });
+	const page = useMemo(() => nextPageSeams(previous.current, items, carriedTurns(snapshot)), [items, snapshot]);
+	useLayoutEffect(() => { previous.current = page; }, [page]);
+	return page.seams;
 }
 
 /** The conversation's rows; its user rows share one width (see `MenuRowWidthScope`). */
@@ -430,7 +434,7 @@ function Timeline({
 	// The content height the last scroll event reported, and the heights from
 	// before the oldest page last landed (see `beforeOlderRowsMounted`).
 	const scrollHeight = useRef(0);
-	const olderLanding = useRef<OlderLanding | undefined>(undefined);
+	const olderLanding = useRef<(OlderLanding & { sequence: number }) | undefined>(undefined);
 	// The room the list has made below its content: for the keyboard (see
 	// `keyboardOffset`) and the lines typed into the composer (`composerGrowth`).
 	// Where the list's end is, so what decides whether it is at the tail.
@@ -615,15 +619,23 @@ function Timeline({
 	latestLoadOlderNear.current = loadOlderNear;
 	// Set as the page's rows commit, before any event sent after them is read.
 	useLayoutEffect(() => {
-		olderLanding.current = { heights: [scrollHeight.current, contentHeight.current], offset: scrollOffset.current, at: Date.now() };
+		olderLanding.current = { sequence: snapshot.oldestSequence, heights: [scrollHeight.current, contentHeight.current], offset: scrollOffset.current, at: Date.now() };
 	}, [snapshot.oldestSequence]);
 	// Whether a scroll event may ask for earlier history: not one sent before
 	// the page that just landed mounted.
-	const lastScroll = useRef<{ height: number; offset: number } | undefined>(undefined);
-	const readsLandedRows = ({ contentOffset, contentSize }: NativeScrollEvent) => {
-		scrollHeight.current = contentSize.height;
-		lastScroll.current = { height: contentSize.height, offset: contentOffset.y };
-		if (beforeOlderRowsMounted(olderLanding.current, { height: contentSize.height, offset: contentOffset.y }, viewportHeight.current, Date.now())) return false;
+	const advancedPhase = useRef<"drag" | "glide" | undefined>(undefined);
+	const lastScroll = useRef<ScrollPosition | undefined>(undefined);
+	const readsLandedRows = ({ contentOffset, contentSize }: NativeScrollEvent, canRequest = true) => {
+		const previous = lastScroll.current;
+		const current = { height: contentSize.height, offset: contentOffset.y };
+		scrollHeight.current = current.height;
+		lastScroll.current = current;
+		const landing = olderLanding.current;
+		if (landing && beforeOlderRowsMounted(landing, current, viewportHeight.current, Date.now())) {
+			const phase = releasedAt.current ? "glide" : "drag";
+			if (!canRequest || !dragging.current || advancedPhase.current === phase || !scrollingThroughFold(landing, previous, current, contentHeight.current, viewportHeight.current)) return false;
+			advancedPhase.current = phase;
+		}
 		olderLanding.current = undefined;
 		return true;
 	};
@@ -716,6 +728,13 @@ function Timeline({
 		if (!listShown) follow.native.release();
 	}, [follow, listShown]);
 	const groups = useStableGroups(plan.groups);
+	const nextGroupStart = groups[1]?.items[0]?.sequence;
+	const measureFold = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+		const page = olderLanding.current;
+		if (page?.sequence === snapshot.oldestSequence && nextGroupStart !== undefined && nextGroupStart === olderAskedAt.current) {
+			page.segmentHeight = nativeEvent.layout.height;
+		}
+	}, [nextGroupStart, snapshot.oldestSequence]);
 	const inBubbles = useCallback((group: ConversationGroup) => Boolean(beforeOrchestrator && !beforeOrchestrator.has(group.items[0]?.id ?? "")), [beforeOrchestrator]);
 	const joins = useMemo(() => beforeOrchestrator ? joinsBetween(groups, inBubbles, firstNewId) : undefined, [beforeOrchestrator, firstNewId, groups, inBubbles]);
 	// iOS insets the list for the clear header itself (`contentInsetAdjustmentBehavior`);
@@ -1308,7 +1327,7 @@ function Timeline({
 		scrollOffset.current = event.nativeEvent.contentOffset.y;
 		// A drag at the very top scrolls nothing on Android, so no scroll event
 		// retries a page that failed; letting go there does.
-		const reads = readsLandedRows(event.nativeEvent);
+		const reads = readsLandedRows(event.nativeEvent, released);
 		if (released) {
 			if (reads) loadOlderNear(scrollOffset.current);
 			else loadOlderAfterLanding();
@@ -1414,7 +1433,7 @@ function Timeline({
 							// loading in); what is on screen stays put on both platforms, on
 							// iOS once the chat has opened (see `visibleContentAnchor`).
 							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, opened)}
-							onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
+							onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; advancedPhase.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
 							// Momentum after the person's own drag is still theirs. Android also
 							// reports momentum for the list's own animated scrolls (a send's
@@ -1480,6 +1499,7 @@ function Timeline({
 							ListFooterComponent={standaloneStartup ?? undefined}
 							renderItem={({ item: group }) => <ConversationTurnGroup
 								group={group}
+								onFoldLayout={Platform.OS === "android" && group === groups[0] && group.endsTurn === false && group.turnId === groups[1]?.turnId ? measureFold : undefined}
 								sessionId={snapshot.sessionId}
 								conversationId={snapshot.conversationId}
 								canRollBack={Boolean(group.turn && group.endsTurn !== false && onRollback && canRollbackTurn(snapshot, group.turn))}
@@ -1542,8 +1562,9 @@ function Timeline({
  * useStableGroups) and its handlers stable, so a streamed word re-renders the
  * turn it lands in and leaves every other turn on screen alone.
  */
-const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, joinAbove, joinBelow, firstNewId, awaitsTurn: awaiting, answersNext, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
+const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFoldLayout, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, joinAbove, joinBelow, firstNewId, awaitsTurn: awaiting, answersNext, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
 	group: ConversationGroup;
+	onFoldLayout?(event: LayoutChangeEvent): void;
 	sessionId: string;
 	conversationId: string;
 	/** Whether this turn's rollback is offered (canRollbackTurn). */
@@ -1722,7 +1743,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	const work = showsLive && (live.step || live.waiting.size) ? partition.work.filter((item) => item.id !== live.step?.id && !live.waiting.has(item.id)) : partition.work;
 	const tail = partition.work[partition.work.length - 1];
 	const writing = tail?.kind === "message" && tail.role === "assistant";
-	return <View style={roomStyle}>
+	return <View style={roomStyle} onLayout={onFoldLayout}>
 		{renderRows(partition.prompt)}
 		{showsLive || emptyEarlier ? null : <TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />}
 		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work, false)}</FoldBody> : null) : renderRows(work)}
@@ -2208,11 +2229,10 @@ function activityRuns(items: ConversationItem[]): TimelineRow[] {
 			item.activityKind !== "reasoning" &&
 			item.detail?.event === undefined;
 		const previous = rows[rows.length - 1];
-		const pullRequest = pullRequestFeedbackOf(item);
-		if (pullRequest) {
+		if (pullRequestFeedbackOf(item)) {
 			// Keyed by its first message, so the line stays mounted as more arrive.
-			if (previous?.kind === "pullRequestFeedback" && samePullRequest(previous.pullRequest, pullRequest)) previous.items.push(item);
-			else rows.push({ kind: "pullRequestFeedback", key: `pr-feedback:${item.id}`, pullRequest, items: [item] });
+			if (previous?.kind === "pullRequestFeedback" && samePullRequestLine(previous.items[0], item)) previous.items.push(item);
+			else rows.push({ kind: "pullRequestFeedback", key: `pr-feedback:${item.id}`, items: [item] });
 			continue;
 		}
 		if (runnable && previous?.kind === "activities" && previous.items[0]?.turnId === item.turnId) {
@@ -2492,6 +2512,7 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 	const failed = activities.filter(isFailedCall).length;
 	const cancelled = activities.filter((activity) => activity.status === "cancelled").length;
 	const changed = activities.flatMap((activity) => activity.activityKind === "file_change" ? stepFiles(activity) : []);
+	const mark = runMark(activities);
 	return <View style={styles.runWrap}>
 		<Pressable
 			accessibilityRole="button"
@@ -2500,7 +2521,9 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 			hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
 		>
-			<Feather name={runGlyph(runMark(activities))} size={STEP_ICON} color={t.textFaint} />
+			{Platform.OS === "android" && mark === "execute"
+				? <AppSymbol name="terminal" size={STEP_ICON} color={t.textFaint} />
+				: <Feather name={runGlyph(mark)} size={STEP_ICON} color={t.textFaint} />}
 			<Text numberOfLines={1} style={styles.runText}>{summarizeActivities(activities)}</Text>
 			{exited ? <Text style={styles.runStopped}>{exited} exited</Text> : null}
 			{failed ? <Text style={styles.runFailed}>{failed} failed</Text> : null}

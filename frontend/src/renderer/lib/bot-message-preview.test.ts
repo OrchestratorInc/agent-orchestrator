@@ -1,14 +1,21 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationItem, ConversationTurn } from "../types/conversation";
-import { assistantMessageTimes, countUnreadAssistantMessages, latestBotMessagePreview, messagePreviewText, shownChatMessages, type PreviewableMessage } from "./bot-message-preview";
+import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "../types/conversation";
+import { assistantMessageTimes, countUnreadAssistantMessages, latestBotMessagePreview, messagePreviewText, shownChatMessages } from "./bot-message-preview";
 
-function message(overrides: Partial<PreviewableMessage> & Pick<PreviewableMessage, "sequence">): PreviewableMessage {
-	return { role: "assistant", origin: "provider", text: "reply", createdAt: `2026-12-01T10:00:0${overrides.sequence}Z`, ...overrides };
+const time = (sequence: number) => `2026-12-01T10:00:0${sequence}Z`;
+
+function message(overrides: Partial<ConversationMessage> & Pick<ConversationMessage, "sequence">): ConversationMessage {
+	return { kind: "message", id: `m${overrides.sequence}`, revision: 1, role: "assistant", origin: "provider", text: "reply", streaming: false, createdAt: time(overrides.sequence), ...overrides };
 }
+
+const steer = (sequence: number, detail: NonNullable<ConversationActivity["detail"]>): ConversationItem =>
+	({ kind: "activity", id: `s${sequence}`, sequence, revision: 1, activityKind: "system", status: "completed", summary: "", detail: { event: "steer", origin: "human", ...detail }, createdAt: time(sequence) });
+
+const latest = (items: ConversationItem[], turns: ConversationTurn[] = []) => latestBotMessagePreview(shownChatMessages({ items, turns }, false));
 
 describe("latestBotMessagePreview", () => {
 	it("is the newest user message or bot reply", () => {
-		expect(latestBotMessagePreview([
+		expect(latest([
 			message({ sequence: 1, role: "user", origin: "human", text: "Fix the login bug" }),
 			message({ sequence: 3, text: "On it: started a worker." }),
 			message({ sequence: 2, role: "user", origin: "human", text: "older" }),
@@ -16,11 +23,11 @@ describe("latestBotMessagePreview", () => {
 	});
 
 	it("marks the user's own message", () => {
-		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: "hi" })])?.fromUser).toBe(true);
+		expect(latest([message({ sequence: 1, role: "user", origin: "human", text: "hi" })])?.fromUser).toBe(true);
 	});
 
 	it("skips messages the bot chat hides", () => {
-		expect(latestBotMessagePreview([
+		expect(latest([
 			message({ sequence: 1, text: "Shown" }),
 			message({ sequence: 2, role: "user", origin: "daemon", text: "Reports since your previous turn" }),
 			message({ sequence: 3, role: "user", origin: "automation", text: "automation" }),
@@ -28,27 +35,27 @@ describe("latestBotMessagePreview", () => {
 	});
 
 	it("keeps automation the user authored, like the bot chat", () => {
-		expect(latestBotMessagePreview([
+		expect(latest([
 			message({ sequence: 1, text: "Earlier" }),
 			message({ sequence: 2, role: "user", origin: "automation", authoredByUser: true, text: "Scheduled ask" }),
 		])?.text).toBe("Scheduled ask");
 	});
 
 	it("flattens the first paragraph to one line and skips blank messages", () => {
-		expect(latestBotMessagePreview([
+		expect(latest([
 			message({ sequence: 1, text: "First line\n  second   line \n\nNext paragraph" }),
 			message({ sequence: 2, text: " \n " }),
 		])?.text).toBe("First line second line");
 	});
 
 	it("previews the reply as plain text", () => {
-		expect(latestBotMessagePreview([
+		expect(latest([
 			message({ sequence: 1, text: "[digest] [Worker 533](ao://sessions/proj/proj-533) opened PR #12. CI is running." }),
 		])?.text).toBe("Worker 533 opened PR #12.");
 	});
 
 	it("labels a message with attachments and no words", () => {
-		expect(latestBotMessagePreview([
+		expect(latest([
 			message({ sequence: 1, text: "Earlier" }),
 			message({ sequence: 2, role: "user", origin: "human", text: "", content: [{ type: "image" }] }),
 		])).toEqual({ text: "", at: "2026-12-01T10:00:02Z", fromUser: true, attachmentsOnly: true });
@@ -56,22 +63,45 @@ describe("latestBotMessagePreview", () => {
 
 	it("labels a wordless send by the daemon's stand-in text, and only with attachments", () => {
 		const generated = "Attached 1 item(s) for context";
-		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: generated, content: [{ type: "image" }] })]))
+		expect(latest([message({ sequence: 1, role: "user", origin: "human", text: generated, content: [{ type: "image" }] })]))
 			.toMatchObject({ text: "", attachmentsOnly: true });
-		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: generated })])?.text).toBe(generated);
-		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: "Fix this crop", content: [{ type: "image" }] })])?.text)
+		expect(latest([message({ sequence: 1, role: "user", origin: "human", text: generated })])?.text).toBe(generated);
+		expect(latest([message({ sequence: 1, role: "user", origin: "human", text: "Fix this crop", content: [{ type: "image" }] })])?.text)
 			.toBe("Fix this crop");
 	});
 
 	it("leaves out the attachment list AO appends to a send", () => {
 		const list = "Attached files (read these files in the workspace):\n- .ao/attachments/attachment-abc.png";
-		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: `Fix this crop\n\n${list}` })])?.text).toBe("Fix this crop");
-		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: list })]))
+		expect(latest([message({ sequence: 1, role: "user", origin: "human", text: `Fix this crop\n\n${list}` })])?.text).toBe("Fix this crop");
+		expect(latest([message({ sequence: 1, role: "user", origin: "human", text: list })]))
 			.toMatchObject({ text: "", attachmentsOnly: true });
 	});
 
+	it("skips a message from another session, wherever it runs, and one the chat hides", () => {
+		const relayed = { role: "user", origin: "automation", authoredByUser: true } as const;
+		const name = "web-app-12 on Studio MacBook";
+		const text = `[via ${name}] PR #12 is ready.`;
+		const senderHost = { hostId: "h", sessionId: "web-app-12" };
+		const own = message({ sequence: 1, text: "On it." });
+		expect(latest([own, message({ sequence: 2, ...relayed, text, senderDisplayName: name, senderHost })])?.text).toBe("On it.");
+		expect(latest([own, message({ sequence: 2, ...relayed, text })])?.text).toBe("On it.");
+		expect(latest([own, steer(2, { text, senderDisplayName: name, senderHost })])?.text).toBe("On it.");
+		expect(latest([own, steer(2, { text: "Done.", origin: "automation", senderSessionId: "web-2" })])?.text).toBe("On it.");
+		expect(latest([own, message({ sequence: 2, role: "user", origin: "human", text: "Go on", continuation: true })])?.text).toBe("On it.");
+		const taken: ConversationTurn[] = [{ id: "q", state: "cancelled", requestedAt: time(2) }];
+		expect(latest([own, message({ sequence: 2, turnId: "q", role: "user", origin: "human", text: "never mind" })], taken)?.text).toBe("On it.");
+	});
+
+	it("shows the user's words without the header or reports they travelled with", () => {
+		const relayed = { role: "user", origin: "automation", authoredByUser: true } as const;
+		expect(latest([message({ sequence: 1, ...relayed, text: "[via Grok Bot #a1] Ship the docs" })])?.text).toBe("Ship the docs");
+		expect(latest([message({ sequence: 1, ...relayed, text: "[via codex on studio-2] Ship the docs" })])?.text).toBe("Ship the docs");
+		const reports = "\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[done] [site](ao://sessions/p/p-2)\nDone.\n</ao-worker-reports>";
+		expect(latest([message({ sequence: 1, text: "Earlier" }), steer(2, { text: `Use Postgres${reports}` })])?.text).toBe("Use Postgres");
+	});
+
 	it("is undefined for an empty chat", () => {
-		expect(latestBotMessagePreview([])).toBeUndefined();
+		expect(latest([])).toBeUndefined();
 	});
 });
 
@@ -109,6 +139,12 @@ describe("messagePreviewText", () => {
 	it("reads only the start of a very long message", () => {
 		expect(messagePreviewText(`Short lead. ${"A.".repeat(20000)}`)).toBe("Short lead.");
 		expect(messagePreviewText("```\n" + "<a".repeat(20000) + "\n```").length).toBeLessThanOrEqual(2000);
+	});
+
+	it("reads a message with no words, a table and the user's own HTML as the chat draws them", () => {
+		expect(messagePreviewText("👍")).toBe("👍");
+		expect(messagePreviewText("Open PRs:\n\n| PR | State |\n| --- | --- |\n| #12 | Ready |")).toBe("Open PRs: PR · State");
+		expect(messagePreviewText("Rename <Button> to <Action>", undefined, true)).toBe("Rename <Button> to <Action>");
 	});
 
 	it("keeps only the first sentence", () => {

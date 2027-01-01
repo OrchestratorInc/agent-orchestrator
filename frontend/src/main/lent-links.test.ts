@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { startLentLinks } from "./lent-links";
+import { restrictRemotesToOwnNetwork } from "./remote-request";
 import type { RemoteEntry } from "./remotes-store";
 
 type Peer = { ws: WebSocket; query: URLSearchParams; lines: Array<Record<string, unknown>> };
@@ -272,6 +273,15 @@ describe("lent links", () => {
 		const { url, peers } = await daemon();
 		links(() => [host(url.replace("http://", ""), { browser: true })]);
 		await vi.waitFor(() => expect(peers[0]?.lines[0]).toMatchObject({ type: "hello", rows: ["browser"] }));
+	});
+
+	it("keeps lending to the other hosts when Local only refuses one", async () => {
+		restrictRemotesToOwnNetwork(true);
+		cleanups.push(() => restrictRemotesToOwnNetwork(false));
+		const { url, peers } = await daemon();
+		const { deps } = links(() => [{ ...host("http://192.0.2.1:3011", { browser: true }), hostId: "refused" }, host(url, { browser: true })]);
+		await vi.waitFor(() => expect(peers).toHaveLength(1));
+		await vi.waitFor(() => expect(deps.state).toHaveBeenCalledWith("refused", "unreachable"));
 	});
 
 	it("state reports connected and unreachable", async () => {

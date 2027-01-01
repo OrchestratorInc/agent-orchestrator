@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -21,6 +22,8 @@ var (
 // Unconfirmed foreground starts are bounded; listed jobs keep their metadata
 // until completion so a late outcome survives inventory reconciliation.
 const maxPendingBackgroundCommands = 256
+
+const backgroundHistoryTimeout = 750 * time.Millisecond
 
 type backgroundStart struct{ printed bool }
 
@@ -41,7 +44,7 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	defer cancel()
 	c.mu.Lock()
 	closed := c.closed
-	needHistory := c.backgroundHistoryPending
+	needHistory := c.backgroundHistoryPending && !time.Now().Before(c.backgroundHistoryRetryAt)
 	c.mu.Unlock()
 	if closed {
 		return nil, errConversationClosed
@@ -49,21 +52,31 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	if c.terminalsUnsupported.Load() {
 		return c.backgroundObserved.Snapshot(time.Now()), ports.ErrBackgroundTasksPartial
 	}
-	var recoveryTurns []string
-	recoveryIdle := false
+	var before backgroundBoundary
 	if needHistory {
-		history, err := c.readBackgroundLaunchHistory(ctx)
+		var err error
+		before, err = c.readBackgroundBoundary(ctx)
 		if err != nil {
 			return nil, err
 		}
-		c.rememberBackgroundLaunchHistory(history.Turns)
-		recoveryTurns, recoveryIdle = idleBackgroundTurns(history)
+		if !before.idle {
+			if err := c.recoverRecentLaunches(ctx, before.turns); err != nil {
+				return nil, err
+			}
+		}
 	}
 	c.mu.Lock()
 	closed = c.closed
 	// Completion observed during this RPC cannot qualify its earlier snapshot.
 	eligible := make(map[string]bool)
 	for id, command := range c.backgroundCommands {
+		// A completion notification can arrive before reconnect records the launch.
+		if command.CallCompletedAt.IsZero() && command.TurnID != "" && slices.ContainsFunc(before.turns, func(turn codexproto.Turn) bool {
+			return turn.ID == command.TurnID && settledBackgroundTurn(turn)
+		}) {
+			command.CallCompletedAt = time.Now()
+			c.backgroundCommands[id] = command
+		}
 		eligible[id] = !command.CallCompletedAt.IsZero()
 	}
 	c.mu.Unlock()
@@ -116,13 +129,12 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 		}
 		if response.NextCursor == nil || *response.NextCursor == "" {
 			recoverUnmatched := false
-			if recoveryIdle {
-				after, err := c.readBackgroundLaunchHistory(ctx)
+			if before.idle {
+				after, err := c.readBackgroundBoundary(ctx)
 				if err != nil {
 					return nil, err
 				}
-				afterTurns, idle := idleBackgroundTurns(after)
-				recoverUnmatched = idle && slices.Equal(recoveryTurns, afterTurns)
+				recoverUnmatched = after.idle && before.revision == after.revision && slices.Equal(before.ids, after.ids)
 			}
 			c.mu.Lock()
 			if recoverUnmatched {
@@ -564,43 +576,155 @@ func (c *conversation) rememberBackgroundLaunchHistory(turns []codexproto.Turn) 
 	c.mu.Unlock()
 }
 
-// readBackgroundLaunchHistory never replays messages or changes provider state.
-func (c *conversation) readBackgroundLaunchHistory(ctx context.Context) (codexproto.Thread, error) {
-	var response codexproto.ThreadReadResponse
-	includeTurns := true
-	if err := c.conn.request(ctx, codexproto.MethodThreadRead, codexproto.ThreadReadParams{ThreadID: c.threadID, IncludeTurns: &includeTurns}, &response); err != nil {
-		return response.Thread, errors.Errorf("background launch history: %w", err)
-	}
-	if response.Thread.ID != c.threadID {
-		return response.Thread, errors.Errorf("background history returned %q, requested %q", response.Thread.ID, c.threadID)
-	}
-	if response.Thread.Turns == nil {
-		return response.Thread, errors.New("background history is missing turns")
-	}
-	return response.Thread, nil
+type backgroundBoundary struct {
+	ids      []string
+	turns    []codexproto.Turn
+	revision string
+	idle     bool
 }
 
-// A reconnect can enumerate surviving terminals without matching replayed item
-// IDs or exit codes. Require two idle snapshots with the same turn identities,
-// bracketing the inventory, so a new foreground turn cannot qualify its shells.
-func idleBackgroundTurns(thread codexproto.Thread) ([]string, bool) {
-	if thread.Status.Type != "" && thread.Status.Type != codexproto.ThreadStatusTypeIdle {
-		return nil, false
+func (c *conversation) deferBackgroundHistory() {
+	c.mu.Lock()
+	c.backgroundHistoryRetryAt = time.Now().Add(time.Minute)
+	c.mu.Unlock()
+}
+
+func shouldDeferBackgroundHistory(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
 	}
-	if thread.Status.Type == "" && len(thread.Turns) == 0 {
-		return nil, false
-	}
-	ids := make([]string, 0, len(thread.Turns))
-	for _, turn := range thread.Turns {
-		if turn.ID == "" {
-			return nil, false
+	var rpcErr *rpcError
+	return errors.Is(err, context.DeadlineExceeded) ||
+		errors.As(err, &rpcErr) && rpcErr.Code == -32000 && rpcErr.Message == persistenthost.CodexHistoryBusyMessage
+}
+
+func (c *conversation) readBackgroundBoundary(ctx context.Context) (backgroundBoundary, error) {
+	headers, cancel := context.WithTimeout(ctx, backgroundHistoryTimeout)
+	defer cancel()
+	var response codexproto.ThreadReadResponse
+	if err := c.conn.request(headers, codexproto.MethodThreadRead, codexproto.ThreadReadParams{ThreadID: c.threadID}, &response); err != nil {
+		if shouldDeferBackgroundHistory(ctx, err) {
+			c.deferBackgroundHistory()
+			return backgroundBoundary{}, nil
 		}
-		switch turn.Status {
-		case codexproto.TurnStatusCompleted, codexproto.TurnStatusFailed, codexproto.TurnStatusInterrupted:
-		default:
-			return nil, false
-		}
-		ids = append(ids, turn.ID)
+		return backgroundBoundary{}, errors.Errorf("background thread metadata: %w", err)
 	}
-	return ids, true
+	thread := response.Thread
+	if thread.ID != c.threadID {
+		return backgroundBoundary{}, errors.Errorf("background history returned %q, requested %q", thread.ID, c.threadID)
+	}
+	boundary := backgroundBoundary{}
+	params := map[string]any{"threadId": c.threadID, "limit": 8, "itemsView": "notLoaded", "sortDirection": "desc"}
+	seen := make(map[string]bool)
+	// Legacy servers lack revisions. Compare all settled IDs within a fixed header budget.
+	for range 128 {
+		var page struct {
+			Data          []codexproto.Turn `json:"data"`
+			ItemsRevision string            `json:"itemsRevision"`
+			NextCursor    string            `json:"nextCursor"`
+		}
+		if err := c.conn.request(headers, "thread/turns/list", params, &page); err != nil {
+			var rpcErr *rpcError
+			if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
+				c.mu.Lock()
+				c.backgroundHistoryPending = false
+				c.mu.Unlock()
+				return backgroundBoundary{}, nil
+			}
+			if shouldDeferBackgroundHistory(ctx, err) {
+				c.deferBackgroundHistory()
+				return boundary, nil
+			}
+			return backgroundBoundary{}, errors.Errorf("background turn headers: %w", err)
+		}
+		if page.Data == nil {
+			return backgroundBoundary{}, errors.New("background history is missing turns")
+		}
+		if boundary.turns == nil {
+			boundary.turns = page.Data
+			boundary.revision = page.ItemsRevision
+		}
+		if thread.Status.Type != codexproto.ThreadStatusTypeIdle || !settledBackgroundTurns(page.Data) || boundary.revision != page.ItemsRevision {
+			return boundary, nil
+		}
+		for _, turn := range page.Data {
+			boundary.ids = append(boundary.ids, turn.ID)
+		}
+		if page.NextCursor == "" || boundary.revision != "" {
+			boundary.idle = true
+			return boundary, nil
+		}
+		if seen[page.NextCursor] || len(page.Data) == 0 {
+			break
+		}
+		seen[page.NextCursor] = true
+		params["cursor"] = page.NextCursor
+		params["limit"] = 100
+	}
+	c.deferBackgroundHistory()
+	return boundary, nil
+}
+
+func (c *conversation) recoverRecentLaunches(ctx context.Context, turns []codexproto.Turn) error {
+	c.mu.Lock()
+	read := c.backgroundLaunchesRead
+	c.mu.Unlock()
+	if read || len(turns) == 0 {
+		return nil
+	}
+	var page struct {
+		Data []struct {
+			TurnID string                `json:"turnId"`
+			Item   codexproto.ThreadItem `json:"item"`
+		} `json:"data"`
+	}
+	params := map[string]any{"threadId": c.threadID, "limit": 32, "sortDirection": "desc", "deferImages": true}
+	items, cancel := context.WithTimeout(ctx, backgroundHistoryTimeout)
+	defer cancel()
+	if err := c.conn.request(items, "thread/items/list", params, &page); err != nil {
+		if shouldDeferBackgroundHistory(ctx, err) {
+			c.deferBackgroundHistory()
+			return nil
+		}
+		var rpcErr *rpcError
+		if !errors.As(err, &rpcErr) || rpcErr.Code != -32601 {
+			return errors.Errorf("background launch items: %w", err)
+		}
+	} else if page.Data == nil {
+		return errors.New("background launch items missing")
+	}
+	for _, entry := range page.Data {
+		if entry.TurnID == "" || entry.Item.Type != codexproto.ThreadItemTypeCommandExecution {
+			continue
+		}
+		for i := range turns {
+			if turns[i].ID == entry.TurnID {
+				turns[i].Items = append(turns[i].Items, entry.Item)
+				break
+			}
+		}
+	}
+	c.rememberBackgroundLaunchHistory(turns)
+	c.mu.Lock()
+	c.backgroundLaunchesRead = true
+	c.mu.Unlock()
+	return nil
+}
+
+func settledBackgroundTurns(turns []codexproto.Turn) bool {
+	for _, turn := range turns {
+		if !settledBackgroundTurn(turn) {
+			return false
+		}
+	}
+	return true
+}
+
+func settledBackgroundTurn(turn codexproto.Turn) bool {
+	switch turn.Status {
+	case codexproto.TurnStatusCompleted, codexproto.TurnStatusFailed, codexproto.TurnStatusInterrupted:
+		return turn.ID != ""
+	default:
+		return false
+	}
 }

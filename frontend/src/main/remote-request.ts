@@ -1,5 +1,7 @@
+import { BlockList, isIP } from "node:net";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { parseDaemonProbe } from "../shared/daemon-attach";
+import { ExpectedIpcError } from "./main-error-capture";
 import { DEVICE_TOKEN_PREFIX, type RemoteEntry } from "./remotes-store";
 
 // Remote HTTP lives in the main process for two reasons: the renderer's origin
@@ -87,10 +89,7 @@ export async function readRemoteIdentity(
 	fetchImpl: FetchImpl = fetch,
 	signal: AbortSignal = AbortSignal.timeout(5_000),
 ): Promise<string> {
-	const base = (entry.url.includes("://") ? entry.url : `http://${entry.url}`).replace(/\/+$/, "");
-	const url = new URL(`${base}/api/v1/identity`);
-	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
-		throw new Error("remote host must use an HTTP(S) URL without embedded credentials");
+	const url = remoteUrl(entry, "/api/v1/identity");
 	const response = await fetchImpl(url.href, { method: "GET", redirect: "error", signal });
 	if (!response.ok) throw new RemoteHttpError(response.status);
 	const body = (await response.json()) as { hostId?: unknown; apiVersion?: unknown };
@@ -113,10 +112,7 @@ export async function checkRemote(
 	timeoutMs = 5_000,
 ): Promise<RemoteCheck> {
 	try {
-		const base = (entry.url.includes("://") ? entry.url : `http://${entry.url}`).replace(/\/+$/, "");
-		const url = new URL(`${base}/healthz`);
-		if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
-			throw new Error("remote host must use an HTTP(S) URL without embedded credentials");
+		const url = remoteUrl(entry, "/healthz");
 		const response = await fetchImpl(url.href, {
 			method: "GET",
 			redirect: "error",
@@ -144,11 +140,30 @@ export async function checkRemote(
 	}
 }
 
+const ownNetwork = new BlockList();
+ownNetwork.addSubnet("127.0.0.0", 8);
+ownNetwork.addSubnet("100.64.0.0", 10);
+ownNetwork.addAddress("::1", "ipv6");
+ownNetwork.addSubnet("fd7a:115c:a1e0::", 48, "ipv6");
+
+function onOwnNetwork(url: URL): boolean {
+	const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+	const version = isIP(host);
+	return version ? ownNetwork.check(host, version === 6 ? "ipv6" : "ipv4") : host === "localhost" || host.endsWith(".ts.net");
+}
+
+let ownNetworkOnly = false;
+
+export function restrictRemotesToOwnNetwork(on: boolean): void {
+	ownNetworkOnly = on;
+}
+
 export function remoteUrl(entry: Pick<RemoteEntry, "url">, path: string): URL {
 	const base = (entry.url.includes("://") ? entry.url : `http://${entry.url}`).replace(/\/+$/, "");
 	const url = new URL(`${base}${path}`);
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
 		throw new Error("remote host must use an HTTP(S) URL without embedded credentials");
+	if (ownNetworkOnly && !onOwnNetwork(url)) throw new ExpectedIpcError("Local only is on, so add this host with its Tailscale address.");
 	return url;
 }
 

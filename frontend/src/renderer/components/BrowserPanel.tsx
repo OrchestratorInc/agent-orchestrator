@@ -1,9 +1,8 @@
 import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
-import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
+import { BrowserSiteBlockRow } from "./BrowserContinueElsewhere";
 import { BrowserImportStart } from "./BrowserImportStart";
 import { RutoIllustration } from "./illustrations/RutoIllustration";
-import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
 	useCallback,
@@ -45,7 +44,6 @@ import {
 	Camera,
 	Check,
 	ChevronDown,
-	ChevronRight,
 	ChevronUp,
 	CircleMinus,
 	Cloud,
@@ -90,6 +88,9 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuSub,
+	DropdownMenuSubContent,
+	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { SETTINGS_MENU_ROW, SETTINGS_MENU_SURFACE } from "./settings/SettingsMenuTrigger";
@@ -493,7 +494,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		annotationAction = async () => undefined,
 		cloudSession = false,
 	} = browserView;
-	const userBrowser = useUserBrowser();
 	const displayNavUrl = navState.url || navState.pendingUrl || "";
 	const [urlInput, setUrlInput] = useState(displayNavUrl);
 	// A popped-out panel is portaled outside #root; the popout flag covers that
@@ -522,7 +522,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// computer's own. Before the viewer's first report the tab shows the viewer
 	// itself, an ao-preview-….localhost address, so that is held back too.
 	const pageOnHost = onAgentTab ? isHostLocalWebLink(navState.url) : Boolean(session?.hostId && hostLoopbackUrl(navState.url));
-	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { onHost: onAgentTab || Boolean(session?.hostId) });
 	const canRetryAnnotation = status === "error" && queuedCount > 0;
 	const [devicePreset, setDevicePreset] = useState<string | null>(null);
 	// Counts a person picking a different device frame, not re-picking the same one.
@@ -532,7 +531,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	};
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
 	const customWidthInputRef = useRef<HTMLInputElement>(null);
-	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles">("root");
+	const [profilesOpen, setProfilesOpen] = useState(false);
 	const [controlsOpen, setControlsOpen] = useState(false);
 	const [runtimeReconnectPending, setRuntimeReconnectPending] = useState(false);
 	const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
@@ -587,7 +586,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	}, [activeTabId, tabs.length, draggedTopTabId, tabScrollRef]);
 
 	useEffect(() => {
-		if (controlsView !== "profiles" || !window.ao?.browserProfiles) return;
+		if (!profilesOpen || !window.ao?.browserProfiles) return;
 		let canceled = false;
 		setProfilesLoading(true);
 		void window.ao.browserProfiles
@@ -604,7 +603,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		return () => {
 			canceled = true;
 		};
-	}, [controlsView]);
+	}, [profilesOpen]);
 
 	const selectBrowserProfile = useCallback(
 		(profileId: string | null, confirmed = false) => {
@@ -821,20 +820,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			showGlobalToast(t("browser.screenshotCopied"), undefined, "top-center");
 		} catch {
 			showGlobalToast(t("browser.screenshotFailed"), undefined, "top-center");
-		}
-	}, [showGlobalToast, t, viewId]);
-
-	// The browser menu's way out, for any page detection did not catch.
-	const openPageElsewhere = useCallback(async () => {
-		try {
-			const used = await window.ao?.browser.openInUserBrowser(viewId);
-			showGlobalToast(
-				used?.name ? t("browser.continueElsewhere.openedIn", { browser: used.name }) : t("browser.continueElsewhere.openedInYourBrowser"),
-				undefined,
-				"top-center",
-			);
-		} catch {
-			showGlobalToast(t("browser.continueElsewhere.failed"), undefined, "top-center");
 		}
 	}, [showGlobalToast, t, viewId]);
 
@@ -1121,6 +1106,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			setRuntimeReconnectPending(false);
 		}
 	}, []);
+	// At rest the bar reads as the domain and the page's title; a click shows the address.
+	const urlResting = !pendingNewTab && !urlEditing && displayNavUrl !== "";
+	const trimmedTitle = navState.url && !navState.error ? navState.title.trim() : "";
+	const pageTitle = trimmedTitle === navState.url || trimmedTitle === getDisplayUrl(displayNavUrl) ? "" : trimmedTitle;
 	const suggestionsOpen = urlEditing && historySuggestions.length > 0;
 	const currentURLIsWeb = isWebLink(navState.url);
 	const isLoading = navState.isLoading;
@@ -1161,6 +1150,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							aria-haspopup="listbox"
 							aria-label={t("browser.url")}
 							className="browser-panel__url-input h-browser-url text-xs"
+							data-resting={urlResting ? "true" : undefined}
 							onBlur={endUrlEditing}
 							onChange={(event) => handleURLChange(event.target.value)}
 							onClick={() => urlInputRef.current?.select()}
@@ -1168,8 +1158,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							onKeyDown={handleURLKeyDown}
 							placeholder={t("browser.urlPlaceholder")}
 							ref={urlInputRef}
-							value={pendingNewTab || urlEditing || poppedOut ? urlInput : getDisplayUrl(displayNavUrl)}
+							value={urlResting ? getDisplayUrl(displayNavUrl) : urlInput}
 						/>
+						{urlResting ? (
+							<span aria-hidden="true" className="browser-panel__url-label" data-testid="browser-url-label">
+								<span className="browser-panel__url-domain">{getDisplayUrl(displayNavUrl)}</span>
+								{pageTitle ? <span className="browser-panel__url-title">{pageTitle}</span> : null}
+							</span>
+						) : null}
 						{navState.url ? (
 							<BrowserControlTooltip label={copyURLLabel}>
 								<Button
@@ -1627,7 +1623,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				<DropdownMenu
 					onOpenChange={(open) => {
 						setControlsOpen(open);
-						if (!open) setControlsView("root");
+						if (!open) setProfilesOpen(false);
 					}}
 				>
 					<BrowserControlTooltip disabled={controlsOpen} label={t("browser.controls")}>
@@ -1642,102 +1638,90 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								</Button>
 						</DropdownMenuTrigger>
 					</BrowserControlTooltip>
-					<DropdownMenuContent
-						align="end"
-						className={controlsView === "root" ? "w-56" : "w-64"}
-						data-browser-native-overlay="true"
-					>
-						{controlsView === "devices" ? (
-							<>
-								<DropdownMenuItem
-									className="gap-1.5"
-									onSelect={(event) => {
-										event.preventDefault();
-										setControlsView("root");
-									}}
-								>
-									<ChevronRight aria-hidden="true" className="size-icon-sm rotate-180 text-passive" />
-									{t("browser.devicePreset")}
+					{/* Side menus, so opening one never resizes this menu. */}
+					<DropdownMenuContent align="end" className="w-56" data-browser-native-overlay="true">
+						<DropdownMenuSub>
+							<DropdownMenuSubTrigger className="gap-2">
+								<Monitor aria-hidden="true" className="size-icon-md shrink-0" />
+								<span className="flex-1">{t("browser.devicePreset")}</span>
+								{devicePreset !== null ? <span className="size-1.5 rounded-full bg-accent" /> : null}
+							</DropdownMenuSubTrigger>
+							<DropdownMenuSubContent className="w-64" data-browser-native-overlay="true">
+								<DropdownMenuItem className="gap-1.5" onSelect={() => chooseDevicePreset(null)}>
+									<span className="flex size-4 shrink-0 items-center justify-center">
+										{devicePreset === null ? <Check aria-hidden="true" className="text-accent" /> : null}
+									</span>
+									{t("browser.deviceFit")}
 								</DropdownMenuItem>
 								<div className="my-1 h-px bg-border" role="separator" />
-						<DropdownMenuItem className="gap-1.5" onSelect={() => chooseDevicePreset(null)}>
-							<span className="flex size-4 shrink-0 items-center justify-center">
-								{devicePreset === null ? <Check aria-hidden="true" className="text-accent" /> : null}
-							</span>
-							{t("browser.deviceFit")}
-						</DropdownMenuItem>
-						<div className="my-1 h-px bg-border" role="separator" />
-						<div className="board-scrollbar flex max-h-72 flex-col gap-px overflow-y-auto pr-0.5">
-							{DEVICE_PRESETS.map((preset) => {
-								const PresetIcon = preset.category === "tablet" ? Tablet : Smartphone;
-								return (
-									<DropdownMenuItem
-										className="gap-1.5"
-										key={preset.id}
-										onSelect={() => chooseDevicePreset(preset.id)}
-									>
-										<span className="flex size-4 shrink-0 items-center justify-center">
-											{devicePreset === preset.id ? <Check aria-hidden="true" className="text-accent" /> : null}
-										</span>
-										<PresetIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
-										<span className="flex-1 truncate">{preset.label}</span>
-										<span className="shrink-0 font-mono text-caption text-passive">
-											{preset.width}×{preset.height}
-										</span>
-									</DropdownMenuItem>
-								);
-							})}
-						</div>
-						<div className="my-1 h-px bg-border" role="separator" />
-						<DropdownMenuItem
-							className="gap-1.5"
-							// Radix re-focuses an item on pointer move/leave, which would pull focus
-							// out of the width field while the mouse drifts over the row.
-							onPointerMove={(event) => event.preventDefault()}
-							onPointerLeave={(event) => event.preventDefault()}
-							onSelect={(event) => {
-								event.preventDefault();
-								customWidthInputRef.current?.focus();
-							}}
-						>
-							<span className="flex size-4 shrink-0 items-center justify-center">
-								{devicePreset === CUSTOM_DEVICE_PRESET_ID ? <Check aria-hidden="true" className="text-accent" /> : null}
-							</span>
-							<span className="flex-1">{t("browser.deviceCustomWidth")}</span>
-							<Input
-								aria-label={t("browser.deviceCustomWidth")}
-								ref={customWidthInputRef}
-								className="h-6 w-16 shrink-0 px-1.5 text-right font-mono text-caption"
-								inputMode="numeric"
-								max={MAX_DEVICE_FRAME_WIDTH}
-								min={MIN_DEVICE_FRAME_WIDTH}
-								onChange={(event) => {
-									setCustomDeviceWidth(event.target.value);
-									chooseDevicePreset(CUSTOM_DEVICE_PRESET_ID);
-								}}
-								onClick={(event) => event.stopPropagation()}
-								onKeyDown={(event) => {
-									// Escape still closes the menu; everything else is typing.
-									if (event.key !== "Escape") event.stopPropagation();
-								}}
-								type="number"
-								value={customDeviceWidth}
-							/>
-						</DropdownMenuItem>
-							</>
-						) : controlsView === "profiles" ? (
-							<>
+								<div className="board-scrollbar flex max-h-72 flex-col gap-px overflow-y-auto pr-0.5">
+									{DEVICE_PRESETS.map((preset) => {
+										const PresetIcon = preset.category === "tablet" ? Tablet : Smartphone;
+										return (
+											<DropdownMenuItem
+												className="gap-1.5"
+												key={preset.id}
+												onSelect={() => chooseDevicePreset(preset.id)}
+											>
+												<span className="flex size-4 shrink-0 items-center justify-center">
+													{devicePreset === preset.id ? <Check aria-hidden="true" className="text-accent" /> : null}
+												</span>
+												<PresetIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+												<span className="flex-1 truncate">{preset.label}</span>
+												<span className="shrink-0 font-mono text-caption text-passive">
+													{preset.width}×{preset.height}
+												</span>
+											</DropdownMenuItem>
+										);
+									})}
+								</div>
+								<div className="my-1 h-px bg-border" role="separator" />
 								<DropdownMenuItem
 									className="gap-1.5"
+									// Radix re-focuses an item on pointer move/leave, which would pull focus
+									// out of the width field while the mouse drifts over the row.
+									onPointerMove={(event) => event.preventDefault()}
+									onPointerLeave={(event) => event.preventDefault()}
 									onSelect={(event) => {
 										event.preventDefault();
-										setControlsView("root");
+										customWidthInputRef.current?.focus();
 									}}
 								>
-									<ChevronRight aria-hidden="true" className="size-icon-sm rotate-180 text-passive" />
-									{t("browser.profile.label")}
+									<span className="flex size-4 shrink-0 items-center justify-center">
+										{devicePreset === CUSTOM_DEVICE_PRESET_ID ? <Check aria-hidden="true" className="text-accent" /> : null}
+									</span>
+									<span className="flex-1">{t("browser.deviceCustomWidth")}</span>
+									<Input
+										aria-label={t("browser.deviceCustomWidth")}
+										ref={customWidthInputRef}
+										className="h-6 w-16 shrink-0 px-1.5 text-right font-mono text-caption"
+										inputMode="numeric"
+										max={MAX_DEVICE_FRAME_WIDTH}
+										min={MIN_DEVICE_FRAME_WIDTH}
+										onChange={(event) => {
+											setCustomDeviceWidth(event.target.value);
+											chooseDevicePreset(CUSTOM_DEVICE_PRESET_ID);
+										}}
+										onClick={(event) => event.stopPropagation()}
+										onKeyDown={(event) => {
+											// Escape still closes the menu; everything else is typing.
+											if (event.key !== "Escape") event.stopPropagation();
+										}}
+										type="number"
+										value={customDeviceWidth}
+									/>
 								</DropdownMenuItem>
-								<div className="my-1 h-px bg-border" role="separator" />
+							</DropdownMenuSubContent>
+						</DropdownMenuSub>
+						<DropdownMenuSub onOpenChange={setProfilesOpen}>
+							<DropdownMenuSubTrigger className="gap-2">
+								<UserRound aria-hidden="true" className="size-icon-md shrink-0" />
+								<span className="flex-1">{t("browser.profile.label")}</span>
+								<span className="max-w-20 truncate text-caption text-passive">
+									{profileState.profileName ?? t("browser.profile.temporary")}
+								</span>
+							</DropdownMenuSubTrigger>
+							<DropdownMenuSubContent className="w-64" data-browser-native-overlay="true">
 								<DropdownMenuItem className="gap-2" disabled={agentBrowserActive} onSelect={() => selectBrowserProfile(null)}>
 									<span className="flex size-4 shrink-0 items-center justify-center">
 										{profileState.profileId === null ? <Check aria-hidden="true" className="text-accent" /> : null}
@@ -1766,76 +1750,39 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									<Settings2 aria-hidden="true" className="size-icon-md" />
 									{t("browser.profile.manage")}
 								</DropdownMenuItem>
-							</>
-						) : (
+							</DropdownMenuSubContent>
+						</DropdownMenuSub>
+						<DropdownMenuItem
+							className="gap-2"
+							disabled={!canUseDevTools}
+							onSelect={() => void (devtoolsState.open ? closeDevTools() : openDevTools())}
+						>
+							<Bug aria-hidden="true" className="size-icon-md shrink-0" />
+							<span className="flex-1">{t(devtoolsState.open ? "browser.closeDevTools" : "browser.openDevTools")}</span>
+							{devtoolsState.open ? <Check aria-hidden="true" className="text-accent" /> : null}
+						</DropdownMenuItem>
+						<DropdownMenuItem className="gap-2" disabled={!canTakeScreenshot} onSelect={() => void takeScreenshot()}>
+							<Camera aria-hidden="true" className="size-icon-md shrink-0" />
+							<span className="flex-1">{t("browser.takeScreenshot")}</span>
+						</DropdownMenuItem>
+						{signinsTarget ? (
 							<>
-								<DropdownMenuItem
-									className="gap-2"
-									onSelect={(event) => {
-										event.preventDefault();
-										setControlsView("devices");
-									}}
-								>
-									<Monitor aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t("browser.devicePreset")}</span>
-									{devicePreset !== null ? <span className="size-1.5 rounded-full bg-accent" /> : null}
-									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+								<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
+									<Cookie aria-hidden="true" />
+									<span className="flex-1">{t("browser.signins.menuSend")}</span>
 								</DropdownMenuItem>
-								<DropdownMenuItem
-									className="gap-2"
-									onSelect={(event) => {
-										event.preventDefault();
-										setControlsView("profiles");
-									}}
-								>
-									<UserRound aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t("browser.profile.label")}</span>
-									<span className="max-w-20 truncate text-caption text-passive">
-										{profileState.profileName ?? t("browser.profile.temporary")}
-									</span>
-									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+								<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
+									<CircleMinus aria-hidden="true" />
+									<span className="flex-1">{t("browser.signins.menuClear")}</span>
 								</DropdownMenuItem>
-								<DropdownMenuItem
-									className="gap-2"
-									disabled={!canUseDevTools}
-									onSelect={() => void (devtoolsState.open ? closeDevTools() : openDevTools())}
-								>
-									<Bug aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t(devtoolsState.open ? "browser.closeDevTools" : "browser.openDevTools")}</span>
-									{devtoolsState.open ? <Check aria-hidden="true" className="text-accent" /> : null}
-								</DropdownMenuItem>
-								<DropdownMenuItem className="gap-2" disabled={!canTakeScreenshot} onSelect={() => void takeScreenshot()}>
-									<Camera aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t("browser.takeScreenshot")}</span>
-								</DropdownMenuItem>
-								<DropdownMenuItem className="gap-2" disabled={!canOpenElsewhere} onSelect={() => void openPageElsewhere()}>
-									<ExternalLink aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{continueLabel(t, userBrowser, "open")}</span>
-								</DropdownMenuItem>
-								<DropdownMenuItem className="gap-2" onSelect={() => openGlobalSettings("browserProfiles")}>
-									<Download aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t("browser.downloads.title")}</span>
-								</DropdownMenuItem>
-								{signinsTarget ? (
-									<>
-										<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
-											<Cookie aria-hidden="true" />
-											<span className="flex-1">{t("browser.signins.menuSend")}</span>
-										</DropdownMenuItem>
-										<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
-											<CircleMinus aria-hidden="true" />
-											<span className="flex-1">{t("browser.signins.menuClear")}</span>
-										</DropdownMenuItem>
-									</>
-								) : null}
-								{closedTabs.length > 0 ? (
-									<DropdownMenuItem className="gap-2" onSelect={() => void reopenClosedTab()}>
-										<RotateCcw aria-hidden="true" className="size-icon-md shrink-0" />
-										<span className="flex-1">{t("browser.reopenClosedTab")}</span>
-									</DropdownMenuItem>
-								) : null}
 							</>
-						)}
+						) : null}
+						{closedTabs.length > 0 ? (
+							<DropdownMenuItem className="gap-2" onSelect={() => void reopenClosedTab()}>
+								<RotateCcw aria-hidden="true" className="size-icon-md shrink-0" />
+								<span className="flex-1">{t("browser.reopenClosedTab")}</span>
+							</DropdownMenuItem>
+						) : null}
 					</DropdownMenuContent>
 				</DropdownMenu>
 				{signinsTarget ? (

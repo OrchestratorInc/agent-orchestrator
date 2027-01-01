@@ -14,7 +14,7 @@ import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { scrollParent } from "../../lib/scroll-parent";
 import { requestSessionSearchReveal } from "../../lib/session-search-reveal";
 import { type SideChatTabs, useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
-import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
+import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, shownInspectorView, useUiStore } from "../../stores/ui-store";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
 import { useFullscreenArtifact, type ArtifactOpenRequest } from "../SessionArtifactsView";
@@ -69,7 +69,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	// The chat reports whether it has subagents to list, as a session's chat does.
 	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
-	const sessionsPending = useBotOps().sessions.isLoading;
+	const sessionsPending = useBotOps().sessions.data === undefined;
 	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
 	const prSessions = useBotOps().prSessions ?? botSessions;
 	const routines = useBotOps().routines;
@@ -83,10 +83,19 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		void navigate(sessionNavigateTarget(cloudSession?.workspaceId, sessionId, sessionHost ?? LOCAL_HOST));
 	}, [botSessions, navigate, sessionHost]);
 
-	// The page opens and closes the rail; the store hears it, so the inspector agrees.
+	const panelOpenChange = useRef(onPanelOpenChange);
+	panelOpenChange.current = onPanelOpenChange;
+	// The page opens and closes the rail; the store hears it. On the way in, a rail left open opens the page's.
+	const enteredKey = useRef<string>(undefined);
 	useLayoutEffect(() => {
-		if (enabled) useUiStore.getState().setInspectorOpen(uiKey, panelOpen);
+		if (!enabled) return;
+		const entering = enteredKey.current !== uiKey;
+		enteredKey.current = uiKey;
+		const store = useUiStore.getState();
+		if (entering && !panelOpen && inspectorIsOpen(store.inspectorSessions, uiKey)) panelOpenChange.current(true);
+		else store.setInspectorOpen(uiKey, panelOpen);
 	}, [enabled, uiKey, panelOpen]);
+	useLayoutEffect(() => () => { enteredKey.current = undefined; }, []);
 	// The inspector's own opens and closes reach the page. Only a change in the
 	// store counts, so the page's own change, which the store follows a render
 	// later, is not undone; a home session read late, or a new one, starts afresh.
@@ -117,8 +126,6 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const openLinkInBrowser = useCallback(async (uri: string) => { await browserLink.current?.(uri); }, []);
 	const setBrowserLink = useCallback((open: ((uri: string) => Promise<void>) | undefined) => { browserLink.current = open; }, []);
 	// Stable, so the chat's Subagents hookup is not rebuilt on every render.
-	const panelOpenChange = useRef(onPanelOpenChange);
-	panelOpenChange.current = onPanelOpenChange;
 	const openView = useCallback((next: InspectorView) => {
 		useUiStore.getState().setInspectorView(uiKey, next);
 		panelOpenChange.current(true);
@@ -167,7 +174,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const subagentsInTabs = bot.orchestrator === true && home !== undefined && !home.cloud;
 	const [subagents, setSubagents] = useState<SubagentEntry[]>();
 	const openSubagent = useCallback((id: string) => openView(subagentTabView(id)), [openView]);
-	const openSubagentId = useUiStore((state) => (enabled ? subagentTabId(state.inspectorSessions[uiKey]?.view) : undefined));
+	const openSubagentId = useUiStore((state) => (enabled ? subagentTabId(shownInspectorView(state.inspectorSessions, uiKey)) : undefined));
 	const chatSubagentTabs = useMemo(
 		() => (subagentsInTabs ? { openId: openSubagentId, open: openSubagent, onChange: setSubagents } : undefined),
 		[openSubagent, openSubagentId, subagentsInTabs],
@@ -179,7 +186,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [openView, uiKey]);
 	const toggleFiles = useCallback(() => {
 		const current = useUiStore.getState().inspectorSessions[uiKey];
-		if (panelOpen && current?.view === "files" && (current.filesChangedOnly ?? true)) panelOpenChange.current(false);
+		if (panelOpen && (current?.fallbackView ?? current?.view) === "files" && (current?.filesChangedOnly ?? true)) panelOpenChange.current(false);
 		else openFiles();
 	}, [openFiles, panelOpen, uiKey]);
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
@@ -323,6 +330,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 }) {
 	const uiKey = sessionUiKey(home.id, hostId ?? home.hostId);
 	const view = useUiStore((state) => state.inspectorSessions[uiKey]?.view) ?? "summary";
+	const shownView = useUiStore((state) => shownInspectorView(state.inspectorSessions, uiKey));
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const previewUrl = home.previewUrl?.trim() || undefined;
 	const previewUnavailable = sessionPreviewUnavailable(home, hostId);
@@ -332,7 +340,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 		origin: hostId ? { hostId, sessionId: home.id, proxyBase: remoteBase ?? "" } : undefined,
 		cloudAgentBrowser: home.cloud && cloudCp.ready ? { baseUrl: cloudCp.baseUrl, orgId: home.cloud.orgId, sessionId: home.id } : undefined,
 		isCloudSession: Boolean(home.cloud),
-		active: panelOpen && isBrowserInspectorView(view),
+		active: panelOpen && isBrowserInspectorView(shownView),
 		poppedOut: false,
 		previewUnavailable,
 		sessionEnded: !sessionIsActive(home),
