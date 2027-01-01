@@ -17,7 +17,7 @@ import {
 import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, shareVersionRows, snapshotEditedAt, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
 import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare, shareRecordsGeneration } from "../../lib/artifactShareLinks";
 import { AgentLogo } from "../../lib/AgentLogo";
-import { artifactTitle, artifactViewKind, canShowArtifactHistory, type SessionArtifact } from "../../lib/artifacts";
+import { artifactTitle, artifactViewKind, canShowArtifactHistory, parseArtifacts, type SessionArtifact } from "../../lib/artifacts";
 import { artifactVersionHistory } from "../../lib/artifactsBackend";
 import { artifactRestores, currentVersionOf, formatVersionTime, publishedVersionOf, shareVersionList, versionAuthor, type ArtifactVersionSummary } from "../../lib/artifactVersions";
 import { agentName } from "../../lib/chat/useChatModelWheel";
@@ -70,10 +70,8 @@ type Loaded = {
 	projectId?: string;
 	/** A Cloud session's file: the committed version on screen. */
 	cloudSha?: string;
-	/** When that version was committed and its size, from the same listing as cloudSha. */
-	cloudFile?: { updatedAt?: string; size?: number };
 	/** A Cloud session's files as listed, where a page's files are found. */
-	cloudListed?: ReadonlyArray<{ path: string; sha256?: string; updatedAt?: string; size?: number }>;
+	cloudListed?: ReadonlyArray<{ path: string; sha256?: string }>;
 };
 
 /** The largest page whose files are looked for, as on the desktop; a larger one is shared alone. */
@@ -108,16 +106,30 @@ function ArtifactShareContent() {
 	const { sessionId: rawId, path: rawPath, hostId: routeHostId } = useLocalSearchParams<{ sessionId: string; path?: string; hostId?: string }>();
 	const sessionId = String(rawId ?? "");
 	const path = String(rawPath ?? "");
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
+	const source = useArtifactsBackend(hostMatches ? sessionId : "");
+	const { account } = useCloud();
+	const { orgId } = useCloudSessionOrg(source.cloud && hostMatches ? sessionId : undefined);
+	if (!hostMatches) return <View style={styles.center}><EmptyState icon={{ ios: "doc.text", android: "description" }} title="This artifact belongs to another machine" message="Open it from that machine's session." /></View>;
+	const key = JSON.stringify([currentHostId, account?.id, sessionId, path, source.cloud && orgId, source.cloud && source.backend?.canChange]);
+	return <ShareSettings key={key} source={source} sessionId={sessionId} path={path} routeHostId={routeHostId} orgId={orgId} />;
+}
+
+function ShareSettings({ source, sessionId, path, routeHostId, orgId }: {
+	source: ReturnType<typeof useArtifactsBackend>;
+	sessionId: string;
+	path: string;
+	routeHostId?: string;
+	orgId?: string;
+}) {
 	const router = useRouter();
 	const t = useTheme();
 	const config = useAppSelector((state) => state.config);
-	const currentHostId = useAppSelector((state) => state.currentHostId);
 	const fallbackHarness = useAppSelector((state) => state.sessions.find((session) => session.id === sessionId)?.harness);
-	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
-	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
+	const { backend, cloud, unavailable } = source;
 	const { client, status, account } = useCloud();
 	const accountId = account?.id;
-	const { orgId } = useCloudSessionOrg(cloud ? sessionId : undefined);
 	const signedIn = status === "ready";
 
 	const [read, setLoaded] = useState<Loaded | null>(null);
@@ -127,43 +139,60 @@ function ArtifactShareContent() {
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [phase, setPhase] = useState<Phase>({ kind: "idle" });
 	const [stagedAccess, setStagedAccess] = useState<CloudArtifactShareAccess>("restricted");
+	const [history, setHistory] = useState<{ path: string; versions: ArtifactVersionSummary[]; media: boolean } | null>(null);
 	const [reloads, setReloads] = useState(0);
 	const cancel = useRef<AbortController | null>(null);
 	const snapshotRef = useRef<string | null>(null);
 
-	const discard = useCallback(() => {
-		const id = snapshotRef.current;
-		snapshotRef.current = null;
+	const discard = useCallback((id = snapshotRef.current) => {
+		if (id === snapshotRef.current) snapshotRef.current = null;
 		if (id && config) void discardArtifactSnapshot(config, sessionId, id).catch(() => undefined);
 	}, [config, sessionId]);
 
 	useEffect(() => {
-		if (!backend || !signedIn || !path || !accountId) return;
+		if (cloud) {
+			cancel.current?.abort();
+			setLoaded(null);
+			setHistory(null);
+		}
+		if (!backend || !signedIn || !path || !accountId || (cloud && !orgId)) return;
 		const controller = new AbortController();
 		const { signal } = controller;
 		setLoadError(null);
 		if (!cloud) setPreparing(true);
 		void (async () => {
 			try {
-				const [files, shares, records, pageFiles] = await Promise.all([backend.list(sessionId, signal), readShareList(client, { fresh: true }), loadShareRecords(), loadSharePageFiles()]);
+				const listing: Promise<{ files: readonly SessionArtifact[]; cloudListed?: Loaded["cloudListed"]; projectId?: string }> = cloud && orgId
+					? client.listSessionArtifacts(orgId, sessionId, signal).then(({ artifacts }) => ({ files: parseArtifacts(artifacts), cloudListed: artifacts }))
+					: config
+						? getSession(config, sessionId).then(({ artifacts, projectId }) => ({ files: artifacts ?? [], projectId }))
+						: backend.list(sessionId, signal).then((files) => ({ files }));
+				const [result, shares, records, pageFiles] = await Promise.all([
+					listing,
+					readShareList(client, { fresh: true }),
+					loadShareRecords(),
+					loadSharePageFiles(),
+				]);
+				if (signal.aborted) return;
+				const { files } = result;
 				const artifact = files.find((file) => file.path === path);
 				if (!artifact) throw new AoError("SHARE_ARTIFACT_GONE", "This file is no longer in the session's artifacts.");
 				if (!shares) throw new AoError("SHARE_LIST_UNAVAILABLE", "Sharing isn't available on Orchestrator Cloud right now.");
 				const next: Loaded = { accountId, artifact, shares, pageFiles, recordedShareId: recordedShareId(records, backend.key, sessionId, artifact, new Set(files.map((file) => file.path))) };
-				if (cloud) {
-					if (orgId) {
-						next.cloudListed = (await client.listSessionArtifacts(orgId, sessionId, signal)).artifacts;
-						const listed = next.cloudListed.find((file) => file.path === path);
-						next.cloudSha = listed?.sha256;
-						if (listed) next.cloudFile = { updatedAt: listed.updatedAt, size: listed.size };
-					}
-				} else if (config) {
-					next.projectId = (await getSession(config, sessionId)).projectId;
+				if (result.cloudListed) {
+					next.cloudListed = result.cloudListed;
+					next.cloudSha = result.cloudListed.find((file) => file.path === path)?.sha256;
+				} else if (config && !cloud) {
+					next.projectId = result.projectId;
 					// A link is named by the session's project, as on the desktop.
 					if (!next.projectId) next.prepareError = "Only files in a project's sessions can be shared.";
 					else try {
 						discard();
 						next.snapshot = await prepareArtifactSnapshot(config, sessionId, path, { signal });
+						if (signal.aborted) {
+							discard(next.snapshot.id);
+							return;
+						}
 						snapshotRef.current = next.snapshot.id;
 					} catch (error) {
 						if (signal.aborted) return;
@@ -185,7 +214,6 @@ function ArtifactShareContent() {
 	}, [accountId, backend, client, cloud, config, discard, orgId, path, reloads, sessionId, signedIn]);
 
 	// The file's kept versions, read once the file is: which one is current and which the link serves.
-	const [history, setHistory] = useState<{ path: string; versions: ArtifactVersionSummary[]; media: boolean } | null>(null);
 	const onScreenSha = (loaded?.snapshot?.sha256 ?? loaded?.cloudSha)?.toLowerCase();
 	useEffect(() => {
 		if (!backend || !loaded) return;
@@ -224,7 +252,7 @@ function ArtifactShareContent() {
 	));
 	const privateLinks = Boolean(loaded?.shares.privateLinks);
 	const access: CloudArtifactShareAccess = link ? link.access ?? "anyone" : stagedAccess;
-	const canPublish = loaded ? (cloud ? Boolean(orgId && loaded.cloudSha && backend?.canChange) : Boolean(!preparing && loaded.snapshot && loaded.projectId)) : false;
+	const canPublish = loaded ? (cloud ? Boolean(orgId && loaded.cloudSha && backend?.canChange) : Boolean(config && !preparing && loaded.snapshot && loaded.projectId)) : false;
 
 	const refresh = useCallback(() => {
 		invalidateShareList();
@@ -245,6 +273,7 @@ function ArtifactShareContent() {
 		const controller = new AbortController();
 		cancel.current = controller;
 		const since = shareRecordsGeneration();
+		let submitted = false;
 		const shareId = link?.id;
 		// An active link keeps its own access; a new one opens for whom the person chose.
 		const chosen = !link && privateLinks ? stagedAccess : undefined;
@@ -263,6 +292,7 @@ function ArtifactShareContent() {
 				if (controller.signal.aborted) return;
 				// Not cancelled once sent: Cloud may already have published, and its answer is what says which link is the file's.
 				let result;
+				submitted = true;
 				try {
 					result = await client.shareSessionArtifact(orgId!, sessionId, cloudPage ? { ...input, files: cloudPage.files } : input);
 				} catch (error) {
@@ -312,7 +342,7 @@ function ArtifactShareContent() {
 		} finally {
 			cancel.current = null;
 			setPhase({ kind: "idle" });
-			refresh();
+			if (!cloud || submitted || !controller.signal.aborted) refresh();
 		}
 	}, [backend, canPublish, client, cloud, config, link, loaded, orgId, path, phase.kind, privateLinks, refresh, sessionId, stagedAccess]);
 
@@ -399,11 +429,9 @@ function ArtifactShareContent() {
 	const busy = phase.kind !== "idle";
 	const percent = publishing && publishing.total > 0 ? Math.min(100, Math.round((publishing.sent / publishing.total) * 100)) : 0;
 	const statusValue = link ? (changed ? "Edited since publishing" : "Published") : "Not published";
-	// The edit time and size of the version `changed` compared (a machine's snapshot, or Cloud's
-	// later listing), which the first listing may predate.
 	const version = shareVersionRows(link, {
-		updatedAt: snapshotEditedAt(snapshot?.fingerprint) ?? loaded.cloudFile?.updatedAt ?? artifact.updatedAt,
-		size: snapshot?.size ?? loaded.cloudFile?.size ?? artifact.size,
+		updatedAt: snapshotEditedAt(snapshot?.fingerprint) ?? artifact.updatedAt,
+		size: snapshot?.size ?? artifact.size,
 	}, changed);
 	// Text files keep versions everywhere; media files only on a machine that says it keeps them.
 	const viewKind = artifactViewKind(artifact);
