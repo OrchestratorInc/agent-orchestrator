@@ -272,6 +272,20 @@ describe("cloud sessions shared with this person", () => {
 		expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBeUndefined();
 	});
 
+	it("restores the error state when a shared retry fails before reaching artifact reads", async () => {
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("with-files", 1)] });
+		listSessionArtifactsMock.mockRejectedValue(new CloudCpError("Unavailable", { status: 503, code: "unavailable" }));
+		const { result } = renderHook(() => ({ ...useSharedCloudWorkspacesQuery(), client: useQueryClient() }), { wrapper });
+		await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBe(true));
+
+		listSharedProjectSessionsMock.mockRejectedValue(new CloudCpError("Sessions down", { status: 503, code: "unavailable" }));
+		await act(async () => {
+			await retryCloudArtifactFiles(result.current.client, "https://cp.example.com", "org-owner", "with-files", true, "guest-user");
+		});
+		await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBe(true), { timeout: 5_000 });
+		expect(result.current.data?.[0]?.sessions[0]?.artifactFilesPending).toBeUndefined();
+	});
+
 	it("keeps a shared session's last files when a newer version can't be read", async () => {
 		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("with-files", 1)] });
 		listSessionArtifactsMock.mockResolvedValue({ artifacts: [artifact("plan.md")] });
