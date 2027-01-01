@@ -131,6 +131,7 @@ export function daemonSideChatRequests(client: () => typeof apiClient) {
 }
 
 export const daemonSideChatBackend: SideChatBackend = {
+	quietListPollMs: 30_000,
 	...daemonSideChatRequests(() => apiClient),
 	files: { baseUrl: () => getApiBaseUrl(), subscribe: (listener) => subscribeApiBaseUrl(listener) },
 	watch: (sessionId, sideId, baseUrl, onChange) => {

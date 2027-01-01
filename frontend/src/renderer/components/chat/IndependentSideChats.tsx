@@ -1080,8 +1080,10 @@ export function useIndependentSideChats(
 		const poll = () => {
 			if (typeof document !== "undefined" && document.hidden) return;
 			void refreshCloseState();
-			const quiet = !panelShownRef.current && !sidesRef.current.some((side) => side.hasWork);
-			if (quiet && Date.now() - listLoadedAt.current < (backend.quietListPollMs ?? 0)) return;
+			const sides = sidesRef.current;
+			const quiet = sides.length === 0 || (!panelShownRef.current && !sides.some((side) => side.hasWork));
+			const interval = sides.length === 0 ? 30_000 : (backend.quietListPollMs ?? 0);
+			if (quiet && Date.now() - listLoadedAt.current < interval) return;
 			void refreshList();
 		};
 		const onVisibilityChange = () => {
