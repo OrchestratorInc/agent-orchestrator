@@ -362,13 +362,14 @@ function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): 
 /**
  * What a card says after its name: the machine it is on, whose it is, and why
  * it is view only. An archived session's files stay listed, and so do those
- * of a deleted session or removed project that were kept.
+ * of a deleted session or removed project that were kept. Without a place or
+ * owner, that part is left out.
  */
-export function artifactContext(t: TFunction, row: Pick<ArtifactRow, "archived" | "kept">, placeName: string, owner: ArtifactOwner): string {
+export function artifactContext(t: TFunction, row: Pick<ArtifactRow, "archived" | "kept">, placeName: string, owner?: ArtifactOwner): string {
 	const reason = row.kept === "session-deleted"
 		? t("artifacts.deletedSession")
 		: row.kept === "project-removed" ? t("artifacts.removedProject") : row.archived ? t("artifacts.archivedSession") : "";
-	return [placeName, t(`artifacts.owner.${owner}`), reason].filter(Boolean).join(" · ");
+	return [placeName, owner ? t(`artifacts.owner.${owner}`) : "", reason].filter(Boolean).join(" · ");
 }
 
 /** Total artifacts across groups, for the sidebar badge. */
