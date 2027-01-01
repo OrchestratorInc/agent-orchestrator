@@ -1393,14 +1393,15 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 		subscribed: options.subscribed,
 		retry: SHARED_WORKSPACE_RETRIES,
 		refetchInterval: 15_000,
-		queryFn: async (): Promise<WorkspaceSummary[]> => {
+		queryFn: async ({ signal }): Promise<WorkspaceSummary[]> => {
 			const finalAttempt = (queryClient.getQueryState(queryKey)?.fetchFailureCount ?? 0) >= SHARED_WORKSPACE_RETRIES;
 			const { shared } = await client.listSharedProjects().catch((error: unknown) => {
 				// A control plane without a shared list has nothing to share; a 404 on one project's sessions says nothing of the others.
 				if (error instanceof CloudCpError && error.status === 404) return { shared: [] };
-				if (finalAttempt) restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId);
+				if (finalAttempt && !signal.aborted) restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId);
 				throw error;
 			});
+			if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
 			const byProject = new Map<string, CloudCpSharedProject[]>();
 			for (const item of shared) {
 				const key = `${item.project.orgId}/${item.project.id}`;
@@ -1416,12 +1417,12 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 				const projectGeneration = (sharedReads.projectGenerations.get(projectKey) ?? 0) + 1;
 				sharedReads.projectGenerations.set(projectKey, projectGeneration);
 				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id).catch((error: unknown) => {
-					if (finalAttempt && sharedReads.projectGenerations.get(projectKey) === projectGeneration) {
+					if (finalAttempt && !signal.aborted && sharedReads.projectGenerations.get(projectKey) === projectGeneration) {
 						restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId, { orgId: item.project.orgId, id: item.project.id });
 					}
 					throw error;
 				});
-				const staleListing = sharedReads.projectGenerations.get(projectKey) !== projectGeneration;
+				const staleListing = signal.aborted || sharedReads.projectGenerations.get(projectKey) !== projectGeneration;
 				const files = staleListing
 					? []
 					: sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, userId, session));
