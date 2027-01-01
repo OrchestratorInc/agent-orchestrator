@@ -2936,7 +2936,10 @@ WHERE turn_id = sqlc.arg(turn_id)
   AND json_extract(detail_json, '$.event') = 'steer'
   AND (json_extract(detail_json, '$.authoredByUser') = 1
        OR (json_extract(detail_json, '$.origin') = 'human'
-           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(detail_json, '$.content') AS block
+    WHERE json_extract(block.value, '$.excerpt.reference.id') LIKE 'bot-reaction:%');
 
 -- Where the user's own latest message joined a turn while it ran; 0 when none did.
 -- name: SelectTurnLastUserSteerSequence :one
@@ -2946,7 +2949,10 @@ WHERE turn_id = sqlc.arg(turn_id)
   AND json_extract(detail_json, '$.event') = 'steer'
   AND (json_extract(detail_json, '$.authoredByUser') = 1
        OR (json_extract(detail_json, '$.origin') = 'human'
-           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(detail_json, '$.content') AS block
+    WHERE json_extract(block.value, '$.excerpt.reference.id') LIKE 'bot-reaction:%');
 
 -- A turn's tool calls, leaving out work it put in the background.
 -- name: SelectTurnToolTimes :many
