@@ -741,8 +741,11 @@ describe("CloudProvider", () => {
 	// Unsent Cloud drafts outlive a restart, but not the account that wrote them.
 	it("forgets Cloud drafts when the account signs out or changes, not when the app opens", async () => {
 		await mount();
+		forgetPages.mockClear();
 		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
 		await act(async () => { fixtures.accountChanged?.({ id: "u1", email: "u@example.com" }); await flush(); });
+		expect(forgetPages).not.toHaveBeenCalledWith();
+		forgetPages.mockClear();
 		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
 		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
 		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(1);
