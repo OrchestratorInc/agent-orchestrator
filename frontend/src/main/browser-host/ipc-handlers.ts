@@ -17,6 +17,7 @@ import type { BrowserDownloadActionInput } from "../../shared/browser-downloads"
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import type { UserBrowser } from "../user-browser";
 import type {
+  BrowserAgentTurn,
   BrowserBoundsInput,
   BrowserDevToolsInput,
   BrowserDevToolsPlacement,
@@ -69,6 +70,7 @@ export type BrowserIpcContext = {
   pushProfileState: (session: BrowserSessionEntry) => void;
   isRendererOwned: (event: IpcMainEvent | IpcMainInvokeEvent, viewId: string) => boolean;
   setBounds: (input: BrowserBoundsInput, zoomFactor?: number) => BrowserBoundsInput | undefined;
+  oncePlaced: (applied: BrowserBoundsInput, reply: () => void) => void;
   navigate: (input: BrowserNavigateInput) => Promise<BrowserNavState>;
   clear: (viewId: string) => Promise<BrowserNavState>;
   invokeNav: (
@@ -114,6 +116,10 @@ export type BrowserIpcContext = {
     input: BrowserAnnotationModeInput,
   ) => void;
   destroy: (viewId: string) => void;
+  giveBack: (session: BrowserSessionEntry, holdId?: string) => void;
+  setAgentTurns: (turns: BrowserAgentTurn[]) => void;
+  /** Tells a view that just opened this session what its agent is doing in the browser. */
+  pushEntryActivity: (session: BrowserSessionEntry) => void;
   forwardAnnotationSubmit: (
     event: IpcMainInvokeEvent,
     payload: BrowserAnnotationPageSubmitPayload,
@@ -154,6 +160,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     pushProfileState,
     isRendererOwned,
     setBounds,
+    oncePlaced,
     navigate,
     clear,
     invokeNav,
@@ -174,6 +181,9 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     openUserTab,
     setAnnotationMode,
     destroy,
+    giveBack,
+    setAgentTurns,
+    pushEntryActivity,
     forwardAnnotationSubmit,
     captureAnnotation,
     completeAnnotation,
@@ -208,13 +218,15 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     );
     pushDevToolsState(session);
     pushProfileState(session);
+    // After the reply, so a renderer that only learns its viewId from it still hears.
+    setImmediate(() => pushEntryActivity(session));
     const nav = session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
     return { ...nav, instanceId: session.instanceId };
   });
   on("browser:setBounds", (event, input: BrowserBoundsInput) => {
     if (!input || !isRendererOwned(event, input.viewId)) return;
     const applied = setBounds(input, event.sender.getZoomFactor());
-    if (applied) event.sender.send("browser:boundsApplied", applied);
+    if (applied) oncePlaced(applied, () => event.sender.send("browser:boundsApplied", applied));
   });
   handle("browser:navigate", (event, input: BrowserNavigateInput) =>
     isRendererOwned(event, input.viewId)
@@ -326,6 +338,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       throw browserError("INVALID_ARGUMENT", "Invalid find-in-page request");
     }
     const entry = activeEntry(session);
+    if (entry.agentTab !== undefined) return publicFindState(entry);
     if (!input.query) {
       entry.view.webContents.stopFindInPage("clearSelection");
       return resetFindState(entry);
@@ -369,6 +382,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       );
     }
     const entry = activeEntry(session);
+    if (entry.agentTab !== undefined) return publicFindState(entry);
     entry.view.webContents.stopFindInPage("clearSelection");
     const state = resetFindState(entry);
     if (input.focusPage) {
@@ -477,6 +491,27 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       return emptyTabsState(input.viewId);
     // A renderer can still show a tab removed by another close or by its page.
     return closeUserTab(session, input.tabId);
+  });
+  handle("browser:giveBack", (event, input: { viewId: string; holdId?: string }) => {
+    const session = entries.get(input?.viewId);
+    if (!session || !isRendererOwned(event, input.viewId)) return;
+    giveBack(session, typeof input.holdId === "string" ? input.holdId : undefined);
+  });
+  handle("browser:agentTurns", (event, turns: BrowserAgentTurn[]) => {
+    if (event.sender.id !== shellWebContents.id || !Array.isArray(turns)) return;
+    setAgentTurns(
+      turns.flatMap((t) =>
+        t && typeof t.sessionId === "string"
+          ? [{
+              sessionId: t.sessionId,
+              turn: t.turn === true,
+              composer: t.composer === true,
+              waiting: t.waiting === true,
+              ...(typeof t.userMessageAt === "string" ? { userMessageAt: t.userMessageAt } : {}),
+            }]
+          : [],
+      ),
+    );
   });
   handle("browser:detachAgentTabs", (event, viewId: string) => {
     const session = entries.get(viewId);

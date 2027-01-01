@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Folder, MoreVertical, RotateCw, Settings2, Trash2 } from "@/components/app-icons";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { useSettings } from "../hooks/useSettings";
+import { useCloudSession } from "../lib/cloud-session";
 import { removeRemoteHost } from "../lib/remote-host-removal";
 import { hostConnectionState, hostStatusText, isHostPending, offlineReason, retryWithFeedback } from "../lib/remote-host-offline";
 import { useUiStore } from "../stores/ui-store";
@@ -23,7 +24,8 @@ type Props = {
 export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], renderProject, onRetry }: Props) {
 	const { t } = useTranslation();
 	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
+	const signedIn = useCloudSession().status === "authenticated";
+	const cloudBaseUrl = signedIn ? settings?.cloudControlPlaneUrl ?? "" : "";
 	// Hosts whose Retry the user clicked and that are still showing its feedback.
 	const [retrying, setRetrying] = useState<ReadonlySet<string>>(() => new Set());
 	// Hosts whose last Retry the user clicked failed: their reason shows under the row.

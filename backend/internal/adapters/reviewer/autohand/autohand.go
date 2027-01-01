@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	workerautohand "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/autohand"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -38,7 +39,10 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if strings.TrimSpace(inv.TaskPromptRoot) == "" {
 		return ports.ReviewCommandSpec{Argv: []string{binary}, Env: env}, nil
 	}
-	argv := []string{binary, "--path", inv.WorkspacePath, "--sys-prompt", inv.SystemPromptFile, "--", inv.Prompt}
+	argv := make([]string, 0, 9)
+	argv = append(argv, binary, "--path", inv.WorkspacePath, "--sys-prompt", inv.SystemPromptFile)
+	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
+	argv = append(argv, "--", inv.Prompt)
 	return ports.ReviewCommandSpec{Argv: argv, Env: env}, nil
 }
 

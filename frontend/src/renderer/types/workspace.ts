@@ -1,4 +1,4 @@
-import { deliverableArtifacts, type Deliverable } from "../../../../packages/shared/artifacts/deliverables";
+import { bundleDirectory, deliverableArtifacts, type Deliverable } from "../../../../packages/shared/artifacts/deliverables";
 import { attentionZone as presentationAttentionZone } from "../lib/session-presentation";
 import {
 	AGENT_OPTIONS,
@@ -60,7 +60,16 @@ export type PullRequestFacts = {
 	updatedAt: string;
 	/** The open PR whose branch this PR targets; absent when its base has no open PR. */
 	stackParent?: number;
+	/** Absent, like the totals and counts below, until the provider reported it or from an older daemon. */
+	title?: string;
+	additions?: number;
+	deletions?: number;
+	changedFiles?: number;
+	/** An open PR's checks by where they stand; running includes queued ones. */
+	checks?: PRCheckCounts;
 };
+
+export type PRCheckCounts = { passed: number; failed: number; running: number; skipped: number; cancelled: number };
 
 /** What kind of durable output a session has produced, when known. */
 export type SessionOutputType = "none" | "pr" | "artifact" | "pr_artifact";
@@ -80,6 +89,7 @@ export type ArtifactKind = "html" | "markdown" | "file";
 export type SessionArtifact = {
 	/** The artifact's identity, kept when its file is renamed. */
 	id?: string;
+	deleteToken?: string;
 	kind: ArtifactKind;
 	name: string;
 	path: string;
@@ -312,6 +322,8 @@ export type WorkspaceSession = {
 	 * is `"artifact"`. Empty/absent for sessions whose output is a PR or nothing.
 	 */
 	artifactFiles?: SessionArtifact[];
+	/** Archiving with its artifacts deleted keeps the files the lists leave out; see {@link sessionArchiveDeletedFiles}. */
+	artifactDeleteKeepsOtherFiles?: boolean;
 	/** A cloud session counts artifacts whose list has not loaded yet. */
 	artifactFilesPending?: boolean;
 	/**
@@ -524,6 +536,18 @@ export function sessionDeliverables(session: WorkspaceSession): Deliverable<Sess
 	return deliverableArtifacts(sessionArtifacts(session));
 }
 
+/**
+ * The files archiving deletes when asked to delete the artifacts: those the
+ * lists show, or every file when the session's daemon deletes the whole folder,
+ * as an older one and Orchestrator Cloud do.
+ */
+export function sessionArchiveDeletedFiles(session: WorkspaceSession): SessionArtifact[] {
+	const files = sessionArtifacts(session);
+	if (!session.artifactDeleteKeepsOtherFiles) return files;
+	const listed = new Set(deliverableArtifacts(files).map((artifact) => artifact.bundle?.path ?? artifact.path));
+	return files.filter((file) => listed.has(bundleDirectory(file.path) ?? file.path));
+}
+
 export function isOrchestratorSession(session: Pick<WorkspaceSession, "id" | "kind">): boolean {
 	return session.kind === "orchestrator" || session.id.endsWith("-orchestrator");
 }
@@ -555,6 +579,20 @@ export function newestActiveOrchestrator(sessions: WorkspaceSession[]): Workspac
 		(newest, session) => (!newest || sessionNewer(session, newest) ? session : newest),
 		undefined,
 	);
+}
+
+/** The terminal orchestrator that a Chat one took over from, kept so its conversation can still be opened. */
+export function earlierTerminalOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
+	if (!isOrchestratorSession(current) || current.mode !== "chat") return undefined;
+	return sessions
+		.filter((session) => isOrchestratorSession(session) && session.mode === "tui" && sessionNewer(current, session))
+		.reduce<WorkspaceSession | undefined>((newest, session) => (!newest || sessionNewer(session, newest) ? session : newest), undefined);
+}
+
+/** The Chat orchestrator that took over from this terminal one. */
+export function newerChatOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
+	if (!isOrchestratorSession(current) || current.mode !== "tui") return undefined;
+	return sessions.find((session) => earlierTerminalOrchestrator(sessions, session)?.id === current.id);
 }
 
 function sessionNewer(a: WorkspaceSession, b: WorkspaceSession): boolean {
@@ -657,7 +695,7 @@ export type { AttentionZone } from "../lib/session-presentation";
  * share, or a team (absent from a control plane from before teams, which
  * had only links).
  */
-export type WorkspaceShareSource = { byName?: string; viaTeamName?: string; grantId?: string; source?: "link" | "direct" | "team" };
+export type WorkspaceShareSource = { byName?: string; byAvatarUrl?: string; viaTeamName?: string; grantId?: string; source?: "link" | "direct" | "team" };
 
 /**
  * A cloud project someone in another organization shared with this person:
@@ -753,14 +791,23 @@ export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identit
 
 export function isWorkerTarget(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): boolean {
 	if (!session || isOrchestratorSession(session) || session.workspaceId === STANDALONE_WORKSPACE_ID) return false;
-	const sameSource = (project: WorkspaceSummary) =>
-		(project.kind === CLOUD_PROJECT_KIND) === Boolean(session.cloud) && project.hostId === session.hostId;
-	const project = projects.find((candidate) => candidate.id === session.workspaceId && sameSource(candidate));
+	const project = projects.find((candidate) => candidate.id === session.workspaceId && sameSource(session, candidate));
 	if (isScratchpadWorkspace(project)) return false;
 	if (project && isProjectBotWorkspace(project)) return true;
-	return Boolean(session.parentSessionId && projects.some((candidate) =>
-		sameSource(candidate) && isProjectBotWorkspace(candidate) &&
-		candidate.sessions.some((parent) => parent.id === session.parentSessionId && isOrchestratorSession(parent))));
+	return parentOrchestratorProject(session, projects) !== undefined;
+}
+
+function sameSource(session: WorkspaceSession, project: WorkspaceSummary): boolean {
+	return (project.kind === CLOUD_PROJECT_KIND) === Boolean(session.cloud) && project.hostId === session.hostId;
+}
+
+/** The project whose orchestrator started this session, which can be another than the session's own. */
+export function parentOrchestratorProject(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): WorkspaceSummary | undefined {
+	if (!session?.parentSessionId || isOrchestratorSession(session)) return undefined;
+	const candidates = projects.filter((project) => sameSource(session, project) && isProjectBotWorkspace(project));
+	const listed = candidates.find((project) => project.sessions.some((parent) => parent.id === session.parentSessionId && isOrchestratorSession(parent)));
+	// Cloud lists only its newest sessions, but keeps a parent in its worker's project.
+	return listed ?? (session.cloud ? candidates.find((project) => project.id === session.workspaceId) : undefined);
 }
 
 /**

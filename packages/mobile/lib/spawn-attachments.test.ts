@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { appendSpawnAttachments, joinAttachmentErrors, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview } from "./spawn-attachments";
+import { pendingSpawnItems, trayFileKey, appendSpawnAttachments, joinAttachmentErrors, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview } from "./spawn-attachments";
 
 describe("appendSpawnAttachments", () => {
 	it("keeps accepted files and reports files that exceed the per-file limit", () => {
@@ -36,6 +36,22 @@ describe("appendSpawnAttachments", () => {
 });
 
 describe("readSpawnAttachments", () => {
+	it("frees capacity when an earlier tile is removed during another read", async () => {
+		const existing = { name: "brief.txt", mimeType: "text/plain", data: "YQ==", bytes: 20 * 1024 * 1024 };
+		const file = (name: string) => ({ name, mimeType: "video/quicktime", bytes: 40 * 1024 * 1024, readData: async () => "Yg==" });
+		const first = file("A.mov");
+		let removed = false;
+		const second = { ...file("B.mov"), readData: async () => {
+			removed = true;
+			return "Yg==";
+		} };
+		const result = await readSpawnAttachments([existing], [first, second, file("C.mov")], undefined,
+			(item) => !removed || item !== first);
+
+		expect(result.error).toBeUndefined();
+		expect(result.attachments.map((item) => item.name)).toEqual(["brief.txt", "B.mov", "C.mov"]);
+	});
+
 	it("refuses a file over the limit without reading it", async () => {
 		const readData = vi.fn(async () => "YQ==");
 		const result = await readSpawnAttachments([], [{ name: "video.mov", mimeType: "video/quicktime", bytes: 2 * 1024 * 1024, readData }], 1024 * 1024);
@@ -128,6 +144,15 @@ describe("photoPickerAttachment", () => {
 });
 
 describe("pastedSpawnAttachments", () => {
+	it("drops a removed paste error without renumbering the remaining tiles", () => {
+		const sources = [{ uri: "a" }, { uri: "b" }, { uri: "c" }];
+		const ready = [{ uri: "a" }, { uri: "b", base64: "YQ==" }, { uri: "c" }];
+		const result = pastedSpawnAttachments(ready, 0, sources, (source) => source !== sources[0]);
+		expect(result.error).toBe("Could not read pasted-image-3.png.");
+		expect(result.picks).toHaveLength(1);
+		expect(trayFileKey(result.picks[0])).toBe(trayFileKey(sources[1]));
+	});
+
 	// 1x1 PNG.
 	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
@@ -186,4 +211,50 @@ describe("joinAttachmentErrors", () => {
 		expect(joinAttachmentErrors(undefined, "Could not read pasted-image-1.png.", "", "Pasted images must total under 25 MB.")).toBe("Could not read pasted-image-1.png. Pasted images must total under 25 MB.");
 		expect(joinAttachmentErrors(undefined, "")).toBeUndefined();
 	});
+});
+
+it("offers all previews before reading and skips removed files without changing surviving keys", async () => {
+	let finish!: (value: string) => void;
+	const held = new Promise<string>((resolve) => { finish = resolve; });
+	const files = ["a", "b", "c"].map((name) => ({
+		name, mimeType: "image/png", previewUri: `file:///${name}`, bytes: 4,
+		readData: vi.fn(async () => name === "a" ? held : "AAAA"),
+	}));
+	const pending = pendingSpawnItems(files);
+	expect(pending.map((item) => item.previewUri)).toEqual(["file:///a", "file:///b", "file:///c"]);
+	const removed = new Set<string>();
+	const result = readSpawnAttachments([], files, undefined, (file) => !removed.has(file.name));
+	removed.add("a");
+	removed.add("b");
+	finish("AAAA");
+	const { attachments } = await result;
+	expect(files[1].readData).not.toHaveBeenCalled();
+	expect(attachments.map((file) => trayFileKey(file))).toEqual([pending[2].key]);
+});
+
+it("keeps inadmissible picker outputs out of the pending image renderer", () => {
+	const file = { name: "x", bytes: 42, mimeType: "image/png", previewUri: "file:///cache/x.png", readData: async () => "AA==" };
+	expect(pendingSpawnItems([file], 41)[0].previewUri).toBeUndefined();
+	expect(pendingSpawnItems([file], 42)[0].previewUri).toBe(file.previewUri);
+	const held = { name: "held", bytes: 50 * 1024 * 1024, mimeType: "video/mp4", data: "" };
+	expect(pendingSpawnItems([file], 42, [held, held])[0].previewUri).toBeUndefined();
+	expect(pendingSpawnItems([file], 42, Array(8).fill({ ...held, bytes: 1 }))[0].previewUri).toBeUndefined();
+});
+
+it("reports the first remaining file error after removing an earlier failure", async () => {
+	const first = { name: "first", bytes: 0, mimeType: "text/plain", readData: async () => "" };
+	let removed = false;
+	const second = { ...first, name: "second", bytes: 1, readData: async () => { removed = true; return ""; } };
+	const result = await readSpawnAttachments([], [first, second], undefined, (item) => item !== first || !removed);
+	expect(result.error).toBe("second is empty.");
+});
+
+it("keeps valid neighbors of an indexed Android staging overflow", async () => {
+	const files = ["a", "", "c"].map((uri, index) => photoPickerAttachment(
+		{ uri, fileName: uri || "large", fileSize: uri ? 1 : 50 * 1024 * 1024 + 1 },
+		index, uri ? { size: 1, base64: async () => "AA==" } : null,
+	));
+	const result = await readSpawnAttachments([], files);
+	expect(result.attachments.map(item => item.name)).toEqual(["a", "c"]);
+	expect(result.error).toBe("large must be under 50 MB.");
 });

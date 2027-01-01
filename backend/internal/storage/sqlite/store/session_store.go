@@ -1402,6 +1402,19 @@ func (s *Store) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, e
 	return out, nil
 }
 
+// ListOrchestratorSessions returns active and archived orchestrators in ListAllSessions order.
+func (s *Store) ListOrchestratorSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := s.qr.ListOrchestratorSessions(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list orchestrator sessions: %w", err)
+	}
+	out := make([]domain.SessionRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, rowToRecord(gen.GetSessionRow(r)))
+	}
+	return out, nil
+}
+
 // ListRunningHarnesses returns the harnesses of live sessions whose agent has not exited.
 func (s *Store) ListRunningHarnesses(ctx context.Context) ([]domain.AgentHarness, error) {
 	harnesses, err := s.qr.ListRunningHarnesses(ctx)
@@ -1450,7 +1463,7 @@ func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.Ses
 	return ids, nil
 }
 
-// ListLiveSubagents returns every unarchived subagent.
+// ListLiveSubagents returns every unarchived subagent, without the chats a user opened in a tab.
 func (s *Store) ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error) {
 	rows, err := s.qr.ListLiveSubagents(ctx)
 	if err != nil {

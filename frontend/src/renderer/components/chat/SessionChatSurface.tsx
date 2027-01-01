@@ -13,6 +13,7 @@ import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
 import { useSideChatSurface } from "./sideChatSelection";
+import { ChatImageSourceProvider } from "./chat-image-source";
 import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
@@ -25,9 +26,10 @@ import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from ".
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
-import { daemonTurnIds, isHumanSteer } from "./background-turns";
+import { isDeliveredSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
@@ -36,6 +38,7 @@ import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/
 import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
+import { clearChatItemFocus, useChatItemFocus } from "../../lib/chat-item-focus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { forgetLaunchSettings, forgetOpeningStart, LaunchSettingsBar, launchSettingsFor, openingStartFor } from "./LaunchSettingsBar";
@@ -74,6 +77,7 @@ import { activeTurn, can, pendingApproval, pendingUserInput } from "../../types/
 import type { ChatSkill, ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
 
 const NO_MCP_SERVERS: readonly McpServer[] = [];
+type WorkspaceSend = NonNullable<ChatWorkspaceProps["onSend"]>;
 const BTW_SKILL: ChatSkill = { name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" };
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
@@ -92,17 +96,19 @@ import { useUiStore } from "../../stores/ui-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
-import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
-import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
+import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest, type ChatWorkspaceProps } from "./ChatWorkspace";
+import { HiddenWorkerReportsContext } from "./WorkerUpdates";
 import { ChatGoalBar } from "./ChatGoalBar";
-import { stagedAttachmentParts } from "./messageAttachments";
+import { pendingAttachmentPath, stagedAttachmentParts, withAttachmentReferences } from "./messageAttachments";
 import { useConversationGoal } from "../../hooks/useConversationGoal";
+import { useShownConversation } from "../../hooks/useShownConversation";
+import type { PreparedSend } from "../../lib/cloud-sent-messages";
+import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
 import { useComposerBots } from "./useComposerBots";
 import type { SubagentTabsHost } from "./SubagentPanel";
-import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
 import { isWindowsPlatform } from "../../lib/platform";
 import { isWindowsFileSystemPlatform, isWindowsWorkspacePath } from "../../lib/workspace-file-path";
 
@@ -166,6 +172,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	onOpenLinkInBrowser,
+	browserHandoff,
 	pullRequestPanelSessions,
 	headerActions,
 	sessionTabAction,
@@ -184,6 +191,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	controllerResumeOpenElsewhere,
 	newWorkDisabled,
 	arriving,
+	arrival,
+	movedAt,
 	onConversationWorkChange,
 	interfaceSwitch,
 	itemFilter,
@@ -273,6 +282,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/** Opens a chat link in the active blank tab or a new tab in this session's AO Browser. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
+	/** The browser handoff tab, shown at the composer's top-right beside background work. */
+	browserHandoff?: ReactNode;
 	/** A bot's chat: the sessions whose PRs open in this chat's own right sidebar. */
 	pullRequestPanelSessions?: readonly WorkspaceSession[];
 	headerActions?: ReactNode;
@@ -300,6 +311,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	newWorkDisabled?: boolean;
 	/** A switch from the terminal is under way and the conversation is not readable yet. */
 	arriving?: boolean;
+	/** The chat is still moving out of its terminal: what is sent waits for this and goes once it is here. */
+	arrival?: () => Promise<void>;
+	/** When this chat left its terminal: it shows only what came after. */
+	movedAt?: string;
 	/** Reports accepted Chat work that must inform an interface-switch policy choice. */
 	onConversationWorkChange?: (state: ConversationWorkState) => void;
 }) {
@@ -393,7 +408,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const acceptedLocalTurnObserved = Boolean(
 		pendingAcceptedTurnId && (snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId) ||
 			// A message that joined the running turn has no turn of its own.
-			(pendingAcceptedRequestId && snapshot?.items.some((item) => isHumanSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
+			(pendingAcceptedRequestId && snapshot?.items.some((item) => isDeliveredSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
 	);
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
@@ -642,7 +657,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			),
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
-		const steeredIds = new Set(snapshot.items.flatMap((item) => isHumanSteer(item) ? item.detail?.clientMessageId ?? [] : []));
+		const steeredIds = new Set(snapshot.items.flatMap((item) => isDeliveredSteer(item) ? item.detail?.clientMessageId ?? [] : []));
 		for (const echo of localEchos) {
 			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
@@ -697,7 +712,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		hostId,
 	);
 	const allowDeviceCatalog = !session.cloud && !accountMoving && snapshot?.harness === session.provider && accountSwitch.allowDeviceCatalog;
-	const { models, configOptions: offeredConfigOptions } = useChatModelChoices(
+	const { models, configOptions: offeredConfigOptions, catalogSource, customEndpointCatalog } = useChatModelChoices(
 		snapshot?.harness, controllerModels, configOptions.options, snapshot?.settings?.model, hostId, controllerModelsLoaded, allowDeviceCatalog,
 	);
 	// A new chat of this agent offers these "/" skills before its own session runs,
@@ -739,6 +754,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const annotationNavigation = useChatNavigationRequest<{ id: string; text: string; snapshot?: import("../../../shared/chat-excerpt").ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }>(uiSessionId);
 	const navigateToAnnotation = annotationNavigation.navigate;
 	useChatMessageFocus(uiSessionId, undefined, Boolean(snapshot), navigateToAnnotation);
+	const itemFocus = useChatItemFocus(uiSessionId);
+	const focusMessage = useMemo(() => (itemFocus ? { messageId: itemFocus.itemId, key: itemFocus.nonce } : undefined), [itemFocus]);
+	const onFocusMessageDone = useCallback((key: string | number) => clearChatItemFocus(uiSessionId, Number(key)), [uiSessionId]);
 	// A search result hands its matched message over out-of-band (see
 	// session-search-reveal): the search view navigates, and this surface takes
 	// the target and holds it until the chat shows the conversation the daemon
@@ -758,7 +776,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			if (!reveal) return;
 			// The chat comes forward at once; the match waits for its conversation.
 			onSelectChat?.();
-			setHeldReveal({ owner: uiSessionId, reveal });
+			if (!reveal.docked) setHeldReveal({ owner: uiSessionId, reveal });
 		};
 		// The target that opened the session, then every later one: picking another
 		// result in this session keeps the surface mounted, so this effect does not
@@ -834,6 +852,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		true,
 		onSideChatTabsChange,
 		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
+		onOpenArtifact,
 	);
 	const { attachToSide, openSideInspector, panel: sideChatPanel, working: sideWork } = useSideChatSurface(
 		uiSessionId, snapshot?.conversationId, sideChats, {
@@ -845,7 +864,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		onConversationWorkChange?.({ controllerBusy: controllerBusy || sideWork, hasRunningTurn: hasRunningTurn || sideWork, queuedTurnCount });
 	}, [controllerBusy, conversationWorkKnown, hasRunningTurn, onConversationWorkChange, queuedTurnCount, sideWork]);
 	const reportSubagents = useCallback(
-		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		(available: boolean | undefined) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
 		[uiSessionId],
 	);
 	const subagentPanel = useMemo(
@@ -864,7 +883,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		!commands.rollbackPending && !commands.editMessagePending && !commands.activateBranchPending && !commands.compacting &&
 		!session.isTerminated && session.provisionState !== "failed" && session.provisionState !== "provisioning" &&
 		!isLoading && !error && !refreshError && !unavailable &&
-		!controllerTransitioning && !agentResuming && !newWorkDisabled && !arriving &&
+		!controllerTransitioning && !agentResuming && !newWorkDisabled && !arriving && !arrival &&
 		chatInFront,
 	), hostId);
 	const renderShellFallback = Boolean(shellTarget && session);
@@ -872,7 +891,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// conversation to read. The starting snapshot stands in for the whole
 	// arrival, even over a cached transcript, so history appears once and fades
 	// in instead of flashing, hiding, and reappearing as the controller restarts.
-	const optimisticArrival = Boolean(arriving) && !renderShellFallback;
+	const optimisticArrival = Boolean(arriving || arrival) && !renderShellFallback;
 	// A task started from the new chat page already shows its brief, so its first
 	// read keeps that frame instead of flashing a loading state.
 	const openingSend = localEchos.some((echo) => echo.opening);
@@ -887,20 +906,30 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
+	const { shownItems, sinceMove, wakeTurnIds, hiddenWorkerReports } = useShownConversation(renderSnapshot, { itemFilter, movedAt, orchestratorV2: orchestratorMode === "v2" });
 	const shownSnapshot = useMemo(() => {
-		if (!renderSnapshot) return renderSnapshot;
-		const visible = withoutRemoteControlNotices(renderSnapshot.items);
-		const items = itemFilter ? itemFilter(visible) : visible;
+		if (!renderSnapshot || !shownItems) return renderSnapshot;
 		const switchingTurnId = commands.switchingTurnId;
-		return items === renderSnapshot.items && !switchingTurnId ? renderSnapshot : { ...renderSnapshot, items, switchingTurnId };
-	}, [commands.switchingTurnId, itemFilter, renderSnapshot]);
-	// A filtered view can drop the messages that open AO's turns, so they are read before it.
-	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot) : undefined), [itemFilter, renderSnapshot]);
-	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? renderSnapshot?.items : undefined);
+		return shownItems === renderSnapshot.items && !switchingTurnId ? renderSnapshot : { ...renderSnapshot, items: shownItems, switchingTurnId };
+	}, [commands.switchingTurnId, renderSnapshot, shownItems]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
+	const previewedSends = useRef(new Set<string>());
+	const dropPreviewOnFailure = (send: WorkspaceSend): WorkspaceSend => async (...args) => {
+		const clientMessageId = args[2];
+		try {
+			return await send(...args);
+		} catch (error) {
+			if (clientMessageId && previewedSends.current.has(clientMessageId)) commands.dropEcho(clientMessageId);
+			throw error;
+		} finally {
+			if (clientMessageId) previewedSends.current.delete(clientMessageId);
+		}
+	};
 	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
 		const selection = queueSelection.current;
-		const sent = await (startupHold
+		const sent = await (arrival
+			? commands.send(input, arrival())
+			: startupHold
 			? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
 			: commands.send(input));
 		if (sent?.state === "queued" && selection !== queueSelection.current) queueSelection.current?.();
@@ -1005,6 +1034,25 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
 			throw error;
 		}
+	};
+	const outgoingText = (text: string) => (displayedSwitch?.harness ?? currentHarness) === "claude-code" && (displayedSwitch ? displayedSwitch.ultracode : ultracode.on) ? withUltracode(text) : text;
+	const prepareSend = (clientMessageId: string, preview: PreparedSend) => {
+		const switchesBack = Boolean(currentHarness && queueEndHarness && queueEndHarness !== currentHarness);
+		if (preview.steer || pendingSwitch || switchesBack || preview.text.startsWith("/") || preview.mentions?.some((mention) => mention.kind === "bot")) return undefined;
+		const names: Record<string, string> = {};
+		const paths = preview.files.map((file) => {
+			if (file.stagedPath) return file.stagedPath;
+			const path = pendingAttachmentPath(file.id, file.mimeType);
+			names[path] = file.name;
+			return path;
+		});
+		rememberSentAttachments(preview.files.map((file, index) => ({ path: paths[index], mimeType: file.mimeType, bytes: file.bytes ?? file.file?.size ?? 0, file: file.file, data: file.data })));
+		previewedSends.current.add(clientMessageId);
+		commands.previewSend(clientMessageId, outgoingText(withAttachmentReferences(preview.text, paths, names)).trim(), Boolean(arrival || startupHold));
+		return () => {
+			previewedSends.current.delete(clientMessageId);
+			commands.dropEcho(clientMessageId);
+		};
 	};
 	// Resume after a usage limit goes to the agent picked in the composer, as a message would.
 	// The old agent is out of quota, so replaying the failed prompt on it would only fail again.
@@ -1140,6 +1188,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	);
 	const handleSwitchAndContinue = useLatestCallback(() => {
 		if (!runningTurn || pendingInteractionBlocked) return;
+		configOptions.clearError();
 		if (pendingSwitch) {
 			const submittedSwitch = pendingSwitch;
 			const submittedReconciledSeq = reconciledSeqRef.current;
@@ -1279,7 +1328,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const composerNotice = useMemo(
 		() => (
 			<>
-				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+				<div className="chat-composer-top-row">
+					<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+					{browserHandoff}
+				</div>
 				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
 				{showPendingModelSwitchBar ? (
 					<PendingModelSwitchNotice
@@ -1317,6 +1369,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			session,
 			hostId,
 			openBackgroundTask,
+			browserHandoff,
 			newWorkDisabled,
 			savedCopy,
 			showPendingModelSwitchBar,
@@ -1346,7 +1399,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		Boolean(unavailable || error || !renderSnapshot);
 	useEffect(() => {
 		if (!reportSetUp || !noChat) return;
-		const timer = window.setTimeout(reportSetUp, STALLED_SETUP_MS);
+		const timer = window.setTimeout(() => reportSetUp(), STALLED_SETUP_MS);
 		return () => window.clearTimeout(timer);
 	}, [reportSetUp, noChat]);
 
@@ -1354,10 +1407,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return (
 			<Centered>
 				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
-				<span className="text-xs text-muted-foreground">Loading conversation…</span>
+				<span className="text-xs text-muted-foreground">Loading conversation</span>
 			</Centered>
 		);
 	}
+
+	// These screens mount no connectors menu, so Quick Details must stop waiting for its row.
+	const noConnectorsRow = connectorsContainer ? createPortal(<span hidden />, connectorsContainer) : null;
 
 	// A chat session whose controller has not started yet, or whose agent cannot
 	// run Chat is a state to explain rather than an error to spin on. A compatible
@@ -1366,6 +1422,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if (unavailable && !renderShellFallback && !optimisticArrival) {
 		return (
 			<Centered>
+				{noConnectorsRow}
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-warning" />
 				<strong className="text-xs text-foreground">Conversation unavailable</strong>
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
@@ -1380,9 +1437,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}
 
 	if ((error && !optimisticArrival) || !renderSnapshot) {
-		if ((hostUnreachable || hostMissedCheck) && hostId) return <HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />;
+		if ((hostUnreachable || hostMissedCheck) && hostId) return <>{noConnectorsRow}<HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} /></>;
 		return (
 			<Centered>
+				{noConnectorsRow}
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					{error ?? "Could not load this conversation."}
@@ -1395,10 +1453,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	return (
 		<>
-		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
+		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation</span> : null}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			{sideChatPanel}
+			<ChatImageSourceProvider sessionId={session.id} artifacts={session.artifactFiles} artifactsLoaded>{sideChatPanel}</ChatImageSourceProvider>
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
@@ -1409,6 +1467,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				checkingSideChatAvailability={sideEnabled && !sideChats.activeId && (!snapshot || snapshot.capabilities === undefined)}
 				annotationNavigationRequest={annotationNavigation.request}
 				onAnnotationNavigationHandled={annotationNavigation.handled}
+				focusMessage={conversationShown ? focusMessage : undefined}
+				onFocusMessageDone={onFocusMessageDone}
 				findRequest={findNavigation.request}
 				onFindRequestHandled={findNavigation.handled}
 				key={uiSessionId}
@@ -1420,7 +1480,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				promptSuggestion={promptSuggestion}
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation" : restoreInFlight ? t("shell.restoringSession") : undefined}
 				sendBlockedReason={hostSilent && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
 				hostAway={hostMissedCheck !== undefined}
@@ -1465,23 +1525,23 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				workspaceActiveTabKey={workspaceActiveTabKey}
 				auxiliaryTabOrder={auxiliaryTabOrder}
 				onAuxiliaryTabOrderChange={onAuxiliaryTabOrderChange}
-				controllerTransitioning={controllerTransitioning}
+				controllerTransitioning={controllerTransitioning || Boolean(arrival)}
 				accountMoving={accountMoving}
-				accountMoveQueues={accountMoveQueues}
+				accountMoveQueues={accountMoveQueues || Boolean(arrival)}
 				loadingQuietly={optimisticChat && !optimisticArrival && session.provisionState !== "provisioning"}
 				// A stand-in is on screen until the conversation is read; an existing
 				// session may hold messages, so its composer opens docked. One still
 				// being created has none and opens centered, like the start before it.
 				historyUnread={openDocked || (!conversationShown && !renderShellFallback && session.provisionState !== "provisioning")}
 				agentResuming={agentResuming}
-				hasOlder={hasOlder}
+				hasOlder={hasOlder && !sinceMove}
 				loadingOlder={isLoadingOlder}
 				onLoadOlder={loadOlder}
 				busy={commands.busy}
 				excerptsEnabled
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
-				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
+				onSend={dropPreviewOnFailure(async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
 					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name, ...(mention.hostId ? { host: mention.host || mention.hostId } : {}) }));
 					const remoteBots = (mentions ?? []).flatMap((mention): RemoteBotTarget[] => {
 						if (mention.kind !== "bot" || !mention.hostId) return [];
@@ -1523,9 +1583,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					if (isOrchestratorSession(session)) {
 						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId), Date.now(), { ensureListed: orchestratorMode === "v2" });
 					}
-					const viaClaude = (displayedSwitch?.harness ?? currentHarness) === "claude-code";
 					const message = {
-						text: viaClaude && (displayedSwitch ? displayedSwitch.ultracode : ultracode.on) ? withUltracode(text) : text,
+						text: outgoingText(text),
 						attachments,
 						...(resetContext ? { resetContext: true } : {}),
 						...(botMentions.length ? { botMentions } : {}),
@@ -1546,7 +1605,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						});
 					}
 					return sent;
-				}}
+				})}
 				commandError={commands.error}
 				agentSwitch={agentSwitchWithActive}
 				composerNotice={composerNotice}
@@ -1583,6 +1642,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// A task started from the new chat page keeps its chips until the agent's own settings load.
 				draftSettings={launchSettings && (!settingsReady || settingsLoading) ? <LaunchSettingsBar {...launchSettings} /> : undefined}
 				models={models}
+				catalogSource={catalogSource}
+				customEndpointCatalog={customEndpointCatalog}
 				onChooseSettings={hasProviderMode ? undefined : commands.chooseSettings}
 				// A Scratchpad session has no project to remember a mode for.
 				onRememberPermissions={session.workspaceId === STANDALONE_WORKSPACE_ID || (can(renderSnapshot, "config_options") && !configOptions.loaded)
@@ -1630,6 +1691,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				localEchos={localEchos}
 				onStageAttachments={sessionIsActive(session) || commands.resumingAgent ? stageAttachments : undefined}
 				onUpdateAttachmentLeases={updateAttachmentLeases}
+				onPrepareSend={prepareSend}
 				nativeImages={can(renderSnapshot, "images")}
 				// Gated on what the daemon advertises, so the control is never drawn for a
 				// harness that cannot steer. The refusal check stays as a backstop: it
