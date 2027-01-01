@@ -12,3 +12,8 @@ export function isReactionSteer(detail: SteerDetail | undefined): boolean {
 	return detail?.event === "steer" && Array.isArray(detail.content) &&
 		detail.content.some((block: { annotationId?: string; excerpt?: { reference?: { id?: string } } }) => isReactionId(block?.annotationId ?? block?.excerpt?.reference?.id));
 }
+
+/** Whether a reply came after a reaction joined its turn. The agent can answer before the reaction is recorded, so one begun since it was sent counts too. */
+export function followsReaction(reply: { sequence: number; createdAt: string }, reaction: { sequence: number; detail?: { sentAt?: string } }): boolean {
+	return reply.sequence > reaction.sequence || Date.parse(reply.createdAt) >= Date.parse(reaction.detail?.sentAt ?? "");
+}

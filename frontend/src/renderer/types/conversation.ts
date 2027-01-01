@@ -811,6 +811,8 @@ export interface SystemEventDetail {
 	mentions?: TimelineMention[];
 	/** steer: the aside it started in a shared Cloud session, as on a message. */
 	asideId?: string;
+	/** steer: when it went to the agent, which may answer before the steer is recorded. */
+	sentAt?: string;
 	/** steer: the queued turns whose messages this steer carried into the running turn. */
 	providerInputSourceTurnIds?: string[];
 	/** steer: complete provider-neutral content copied from a promoted queue item. */

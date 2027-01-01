@@ -1,6 +1,6 @@
 import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn, type QuickReply } from "../../types/conversation";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
-import { isReactionSteer } from "../../../../../packages/shared/chat/reaction";
+import { followsReaction, isReactionSteer } from "../../../../../packages/shared/chat/reaction";
 import { mcpToolName } from "../../../../../packages/shared/chat/mcp-tool";
 import { botEras, withoutTag } from "../../lib/bot-chat";
 import { automationOf } from "./AutomationMessage";
@@ -99,8 +99,8 @@ function withoutRepeatedQuestion(items: readonly ConversationItem[], answered: b
 	const joined = answered || items.some((item) => (item.kind === "activity" && isSteer(item) && item.detail?.authoredByUser) || isHumanSteer(item));
 	const asked = joined ? undefined : openQuestionAt(items);
 	if (asked === undefined) return items;
-	const reacted = items.find((item) => isReaction(item) && item.sequence > asked)?.sequence ?? Infinity;
-	return items.filter((item) => item.sequence < asked || item.sequence > reacted || !isSpoken(item));
+	const reaction = items.find((item): item is ConversationActivity => isReaction(item) && item.sequence > asked);
+	return items.filter((item) => item.sequence < asked || (reaction && followsReaction(item, reaction)) || !isSpoken(item));
 }
 
 /** A mentioned bot's notices that a later one replaced: only the newest shows, and its answer or failure replaces them all. */
@@ -217,7 +217,7 @@ export const isDeliveredSteer = (item: ConversationItem): item is ConversationAc
 /** A message the user wrote into a running turn, not a reaction or another session's or a service's steer. */
 export const isHumanSteer = (item: ConversationItem): item is ConversationActivity => isDeliveredSteer(item) && !isReactionSteer(item.detail);
 
-const isReaction = (item: ConversationItem) => isDeliveredSteer(item) && isReactionSteer(item.detail);
+const isReaction = (item: ConversationItem): item is ConversationActivity => isDeliveredSteer(item) && isReactionSteer(item.detail);
 
 const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
 
@@ -294,8 +294,8 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
 	const from = steer.sequence;
 	const answered = items.some((item) => item.sequence > from && ((isSpoken(item) && !isPlaceholderReply(item)) || isTold(item)));
 	const kept = outcome && said.some(typed) && !answered ? said.findLast(isSpoken) : undefined;
-	const shownFrom = said.find((item) => isReaction(item) && item.sequence < from)?.sequence ?? from;
-	return said.filter((item) => item === kept || item.sequence > shownFrom || !isSpoken(item));
+	const reaction = said.find((item): item is ConversationActivity => isReaction(item) && item.sequence < from);
+	return said.filter((item) => item === kept || item.sequence > from || (reaction && followsReaction(item, reaction)) || !isSpoken(item));
 }
 
 /**
@@ -316,9 +316,9 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
 	const own = said.some(isYours) || Boolean(outcome && accountFailure(outcome));
-	const reacted = said.find(isReaction)?.sequence ?? Infinity;
+	const reaction = said.find(isReaction);
 	const answer = own ? fromUserSteer(withoutRepeatedQuestion(said, answered), items, outcome)
-		: said.filter((item) => isOrchestratorMessage(item) || (isSpoken(item) && item.sequence > reacted));
+		: said.filter((item) => isOrchestratorMessage(item) || (reaction && isSpoken(item) && followsReaction(item, reaction)));
 	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;

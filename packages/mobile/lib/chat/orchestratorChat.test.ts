@@ -233,6 +233,9 @@ describe("orchestratorV2Items", () => {
 		const end = message("assistant", "provider", "[silent] Nothing else.", "t1");
 		expect(ids(orchestratorV2Items([...before, change, step, end], [turn("t1")]))).toEqual(ids([change]));
 		expect(ids(orchestratorV2Items([...before, change, tell("t1", "What would you change?")], [turn("t1")]))).toEqual(ids([change]));
+		const late = activity("system", { ...reaction.detail, sentAt: "2026-12-20T00:00:00.500Z" } as ConversationActivity["detail"], "t1");
+		const early = wake.map((item) => ({ ...item, createdAt: "2026-12-20T00:00:00Z" }));
+		expect(ids(orchestratorV2Items([...early, { ...change, createdAt: "2026-12-20T00:00:01Z" }, late], [turn("t1")]))).toEqual(ids([change]));
 		const typed = activity("system", { event: "steer", text: "Status?" }, "t1");
 		const status = message("assistant", "provider", "All green.", "t1");
 		expect(ids(orchestratorV2Items([...before, change, typed, status], [turn("t1")]))).toEqual(ids([reaction, change, typed, status]));

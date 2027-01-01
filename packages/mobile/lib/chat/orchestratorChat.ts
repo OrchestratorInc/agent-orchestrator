@@ -14,7 +14,7 @@ import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithH
 import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
-import { isReactionSteer } from "../../../shared/chat/reaction";
+import { followsReaction, isReactionSteer } from "../../../shared/chat/reaction";
 import { answeredQuestionRequestId, isHumanSteer as isSteeredByUser } from "./timelineModel";
 import type { ControllerState, ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
@@ -204,7 +204,7 @@ function isYours(item: ConversationItem): boolean {
 
 const isHumanSteer = (item: ConversationItem) => isSteeredByUser(item) && item.kind === "activity" && !isReactionSteer(item.detail);
 
-const isReaction = (item: ConversationItem) => isSteeredByUser(item) && item.kind === "activity" && isReactionSteer(item.detail);
+const isReaction = (item: ConversationItem): item is ConversationActivity => isSteeredByUser(item) && item.kind === "activity" && isReactionSteer(item.detail);
 
 const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
 
@@ -221,15 +221,15 @@ function saidBeforeJoining(items: readonly ConversationItem[], daemonTurns: Read
 	const hidden = new Set<ConversationItem>();
 	if (!joined.size) return hidden;
 	const reached = new Set<string>();
-	const reacted = new Set<string>();
+	const reactions = items.filter(isReaction);
+	const reacted = (item: ConversationItem) => reactions.some((reaction) => reaction.turnId === item.turnId && followsReaction(item, reaction));
 	for (const item of items) {
 		const turn = item.turnId ? joined.get(item.turnId) : undefined;
 		if (!turn) continue;
-		if (isReaction(item)) reacted.add(item.turnId!);
-		else if (isHumanSteer(item)) {
+		if (isHumanSteer(item)) {
 			if (item === turn.by) reached.add(item.turnId!);
 			turn.messaged ||= !answeredQuestionRequestId(item);
-		} else if (reached.has(item.turnId!) || reacted.has(item.turnId!)) turn.answered ||= (isSpoken(item) && !isDigestReply(item) && !isPlaceholderReply(item)) || (isOrchestratorMessage(item) && !isPlaceholderTell(item));
+		} else if (reached.has(item.turnId!) || reacted(item)) turn.answered ||= (isSpoken(item) && !isDigestReply(item) && !isPlaceholderReply(item)) || (isOrchestratorMessage(item) && !isPlaceholderTell(item));
 		else if (isSpoken(item)) turn.before.push(item);
 	}
 	for (const [turnId, { before, answered, messaged }] of joined) {
@@ -292,11 +292,11 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	for (const turnId of results) {
 		if (turnById.get(turnId)?.state === "completed" && (lastReply.get(turnId) ?? -1) > (lastStep.get(turnId) ?? -1)) daemonTurns.delete(turnId);
 	}
-	const reactions = recorded.filter((item) => isReaction(item));
-	const followsReaction = (item: ConversationItem, from = -1) => reactions.some((reaction) => reaction.turnId === item.turnId && reaction.sequence > from && reaction.sequence < item.sequence);
+	const reactions = recorded.filter(isReaction);
+	const reacted = (item: ConversationItem, from = -1) => reactions.some((reaction) => reaction.turnId === item.turnId && reaction.sequence > from && followsReaction(item, reaction));
 	const repeatsQuestion = (item: ConversationItem) => {
 		const from = item.turnId && daemonTurns.has(item.turnId) ? asked.get(item.turnId) : undefined;
-		return from !== undefined && item.kind === "message" && item.role === "assistant" && item.sequence > from && !followsReaction(item, from);
+		return from !== undefined && item.kind === "message" && item.role === "assistant" && item.sequence > from && !reacted(item, from);
 	};
 	const wakeOnly = (turnId: string | undefined) => Boolean(turnId && daemonTurns.has(turnId) && !yourTurns.has(turnId) && !accountFailure(turnById.get(turnId)));
 	const writtenTurns = new Set(items.flatMap((item) => (isUserWritten(item) && item.turnId && !daemonTurns.has(item.turnId) ? [item.turnId] : [])));
@@ -309,7 +309,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		(item.streaming || open.has(item.turnId) || !writtenTurns.has(item.turnId) || (lastSaid.get(item.turnId) ?? -1) > item.sequence);
 	const beforeYou = saidBeforeJoining(recorded, daemonTurns, turnById);
 	for (const item of items) {
-		if (item.turnId && item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && !beforeYou.has(item) && !repeatsQuestion(item) && !(wakeOnly(item.turnId) && !followsReaction(item))) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(withoutWakeTag(item.text))]);
+		if (item.turnId && item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && !beforeYou.has(item) && !repeatsQuestion(item) && !(wakeOnly(item.turnId) && !reacted(item))) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(withoutWakeTag(item.text))]);
 	}
 	// A wake shown whole shows its replies, and its tell is usually the last of them again.
 	const unsaid = (item: ConversationItem) => item.turnId && daemonTurns.has(item.turnId) ? beyondReplies(item, replies.get(item.turnId) ?? []) : item;
@@ -321,7 +321,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		if (item.kind === "message" && item.role === "user" && !isUserWritten(item) && !isSentAutomation(item) && !isRelayedMention(item)) return false;
 		if (isDigestReply(item) || isPlaceholderTell(item) || beforeYou.has(item)) return false;
 		if (isLeftOut(item)) return false;
-		if (wakeOnly(item.turnId) && !isOrchestratorMessage(item)) return isSpoken(item) && followsReaction(item);
+		if (wakeOnly(item.turnId) && !isOrchestratorMessage(item)) return isSpoken(item) && reacted(item);
 		return !repeatsQuestion(item) && unsaid(item) !== undefined;
 	});
 	// A wake that failed on the account before any work has nothing but its hidden

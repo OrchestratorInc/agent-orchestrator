@@ -115,6 +115,9 @@ describe("a wake the user's message joined", () => {
 		expect(shown([...before, step, say("end", 8, "[silent] Nothing else.")], "completed")).toEqual(["change"]);
 		const tell: ConversationActivity = { ...steer, id: "tell", sequence: 9, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "What would you change?" } } };
 		expect(shown([...before, tell], "completed")).toEqual(["change"]);
+		const late = { ...reaction, sequence: 7, detail: { ...reaction.detail, sentAt: "2026-12-20T00:00:00.500Z" } };
+		const early = { ...say("private", 2, "Noted the merge."), createdAt: "2026-12-20T00:00:00Z" };
+		expect(shown([lead("wake"), early, say("change", 6, "What would you change?"), late, say("end", 8, "[silent]")], "completed")).toEqual(["change"]);
 		const typed = { ...steer, sequence: 7 };
 		expect(shown([...before, typed, say("status", 8, "All green.")], "completed")).toEqual(["wake-lead", "reaction", "change", "ask", "status"]);
 	});
