@@ -1,5 +1,5 @@
-import { focusManager, queryOptions, useQueries, useQuery, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { focusManager, queryOptions, useQueries, useQuery, useQueryClient, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef } from "react";
 import { appI18n } from "../i18n";
 import { cloudModelLabel } from "../lib/agent-model-choices";
 import { CLOUD_AGENT_PROVIDERS, CLOUD_CATALOG_HARNESSES } from "../lib/cloud-agents";
@@ -8,7 +8,7 @@ import type { AgentModelCatalog } from "./useAgentModelsQuery";
 import { cloudModelCatalogGap, type CloudModelCatalog, type CloudModelCatalogGap } from "../lib/cloud-model-catalog";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
-import { useProviderConnections } from "./useProviderConnections";
+import { initialProviderOutageStatus, providerConnectionsOptions, useProviderConnections } from "./useProviderConnections";
 
 /** Every Cloud model list query starts with this. */
 export const CLOUD_MODEL_CATALOG_QUERY = "cloud-agent-models";
@@ -41,25 +41,33 @@ let focusEpoch = 0;
 focusManager.subscribe((focused) => {
 	if (focused) focusEpoch += 1;
 });
-const releaseStreaks = new WeakMap<object, { epoch: number; base: number }>();
+const unverifiedStreaks = new WeakMap<object, { epoch: number; base: number }>();
+
+function needsCatalogRefresh(agent: unknown, catalog: CloudModelCatalog | undefined) {
+	return catalog?.source === "release" || (agent === "cursor" && catalog?.source === "worker" &&
+		catalog.models.length === 1 && catalog.models[0].id === "auto");
+}
 
 /**
  * How long until a Cloud model list is read again: false once it is the
- * account's own (it does not change by itself), and a doubling wait while it
- * is still the release list. One query serves every picker of an account and
- * agent, so this is one schedule however many pickers are open.
+ * account's own, and a doubling wait for a release or Cursor Auto-only list.
+ * Every picker for the same credential shares this schedule.
  */
 export function unverifiedCatalogRefreshMs(query: Query<CloudModelCatalog, Error, CloudModelCatalog, readonly unknown[]>): number | false {
-	if (query.state.data?.source !== "release") return false;
-	let streak = releaseStreaks.get(query);
+	const [, , , , agent] = query.queryKey;
+	if (!needsCatalogRefresh(agent, query.state.data)) {
+		unverifiedStreaks.delete(query);
+		return false;
+	}
+	const count = query.state.dataUpdateCount + query.state.errorUpdateCount;
+	let streak = unverifiedStreaks.get(query);
 	if (!streak || streak.epoch !== focusEpoch) {
 		// The streak's first read is the one in flight, else the one that gave
 		// the list shown.
-		const count = query.state.dataUpdateCount;
 		streak = { epoch: focusEpoch, base: query.state.fetchStatus === "fetching" ? count : count - 1 };
-		releaseStreaks.set(query, streak);
+		unverifiedStreaks.set(query, streak);
 	}
-	const reads = Math.max(1, query.state.dataUpdateCount - streak.base);
+	const reads = Math.max(1, count - streak.base);
 	return Math.min(UNVERIFIED_CATALOG_REFRESH_MS * 2 ** (reads - 1), MAX_UNVERIFIED_CATALOG_REFRESH_MS);
 }
 
@@ -83,21 +91,25 @@ export function cloudModelCatalogQueryOptions(scope: {
 	orgId: string;
 	agent: string;
 	connection: CloudCpProviderConnection | undefined;
+	outageAt?: number;
 }) {
+	const temporary = scope.outageAt !== undefined;
 	return queryOptions({
 		queryKey: [
 			...cloudModelCatalogQueryPrefix(scope.baseUrl, scope.userId, scope.orgId, scope.agent),
 			scope.connection?.id ?? "",
 			scope.connection?.updatedAt ?? "",
+			...(temporary ? ["discovery-failed", String(scope.outageAt)] : []),
 		],
 		queryFn: ({ signal }): Promise<CloudModelCatalog> =>
 			scope.client.listUserAgentModels(scope.orgId, scope.agent as CloudCpAgentProvider, { signal }),
 		staleTime: 30_000,
+		...(temporary && { gcTime: 0 }),
 		// A release list is read again on focus however fresh, which starts its
 		// reads again at the shortest wait.
-		refetchOnWindowFocus: (query) => query.state.data?.source === "release" ? "always" : true,
+		refetchOnWindowFocus: temporary ? false : (query) => needsCatalogRefresh(scope.agent, query.state.data) ? "always" : true,
 		refetchOnReconnect: false,
-		refetchInterval: unverifiedCatalogRefreshMs,
+		refetchInterval: temporary ? false : unverifiedCatalogRefreshMs,
 		retry: false,
 	});
 }
@@ -137,19 +149,54 @@ export function unavailableCloudModels(agent: string, catalog: CloudModelCatalog
  * Undefined without an organization (not a Cloud task) or for an agent Cloud
  * lists no models for.
  */
-export function useCloudAgentCatalogOptions(orgId: string | undefined) {
-	const { client, baseUrl, userId } = useCloudCp();
-	const connections = useProviderConnections();
+export function useCloudAgentCatalogOptions(orgId: string | undefined, open = false) {
+	const { client, baseUrl, userId, ready } = useCloudCp(Boolean(orgId), { bindAccount: true });
+	const connections = useProviderConnections(Boolean(orgId));
+	const { data, isError } = connections;
+	const cache = useQueryClient();
+	// Only a missing provider route justifies asking for several catalogs during an outage.
+	const outageAt = open && ready && isError && initialProviderOutageStatus(cache, baseUrl, userId, connections) === 404
+		? connections.errorUpdatedAt : undefined;
+	const retryDiscovery = useCallback(async () => {
+		if (!orgId || !ready || data || !isError || outageAt !== undefined) return;
+		await cache.prefetchQuery({ ...providerConnectionsOptions(client, baseUrl, userId), retry: false });
+	}, [baseUrl, cache, client, data, isError, orgId, outageAt, ready, userId]);
+	const wasOpen = useRef(open);
+	useEffect(() => {
+		if (open && !wasOpen.current) void retryDiscovery();
+		wasOpen.current = open;
+	}, [open, retryDiscovery]);
+
 	return useCallback((agent: string) => {
 		if (!orgId || !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent)) return undefined;
+		if (!data && outageAt === undefined) {
+			// Hover must never fetch models or reuse a no-default list before discovery.
+			const empty: CloudModelCatalog = { models: [] };
+			return {
+				queryKey: ["cloud-model-discovery", baseUrl, userId, agent],
+				initialData: empty,
+				staleTime: Infinity,
+				retry: false,
+				queryFn: async () => {
+					await retryDiscovery();
+					return empty;
+				},
+				select: (catalog: CloudModelCatalog): AgentModelCatalog => ({
+					...cloudCatalogAsAgentCatalog(agent, catalog),
+					refreshState: isError ? "error" : "refreshing",
+					refreshError: isError ? appI18n.t("settings.harness.models.loadFailed") : undefined,
+				}),
+			} as const;
+		}
 		return {
-			...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId, agent, connection: agentConnection(connections.data, agent) }),
+			...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId, agent, connection: agentConnection(data, agent), outageAt }),
+			...(!open && { refetchInterval: false as const }),
 			select: (catalog: CloudModelCatalog) => {
 				const listed = cloudCatalogAsAgentCatalog(agent, catalog);
 				return { ...listed, models: [...listed.models, ...unavailableCloudModels(agent, catalog)] };
 			},
 		};
-	}, [baseUrl, client, connections.data, orgId, userId]);
+	}, [baseUrl, client, data, isError, open, orgId, outageAt, retryDiscovery, userId]);
 }
 
 /**
@@ -161,7 +208,7 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined) {
  * focus and while still the release list stays with the pickers showing them.
  */
 export function useWarmCloudModelCatalogs(enabled = true): void {
-	const { client, baseUrl, userId, ready } = useCloudCp(enabled);
+	const { client, baseUrl, userId, ready } = useCloudCp(enabled, { bindAccount: true });
 	const { org } = useCloudOrg(enabled);
 	const connections = useProviderConnections(enabled);
 	const orgId = org?.id;
@@ -190,7 +237,7 @@ export interface CloudModelCatalogState {
 	loading: boolean;
 	isFetching: boolean;
 	/** The query itself, for a caller that refreshes and reads the answer. */
-	query: UseQueryResult<CloudModelCatalog>;
+	query: { isFetching: boolean; refetch: () => Promise<UseQueryResult<CloudModelCatalog> | void> };
 }
 
 /**
@@ -209,23 +256,33 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 	/** Reads the list again this long after it is first asked, once per entry. */
 	readAgainAfterMs?: readonly number[];
 }): CloudModelCatalogState {
-	const { client, baseUrl, userId } = useCloudCp();
+	const { client, baseUrl, userId, ready } = useCloudCp(true, { bindAccount: true });
+	const cache = useQueryClient();
 	const connections = useProviderConnections();
 	const supported = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent);
 	const active = enabled && supported && Boolean(orgId);
-	const queryEnabled = active && (connections.data !== undefined || connections.isError);
+	const connection = agentConnection(connections.data, agent);
+	const outageAt = active && ready && connections.isError && initialProviderOutageStatus(cache, baseUrl, userId, connections) !== undefined
+		? connections.errorUpdatedAt : undefined;
+	const queryEnabled = active && connections.data !== undefined;
 	const query = useQuery({
-		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection: agentConnection(connections.data, agent) }),
-		// Asked once the connections are known, so their arrival does not ask twice.
-		enabled: queryEnabled,
+		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection, outageAt }),
+		enabled: queryEnabled || outageAt !== undefined,
 	});
 	const { refetch } = query;
 	const readAgainKey = readAgainAfterMs?.join(",") ?? "";
 	useEffect(() => {
 		if (!queryEnabled || !readAgainKey) return;
-		const timers = readAgainKey.split(",").map((delay) => setTimeout(() => { void refetch(); }, Number(delay)));
+		const timers = readAgainKey.split(",").map((delay) => setTimeout(() => { void refetch({ cancelRefetch: false }); }, Number(delay)));
 		return () => { for (const timer of timers) clearTimeout(timer); };
-	}, [queryEnabled, readAgainKey, refetch, orgId, agent]);
+	}, [queryEnabled, readAgainKey, refetch, baseUrl, userId, orgId, agent, connection?.id, connection?.updatedAt]);
+	if (active && connections.data === undefined && outageAt === undefined) {
+		return {
+			catalog: undefined, gap: connections.isError ? "failed" : undefined,
+			loading: !connections.isError, isFetching: connections.isFetching,
+			query: { isFetching: connections.isFetching, refetch: async () => { await connections.refetch({ cancelRefetch: false }); } },
+		};
+	}
 	const catalog = active ? query.data : undefined;
 	return {
 		catalog,
@@ -240,11 +297,11 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
  * Has every open Cloud model list of the account and agent read again, after
  * something showed what the account runs (a session's own list).
  */
-export function invalidateCloudModelCatalogs(
+export async function invalidateCloudModelCatalogs(
 	queryClient: QueryClient,
 	scope: { baseUrl: string; userId: string; orgId: string; agent: string },
 ): Promise<void> {
-	return queryClient.invalidateQueries({
-		queryKey: cloudModelCatalogQueryPrefix(scope.baseUrl, scope.userId, scope.orgId, scope.agent),
-	});
+	const queryKey = cloudModelCatalogQueryPrefix(scope.baseUrl, scope.userId, scope.orgId, scope.agent);
+	await queryClient.cancelQueries({ queryKey });
+	await queryClient.invalidateQueries({ queryKey });
 }

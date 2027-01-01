@@ -213,6 +213,9 @@ func TestCredentialFingerprintScopesCacheIdentityToProviderConfiguration(t *test
 		t.Run(name, func(t *testing.T) {
 			other := base
 			change(&other)
+			if other.LoginRevision() == base.LoginRevision() {
+				t.Fatalf("changing %s reused the model login revision", name)
+			}
 			if other.Fingerprint() == base.Fingerprint() {
 				t.Fatalf("changing %s reused credential fingerprint %q", name, base.Fingerprint())
 			}

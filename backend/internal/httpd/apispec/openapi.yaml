@@ -27473,6 +27473,10 @@ components:
           additionalProperties:
             type: string
           type: object
+        modelAccountScope:
+          type: string
+        modelLoginRevision:
+          type: string
         models:
           items:
             $ref: '#/components/schemas/AgentModelInfo'
@@ -32702,6 +32706,11 @@ components:
         model:
           maxLength: 200
           type: string
+        modelLoginRevision:
+          description: Opaque revision of the local Claude model selection. Omit for
+            a manually entered model.
+          maxLength: 128
+          type: string
         permissionMode:
           enum:
           - default
@@ -34378,6 +34387,11 @@ components:
           type: string
         model:
           maxLength: 256
+          type: string
+        modelLoginRevision:
+          description: Opaque revision of the local Claude model selection. Omit for
+            a manually entered model.
+          maxLength: 128
           type: string
         projectId:
           type: string
@@ -38496,6 +38510,11 @@ components:
         model:
           maxLength: 200
           type: string
+        modelLoginRevision:
+          description: Opaque revision of the local Claude model selection. Omit for
+            a manually entered model.
+          maxLength: 128
+          type: string
         permissionMode:
           enum:
           - default
@@ -42407,6 +42426,11 @@ components:
         model:
           maxLength: 256
           type: string
+        modelLoginRevision:
+          description: Opaque revision of the local Claude model selection. Omit for
+            a manually entered model.
+          maxLength: 128
+          type: string
       type: object
     SetTurnAutoResumeRequest:
       properties:
@@ -43291,6 +43315,11 @@ components:
           type: string
         model:
           maxLength: 256
+          type: string
+        modelLoginRevision:
+          description: Opaque revision of the local Claude model selection. Omit for
+            a manually entered model.
+          maxLength: 128
           type: string
         parentSessionId:
           type: string

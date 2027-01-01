@@ -1129,18 +1129,19 @@ func (c *ConversationsController) switchAndContinue(w http.ResponseWriter, r *ht
 	defer cancel()
 
 	serviceReq := chatsvc.SwitchAndContinueRequest{
-		SenderSessionID:   sessioncaller.From(r.Context()),
-		ExpectedTurnID:    strings.TrimSpace(req.ExpectedTurnID),
-		IdempotencyKey:    strings.TrimSpace(req.IdempotencyKey),
-		TargetHarness:     domain.AgentHarness(strings.TrimSpace(req.TargetHarness)),
-		Model:             capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
-		ReasoningEffort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.ReasoningEffort))),
-		FastMode:          req.FastMode,
-		PlanMode:          req.PlanMode,
-		PermissionMode:    permissionMode,
-		Ultracode:         req.Ultracode,
-		AutoCompactWindow: req.AutoCompactWindow,
-		ConfigOptions:     configOpts,
+		ModelLoginRevision: req.ModelLoginRevision,
+		SenderSessionID:    sessioncaller.From(r.Context()),
+		ExpectedTurnID:     strings.TrimSpace(req.ExpectedTurnID),
+		IdempotencyKey:     strings.TrimSpace(req.IdempotencyKey),
+		TargetHarness:      domain.AgentHarness(strings.TrimSpace(req.TargetHarness)),
+		Model:              capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
+		ReasoningEffort:    capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.ReasoningEffort))),
+		FastMode:           req.FastMode,
+		PlanMode:           req.PlanMode,
+		PermissionMode:     permissionMode,
+		Ultracode:          req.Ultracode,
+		AutoCompactWindow:  req.AutoCompactWindow,
+		ConfigOptions:      configOpts,
 	}
 	var warnings []string
 	if serviceReq.TargetHarness != "" {

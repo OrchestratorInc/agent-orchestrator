@@ -32,6 +32,7 @@ import {
 	useConversationCommands,
 	useConversationConfigOptions,
 	useConversationSkills,
+	useConversationModels,
 	useStageAttachments,
 	toSnapshot,
 } from "./useConversation";
@@ -749,6 +750,53 @@ describe("session-scoped conversation commands", () => {
 			});
 		},
 	);
+});
+
+describe("live model account changes", () => {
+	function renderModels() {
+		const client = new QueryClient();
+		return renderHook(({ accountId, pending }) => useConversationModels("ao-1", true, undefined, { accountId, pending }), {
+			initialProps: { accountId: "a", pending: false },
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+	}
+
+	it("drops a fresh answer on commit but keeps it after a failed move", async () => {
+		const answer = (id: string) => ({ data: { models: [{ id }] } });
+		getMock.mockResolvedValueOnce(answer("a1")).mockResolvedValueOnce(answer("b")).mockResolvedValueOnce(answer("a2"));
+		const { result, rerender } = renderModels();
+		await waitFor(() => expect(result.current.models[0]?.id).toBe("a1"));
+		rerender({ accountId: "b", pending: true });
+		expect(result.current.models).toEqual([]);
+		rerender({ accountId: "a", pending: false });
+		expect(result.current.models[0]?.id).toBe("a1");
+		expect(getMock).toHaveBeenCalledOnce();
+		rerender({ accountId: "b", pending: false });
+		expect(result.current.loaded).toBe(false);
+		await waitFor(() => expect(result.current.models[0]?.id).toBe("b"));
+		rerender({ accountId: "a", pending: false });
+		expect(result.current.models).toEqual([]);
+		await waitFor(() => expect(result.current.models[0]?.id).toBe("a2"));
+		expect(getMock).toHaveBeenCalledTimes(3);
+	});
+
+	it("cancels the outgoing read even when the daemon answers after A-B-A", async () => {
+		const first = deferred<unknown>();
+		const second = deferred<unknown>();
+		getMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+			.mockResolvedValueOnce({ data: { models: [{ id: "latest" }] } });
+		const { result, rerender } = renderModels();
+		rerender({ accountId: "b", pending: false });
+		rerender({ accountId: "a", pending: false });
+		expect(getMock).toHaveBeenCalledTimes(3);
+		for (const [, request] of getMock.mock.calls.slice(0, 2)) expect(request.signal.aborted).toBe(true);
+		await waitFor(() => expect(result.current.models[0]?.id).toBe("latest"));
+		await act(async () => {
+			second.resolve({ data: { models: [{ id: "late-b" }] } });
+			first.resolve({ data: { models: [{ id: "late-a" }] } });
+		});
+		expect(result.current.models[0]?.id).toBe("latest");
+	});
 });
 
 describe("provider catalog controller epochs", () => {

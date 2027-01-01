@@ -83,6 +83,11 @@ func TestProviderSwitchRoutePassesTheRequestAndAnswersOK(t *testing.T) {
 	if svc.switchRequest != want {
 		t.Fatalf("service request = %+v, want %+v", svc.switchRequest, want)
 	}
+	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/provider-switch",
+		`{"targetHarness":"claude-code","model":"sonnet","modelLoginRevision":"login-a"}`)
+	if status != http.StatusOK || svc.switchRequest.ModelLoginRevision != "login-a" {
+		t.Fatalf("Claude switch lost the picked login: %d %s", status, body)
+	}
 }
 
 func TestProviderSwitchRouteMapsRefusalsToStatusAndCode(t *testing.T) {
@@ -96,6 +101,7 @@ func TestProviderSwitchRouteMapsRefusalsToStatusAndCode(t *testing.T) {
 		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "recover"}, http.StatusConflict, "PROVIDER_SWITCH_recovery_required"},
 		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "no"}, http.StatusBadRequest, "PROVIDER_SWITCH_unsupported"},
 		{fmt.Errorf("wrapped: %w", &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Detail: "down"}), http.StatusServiceUnavailable, "PROVIDER_SWITCH_unavailable"},
+		{fmt.Errorf("wrapped: %w", ports.ErrModelLoginChanged), http.StatusConflict, "MODEL_LOGIN_CHANGED"},
 		{ports.ErrSessionNotFound, http.StatusNotFound, "SESSION_NOT_FOUND"},
 		{fmt.Errorf("wrapped: %w", ports.ErrChatPermissionModeUnsupported), http.StatusBadRequest, "CHAT_PERMISSION_MODE_UNSUPPORTED"},
 	} {
@@ -414,11 +420,11 @@ func TestSwitchAndContinueRouteValidationAndResponse(t *testing.T) {
 		t.Fatalf("missing expectedTurnId = %d %s", status, body)
 	}
 
-	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"expectedTurnId":"turn-a","idempotencyKey":"k1","targetHarness":"claude-code","model":"claude-opus-4-6","configOptions":{"model":{"value":"claude-opus-4-6"}}}`)
+	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"expectedTurnId":"turn-a","idempotencyKey":"k1","targetHarness":"claude-code","model":"claude-opus-4-6","modelLoginRevision":"login-a","configOptions":{"model":{"value":"claude-opus-4-6"}}}`)
 	if status != http.StatusOK {
 		t.Fatalf("switch-and-continue = %d %s", status, body)
 	}
-	if svc.req.ExpectedTurnID != "turn-a" || svc.req.IdempotencyKey != "k1" || svc.req.ConfigOptions["model"].Select != "claude-opus-4-6" {
+	if svc.req.ModelLoginRevision != "login-a" || svc.req.ExpectedTurnID != "turn-a" || svc.req.IdempotencyKey != "k1" || svc.req.ConfigOptions["model"].Select != "claude-opus-4-6" {
 		t.Fatalf("service request = %+v", svc.req)
 	}
 	if !bytes.Contains(body, []byte(`"outcome":"switched_and_continued"`)) || !bytes.Contains(body, []byte(`"preservedQueuedCount":2`)) || !bytes.Contains(body, []byte(`"turnId":"turn-cont"`)) {

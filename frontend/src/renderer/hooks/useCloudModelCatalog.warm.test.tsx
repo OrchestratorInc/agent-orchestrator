@@ -1,8 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
-import { useCloudModelCatalog } from "./useCloudModelCatalog";
+import { apiClient } from "../lib/api-client";
+import { agentModelsQueryOptions } from "./useAgentModelsQuery";
+import { invalidateCloudModelCatalogs, useCloudModelCatalog } from "./useCloudModelCatalog";
 
 const listUserAgentModels = vi.hoisted(() => vi.fn());
 const state = vi.hoisted(() => ({
@@ -79,6 +81,55 @@ describe("useWarmCloudModelCatalogs", () => {
 		view.rerender(<QueryClientProvider client={client}><CloudModelCatalogWarmer /><Probe agent="codex" onModels={(ids) => seen.push(ids)} /></QueryClientProvider>);
 		expect(seen[0]).toEqual(["codex-model"]);
 		expect(listUserAgentModels).toHaveBeenCalledTimes(1);
+	});
+
+	it("isolates local and Cloud lists through A-B-A, late replies and a failed Cloud read", async () => {
+		const client = new QueryClient();
+		const a = Promise.withResolvers<ReturnType<typeof catalog>>();
+		const b = Promise.withResolvers<ReturnType<typeof catalog>>();
+		listUserAgentModels.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise)
+			.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(catalog("new-a"));
+		const local = vi.spyOn(apiClient, "GET").mockResolvedValue({ data: {
+			agentId: "codex", models: [{ id: "local", label: "Local" }], selectionMode: "catalog",
+			allowCustom: false, customModelEntry: "none", source: "cli", stale: false, fetchedAt: "",
+		} } as never);
+		function Lists({ cloud }: { cloud: boolean }) {
+			const remote = useCloudModelCatalog({ orgId: "org-1", agent: "codex", enabled: cloud });
+			const device = useQuery({ ...agentModelsQueryOptions("codex", "", undefined, true), enabled: !cloud });
+			return <>{cloud ? remote.catalog?.models[0]?.id ?? remote.gap : device.data?.models[0]?.id}</>;
+		}
+		const page = (cloud: boolean) => <QueryClientProvider client={client}><Lists cloud={cloud} /></QueryClientProvider>;
+		const view = render(page(false));
+		try {
+			await waitFor(() => expect(view.container.textContent).toBe("local"));
+			state.connections = [connection("codex")];
+			view.rerender(page(true));
+			expect(view.container.textContent).toBe("");
+			state.connections = [{ ...connection("codex"), id: "b" }];
+			view.rerender(page(true));
+			state.connections = [connection("codex")];
+			view.rerender(page(true));
+			await waitFor(() => expect(view.container.textContent).toBe("failed"));
+			await act(() => invalidateCloudModelCatalogs(client, {
+				baseUrl: "https://cp.test", userId: "user-1", orgId: "org-1", agent: "codex",
+			}));
+			await waitFor(() => expect(view.container.textContent).toBe("new-a"));
+			await act(async () => {
+				b.resolve(catalog("old-b"));
+				a.resolve(catalog("old-a"));
+				await Promise.all([a.promise, b.promise]);
+			});
+			expect(view.container.textContent).toBe("new-a");
+			view.rerender(page(false));
+			expect(view.container.textContent).toBe("local");
+			expect(local).toHaveBeenCalledTimes(1);
+			expect(listUserAgentModels).toHaveBeenCalledTimes(4);
+		} finally {
+			local.mockRestore();
+			view.unmount();
+			client.clear();
+			window.localStorage.clear();
+		}
 	});
 
 	it("asks nothing while signed out of Cloud or without an organization", async () => {

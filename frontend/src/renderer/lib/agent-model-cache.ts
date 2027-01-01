@@ -41,6 +41,9 @@ export function readCachedAgentModels(agentId: string, scope: string, hostId?: s
 			|| !["catalog", "text", "mode"].includes(catalog.selectionMode)
 			|| !["none", "direct", "configured"].includes(catalog.customModelEntry)) return undefined;
 		delete catalog.snapshotWrittenAt;
+		if (agentId === "claude-code" && catalog.refreshState === "queued") {
+			return { ...catalog, models: [], refreshRecommended: false };
+		}
 		// Refresh state belongs to the running daemon, not a previous UI visit.
 		return { ...catalog, refreshRecommended: false, refreshState: "idle", refreshError: undefined, retryAt: undefined };
 	} catch {

@@ -1146,6 +1146,38 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
 	});
 
+	it("waits for the local binding before reading live models and changes lists with the saved account", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const binding = Promise.withResolvers<unknown>();
+		const list = vi.fn().mockResolvedValueOnce({ data: { models: [{ id: "first" }] } })
+			.mockResolvedValueOnce({ data: { models: [{ id: "second" }] } });
+		client.setQueryData(["agent-accounts"], ["a", "b"].map((id) => ({ id, provider: "codex", signedIn: true })));
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex", capabilities: [] };
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/accounts/sessions/{sessionId}") return binding.promise;
+			if (path === "/api/v1/sessions/{sessionId}/conversation/models") return list();
+			return { data: {} };
+		});
+		const real = await vi.importActual<typeof import("../../hooks/useConversation")>("../../hooks/useConversation");
+		const hook = vi.mocked(useConversationModels).mockImplementation(real.useConversationModels);
+		try {
+			const view = (moving: boolean) => <Wrapper client={client}><SessionChatSurface session={session} accountMoving={moving} /></Wrapper>;
+			const { rerender } = render(view(false));
+			expect(list).not.toHaveBeenCalled();
+			binding.resolve({ data: { codex: "a" } });
+			await waitFor(() => expect(hook.mock.lastCall?.[3]?.accountId).toBe("a"));
+			await waitFor(() => expect(list).toHaveBeenCalledOnce());
+			rerender(view(true));
+			await act(async () => { client.setQueryData(["agent-accounts", "session", session.id], { codex: "b" }); });
+			await waitFor(() => expect(hook.mock.lastCall?.[3]?.accountId).toBe("b"));
+			expect(list).toHaveBeenCalledOnce();
+			rerender(view(false));
+			await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		} finally {
+			hook.mockReset();
+		}
+	});
+
 	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", async () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
 		// The chat stays open past the time the cache keeps what nothing observes.
@@ -2984,6 +3016,24 @@ describe("selection side-chat operation ownership", () => {
 });
 
 describe("SessionChatSurface switch and continue", () => {
+	it("keeps the Local Claude pick's revision for queued edits and a switch during a running turn", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id), harness: "codex", controller: { state: "busy" },
+			settings: { model: "gpt-5.3", approvalMode: "auto" },
+			turns: [
+				{ id: "running", state: "running", model: "gpt-5.3", requestedAt: "2026-08-02T10:00:00Z" },
+				{ id: "waiting", state: "queued", requestedAt: "2026-08-02T10:00:01Z" },
+			],
+		};
+		const user = userEvent.setup();
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		const pick = { harness: "claude-code", model: "opus", modelLoginRevision: "login-a" };
+		await act(async () => sideMocks.agentSwitch?.onPendingChange(pick));
+		expect(providerSwitchMock).toHaveBeenCalledWith(expect.objectContaining({ modelLoginRevision: "login-a", queueWhenBusy: true }));
+		await user.click(screen.getByRole("button", { name: "Switch & continue" }));
+		expect(conversationCommandState.switchAndContinue).toHaveBeenCalledWith(expect.objectContaining({ targetHarness: "claude-code", model: "opus", modelLoginRevision: "login-a" }));
+	});
+
 	it("renders switch & continue notice when model changes mid-turn, reuses idempotency key, blocks on pending approval, and cancels cleanly", async () => {
 		conversationState.models = [
 			{ id: "gpt-5.3", displayName: "GPT-5.3", default: true, efforts: ["medium"] },

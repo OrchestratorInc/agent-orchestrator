@@ -63,7 +63,7 @@ func (s *Service) recheckSwitchTarget(target domain.AgentHarness, err error) {
 	switch {
 	case targetFailureIs(err, ports.ErrAgentBinaryNotFound):
 		s.agentReadiness.InvalidateAgentInstallation(id)
-	case targetFailureIs(err, ports.ErrChatAuthRequired), targetFailureIs(err, ports.ErrAgentAuthRequired):
+	case targetFailureIs(err, ports.ErrModelLoginChanged), targetFailureIs(err, ports.ErrChatAuthRequired), targetFailureIs(err, ports.ErrAgentAuthRequired):
 		s.agentReadiness.InvalidateAgentAuthentication(id)
 	case targetFailureIs(err, ports.ErrChatDriverUnavailable), targetFailureIs(err, ports.ErrChatDriverIncompatible):
 	default:
@@ -291,20 +291,22 @@ func (s *Service) acceptedSwitchState(ctx context.Context, id domain.SessionID) 
 
 // queuedProviderSwitch is the switch a queued message waits for, as its turn stores it.
 type queuedProviderSwitch struct {
-	TargetHarness     domain.AgentHarness   `json:"targetHarness"`
-	IdempotencyKey    string                `json:"idempotencyKey,omitempty"`
-	ResetContext      bool                  `json:"resetContext,omitempty"`
-	Model             string                `json:"model,omitempty"`
-	Effort            string                `json:"effort,omitempty"`
-	FastMode          bool                  `json:"fastMode,omitempty"`
-	PermissionMode    domain.PermissionMode `json:"permissionMode,omitempty"`
-	Ultracode         bool                  `json:"ultracode,omitempty"`
-	AutoCompactWindow string                `json:"autoCompactWindow,omitempty"`
+	ModelLoginRevision string                `json:"modelLoginRevision,omitempty"`
+	TargetHarness      domain.AgentHarness   `json:"targetHarness"`
+	IdempotencyKey     string                `json:"idempotencyKey,omitempty"`
+	ResetContext       bool                  `json:"resetContext,omitempty"`
+	Model              string                `json:"model,omitempty"`
+	Effort             string                `json:"effort,omitempty"`
+	FastMode           bool                  `json:"fastMode,omitempty"`
+	PermissionMode     domain.PermissionMode `json:"permissionMode,omitempty"`
+	Ultracode          bool                  `json:"ultracode,omitempty"`
+	AutoCompactWindow  string                `json:"autoCompactWindow,omitempty"`
 }
 
 func encodeQueuedProviderSwitch(request domain.ProviderSwitchRequest) (string, error) {
 	encoded, err := json.Marshal(queuedProviderSwitch{
-		TargetHarness: request.TargetHarness, IdempotencyKey: request.IdempotencyKey,
+		ModelLoginRevision: request.ModelLoginRevision,
+		TargetHarness:      request.TargetHarness, IdempotencyKey: request.IdempotencyKey,
 		Model: request.Model, Effort: request.Effort, FastMode: request.FastMode,
 		PermissionMode: request.PermissionMode, Ultracode: request.Ultracode,
 		AutoCompactWindow: request.AutoCompactWindow, ResetContext: request.ResetContext,
@@ -431,7 +433,8 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 	err = json.Unmarshal([]byte(queued.ProviderSwitchJSON), &picked)
 	if err == nil {
 		request := domain.ProviderSwitchRequest{
-			TargetHarness: picked.TargetHarness, IdempotencyKey: picked.IdempotencyKey,
+			ModelLoginRevision: picked.ModelLoginRevision,
+			TargetHarness:      picked.TargetHarness, IdempotencyKey: picked.IdempotencyKey,
 			Model: picked.Model, Effort: picked.Effort, FastMode: picked.FastMode,
 			PermissionMode: picked.PermissionMode, Ultracode: picked.Ultracode,
 			AutoCompactWindow: picked.AutoCompactWindow, QueuedTurnID: queued.TurnID, ResetContext: picked.ResetContext,
@@ -551,13 +554,40 @@ func (s *Service) commitPicks(ctx context.Context, controller *Controller, id do
 	}
 	defer controller.settingsGate.unlock()
 	picked, err := pickedSettings(ctx, controller, request)
-	if err != nil || picked == controller.Settings() {
-		return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	if err := s.guardSwitchLogin(ctx, controller, request.ModelLoginRevision); err != nil {
+		return false, err
+	}
+	if picked == controller.Settings() {
+		return true, nil
 	}
 	if _, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
 		return false, picksRefused(request, err)
 	}
 	return false, nil
+}
+
+func (s *Service) guardSwitchLogin(ctx context.Context, controller *Controller, revision string) error {
+	if controller.harness != domain.HarnessClaudeCode || revision == "" {
+		return nil
+	}
+	if controller.loginRevision != revision {
+		return ports.ErrModelLoginChanged
+	}
+	s.mu.RLock()
+	cfg := s.startConfigs[controller.owner()]
+	s.mu.RUnlock()
+	cfg.ModelLoginRevision = revision
+	_, check, err := openingLogin(ctx, &cfg)
+	if err != nil {
+		return err
+	}
+	controller.mu.Lock()
+	controller.checkOpeningLogin = check
+	controller.mu.Unlock()
+	return nil
 }
 
 // pickedSettings is the chat's settings with request's model, effort and
@@ -851,6 +881,13 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 	if err != nil {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "source launch configuration is unavailable", Cause: err}
 	}
+	if request.TargetHarness == domain.HarnessClaudeCode && request.ModelLoginRevision != "" {
+		target := startCfg
+		target.Harness, target.ModelLoginRevision = request.TargetHarness, request.ModelLoginRevision
+		if _, _, err := openingLogin(ctx, &target); err != nil {
+			return err
+		}
+	}
 	// The saved settings can name the owner from before an earlier switch; the
 	// target start and source restore check it against the session as it is now.
 	startCfg.ExpectedControllerOwner = record.ControllerOwner()
@@ -951,6 +988,7 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 
 	targetCfg := cloneStartConfig(startCfg)
 	targetCfg.Harness = request.TargetHarness
+	targetCfg.ModelLoginRevision = request.ModelLoginRevision
 	targetCfg.ProviderConversationID = ""
 	// The source may have been rejoined after a daemon restart. The target is a
 	// new provider with no host to rejoin, so it must be allowed to start one.

@@ -2676,6 +2676,8 @@ func mapSessionError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, ports.ErrModelLoginChanged):
+		return apierr.Conflict("MODEL_LOGIN_CHANGED", ports.ErrModelLoginChanged.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrNotFound):
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	case errors.Is(err, ErrPRNotOpen):

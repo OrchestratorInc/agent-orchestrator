@@ -601,6 +601,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		const apply = () => void providerSwitch.mutateAsync({
 			targetHarness: pick?.harness ?? currentHarness,
 			model: pick?.model,
+			modelLoginRevision: pick?.modelLoginRevision,
 			effort: pick && switchEffort(pick),
 			fastMode: pick?.fastMode,
 			permissionMode: pick?.approvalMode,
@@ -710,6 +711,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		session.id,
 		Boolean(controllerCatalogsEnabled && snapshot) && !hasProviderModel,
 		hostId,
+		{
+			accountId: accountSwitch.choice?.value,
+			pending: Boolean(accountMoving || accountSwitch.moving || accountSwitch.loading),
+		},
 	);
 	const allowDeviceCatalog = !session.cloud && !accountMoving && snapshot?.harness === session.provider && accountSwitch.allowDeviceCatalog;
 	const { models, configOptions: offeredConfigOptions, catalogSource, customEndpointCatalog } = useChatModelChoices(
@@ -965,7 +970,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		}
 		const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
 		const effort = switchEffort(pendingSwitch);
-		const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode, resumeTurnId, queueWhenBusy: !resumeTurnId };
+		const switchRequest = { targetHarness, model, modelLoginRevision: pendingSwitch.modelLoginRevision, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode, resumeTurnId, queueWhenBusy: !resumeTurnId };
 		// The transcript draws the "Switched" line from this while the daemon works,
 		// except on an untouched chat where no prior conversation is being handed over,
 		// and while the agent works, where the switch comes later.
@@ -1196,6 +1201,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			const signature = JSON.stringify({
 				turnId: runningTurn.id,
 				targetHarness: submittedSwitch.harness,
+				modelLoginRevision: submittedSwitch.modelLoginRevision,
 				model: submittedSwitch.model ?? "",
 				reasoningEffort: targetEffort ?? "",
 				fastMode: Boolean(submittedSwitch.fastMode),
@@ -1211,6 +1217,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				expectedTurnId: runningTurn.id,
 				idempotencyKey,
 				targetHarness: submittedSwitch.harness,
+				modelLoginRevision: submittedSwitch.modelLoginRevision,
 				model: submittedSwitch.model,
 				reasoningEffort: targetEffort,
 				fastMode: submittedSwitch.fastMode,

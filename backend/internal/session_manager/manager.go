@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -1702,6 +1704,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err := validateSpawnModel(cfg.Harness, agentConfig.Model); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error())
 	}
+	if cfg.Harness == domain.HarnessClaudeCode && (cfg.Transfer != nil || cfg.MovedHere) && cfg.ModelLoginRevision == "" && cfg.AgentConfig.Model != "" {
+		revision, err := m.movedClaudeLogin(ctx, cfg, project)
+		if err != nil {
+			return domain.SessionRecord{}, 0, 0, err
+		}
+		cfg.ModelLoginRevision = revision
+	}
 	// Resolve the controller mode here, before anything durable is created, for
 	// the same reason an unknown harness is rejected above: an explicit Chat
 	// request AO cannot honor should cost nothing, not leave a terminated row and
@@ -1746,7 +1755,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				// An agent too old for Chat is worth updating, so a task asks
 				// instead of quietly opening a terminal; an orchestrator keeps starting.
 				updateRequired := errors.Is(err, ports.ErrChatAgentUpdateRequired) && cfg.Kind != domain.KindOrchestrator
-				if modeExplicitlyRequested || updateRequired || !fallbackAllowed ||
+				if modeExplicitlyRequested || updateRequired || !fallbackAllowed || ports.ChatLoginRefused(cfg.Harness, err) ||
 					errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", agentlaunch.RedactError(err, project.Config.Env))
 				}
@@ -1875,21 +1884,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	id := rec.ID
 	earlyAccountMatched := m.hasMatchingEarlyAccount(prep, id, cfg.Harness, cfg.AgentAccountID, project.Config.Env)
-	if (m.agentAccounts != nil || cfg.AgentAccountID != "") && !earlyAccountMatched {
-		err := ports.ErrAgentAccountUnknown
-		if m.agentAccounts != nil {
-			err = m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)
+	if err := m.bindSpawnLogin(ctx, rec, cfg, project, earlyAccountMatched, prep); err != nil {
+		if prep != nil {
+			cleanupCtx, cancel := spawnRollbackContext(ctx)
+			m.discardClaimedTaskPreparation(cleanupCtx, prep)
+			cancel()
+		} else {
+			m.rollbackSpawnSeedRow(ctx, id)
 		}
-		if err != nil {
-			if prep != nil {
-				cleanupCtx, cancel := spawnRollbackContext(ctx)
-				m.discardClaimedTaskPreparation(cleanupCtx, prep)
-				cancel()
-			} else {
-				m.rollbackSpawnSeedRow(ctx, id)
-			}
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
-		}
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
 	}
 	// The system prompt embeds the artifact directory path, so the directory
 	// must exist and be known before buildSpawnTexts runs. For a prep-derived
@@ -2267,6 +2270,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	m.augmentAgentRuntimeEnv(agent, env)
 	pinRuntimePermissionEnv(env, adapterConfig.Permissions)
+	launchRevision := cfg.ModelLoginRevision
+	if cfg.Harness == domain.HarnessClaudeCode && launchRevision == "" {
+		launchRevision = agentcreds.ClaudeLoginRevision(ctx, ws.Path, env)
+	}
 	if validator, ok := agent.(ports.AgentLaunchAuthValidator); ok {
 		status, authErr := validator.ValidateLaunchAuth(ctx, ws.Path, env)
 		if authErr != nil {
@@ -2392,6 +2399,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	defer releaseCodexAdmission()
 	started := BeginSpawnStep(ctx, SpawnStepAgentStart)
+	if err := m.checkTerminalLogin(ctx, rec, launchRevision, ws.Path, env); err != nil {
+		started(err)
+		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+		return domain.SessionRecord{}, 0, 0, err
+	}
 	handle, err := m.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     id,
 		WorkspacePath: ws.Path,
@@ -2547,6 +2559,9 @@ func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConf
 // CLI; chat clears them.
 func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentConfigOnce(ctx, cfg, project)
+	if errors.Is(err, ports.ErrModelLoginChanged) {
+		return ports.AgentConfig{}, err
+	}
 	if err != nil && (cfg.ModelFromSettings || cfg.EffortFromSettings) {
 		// A saved Settings default never blocks a launch: a refused default
 		// effort is dropped, and a refused default model takes a default
@@ -2710,6 +2725,10 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	// catalog proves is refused here: a model that needs a newer Claude Code,
 	// and an effort the listed model does not support.
 	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
+	if validateClaudeModel && cfg.ModelLoginRevision != "" && cfg.AgentAccountID == "" &&
+		(err != nil || catalog.ModelLoginRevision != cfg.ModelLoginRevision || !slices.ContainsFunc(catalog.Models, func(item ports.AgentModelInfo) bool { return item.ID == modelID })) {
+		return ports.AgentConfig{}, ports.ErrModelLoginChanged
+	}
 	if err != nil || !savedCatalogCovers(catalog, modelID, resolved.Effort) {
 		m.refreshModelCatalogInBackground(cfg.Harness, cfg.ProjectID)
 	}
@@ -5653,6 +5672,14 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		m.augmentAgentRuntimeEnv(agent, env)
 	}
 	m.applyImportedConfigEnv(ctx, rec, env)
+	var launchRevision string
+	if rec.Harness == domain.HarnessClaudeCode {
+		launchRevision = agentcreds.ClaudeLoginRevision(ctx, launchPath, env)
+		if rec.Metadata.ModelLoginRevision != "" && rec.Mode == domain.SessionModeTUI && rec.Metadata.ModelLoginRevision != launchRevision {
+			m.cleanupSystemPromptDir(rec.ID)
+			return RestoreResult{}, ports.ErrModelLoginChanged
+		}
+	}
 	pinRuntimePermissionEnv(env, agentConfig.Permissions)
 	if validator, ok := agent.(ports.AgentLaunchAuthValidator); ok {
 		status, authErr := validator.ValidateLaunchAuth(ctx, launchPath, env)
@@ -5797,6 +5824,10 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	// A crash after runtime start but before its generation commits must not
 	// leave a journal entry that authorizes a second automatic replacement.
 	if err := m.versionMoveStage(ctx, rec.ID, domain.VersionMoveStarting); err != nil {
+		return RestoreResult{}, err
+	}
+	if err := m.checkTerminalLogin(ctx, rec, launchRevision, launchPath, env); err != nil {
+		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, err
 	}
 	if restartHandle == nil {
@@ -8532,8 +8563,9 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		// statement that can change it afterwards.
 		Mode: domain.NormalizeSessionMode(cfg.RequestedMode),
 		Metadata: domain.SessionMetadata{
-			Permissions: applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions,
-			RoleAgent:   roleOverride(cfg.Kind, projectConfig).Harness,
+			ModelLoginRevision: cfg.ModelLoginRevision,
+			Permissions:        applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions,
+			RoleAgent:          roleOverride(cfg.Kind, projectConfig).Harness,
 		},
 		RequestedOutput:    cfg.RequestedOutput,
 		OutputType:         domain.SessionOutputNone,

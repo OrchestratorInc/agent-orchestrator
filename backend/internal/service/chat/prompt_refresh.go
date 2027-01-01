@@ -64,7 +64,7 @@ func (s *Service) wakeStopped(ctx context.Context, id domain.SessionID) error {
 }
 
 func promptWakeRetryable(err error) bool {
-	for _, final := range []error{context.Canceled, ports.ErrChatAuthRequired, ports.ErrAgentAuthRequired, ports.ErrChatUsageLimited} {
+	for _, final := range []error{context.Canceled, ports.ErrModelLoginChanged, ports.ErrChatAuthRequired, ports.ErrAgentAuthRequired, ports.ErrChatUsageLimited} {
 		if errors.Is(err, final) {
 			return false
 		}

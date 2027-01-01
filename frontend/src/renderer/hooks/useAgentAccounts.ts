@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { invalidateAgentModelCatalogs } from "./useAgentModelsQuery";
 import { isCancelledError, replaceEqualDeep, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -217,7 +218,8 @@ export function useAgentAccountActions(hostId?: HostId) {
 		cancelAccountLimitsRefresh(queryClient, queryKey);
 		return refreshAccountQueries(queryClient, { queryKey, exact: true });
 	};
-	const refreshLogin = async (provider?: AgentAccountProvider) => {
+	const refreshLogin = async (provider?: AgentAccountProvider, changedDefault = false) => {
+		if (provider && changedDefault) void invalidateAgentModelCatalogs(queryClient, agentAccountProviderHarness[provider], hostId);
 		const filters = { queryKey: agentReadinessQueryKeyForHost(host), exact: true };
 		const readiness = queryClient.getQueryCache().find(filters);
 		if (!provider || !readiness) return;
@@ -244,6 +246,11 @@ export function useAgentAccountActions(hostId?: HostId) {
 		const before = queryClient.getQueryState<AgentAccount[]>(queryKey);
 		const { accounts } = unwrap(await change);
 		cancelAccountLimitsRefresh(queryClient, queryKey);
+		const previous = before?.data;
+		const affected = accounts.find((item) => item.id === accountId) ?? previous?.find((item) => item.id === accountId);
+		const addedDefault = provider && previous && accounts.some((item) =>
+			item.provider === provider && item.default && !previous.some((old) => old.id === item.id && old.default));
+		void refreshLogin(provider ?? affected?.provider, affected?.default || addedDefault);
 		await queryClient.cancelQueries({ queryKey, exact: true });
 		const changed = queryClient.getQueryState(queryKey)?.dataUpdateCount !== before?.dataUpdateCount;
 		if (changed) {
@@ -251,7 +258,6 @@ export function useAgentAccountActions(hostId?: HostId) {
 		} else {
 			queryClient.setQueryData(queryKey, accounts);
 		}
-		void refreshLogin(provider ?? accounts.find((item) => item.id === accountId)?.provider ?? before?.data?.find((item) => item.id === accountId)?.provider);
 	};
 	return {
 		refresh,
@@ -261,7 +267,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } }));
 			if (result.account) {
 				cancelAccountLimitsRefresh(queryClient, queryKey);
-				void refreshLogin(result.provider);
+				void refreshLogin(result.provider, result.account.default);
 			}
 			return result;
 		},
@@ -270,14 +276,14 @@ export function useAgentAccountActions(hostId?: HostId) {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId } }, body: request }));
 			if (result.account) {
 				cancelAccountLimitsRefresh(queryClient, queryKey);
-				void refreshLogin(result.provider);
+				void refreshLogin(result.provider, result.account.default);
 			}
 			return result;
 		},
 		verifyLogin: async (operationId: string) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login/{operationId}/verify", { params: { path: { operationId } } }));
 			if (result.status === "complete") {
-				void refreshLogin(result.account?.provider);
+				void refreshLogin(result.account?.provider, result.account?.default);
 				await reloadAccounts();
 			}
 			return result;

@@ -533,7 +533,7 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 		return nil
 	}
 	sess, _, _, err := s.Spawn(ctx, cfg)
-	if err != nil && cfg.RequestedMode == domain.SessionModeChat && chatUnavailable(err) {
+	if err != nil && cfg.RequestedMode == domain.SessionModeChat && chatUnavailable(cfg.Harness, err) {
 		// An explicit Chat this computer cannot run costs nothing, so the
 		// terminal start runs under the same move.
 		s.moveLog().WarnContext(ctx, "move: Chat unavailable here; starting in the terminal", "move", in.MoveID, "err", err)
@@ -1215,7 +1215,10 @@ var (
 // chatUnavailable reports a spawn refused because Chat cannot run here: the
 // agent has no Chat on this computer, its driver is missing or incompatible,
 // it is not signed in for Chat, or Chat refuses the approval mode.
-func chatUnavailable(err error) bool {
+func chatUnavailable(harness domain.AgentHarness, err error) bool {
+	if ports.ChatLoginRefused(harness, err) {
+		return false
+	}
 	for _, target := range []error{ports.ErrChatUnsupported, ports.ErrChatDriverUnavailable, ports.ErrChatDriverIncompatible,
 		ports.ErrChatAuthRequired, ports.ErrChatPermissionModeUnsupported} {
 		if errors.Is(err, target) {
@@ -1224,6 +1227,9 @@ func chatUnavailable(err error) bool {
 	}
 	var apiErr *apierr.Error
 	if errors.As(err, &apiErr) {
+		if harness == domain.HarnessClaudeCode && apiErr.Code == "CHAT_AUTH_REQUIRED" {
+			return false
+		}
 		switch apiErr.Code {
 		case "SESSION_MODE_UNSUPPORTED", "CHAT_PERMISSION_MODE_UNSUPPORTED", "CHAT_DRIVER_UNAVAILABLE", "CHAT_DRIVER_INCOMPATIBLE",
 			ChatAgentUpdateRequiredCode, "CHAT_AUTH_REQUIRED":

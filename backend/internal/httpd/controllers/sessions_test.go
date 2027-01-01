@@ -2331,6 +2331,29 @@ func TestSessionsAPI_SpawnPassesModelToService(t *testing.T) {
 	}
 }
 
+func TestClaudePickerLoginRevisionIsOptionalAcrossLaunchPaths(t *testing.T) {
+	for _, revision := range []string{"", "opaque-selection"} {
+		svc := newFakeSessionService()
+		srv := newSessionTestServer(t, svc)
+		field := ""
+		if revision != "" {
+			field = `,"modelLoginRevision":"` + revision + `"`
+		}
+		_, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions", `{"kind":"worker","harness":"claude-code","prompt":"test","model":"sonnet"`+field+"}")
+		if status != http.StatusCreated || svc.lastSpawn.ModelLoginRevision != revision {
+			t.Fatalf("spawn=%d revision=%q", status, svc.lastSpawn.ModelLoginRevision)
+		}
+		_, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/orchestrators/delegate", `{"projectId":"ao","agent":"claude-code","brief":"test","model":"sonnet"`+field+"}")
+		if status != http.StatusAccepted || svc.delegationInput.ModelLoginRevision != revision {
+			t.Fatalf("delegate=%d revision=%q", status, svc.delegationInput.ModelLoginRevision)
+		}
+		_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/task-preparations/prep-token/agent", `{"agent":"claude-code","model":"sonnet"`+field+"}")
+		if status != http.StatusNoContent || svc.taskAgentInput == nil || svc.taskAgentInput.ModelLoginRevision != revision {
+			t.Fatalf("prepare=%d input=%+v", status, svc.taskAgentInput)
+		}
+	}
+}
+
 func TestSessionsAPI_SpawnAndDelegatePassAccountToService(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)

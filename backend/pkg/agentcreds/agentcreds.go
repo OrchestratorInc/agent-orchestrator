@@ -33,6 +33,7 @@ package agentcreds
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -400,4 +401,16 @@ func IsResolverBug(detail string) bool {
 		}
 	}
 	return false
+}
+
+// LoginRevision is a stable equality tag across daemon restarts. It identifies
+// a model selection, independent of expiry, and never authorizes a request.
+func (c Credential) LoginRevision() string {
+	secret := strings.TrimSpace(c.Secret)
+	if secret == "" {
+		return ""
+	}
+	tag := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(tag, "ao/model-login/v1\x00%s\x00%s\x00%s", c.Kind, c.Provider, strings.TrimSpace(c.BaseURL))
+	return hex.EncodeToString(tag.Sum(nil)[:16])
 }

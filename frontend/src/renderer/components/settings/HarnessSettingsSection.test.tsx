@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { connectHost, disconnectHost } from "../../lib/host-clients";
+import { agentModelsQueryOptions, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
+import { clearCachedAgentModels, readCachedAgentModels } from "../../lib/agent-model-cache";
 import { isAgentLoginPending, resetAgentLoginLifecycle } from "../../lib/agent-login-lifecycle";
 import { appI18n } from "../../i18n";
 import { agentReadinessQueryKey, useAgentReadinessQuery, type AgentReadiness } from "../../hooks/useAgentReadinessQuery";
@@ -592,7 +594,7 @@ describe("HarnessSettingsSection", () => {
 		expect(within(page).queryByRole("button", { name: "Save defaults" })).toBeNull();
 		expect(within(list).getByText("Context (tokens): 200,000")).toBeInTheDocument();
 		expect(within(page).queryByRole("button", { name: /Refresh/ })).toBeNull();
-		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/models/refresh", { params: { path: { agent: "codex" }, query: { projectId: undefined, revalidate: undefined, catalogOnly: true } } });
+		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/models/refresh", { signal: expect.any(AbortSignal), params: { path: { agent: "codex" }, query: { projectId: undefined, revalidate: undefined, catalogOnly: true } } });
 	});
 
 
@@ -621,6 +623,7 @@ describe("HarnessSettingsSection", () => {
 		await userEvent.click(within(page).getByRole("tab", { name: "Models" }));
 		expect(await within(page).findByText("Cached model")).toBeInTheDocument();
 		if (source === "database") expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/models", {
+			signal: expect.any(AbortSignal),
 			params: { path: { agent: "codex" }, query: { projectId: undefined, catalogOnly: true } },
 		});
 		expect(within(page).queryByText("Loading models…")).toBeNull();
@@ -1064,7 +1067,7 @@ describe("HarnessSettingsSection", () => {
 		expect(report).toContain("Authentication: authorized");
 	});
 
-	it.each(["unauthorized", "configured"])("confirms logout and rechecks readiness without assuming success: %s", async (authStatus) => {
+	function mockCodexLogout(authStatus: string) {
 		const readiness = readyCatalog();
 		mockInstalledOperations("npm", readiness);
 		const post = vi.mocked(apiClient.POST).getMockImplementation()!;
@@ -1077,6 +1080,52 @@ describe("HarnessSettingsSection", () => {
 			return (post as (path: string, options: unknown) => Promise<never>)(path, options);
 		});
 		vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: {} } as never);
+	}
+
+	it("does not seed New Task with a delayed Settings refresh after Codex logout", async () => {
+		mockCodexLogout("unauthorized");
+		const catalog: AgentModelCatalog = {
+			agentId: "codex", models: [{ id: "before", label: "Before" }],
+			allowCustom: false, customModelEntry: "none", selectionMode: "catalog",
+			source: "cli", stale: false, fetchedAt: "2026-10-18T00:00:00Z",
+		};
+		const refresh = Promise.withResolvers<{ data: AgentModelCatalog }>();
+		const replacement = Promise.withResolvers<{ data: AgentModelCatalog }>();
+		const get = vi.mocked(apiClient.GET).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
+		const post = vi.mocked(apiClient.POST).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
+		let reads = 0;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/{agent}/models") return (++reads === 1 ? { data: catalog } : replacement.promise) as never;
+			return get(path, options);
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/{agent}/models/refresh") return refresh.promise as never;
+			return post(path, options);
+		});
+		const { client } = renderSection();
+		const page = await findAgentRow("codex");
+		await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/models/refresh", expect.anything()));
+		expect(readCachedAgentModels("codex", "")?.models).toEqual(catalog.models);
+		await userEvent.click(within(page).getByRole("button", { name: "Log out" }));
+		await userEvent.click(within(screen.getByRole("dialog", { name: "Log out of Codex?" })).getByRole("button", { name: "Log out" }));
+		await userEvent.click(await within(page).findByRole("button", { name: "Complete login terminal" }));
+		await within(page).findByRole("button", { name: "Login" });
+
+		await act(async () => refresh.resolve({ data: { ...catalog, models: [{ id: "late", label: "Late" }] } }));
+		const settings = agentModelsQueryOptions("codex", "", undefined, true);
+		expect.soft(client.getQueryData(settings.queryKey)).toBeUndefined();
+		expect.soft(readCachedAgentModels("codex", "")).toBeUndefined();
+		const task = agentModelsQueryOptions("codex", "");
+		const loading = client.fetchQuery(task);
+		await waitFor(() => expect(reads).toBeGreaterThan(1));
+		expect.soft(client.getQueryData(task.queryKey)?.models ?? []).toEqual([]);
+		replacement.resolve({ data: { ...catalog, models: [] } });
+		expect((await loading).models).toEqual([]);
+		clearCachedAgentModels("codex");
+	});
+
+	it.each(["unauthorized", "configured"])("confirms logout and rechecks readiness without assuming success: %s", async (authStatus) => {
+		mockCodexLogout(authStatus);
 		renderSection();
 		const page = await findAgentRow("codex");
 		await userEvent.click(within(page).getByRole("button", { name: "Log out" }));

@@ -231,6 +231,18 @@ describe("AgentModelPicker", () => {
 		expect(screen.getByRole("menuitemradio", { name: /^Model 109/ })).toHaveAttribute("aria-checked", "true");
 	});
 
+	it("carries the selected Local Claude catalog revision into a terminal switch", async () => {
+		catalogOverrides.set("claude-code", () => ({
+			modelLoginRevision: "login-a",
+			models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }],
+		}));
+		const user = userEvent.setup();
+		const { onPendingChange } = open({ harness: "claude-code" }, true, "codex");
+		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: /^Sonnet/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "claude-code", model: "sonnet", modelLoginRevision: "login-a" }));
+	});
+
 	it("keeps a terminal's menu open after a model is picked for the switch, for its Switch button", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open({ harness: "codex" }, true);
@@ -286,6 +298,41 @@ describe("AgentModelPicker", () => {
 	const empty: Partial<PickerSource> = { models: [], modelId: undefined, modelLabel: "Claude Code" };
 	const pickerTrigger = () => screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
 	const modelsLoading = () => screen.queryByRole("menuitem", { name: "Loading models…" });
+
+	it("rechecks Cursor Auto while switching agents and stops when the picker closes", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const auto = { id: "auto", displayName: "Auto", default: true };
+		cloudModels.mockReset().mockResolvedValueOnce({ source: "worker", models: [auto] })
+			.mockResolvedValueOnce({ source: "worker", models: [auto, { id: "nova", displayName: "Nova" }] })
+			.mockResolvedValue({ source: "worker", models: [auto] });
+		const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+		const page = render(
+			<QueryClientProvider client={client}>
+				<AgentModelPicker currentHarness="claude-code" current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
+					agentSwitch={{ projectId: "p", cloudOrgId: "org", agents: [{ id: "cursor", label: "Cursor" }],
+						pending: { harness: "cursor" }, onPendingChange: vi.fn() }} />
+			</QueryClientProvider>,
+		);
+		try {
+			fireEvent.keyDown(pickerTrigger(), { key: "Enter" });
+			await advance(50);
+			expect(screen.getByRole("menuitemradio", { name: /Auto/ })).toBeEnabled();
+			await advance(15_000);
+			expect(screen.getByRole("menuitemradio", { name: /Nova/ })).toBeEnabled();
+			expect(cloudModels).toHaveBeenCalledTimes(2);
+			await act(async () => { await client.invalidateQueries({ queryKey: ["cloud-agent-models"] }); });
+			await advance(50);
+			fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+			await advance(600_000);
+			expect(pickerTrigger()).toHaveAttribute("aria-expanded", "false");
+			expect(cloudModels).toHaveBeenCalledTimes(3);
+		} finally {
+			page.unmount();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
 
 	function openPendingCatalog(cloud: boolean, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 		const onPendingChange = vi.fn();

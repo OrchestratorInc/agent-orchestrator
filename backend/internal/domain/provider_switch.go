@@ -40,9 +40,10 @@ type ProviderSwitchState struct {
 
 // ProviderSwitchRequest is what a switch to another provider asks for.
 type ProviderSwitchRequest struct {
-	TargetHarness  AgentHarness
-	IdempotencyKey string
-	ResetContext   bool
+	ModelLoginRevision string
+	TargetHarness      AgentHarness
+	IdempotencyKey     string
+	ResetContext       bool
 	// Model and Effort are what the target starts on. Empty keeps its default.
 	Model  string
 	Effort string

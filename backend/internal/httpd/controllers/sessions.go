@@ -589,7 +589,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, RetainAttachmentSpace: retainSpace, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary, Folder: in.Folder})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, RetainAttachmentSpace: retainSpace, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ModelLoginRevision: in.ModelLoginRevision, ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary, Folder: in.Folder})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -3069,23 +3069,24 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 	}
 
 	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{
-		ClientRequestID:   in.ClientRequestID,
-		ClientRequestHash: requestHash,
-		ProjectID:         in.ProjectID,
-		Brief:             domain.SanitizeControlChars(in.Brief),
-		BaseBranch:        strings.TrimSpace(in.BaseBranch),
-		Branch:            domain.SanitizeControlChars(strings.TrimSpace(in.Branch)),
-		RequestedAgent:    in.Agent,
-		Model:             domain.SanitizeControlChars(strings.TrimSpace(in.Model)),
-		Effort:            sanitizedOptionalString(in.Effort),
-		ApprovalMode:      in.ApprovalMode,
-		RequestedMode:     in.Mode,
-		AccountID:         strings.TrimSpace(in.AccountID),
-		Attachments:       attachments,
-		TaskPreparation:   domain.TaskPreparationToken(strings.TrimSpace(in.TaskPreparation)),
-		FastMode:          in.FastMode,
-		AutoCompactWindow: in.AutoCompactWindow,
-		Folder:            in.Folder,
+		ClientRequestID:    in.ClientRequestID,
+		ClientRequestHash:  requestHash,
+		ProjectID:          in.ProjectID,
+		Brief:              domain.SanitizeControlChars(in.Brief),
+		BaseBranch:         strings.TrimSpace(in.BaseBranch),
+		Branch:             domain.SanitizeControlChars(strings.TrimSpace(in.Branch)),
+		RequestedAgent:     in.Agent,
+		Model:              domain.SanitizeControlChars(strings.TrimSpace(in.Model)),
+		Effort:             sanitizedOptionalString(in.Effort),
+		ApprovalMode:       in.ApprovalMode,
+		RequestedMode:      in.Mode,
+		AccountID:          strings.TrimSpace(in.AccountID),
+		ModelLoginRevision: in.ModelLoginRevision,
+		Attachments:        attachments,
+		TaskPreparation:    domain.TaskPreparationToken(strings.TrimSpace(in.TaskPreparation)),
+		FastMode:           in.FastMode,
+		AutoCompactWindow:  in.AutoCompactWindow,
+		Folder:             in.Folder,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -3152,14 +3153,15 @@ func (c *SessionsController) setTaskAgent(w http.ResponseWriter, r *http.Request
 		return
 	}
 	c.Svc.SetTaskAgent(r.Context(), chi.URLParam(r, "token"), &sessionsvc.DelegateTaskInput{
-		RequestedAgent:    in.Agent,
-		Model:             domain.SanitizeControlChars(strings.TrimSpace(in.Model)),
-		Effort:            sanitizedOptionalString(in.Effort),
-		ApprovalMode:      in.ApprovalMode,
-		RequestedMode:     in.Mode,
-		AccountID:         strings.TrimSpace(in.AccountID),
-		FastMode:          in.FastMode,
-		AutoCompactWindow: in.AutoCompactWindow,
+		RequestedAgent:     in.Agent,
+		Model:              domain.SanitizeControlChars(strings.TrimSpace(in.Model)),
+		Effort:             sanitizedOptionalString(in.Effort),
+		ApprovalMode:       in.ApprovalMode,
+		RequestedMode:      in.Mode,
+		AccountID:          strings.TrimSpace(in.AccountID),
+		ModelLoginRevision: in.ModelLoginRevision,
+		FastMode:           in.FastMode,
+		AutoCompactWindow:  in.AutoCompactWindow,
 	})
 	w.WriteHeader(http.StatusNoContent)
 }

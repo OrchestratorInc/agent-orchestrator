@@ -42,6 +42,7 @@ import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-up
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
 import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { resumeAgentError, resumeInFlight, resumeOpenElsewhere } from "./useCanResumeAgent";
+import { useSessionModelsQuery, type SessionModelBinding } from "./useSessionModelsQuery";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
 import { useStopTurn } from "./useStopTurn";
@@ -4212,24 +4213,26 @@ function editNonAcceptance(error: unknown): ChatEditOutcome | undefined {
  * session is open: the catalog depends on the account's entitlements, which the
  * provider knows and AO does not.
  */
-export function useConversationModels(sessionId: string | undefined, enabled: boolean, hostId?: string) {
-	const query = useQuery({
-		queryKey: conversationModelsQueryKey(sessionId ?? "", hostId),
+export function useConversationModels(sessionId: string | undefined, enabled: boolean, hostId?: string, binding?: SessionModelBinding) {
+	const prefix = useMemo(() => conversationModelsQueryKey(sessionId ?? "", hostId), [hostId, sessionId]);
+	const query = useSessionModelsQuery({
+		queryKey: prefix,
 		enabled: Boolean(sessionId) && enabled,
 		// The catalog changes on the scale of provider releases, not turns.
 		staleTime: 5 * 60 * 1000,
 		retry: false,
-		queryFn: async () => {
+		queryFn: async ({ signal }) => {
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/conversation/models",
 				{
+					signal,
 					params: { path: { sessionId: sessionId as string } },
 				},
 			);
 			if (error) throw error;
 			return (data?.models ?? []) as ChatModel[];
 		},
-	});
+	}, binding);
 	return {
 		// An empty list is a real answer: this agent offers no choice, so the picker
 		// hides itself rather than showing an error the user cannot act on.

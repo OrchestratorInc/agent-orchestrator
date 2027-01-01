@@ -146,6 +146,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
 		baseUrl: h.cloudBaseUrl,
 		userId: h.cloudUserId,
+		ready: true,
 		client: {
 			createSession: h.cloudCreateSession, createStandaloneAgent: h.cloudCreateStandaloneAgent,
 			listUserAgentModels: h.cloudListUserAgentModels, listUserProviderConnections: h.cloudListProviderConnections,
@@ -177,7 +178,8 @@ import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { providerConnectionsKey, providerConnectionsQueryKey } from "../hooks/useProviderConnections";
 import { cloudCustomModelsQueryKey, CUSTOM_MODEL_SESSIONS_FEATURE } from "../hooks/useCloudCustomModels";
-import { cacheAgentModels, clearCachedAgentModels } from "../lib/agent-model-cache";
+import { invalidateAgentModelCatalogs } from "../hooks/useAgentModelsQuery";
+import { cacheAgentModels, clearCachedAgentModels, readCachedAgentModels } from "../lib/agent-model-cache";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { subscribeCloudSessionEvents } from "../lib/cloud-cp/session-events-hub";
@@ -329,6 +331,213 @@ afterEach(() => {
 	h.nextAgent = undefined;
 	window.localStorage.removeItem("ao.taskComposer.preferences.v1");
 	clearCachedAgentModels("codex");
+});
+
+describe.each(["opencode", "opencode-v2"])("Local OpenCode discovery (%s)", (agent) => {
+	const model = "vendor/other";
+	const preferences = () => window.localStorage.getItem("ao.taskComposer.preferences.v1");
+	const picker = () => screen.getByRole("button", { name: "Model" });
+	const effort = () => screen.getByRole("button", { name: "Effort" });
+	const makeClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	function open(client: QueryClient) {
+		const view = render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Inspect this project" } });
+		return view;
+	}
+	function fixture() {
+		const client = makeClient();
+		const probes: { signal: AbortSignal; reply: (efforts: string[]) => void; fail: () => void }[] = [];
+		const catalog = {
+			agentId: agent, selectionMode: "catalog", customModelEntry: "direct", allowCustom: true,
+			source: "acp", stale: false, fetchedAt: "2026-12-29T01:00:00Z",
+			models: [{ id: "vendor/base", label: "Base", isDefault: true }, { id: model, label: "Other" }],
+		};
+		h.agentCatalog = { agents: [agentReadiness(agent, "OpenCode")] };
+		h.get.mockImplementation(async (path: string, init: { signal: AbortSignal }) => {
+			if (path.endsWith("/efforts")) {
+				const response = Promise.withResolvers<unknown>();
+				probes.push({
+					signal: init.signal,
+					reply: (efforts) => response.resolve({ data: { efforts } }),
+					fail: () => response.resolve({ error: { code: "MODEL_EFFORT_PROBE_FAILED", message: "timeout" } }),
+				});
+				return response.promise;
+			}
+			if (path.includes("/models")) return { data: structuredClone(catalog) };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: [agent] } };
+			return { data: { status: "ok", project: { agent, config: {} } } };
+		});
+		h.post.mockResolvedValue({ data: { workerId: "worker-1" } });
+		return { client, probes, catalog };
+	}
+	async function selectOther() {
+		await waitFor(() => expect(picker()).toHaveTextContent("Base"));
+		await userEvent.click(picker());
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Other" }));
+	}
+	async function chooseLevel(name: string) {
+		await userEvent.click(effort());
+		await userEvent.click(await screen.findByRole("menuitemradio", { name }));
+	}
+	async function launch(level: string) {
+		await waitForTaskReady();
+		fireEvent.click(startTask());
+		await waitFor(() => expect(delegated()).toHaveLength(1));
+		expect(delegated()[0]).toMatchObject({ model, effort: level });
+	}
+	afterEach(() => clearCachedAgentModels(agent));
+
+	it("retires completed and pending probes on A → B → A even with identical catalog timestamps", async () => {
+		const { client, probes } = fixture();
+		open(client);
+		await selectOther();
+		await act(async () => probes[0].reply(["low", "medium", "high"]));
+		await waitFor(() => expect(effort()).toHaveTextContent("Medium"));
+		await waitForTaskReady();
+		act(() => { void invalidateAgentModelCatalogs(client, agent); });
+		await waitFor(() => expect(probes).toHaveLength(2));
+		await waitFor(() => expect(startTask()).toBeDisabled());
+		expect(screen.queryByRole("button", { name: "Effort" })).toBeNull();
+		act(() => { void invalidateAgentModelCatalogs(client, agent); });
+		await waitFor(() => expect(probes).toHaveLength(3));
+		expect(probes[1].signal.aborted).toBe(true);
+		await act(async () => probes[2].reply(["low"]));
+		await waitFor(() => expect(effort()).toHaveTextContent("Low"));
+		await act(async () => probes[1].reply(["high"]));
+		expect(probes).toHaveLength(3);
+		await launch("low");
+	});
+
+	it("rechecks the same ID on rediscovery, ignores late replies and blocks a removed pick", async () => {
+		const { client, catalog, probes } = fixture();
+		open(client);
+		await selectOther();
+		const rediscover = () => act(async () => { await client.invalidateQueries({ queryKey: ["agent-models", agent] }); });
+		await rediscover();
+		expect(probes).toHaveLength(1);
+		catalog.fetchedAt = "2026-12-29T01:01:00Z";
+		await rediscover();
+		await waitFor(() => expect(probes).toHaveLength(2));
+		expect(probes[0].signal.aborted).toBe(true);
+		await act(async () => probes[0].reply(["high"]));
+		expect(startTask()).toBeDisabled();
+		await act(async () => probes[1].reply(["low"]));
+		await waitForTaskReady();
+		catalog.models.pop();
+		await rediscover();
+		await screen.findByText(/selected model is unavailable/i);
+		expect(startTask()).toBeDisabled();
+		expect(delegated()).toEqual([]);
+		await userEvent.click(picker());
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Base" }));
+		await waitForTaskReady();
+		expect(probes).toHaveLength(2);
+	});
+
+	it("keeps a valid nondefault launch across restart and requires correction after failed then low-only discovery", async () => {
+		const { client, probes } = fixture();
+		const first = open(client);
+		await selectOther();
+		await act(async () => probes[0].reply(["low", "medium", "high"]));
+		await waitFor(() => expect(effort()).toHaveTextContent("Medium"));
+		await chooseLevel("High");
+		await launch("high");
+		await waitFor(() => expect(preferences()).toContain('"high"'));
+		const saved = preferences();
+		expect(readCachedAgentModels(agent, "")?.models[1]).toEqual({ id: model, label: "Other" });
+		first.unmount();
+		client.clear();
+		h.post.mockClear();
+		open(makeClient());
+		await waitFor(() => expect(probes).toHaveLength(2));
+		expect(startTask()).toBeDisabled();
+		await act(async () => probes[1].fail());
+		const retry = await screen.findByRole("button", { name: "Retry" });
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBe(saved);
+		fireEvent.click(retry);
+		await waitFor(() => expect(probes).toHaveLength(3));
+		await act(async () => probes[2].reply(["low"]));
+		await screen.findByText(/selected effort is unavailable/i);
+		expect(effort()).toHaveTextContent("High");
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBe(saved);
+		expect(delegated()).toEqual([]);
+		await chooseLevel("Low");
+		await launch("low");
+	});
+
+	it("holds an explicit choice on same-ID rediscovery until the user accepts an advertised level", async () => {
+		const { client, probes, catalog } = fixture();
+		open(client);
+		await selectOther();
+		await act(async () => probes[0].reply(["low", "medium", "high"]));
+		await waitFor(() => expect(effort()).toHaveTextContent("Medium"));
+		await chooseLevel("High");
+		Object.assign(catalog.models[1], { efforts: ["low"] });
+		await act(async () => { await client.invalidateQueries({ queryKey: ["agent-models", agent] }); });
+		await screen.findByText(/selected effort is unavailable/i);
+		expect(effort()).toHaveTextContent("High");
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBeNull();
+		expect(probes).toHaveLength(1);
+		await chooseLevel("Low");
+		await launch("low");
+	});
+
+	it("does not substitute the default for a removed saved model after restart", async () => {
+		const { client, probes, catalog } = fixture();
+		const saved = JSON.stringify({ "proj-1": { lastAgent: agent, agents: { [agent]: { model, mode: "", effort: "high" } } } });
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", saved);
+		catalog.models.pop();
+		open(client);
+		await screen.findByText(/selected model is unavailable/i);
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBe(saved);
+		expect(probes).toEqual([]);
+	});
+
+	it("does not automatically retry a launch after discovery removed its model", async () => {
+		const { client, probes, catalog } = fixture();
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/orchestrators/delegate") {
+				return { error: { code: "MODEL_CAPABILITIES_UNAVAILABLE", message: "Refresh required" } };
+			}
+			if (path.endsWith("/models/refresh")) {
+				return { data: { ...catalog, fetchedAt: "2026-12-29T01:03:00Z", models: catalog.models.slice(0, 1) } };
+			}
+			return { data: {} };
+		});
+		open(client);
+		await selectOther();
+		await act(async () => probes[0].reply(["high"]));
+		await waitForTaskReady();
+		fireEvent.click(startTask());
+		await screen.findByText(/couldn't confirm|selected model is unavailable/i);
+		expect(delegated()).toHaveLength(1);
+		expect(preferences()).toBeNull();
+		expect(startTask()).toBeDisabled();
+	});
+
+	it("preserves an unknown default's effort but blocks a confirmed empty list until cleared", async () => {
+		const { client, catalog, probes } = fixture();
+		const saved = JSON.stringify({ "proj-1": { lastAgent: agent, agents: { [agent]: { model: "vendor/base", mode: "", effort: "high" } } } });
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", saved);
+		open(client);
+		await waitFor(() => expect(effort()).toHaveTextContent("High"));
+		await waitForTaskReady();
+		expect(preferences()).toBe(saved);
+		Object.assign(catalog.models[0], { efforts: [] });
+		await act(async () => { await client.invalidateQueries({ queryKey: ["agent-models", agent] }); });
+		await screen.findByText(/selected effort is unavailable/i);
+		expect(startTask()).toBeDisabled();
+		expect(preferences()).toBe(saved);
+		await userEvent.click(effort());
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear effort" }));
+		await waitForTaskReady();
+		expect(probes).toEqual([]);
+		expect(preferences()).toBe(saved);
+	});
 });
 
 describe("TaskComposer", () => {
@@ -3206,6 +3415,218 @@ describe("TaskComposer", () => {
 			await waitFor(() => expect(screen.queryByTestId("model-catalog-notice")).not.toBeInTheDocument());
 		});
 
+		it("withholds the previous Claude pick until the replacement login has models", async () => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			let catalog = claudeCatalog({ stale: false });
+			serveClaude(() => catalog);
+			render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+			const picker = () => screen.getByRole("button", { name: "Model" });
+			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+			await userEvent.click(await screen.findByText("Sonnet 5.5"));
+			await waitForTaskReady();
+			catalog = claudeCatalog({ refreshState: "queued" });
+			await act(async () => { await invalidateAgentModelCatalogs(client, "claude-code"); });
+			await waitFor(() => expect(startTask()).toBeDisabled());
+			expect(picker()).not.toHaveTextContent("Sonnet");
+			fireEvent.click(startTask());
+			expect(h.post).not.toHaveBeenCalled();
+			const reload = () => act(async () => { await client.invalidateQueries({ queryKey: ["agent-models", "claude-code"] }); });
+			catalog = claudeCatalog({ refreshState: "error", refreshError: "offline", models: [] });
+			await reload();
+			expect(startTask()).toBeDisabled();
+			catalog = claudeCatalog({ stale: false, models: [{ id: "opus", label: "Opus 5.6", isDefault: true }] });
+			await reload();
+			await waitFor(() => expect(picker()).toHaveTextContent("Opus 5.6"));
+			await waitForTaskReady();
+		});
+
+		it.each(["renew", "replace", "logout", "removed", "missing"])("checks an external Claude change on focus and bounds reads: %s", async (change) => {
+			vi.useFakeTimers();
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			const picker = () => screen.getByRole("button", { name: "Model" });
+			const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+			let catalog = change === "missing"
+				? claudeCatalog({ refreshState: "error", warning: "no credential could be resolved for this provider", models: [] })
+				: claudeCatalog({ stale: false, inputFingerprint: "token-a", modelLoginRevision: "rev-a", modelAccountScope: "account-a" });
+			serveClaude(() => catalog);
+			h.post.mockResolvedValue({ data: { workerId: "worker" } });
+			try {
+				render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+				await advance(20);
+				fireEvent.change(task(), { target: { value: "test" } });
+				if (change !== "missing") {
+					fireEvent.pointerDown(picker(), { button: 0 });
+					if (!screen.queryByRole("menu")) fireEvent.click(picker());
+					await advance(20);
+					fireEvent.click(screen.getByText("Sonnet 5.5"));
+					await advance(20);
+					expect(startTask()).toBeEnabled();
+				} else expect(startTask()).toBeDisabled();
+				expect(localModelReads()).toHaveLength(2);
+				catalog = change === "logout" ? claudeCatalog({ models: [], warningCode: "auth_required", warning: "signed out" })
+					: claudeCatalog({
+						stale: false, inputFingerprint: "token-b", modelLoginRevision: "rev-b",
+						modelAccountScope: change === "renew" || change === "removed" ? "account-a" : "account-b",
+						...(change === "renew" ? {} : { models: [{ id: "opus", label: "Opus 5.6", isDefault: true }] }),
+					});
+				for (let i = 0; i < 3; i++) fireEvent.focus(window);
+				await advance(20);
+				expect(localModelReads()).toHaveLength(4);
+				if (change === "logout" || change === "removed") {
+					expect(startTask()).toBeDisabled();
+					fireEvent.click(startTask());
+					expect(delegated()).toHaveLength(0);
+				} else {
+					expect(picker()).toHaveTextContent(change === "renew" ? "Sonnet 5.5" : "Opus 5.6");
+					fireEvent.click(startTask());
+					await advance(20);
+					expect(delegated()).toEqual([expect.objectContaining({ modelLoginRevision: "rev-b", model: change === "renew" ? "sonnet" : "opus" })]);
+				}
+				await advance(600_000);
+				expect(localModelReads()).toHaveLength(4);
+			} finally {
+				vi.useRealTimers();
+				client.clear();
+			}
+		});
+
+		it("retains a Claude selection's revision at submission and refreshes once on a pre-focus rejection", async () => {
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			let catalog = claudeCatalog({ stale: false, modelLoginRevision: "rev-a" });
+			serveClaude(() => catalog);
+			h.post.mockResolvedValue({ error: { code: "MODEL_LOGIN_CHANGED", message: "Claude login changed. Refresh models and select a model again." } });
+			render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+			await userEvent.click(await screen.findByText("Sonnet 5.5"));
+			await waitForTaskReady();
+			catalog = claudeCatalog({ stale: false, modelLoginRevision: "rev-b", models: [{ id: "opus", label: "Opus 5.6" }] });
+			fireEvent.click(startTask());
+			await screen.findByText(/Claude login changed/);
+			await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Opus 5.6"));
+			expect(delegated()).toEqual([expect.objectContaining({ model: "sonnet", modelLoginRevision: "rev-a" })]);
+			expect(localModelReads()).toHaveLength(4);
+		});
+
+		it.each(["proj-1", "__standalone__"])("pins the Local Claude revision through preparation, send and replay for %s", async (projectId) => {
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			h.get.mockImplementation(async (path: string) => path.includes("/models")
+				? { data: claudeCatalog({ stale: false, modelLoginRevision: "selected" }) }
+				: { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+			h.put.mockResolvedValue({});
+			h.delete.mockResolvedValue({});
+			h.post.mockImplementation(async (path: string) => path.endsWith("/prepare")
+				? { data: { taskPreparation: "proj-1-7" } }
+				: { data: { session: { id: "standalone-1" }, workerId: "proj-1-1" } });
+			let task!: ReturnType<typeof useTaskLaunch>;
+			function Launcher() { task = useTaskLaunch({ projectId }); return null; }
+			render(<Wrap><Launcher /></Wrap>);
+			await waitFor(() => expect(task.launchSnapshot().modelLoginRevision).toBe("selected"));
+			if (projectId === "proj-1") {
+				await waitFor(() => expect(h.put).toHaveBeenCalledWith("/api/v1/task-preparations/{token}/agent", expect.objectContaining({
+					body: expect.objectContaining({ agent: "claude-code", modelLoginRevision: "selected" }),
+				})));
+			}
+			const replay = task.launchSnapshot();
+			await act(async () => { await task.launch("first"); });
+			await act(async () => { await task.launch("retry", { replay }); });
+			const path = projectId === "__standalone__" ? "/api/v1/sessions" : "/api/v1/orchestrators/delegate";
+			const launches = h.post.mock.calls.filter(([route]) => route === path);
+			expect(launches.map(([, request]) => request.body.modelLoginRevision)).toEqual(["selected", "selected"]);
+		});
+
+		it("ignores a late B catalog when readiness changes from A to B and back", async () => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const login = (email: string) => {
+				const agent = agentReadiness("claude-code", "Claude Code");
+				h.agentCatalog = { agents: [{ ...agent, authentication: { ...agent.authentication, account: { email } } }] };
+			};
+			const a = claudeCatalog({ stale: false, modelLoginRevision: "rev-a" });
+			const page = () => <Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>;
+			login("a@example.invalid");
+			serveClaude(() => a);
+			const view = render(page());
+			await waitFor(() => expect(localModelReads()).toHaveLength(2));
+			const late = Promise.withResolvers<unknown>();
+			h.get.mockImplementationOnce(() => late.promise);
+			login("b@example.invalid");
+			view.rerender(page());
+			await waitFor(() => expect(localModelReads()).toHaveLength(3));
+			await waitFor(() => expect(startTask()).toBeDisabled());
+			login("a@example.invalid");
+			view.rerender(page());
+			await waitFor(() => expect(localModelReads()).toHaveLength(5));
+			await act(async () => late.resolve({ data: claudeCatalog({ modelLoginRevision: "rev-b", models: [{ id: "b", label: "Only B" }] }) }));
+			await waitForTaskReady();
+			expect(client.getQueryData(["agent-models", "claude-code", ""])).toMatchObject({ modelLoginRevision: "rev-a" });
+			expect(localModelReads()).toHaveLength(5);
+		});
+
+		it("keeps a verified Claude choice on expiry and resumes the open picker after a login switch", async () => {
+			vi.useFakeTimers();
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			const picker = () => screen.getByRole("button", { name: "Model" });
+			const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+			let switchedAt: number | undefined;
+			serveClaude(() => {
+				if (switchedAt === undefined) return claudeCatalog({ inputFingerprint: "A", warningCode: "auth_expired", refreshState: "error" });
+				return Date.now() - switchedAt < 5_000
+					? claudeCatalog({ refreshState: "queued", models: [], refreshRecommended: true })
+					: claudeCatalog({ inputFingerprint: "B", models: [{ id: "opus", label: "Opus 5.6", isDefault: true }] });
+			});
+			try {
+				render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+				await advance(20);
+				fireEvent.pointerDown(picker(), { button: 0 });
+				if (!screen.queryByRole("menu")) fireEvent.click(picker());
+				await advance(20);
+				expect(screen.getByText("Sonnet 5.5")).toBeInTheDocument();
+				expect(startTask()).toBeEnabled();
+				switchedAt = Date.now();
+				await act(async () => { await invalidateAgentModelCatalogs(client, "claude-code"); });
+				await advance(20);
+				expect(screen.queryByText("Sonnet 5.5")).toBeNull();
+				expect(startTask()).toBeDisabled();
+				await advance(5_000);
+				expect(startTask()).toBeDisabled();
+				await advance(1_000);
+				expect(screen.getByRole("menuitem", { name: /Opus 5.6/ })).toBeEnabled();
+				expect(startTask()).toBeEnabled();
+				await advance(600_000);
+				expect(localModelReads()).toHaveLength(8);
+				expect(h.post).not.toHaveBeenCalled();
+			} finally {
+				cleanup();
+				client.clear();
+				vi.useRealTimers();
+			}
+		});
+
+		it("does not replay a Claude launch across a login change while capability recovery waits", async () => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			let catalog = claudeCatalog({ stale: false });
+			serveClaude(() => catalog);
+			const recovery = Promise.withResolvers<unknown>();
+			h.post.mockImplementation(async (path: string) => path.endsWith("/models/refresh")
+				? recovery.promise
+				: { error: { code: "MODEL_CAPABILITIES_UNAVAILABLE", message: "Refresh required" } });
+			render(<Wrap queryClient={client}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+			await userEvent.click(await screen.findByText("Sonnet 5.5"));
+			await waitForTaskReady();
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.post.mock.calls.some(([path]) => path.endsWith("/models/refresh"))).toBe(true));
+			catalog = claudeCatalog({ stale: false, models: [{ id: "opus", label: "Opus 5.6", isDefault: true }] });
+			await act(async () => { await invalidateAgentModelCatalogs(client, "claude-code"); });
+			await act(async () => recovery.resolve({ data: claudeCatalog({}) }));
+			await screen.findByText(/couldn't confirm/i);
+			expect(h.post.mock.calls.filter(([path]) => path.endsWith("/delegate"))).toHaveLength(1);
+			expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Opus 5.6");
+		});
+
 		it("stays quiet about an expired login that Claude Code renews on its own", async () => {
 			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code", { authentication: "configured" })] };
 			serveClaude(() => claudeCatalog({ warning: "the saved Claude Code login token expired", warningCode: "auth_expired" }));
@@ -3452,6 +3873,33 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(screen.queryByRole("menuitem", { name: "Haiku" })).not.toBeInTheDocument();
 	});
 
+	it("updates an open Cloud Cursor menu after a worker returned only Auto", async () => {
+		vi.useFakeTimers();
+		const client = cloudFixture("cursor");
+		const auto = { id: "auto", displayName: "Auto", default: true };
+		h.cloudListUserAgentModels.mockResolvedValueOnce(accountCatalog([auto]))
+			.mockResolvedValue(accountCatalog([auto, { id: "nova", displayName: "Nova" }]));
+		const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+		try {
+			render(<Wrap queryClient={client}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+			await advance(20);
+			const button = screen.getByRole("button", { name: "Model" });
+			fireEvent.pointerDown(button, { button: 0 });
+			if (!screen.queryByRole("menu")) fireEvent.click(button);
+			await advance(20);
+			expect(screen.getByRole("menuitem", { name: "Auto" })).toBeEnabled();
+			expect(startTask()).toBeEnabled();
+			await advance(15_000);
+			expect(screen.getByRole("menuitem", { name: "Nova" })).toBeEnabled();
+			await advance(600_000);
+			expect(h.cloudListUserAgentModels).toHaveBeenCalledTimes(2);
+		} finally {
+			cleanup();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
 	it("opens a Claude Cloud task on the catalog's default, not the Opus row that sorts first", async () => {
 		const queryClient = cloudFixture("claude-code");
 		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([
@@ -3611,6 +4059,20 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(screen.queryByRole("menuitem", { name: "GPT-6 Luna" })).not.toBeInTheDocument();
 		expect(screen.getByText("Models for Codex 0.130.0")).toBeInTheDocument();
 		expect(localModelReads()).toEqual([]);
+	});
+
+	it("never sends a Local Claude login revision or refreshes Local on Cloud focus", async () => {
+		const client = cloudFixture("claude-code");
+		client.setQueryData(["agent-models", "claude-code", ""], { modelLoginRevision: "local", models: [] });
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([{ id: "sonnet", displayName: "Connected Sonnet" }]));
+		render(<Wrap queryClient={client}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await chooseCloudModel("Connected Sonnet");
+		fireEvent.focus(window);
+		fireEvent.change(task(), { target: { value: "test" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledOnce());
+		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("modelLoginRevision");
+		expect(localModelReads()).toHaveLength(0);
 	});
 
 	it("keeps OpenCode's credential-scoped discovery when Cloud has no catalog for it", async () => {
@@ -4258,6 +4720,21 @@ describe("TaskComposer Cloud model catalog", () => {
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await chooseCloudModel("Listed");
 		expect(h.cloudListUserAgentModels).toHaveBeenCalledOnce();
+	});
+
+	it.each(["worker", "legacy", "unavailable"])("uses the %s catalog response when the first provider lookup fails", async (source) => {
+		const queryClient = cloudFixture("codex");
+		queryClient.removeQueries({ queryKey: providerConnectionsQueryKey });
+		h.cloudListProviderConnections.mockRejectedValue(new CloudCpError("Provider lookup failed", { status: 404 }));
+		if (source === "worker") h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([{ id: "worker", displayName: "Cloud choice" }]));
+		if (source === "legacy") h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("Missing route", { status: 501 }));
+		if (source === "unavailable") h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("No catalog", { status: 409, code: "MODEL_CATALOG_UNAVAILABLE" }));
+		h.get.mockResolvedValue({ data: { agent: "codex", selectionMode: "catalog", models: [{ id: "local", label: "Local choice" }], allowCustom: true } });
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(h.cloudListUserAgentModels).toHaveBeenCalledOnce());
+		if (source === "unavailable") await screen.findByText(/Orchestrator Cloud has no model list for Codex/);
+		else await chooseCloudModel(source === "worker" ? "Cloud choice" : "Local choice");
+		if (source !== "legacy") expect(localModelReads()).toEqual([]);
 	});
 
 	it("waits for the provider connections and keeps a choice made meanwhile", async () => {

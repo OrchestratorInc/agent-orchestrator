@@ -1093,7 +1093,12 @@ func (f *fakeModelCache) UpsertAgentModelCatalog(_ context.Context, record ports
 	if f.records == nil {
 		f.records = map[string]ports.CachedAgentModelCatalog{}
 	}
-	f.records[record.AgentID+"\x00"+record.ProjectID] = record
+	key := record.AgentID + "\x00" + record.ProjectID
+	// Match the SQLite upsert when an older discovery finishes late.
+	if f.records[key].Generation > record.Generation {
+		return nil
+	}
+	f.records[key] = record
 	f.puts++
 	return nil
 }
@@ -2319,6 +2324,12 @@ func TestModelsNormalizesCustomEntryPolicyInOldCache(t *testing.T) {
 }
 
 func TestModelsSerializeBinaryResolutionPerAdapter(t *testing.T) {
+	// The resolver's timer should only fire once all callers have joined.
+	// A busy scheduler can otherwise start a caller after discovery finishes.
+	synctest.Test(t, checkConcurrentModelResolution)
+}
+
+func checkConcurrentModelResolution(t *testing.T) {
 	agent := &concurrentResolverAgent{}
 	svc := newService([]agentregistry.HarnessAgent{{
 		Harness:  domain.AgentHarness("codex"),

@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 type recordingBrowserAuthority struct {
@@ -3527,6 +3528,194 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromOSManagedPolicy(t *testing.
 			routes.mu.Unlock()
 			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].providerHint != tc.want {
 				t.Fatalf("recorded chat routes = %+v, want 1 entry with providerHint=%q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestClaudeLoginAtOpeningDispatch(t *testing.T) {
+	for _, stage := range []string{"before-submit", "before-controller", "before-drain", "logout", "pinned", "legacy-custom", "removed"} {
+		t.Run(stage, func(t *testing.T) {
+			overrideClaudeManagedSettingsDir(t, t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-A")
+			ctx := t.Context()
+			launcher := &recordingLauncher{providerConversationID: "claude-native-1"}
+			mgr, st, _ := newChatManager(t, launcher)
+			mgr.workspace = &fakeWorkspace{path: t.TempDir()}
+			mgr.runBackground = func(work func()) { work() }
+			model := "claude-sonnet-4-6"
+			revision := agentcreds.ClaudeLoginRevision(ctx, "", nil)
+			if revision == "" {
+				t.Fatal("missing revision")
+			}
+			catalog := ports.AgentModelCatalog{ModelLoginRevision: revision, Models: []ports.AgentModelInfo{{ID: model}}, RefreshState: "idle"}
+			cfg := ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeChat, AgentConfig: ports.AgentConfig{Model: model}, ModelLoginRevision: revision, Async: true, Prompt: "test"}
+			replace := func() { t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-B") }
+			switch stage {
+			case "before-submit":
+				replace()
+			case "before-controller":
+				mgr.runBackground = func(work func()) { replace(); work() }
+			case "before-drain":
+				launcher.beforeStart = func(ChatStart) { replace() }
+			case "logout":
+				launcher.beforeStart = func(ChatStart) { t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "") }
+			case "pinned":
+				var log []string
+				accounts := newTransitionAccounts(&log)
+				accounts.homeKey = "CLAUDE_CODE_OAUTH_TOKEN"
+				accounts.homes["saved-a"] = "synthetic-A"
+				mgr.agentAccounts = accounts
+				cfg.AgentAccountID = "saved-a"
+				replace()
+			case "legacy-custom":
+				cfg.ModelLoginRevision = ""
+				cfg.AgentConfig.Model = "custom-model"
+			case "removed":
+				catalog.Models = nil
+			}
+			mgr.SetModelCatalog(tuningCatalog{catalog: catalog})
+			rec, _, _, err := mgr.Spawn(ctx, cfg)
+			if stage == "before-submit" || stage == "removed" {
+				if !errors.Is(err, ports.ErrModelLoginChanged) || len(launcher.started) != 0 {
+					t.Fatalf("stale submission started=%d err=%v", len(launcher.started), err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stage == "pinned" || stage == "legacy-custom" {
+				if len(launcher.started) != 1 || launcher.started[0].Model != cfg.AgentConfig.Model || len(launcher.drained) != 1 {
+					t.Fatalf("valid launch: starts=%d drains=%d", len(launcher.started), len(launcher.drained))
+				}
+				return
+			}
+			saved, found, err := st.GetSession(ctx, rec.ID)
+			if err != nil || !found || saved.ProvisionState != domain.SessionProvisionFailed || saved.Metadata.ModelLoginRevision != revision || len(launcher.drained) != 0 {
+				t.Fatalf("state=%s error=%s drains=%d err=%v", saved.ProvisionState, saved.ProvisionError, len(launcher.drained), err)
+			}
+			if stage == "before-controller" && len(launcher.started) != 0 {
+				t.Fatal("started obsolete controller")
+			}
+			launcher.live = true
+			if _, err := mgr.ResumeAgentWithMode(ctx, saved.ID); !errors.Is(err, ports.ErrModelLoginChanged) || len(launcher.drained) != 0 {
+				t.Fatalf("stale retry: %v", err)
+			}
+			t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-A")
+			if _, err := mgr.ResumeAgentWithMode(ctx, saved.ID); err != nil || len(launcher.drained) != 1 {
+				t.Fatalf("recovered retry: %v", err)
+			}
+		})
+	}
+}
+
+type switchingClaudeAuth struct {
+	fakeAgent
+	afterCheck func()
+}
+
+func (a switchingClaudeAuth) ValidateLaunchAuth(context.Context, string, map[string]string) (ports.AgentAuthStatus, error) {
+	a.afterCheck()
+	return ports.AgentAuthStatusAuthorized, nil
+}
+
+func TestClaudeRevisionAtTerminalDispatch(t *testing.T) {
+	for _, scenario := range []string{"unchanged", "switch", "legacy-logout", "restore"} {
+		t.Run(scenario, func(t *testing.T) {
+			mgr, st, rt, ws := newManager()
+			overrideClaudeManagedSettingsDir(t, t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-A")
+			revision := agentcreds.ClaudeLoginRevision(t.Context(), "", nil)
+			if revision == "" {
+				t.Fatal("missing test revision")
+			}
+			ws.path = t.TempDir()
+			mgr.agents = singleAgent{agent: switchingClaudeAuth{afterCheck: func() {
+				switch scenario {
+				case "switch", "restore":
+					t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-B")
+				case "legacy-logout":
+					t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+				}
+			}}}
+			mgr.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{ModelLoginRevision: revision, Models: []ports.AgentModelInfo{{ID: "opus", IsDefault: true}, {ID: "sonnet"}}}})
+			if scenario == "restore" {
+				seedTerminal(st, "mer-1", domain.SessionMetadata{WorkspacePath: ws.path, Branch: "b", AgentSessionID: "agent-x"})
+				rec := st.sessions["mer-1"]
+				rec.Harness = domain.HarnessClaudeCode
+				st.sessions["mer-1"] = rec
+				if _, err := mgr.RestoreWithMode(t.Context(), rec.ID); !errors.Is(err, ports.ErrModelLoginChanged) || rt.created != 0 {
+					t.Fatalf("switch during restore: created=%d err=%v", rt.created, err)
+				}
+				return
+			}
+			if scenario == "legacy-logout" {
+				revision = ""
+			}
+			_, _, _, err := mgr.Spawn(t.Context(), ports.SpawnConfig{
+				ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+				RequestedMode: domain.SessionModeTUI, ModelLoginRevision: revision, AgentConfig: ports.AgentConfig{Model: "sonnet"},
+			})
+			if scenario != "unchanged" {
+				if !errors.Is(err, ports.ErrModelLoginChanged) || rt.created != 0 || ws.createCount != 1 {
+					t.Fatalf("switch during setup: created=%d err=%v", rt.created, err)
+				}
+			} else if err != nil || rt.created != 1 {
+				t.Fatalf("same login: created=%d err=%v", rt.created, err)
+			}
+		})
+	}
+}
+
+func TestPreparedClaudeSameAccountRotation(t *testing.T) {
+	for _, scenario := range []string{"stable", "rotate", "legacy", "pending"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			overrideClaudeManagedSettingsDir(t, t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-device")
+			m, _, launcher, token := newTaskAgentManager(t)
+			var log []string
+			accounts := newTransitionAccounts(&log)
+			accounts.homeKey = "CLAUDE_CODE_OAUTH_TOKEN"
+			accounts.homes["saved"] = "synthetic-A"
+			accounts.homes["pending"] = "synthetic-B"
+			m.agentAccounts = accounts
+			cfg := asyncChatSpawnConfig("")
+			cfg.Harness = domain.HarnessClaudeCode
+			cfg.AgentAccountID = "saved"
+			cfg.AgentConfig.Model = "claude-only-a"
+			cfg.ModelLoginRevision = agentcreds.ClaudeLoginRevision(ctx, "", accounts.env("saved"))
+			m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{ModelLoginRevision: cfg.ModelLoginRevision, Models: []ports.AgentModelInfo{{ID: cfg.AgentConfig.Model}}}})
+			if scenario == "legacy" {
+				cfg.ModelLoginRevision = ""
+			}
+			m.StartTaskAgent(token, cfg)
+			if len(launcher.started) != 1 {
+				t.Fatalf("no prepared controller: %v", log)
+			}
+			switch scenario {
+			case "rotate", "legacy":
+				accounts.homes["saved"] = "synthetic-B"
+			case "pending":
+				m.setAccountOverride("mer-1", "pending")
+			}
+			cfg.Prompt, cfg.TaskPreparation = "send", token
+			_, _, _, err := m.Spawn(ctx, cfg)
+			if scenario == "stable" {
+				if err != nil || len(launcher.started) != 1 || len(launcher.queued) != 1 || len(launcher.drained) != 1 {
+					t.Fatalf("stable: %v starts=%d queued=%d drained=%d", err, len(launcher.started), len(launcher.queued), len(launcher.drained))
+				}
+			} else if !errors.Is(err, ports.ErrModelLoginChanged) || len(launcher.queued) != 0 || len(launcher.drained) != 0 {
+				t.Fatalf("changed: %v starts=%d queued=%d drained=%d", err, len(launcher.started), len(launcher.queued), len(launcher.drained))
 			}
 		})
 	}

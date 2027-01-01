@@ -912,7 +912,8 @@ type CloudSpawnOrigin struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
-	ClientRequestID string `json:"clientRequestId,omitempty" maxLength:"128"`
+	ModelLoginRevision string `json:"modelLoginRevision,omitempty" maxLength:"128" description:"Opaque revision of the local Claude model selection. Omit for a manually entered model."`
+	ClientRequestID    string `json:"clientRequestId,omitempty" maxLength:"128"`
 	// ProjectID is omitted for a standalone worker session.
 	ProjectID domain.ProjectID `json:"projectId,omitempty"`
 	IssueID   domain.IssueID   `json:"issueId,omitempty"`
@@ -1876,10 +1877,11 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
-	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
-	ProjectID       domain.ProjectID `json:"projectId"`
-	Brief           string           `json:"brief" maxLength:"102400"`
-	Branch          string           `json:"branch,omitempty" maxLength:"255"`
+	ModelLoginRevision string           `json:"modelLoginRevision,omitempty" maxLength:"128" description:"Opaque revision of the local Claude model selection. Omit for a manually entered model."`
+	ClientRequestID    string           `json:"clientRequestId,omitempty" maxLength:"128"`
+	ProjectID          domain.ProjectID `json:"projectId"`
+	Brief              string           `json:"brief" maxLength:"102400"`
+	Branch             string           `json:"branch,omitempty" maxLength:"255"`
 	// BaseBranch starts the worker from this branch instead of the project's
 	// default, to stack its work on another pull request.
 	BaseBranch string              `json:"baseBranch,omitempty" maxLength:"255"`
@@ -1919,14 +1921,15 @@ type DelegateTaskRequest struct {
 // the new-chat page's current selection, with the same meaning as in
 // DelegateTaskRequest.
 type SetTaskAgentRequest struct {
-	Agent             domain.AgentHarness   `json:"agent,omitempty"`
-	Model             string                `json:"model,omitempty" maxLength:"256"`
-	Effort            *string               `json:"effort,omitempty" maxLength:"64"`
-	ApprovalMode      domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
-	Mode              domain.SessionMode    `json:"mode,omitempty" enum:"tui,chat"`
-	AccountID         string                `json:"accountId,omitempty" maxLength:"128"`
-	FastMode          bool                  `json:"fastMode,omitempty"`
-	AutoCompactWindow string                `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
+	ModelLoginRevision string                `json:"modelLoginRevision,omitempty" maxLength:"128" description:"Opaque revision of the local Claude model selection. Omit for a manually entered model."`
+	Agent              domain.AgentHarness   `json:"agent,omitempty"`
+	Model              string                `json:"model,omitempty" maxLength:"256"`
+	Effort             *string               `json:"effort,omitempty" maxLength:"64"`
+	ApprovalMode       domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Mode               domain.SessionMode    `json:"mode,omitempty" enum:"tui,chat"`
+	AccountID          string                `json:"accountId,omitempty" maxLength:"128"`
+	FastMode           bool                  `json:"fastMode,omitempty"`
+	AutoCompactWindow  string                `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 }
 
 // PrepareTaskResponse returns the opaque token for a speculative task workspace.
@@ -4453,13 +4456,14 @@ type ConversationExcerptReferenceRequest struct {
 // ProviderSwitchRequest switches an idle session to another provider. See
 // domain.ProviderSwitchRequest for what each field starts the target with.
 type ProviderSwitchRequest struct {
-	TargetHarness     string `json:"targetHarness"`
-	IdempotencyKey    string `json:"idempotencyKey,omitempty"`
-	Model             string `json:"model,omitempty" maxLength:"200"`
-	Effort            string `json:"effort,omitempty" maxLength:"64"`
-	FastMode          bool   `json:"fastMode,omitempty"`
-	Ultracode         bool   `json:"ultracode,omitempty"`
-	AutoCompactWindow string `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
+	ModelLoginRevision string `json:"modelLoginRevision,omitempty" maxLength:"128" description:"Opaque revision of the local Claude model selection. Omit for a manually entered model."`
+	TargetHarness      string `json:"targetHarness"`
+	IdempotencyKey     string `json:"idempotencyKey,omitempty"`
+	Model              string `json:"model,omitempty" maxLength:"200"`
+	Effort             string `json:"effort,omitempty" maxLength:"64"`
+	FastMode           bool   `json:"fastMode,omitempty"`
+	Ultracode          bool   `json:"ultracode,omitempty"`
+	AutoCompactWindow  string `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 	// PermissionMode is the mode picked for the new agent; empty keeps the chat's.
 	PermissionMode string `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	Force          bool   `json:"force,omitempty"`
@@ -4511,17 +4515,18 @@ type SwitchAndContinueConfigOptionRequest struct {
 // SwitchAndContinueConversationRequest switches the active model, settings, or
 // agent mid-turn and continues the interrupted task without discarding queued messages.
 type SwitchAndContinueConversationRequest struct {
-	ExpectedTurnID    string                                          `json:"expectedTurnId" minLength:"1"`
-	IdempotencyKey    string                                          `json:"idempotencyKey" minLength:"1" maxLength:"200"`
-	TargetHarness     string                                          `json:"targetHarness,omitempty" maxLength:"64"`
-	Model             string                                          `json:"model,omitempty" maxLength:"200"`
-	ReasoningEffort   string                                          `json:"reasoningEffort,omitempty" maxLength:"64"`
-	FastMode          *bool                                           `json:"fastMode,omitempty"`
-	PlanMode          *bool                                           `json:"planMode,omitempty"`
-	PermissionMode    string                                          `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
-	Ultracode         bool                                            `json:"ultracode,omitempty"`
-	AutoCompactWindow string                                          `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
-	ConfigOptions     map[string]SwitchAndContinueConfigOptionRequest `json:"configOptions,omitempty"`
+	ModelLoginRevision string                                          `json:"modelLoginRevision,omitempty" maxLength:"128" description:"Opaque revision of the local Claude model selection. Omit for a manually entered model."`
+	ExpectedTurnID     string                                          `json:"expectedTurnId" minLength:"1"`
+	IdempotencyKey     string                                          `json:"idempotencyKey" minLength:"1" maxLength:"200"`
+	TargetHarness      string                                          `json:"targetHarness,omitempty" maxLength:"64"`
+	Model              string                                          `json:"model,omitempty" maxLength:"200"`
+	ReasoningEffort    string                                          `json:"reasoningEffort,omitempty" maxLength:"64"`
+	FastMode           *bool                                           `json:"fastMode,omitempty"`
+	PlanMode           *bool                                           `json:"planMode,omitempty"`
+	PermissionMode     string                                          `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Ultracode          bool                                            `json:"ultracode,omitempty"`
+	AutoCompactWindow  string                                          `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
+	ConfigOptions      map[string]SwitchAndContinueConfigOptionRequest `json:"configOptions,omitempty"`
 }
 
 // SwitchAndContinueConversationResponse describes the applied settings and any

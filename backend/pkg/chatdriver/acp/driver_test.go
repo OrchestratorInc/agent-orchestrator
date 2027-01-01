@@ -10283,3 +10283,66 @@ func TestACPCancelWorkRetriesOnlyTheUnsettledTurn(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 }
+
+func TestACPDriverChecksOpeningLoginAtDeferredPromptAndRetry(t *testing.T) {
+	agent := &fakeAgent{promptNoPermission: true}
+	var checks, boundChecks atomic.Int32
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		CheckOpening: func(_ context.Context, cfg LaunchConfig) error {
+			if cfg.ModelLoginRevision != "A" {
+				return errors.New("opening revision lost")
+			}
+			if checks.Add(1) == 1 {
+				return ports.ErrModelLoginChanged
+			}
+			return nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), ModelLoginRevision: "A",
+		CheckModelLogin: func(context.Context) error {
+			if boundChecks.Add(1) == 1 {
+				return ports.ErrModelLoginChanged
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	_ = nextEvent(t, opened.Events())
+	for attempt := 1; attempt <= 4; attempt++ {
+		ref, err := opened.SendTurn(t.Context(), ports.ChatUserMessage{Text: "continue"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+			t.Fatal(err)
+		}
+		var completed ports.ChatEvent
+		for {
+			event := nextEvent(t, opened.Events())
+			if event.Kind == ports.ChatEventTurnCompleted {
+				completed = event
+			}
+			if completed.Kind != "" && event.Kind == ports.ChatEventControllerState && event.ControllerState == ports.ChatControllerReady {
+				break
+			}
+		}
+		agent.mu.Lock()
+		sent := len(agent.promptParams.Prompt) > 0
+		agent.mu.Unlock()
+		if attempt <= 2 {
+			if sent || completed.TurnState != domain.TurnStateFailed || !errors.Is(completed.Err, ports.ErrModelLoginChanged) {
+				t.Fatalf("attempt %d sent=%t state=%s error=%v", attempt, sent, completed.TurnState, completed.Err)
+			}
+		} else if !sent || completed.TurnState != domain.TurnStateCompleted || checks.Load() != 2 || boundChecks.Load() != 3 {
+			t.Fatalf("attempt %d sent=%t state=%s checks=%d", attempt, sent, completed.TurnState, checks.Load())
+		}
+	}
+}

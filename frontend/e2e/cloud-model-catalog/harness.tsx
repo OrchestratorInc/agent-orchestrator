@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import type { AoBridge } from "../../src/preload";
+import { providerConnectionsKey } from "../../src/renderer/hooks/useProviderConnections";
 import { appI18n } from "../../src/renderer/i18n";
 import { TaskComposer } from "../../src/renderer/components/TaskComposer";
 import { TooltipProvider } from "../../src/renderer/components/ui/tooltip";
@@ -19,7 +20,7 @@ client.setQueryData(["settings"], { defaultSessionMode: "tui", chatHarnesses: ["
 // Signed out of the fixture's control plane, so the cached org and projects are what the composer reads.
 client.setQueryData(["cloud-org", baseUrl, ""], { id: "fixture-org" });
 client.setQueryData(["cloud-projects", baseUrl, "fixture-org"], [{ id: "fixture-project", displayName: "Fixture project", config: { worker: { agent: "codex", agentConfig: variant === "unavailable" ? { model: "configured-model", effort: "high" } : {} } } }]);
-client.setQueryData(["cloud-provider-connections", baseUrl, ""], [{ id: "fixture-connection", provider: "codex", label: "default", validationState: "valid", updatedAt: "2026-10-29T00:00:00Z", config: {} }]);
+client.setQueryData(providerConnectionsKey(baseUrl, ""), [{ id: "fixture-connection", provider: "codex", label: "default", validationState: "valid", updatedAt: "2026-10-29T00:00:00Z", config: {} }]);
 client.setQueryData(["agent-readiness"], { agents: [agentReadiness("codex", "Codex")] });
 const fixture = window as unknown as { ao: AoBridge; catalogCreates: Record<string, unknown>[] };
 if (!fixture.ao) {

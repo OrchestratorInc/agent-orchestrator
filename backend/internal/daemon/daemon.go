@@ -799,8 +799,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		// from whichever provider is configured. On failure, the service retains
 		// the matching persisted catalog instead of inventing model aliases.
 		ClaudeModels: func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
-			return claudecodeagent.ProviderModels(listCtx, request.Binary, request.WorkingDir, request.Env)
+			return claudecodeagent.ProviderModelsForLogin(listCtx, request.Binary, request.WorkingDir, request.Env, request.ModelLoginRevision)
 		},
+		ClaudeAccount: claudecodeagent.VerifiedModelAccount,
 		ClaudeFingerprint: func(fingerprintCtx context.Context, request ports.AgentModelDiscoveryRequest) string {
 			return claudecodeagent.ProviderCatalogFingerprint(fingerprintCtx, request.Binary, request.WorkingDir, request.Env)
 		},

@@ -116,6 +116,10 @@ func TestWakeTimedOutKeepsAnAgentAnswerThatArrivedWithADeadline(t *testing.T) {
 	if wakeTimedOut(context.Background(), answer) || wakeTimedOut(expired, answer) {
 		t.Fatal("an answer the agent sent back was retried because a deadline was also in the chain")
 	}
+	stale := fmt.Errorf("%w: %w", context.DeadlineExceeded, ports.ErrModelLoginChanged)
+	if wakeTimedOut(expired, stale) || promptWakeRetryable(stale) {
+		t.Fatal("a login change must wait for a new selection")
+	}
 	if !wakeTimedOut(context.Background(), fmt.Errorf("load: %w", context.DeadlineExceeded)) {
 		t.Fatal("AO's own deadline was not retried")
 	}

@@ -8,6 +8,8 @@ import { useUiStore } from "../stores/ui-store";
 import { ReviewerSelect } from "./ReviewerSelect";
 import { ReviewerPicker } from "./ReviewerPicker";
 import { AgentModelField } from "./settings/ProjectAgentRoleControls";
+import { cloudModelCatalogQueryPrefix } from "../hooks/useCloudModelCatalog";
+import { providerConnectionsKey } from "../hooks/useProviderConnections";
 import type { AgentModelCatalog } from "../hooks/useAgentModelsQuery";
 
 vi.mock("../hooks/useCloudCp", () => ({
@@ -16,11 +18,17 @@ vi.mock("../hooks/useCloudCp", () => ({
 
 function renderPicker(harness: string, models: AgentModelCatalog["models"], props: Partial<ComponentProps<typeof ReviewerPicker>> = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-	client.setQueryData(["agent-models", harness, ""], { agentId: harness, selectionMode: "catalog", models });
 	client.setQueryData(["settings"], {});
-	if (props.cloudOrgId) client.setQueryData(["cloud-agent-models", "https://cp.test", "user", props.cloudOrgId, harness, "", ""], {
-		source: "worker", models: models.map((item) => ({ id: item.id, displayName: item.label, default: item.isDefault })),
-	});
+	if (props.cloudOrgId) {
+		const connection = { provider: harness, id: "saved", updatedAt: "2026-10-10T00:00:00Z", label: "default", validationState: "valid" };
+		client.setQueryData(providerConnectionsKey("https://cp.test", "user"), [connection]);
+		const prefix = cloudModelCatalogQueryPrefix("https://cp.test", "user", props.cloudOrgId, harness);
+		client.setQueryData([...prefix, connection.id, connection.updatedAt], {
+			source: "worker", models: models.map((item) => ({ id: item.id, displayName: item.label, default: item.isDefault })),
+		});
+	} else {
+		client.setQueryData(["agent-models", harness, ""], { agentId: harness, selectionMode: "catalog", models });
+	}
 	const onConfigChange = vi.fn();
 	render(<QueryClientProvider client={client}><ReviewerPicker
 		ariaLabel="Reviewer" value={harness} defaultHarness={harness} projectId="project"

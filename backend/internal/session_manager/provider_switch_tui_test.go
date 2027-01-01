@@ -265,6 +265,11 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 		Workspace: &fakeWorkspace{}, Store: store, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
 		LookPath: func(string) (string, error) { return "/bin/true", nil }})
 
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-b")
+	stale := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "opus", ModelLoginRevision: "login-a"}
+	if err := m.SwitchTUIProvider(ctx, rec.ID, stale); !errors.Is(err, ports.ErrModelLoginChanged) || agent.restoreCalls != 0 || agent.launchCalls != 0 {
+		t.Fatalf("stale login started a switch: restores=%d launches=%d err=%v", agent.restoreCalls, agent.launchCalls, err)
+	}
 	same := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "Sonnet", PermissionMode: domain.PermissionModeDefault}
 	if err := m.SwitchTUIProvider(ctx, rec.ID, same); !errors.Is(err, domain.ErrProviderAlreadyActive) {
 		t.Fatalf("unchanged settings = %v, want already_active", err)

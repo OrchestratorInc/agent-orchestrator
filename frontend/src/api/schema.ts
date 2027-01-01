@@ -8974,6 +8974,8 @@ export interface components {
             metadata?: {
                 [key: string]: string;
             };
+            modelAccountScope?: string;
+            modelLoginRevision?: string;
             models: components["schemas"]["AgentModelInfo"][];
             providers?: string[];
             refreshError?: string;
@@ -11102,6 +11104,8 @@ export interface components {
             fastMode?: null | boolean;
             idempotencyKey: string;
             model?: string;
+            /** @description Opaque revision of the local Claude model selection. Omit for a manually entered model. */
+            modelLoginRevision?: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             planMode?: null | boolean;
@@ -11744,6 +11748,8 @@ export interface components {
             /** @enum {string} */
             mode?: "tui" | "chat";
             model?: string;
+            /** @description Opaque revision of the local Claude model selection. Omit for a manually entered model. */
+            modelLoginRevision?: string;
             projectId: string;
             taskPreparation?: string;
         };
@@ -13361,6 +13367,8 @@ export interface components {
             idempotencyKey?: string;
             message?: components["schemas"]["SendConversationMessageRequest"];
             model?: string;
+            /** @description Opaque revision of the local Claude model selection. Omit for a manually entered model. */
+            modelLoginRevision?: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             queueWhenBusy?: boolean;
@@ -14916,6 +14924,8 @@ export interface components {
             /** @enum {string} */
             mode?: "tui" | "chat";
             model?: string;
+            /** @description Opaque revision of the local Claude model selection. Omit for a manually entered model. */
+            modelLoginRevision?: string;
         };
         SetTurnAutoResumeRequest: {
             enabled: null | boolean;
@@ -15259,6 +15269,8 @@ export interface components {
             /** @enum {string} */
             mode?: "chat" | "tui";
             model?: string;
+            /** @description Opaque revision of the local Claude model selection. Omit for a manually entered model. */
+            modelLoginRevision?: string;
             parentSessionId?: string;
             projectId?: string;
             prompt?: string;

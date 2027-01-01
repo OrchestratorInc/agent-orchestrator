@@ -224,6 +224,44 @@ func TestSessionRoundTripsOpenCodeHarnessVersions(t *testing.T) {
 	}
 }
 
+func TestClaudeOpeningRevisionSurvivesQueuedRetry(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		s := newTestStore(t)
+		ctx := t.Context()
+		seedProject(t, s, "mer")
+		rec := sampleRecord("mer")
+		rec.Harness = domain.HarnessClaudeCode
+		rec.IsTaskPreparation = prepared
+		rec.ProvisionState = domain.SessionProvisionProvisioning
+		if !prepared {
+			rec.Metadata.ModelLoginRevision = "original"
+		}
+		saved, err := s.CreateSession(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prepared {
+			rec.IsTaskPreparation = false
+			rec.Metadata.ModelLoginRevision = "original"
+			if ok, err := s.PromoteTaskPreparation(ctx, saved.ID, rec); err != nil || !ok {
+				t.Fatalf("promote: %v %v", ok, err)
+			}
+		}
+		stale, _, err := s.GetSession(ctx, saved.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale.Metadata.ModelLoginRevision = "replacement"
+		if err := s.UpdateSession(ctx, stale); err != nil {
+			t.Fatal(err)
+		}
+		got, ok, err := s.GetSession(ctx, saved.ID)
+		if !ok || err != nil || got.Metadata.ModelLoginRevision != "original" {
+			t.Fatalf("prepared=%v saved=%q ok=%v err=%v", prepared, got.Metadata.ModelLoginRevision, ok, err)
+		}
+	}
+}
+
 func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

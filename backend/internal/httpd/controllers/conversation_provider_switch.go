@@ -68,8 +68,9 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 		req.IdempotencyKey = "fresh:" + message.ClientMessageID
 	}
 	request := domain.ProviderSwitchRequest{
-		ResetContext:  resetContext,
-		TargetHarness: domain.AgentHarness(req.TargetHarness), IdempotencyKey: req.IdempotencyKey,
+		ModelLoginRevision: req.ModelLoginRevision,
+		ResetContext:       resetContext,
+		TargetHarness:      domain.AgentHarness(req.TargetHarness), IdempotencyKey: req.IdempotencyKey,
 		Model:    capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
@@ -271,6 +272,10 @@ func catalogEfforts(catalog ports.AgentModelCatalog) []string {
 var switchCatalogLookupLimit = 3 * time.Second
 
 func writeProviderSwitchError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, ports.ErrModelLoginChanged) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MODEL_LOGIN_CHANGED", ports.ErrModelLoginChanged.Error(), nil)
+		return
+	}
 	var refusal *domain.ProviderSwitchError
 	if !errors.As(err, &refusal) {
 		writeConversationError(w, r, err)

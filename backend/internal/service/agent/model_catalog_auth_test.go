@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -114,6 +114,16 @@ func TestSignInRequiredCatalogCarriesAuthCode(t *testing.T) {
 	}
 }
 
+func queueCachedModels(t *testing.T, svc *Service, catalog ports.AgentModelCatalog) {
+	t.Helper()
+	svc.modelCallMu.Lock()
+	generation := svc.nextModelGeneration()
+	svc.modelCallMu.Unlock()
+	if err := svc.saveCatalog(t.Context(), "", queuedCatalog(catalog), generation, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSignedOutSavedAccountKeepsCatalogUntilSignIn(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -135,7 +145,7 @@ func TestSignedOutSavedAccountKeepsCatalogUntilSignIn(t *testing.T) {
 					t.Fatalf("initial catalog = %#v, error = %v", initial, err)
 				}
 				wantModels = initial.Models
-				svc.requeueCatalog("", initial)
+				queueCachedModels(t, svc, initial)
 			}
 			svc.SetSavedDefaultLaunchEnv(func(context.Context, domain.AgentHarness) (map[string]string, error) {
 				return nil, fmt.Errorf("saved account: %w", ports.ErrAgentAccountDefaultUnusable)
@@ -151,8 +161,12 @@ func TestSignedOutSavedAccountKeepsCatalogUntilSignIn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("signed-out account returned an error instead of a catalog: %v", err)
 			}
-			if !reflect.DeepEqual(catalog.Models, wantModels) || catalog.WarningCode != ports.ModelCatalogWarningAuthRequired || catalog.Warning == "" {
-				t.Fatalf("catalog = %#v, want the saved models with a sign-in warning", catalog)
+			saved, found, readErr := svc.cachedCatalog(ctx, "claude-code", "")
+			if readErr != nil || !found || !reflect.DeepEqual(saved.Catalog.Models, wantModels) {
+				t.Fatalf("signed out cache = %#v, error = %v", saved, readErr)
+			}
+			if len(catalog.Models) != 0 || catalog.WarningCode != ports.ModelCatalogWarningAuthRequired || catalog.Warning == "" {
+				t.Fatalf("catalog = %#v, want models hidden with a sign-in warning", catalog)
 			}
 			if catalog.RefreshState != "idle" || catalog.RefreshError != "" || catalog.RetryAt != nil || catalog.RefreshRecommended || catalog.Stale {
 				t.Fatalf("signed-out catalog is still loading or retrying: %#v", catalog)
@@ -162,7 +176,7 @@ func TestSignedOutSavedAccountKeepsCatalogUntilSignIn(t *testing.T) {
 			}
 			assertIdleWithoutRetries(t, cache, "claude-code")
 			read, err := svc.Models(ctx, "claude-code", "", false)
-			if err != nil || !reflect.DeepEqual(read.Models, wantModels) || read.WarningCode != ports.ModelCatalogWarningAuthRequired || read.RefreshState != "idle" {
+			if err != nil || len(read.Models) != 0 || read.WarningCode != ports.ModelCatalogWarningAuthRequired || read.RefreshState != "idle" {
 				t.Fatalf("cache-first read = %#v, error = %v; want the persisted sign-in state", read, err)
 			}
 		})
@@ -180,40 +194,179 @@ func TestSavedAccountLookupErrorStillFailsModelRevalidation(t *testing.T) {
 	}
 }
 
+func TestClaudeCatalogPollsWhileAnExternalLoginIsRediscovered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		discoverer := successfulModelDiscoverer()
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, &fakeModelCache{}, discoverer)
+		if _, err := svc.RevalidateModels(t.Context(), "claude-code", ""); err != nil {
+			t.Fatal(err)
+		}
+		discoverer.version = "new-login"
+		discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "new-model"}}
+		discoverer.delay = 5 * time.Second
+		for read := range 2 {
+			got, err := svc.ModelCatalog(t.Context(), "claude-code", "", false)
+			if err != nil || (read == 0 && (got.RefreshState != "refreshing" || !reflect.DeepEqual(modelIDs(got), []string{"model-one"}))) ||
+				(read == 1 && (got.RefreshState != "queued" || len(got.Models) != 0)) {
+				t.Errorf("while rediscovering: state=%s models=%v err=%v", got.RefreshState, modelIDs(got), err)
+			}
+			synctest.Wait()
+			time.Sleep(3 * time.Second)
+		}
+		synctest.Wait()
+		got, err := svc.ModelCatalog(t.Context(), "claude-code", "", false)
+		if err != nil || got.RefreshState != "idle" || !reflect.DeepEqual(modelIDs(got), []string{"new-model"}) || discoverer.discoverCalls.Load() != 2 {
+			t.Fatalf("after rediscovery: state=%s models=%v err=%v discoveries=%d", got.RefreshState, modelIDs(got), err, discoverer.discoverCalls.Load())
+		}
+	})
+}
+
+func TestModelInvalidationCancelsObsoletePass(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		discoverer := successfulModelDiscoverer()
+		discoverer.delay = 5 * time.Second
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, &fakeModelCache{}, discoverer)
+		ctx := t.Context()
+		done := make(chan ports.AgentModelCatalog, 1)
+		go func() {
+			got, err := svc.ModelCatalog(ctx, "cursor", "", true)
+			if err != nil {
+				t.Error(err)
+			}
+			done <- got
+		}()
+		synctest.Wait()
+		discoverer.version = "B"
+		svc.InvalidateModelCatalogs("cursor")
+		synctest.Wait()
+		discoverer.version = "v1"
+		discoverer.delay = 100 * time.Millisecond
+		discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "new-A"}}
+		start := time.Now()
+		svc.InvalidateModelCatalogs("cursor")
+		got := <-done
+		synctest.Wait()
+		if elapsed := time.Since(start); elapsed != discoverer.delay {
+			t.Errorf("refresh after A-B-A took %v, want %v", elapsed, discoverer.delay)
+		}
+		if !reflect.DeepEqual(modelIDs(got), []string{"new-A"}) || discoverer.discoverCalls.Load() != 3 || discoverer.successfulCalls.Load() != 1 {
+			t.Fatalf("models=%v attempts=%d completions=%d", modelIDs(got), discoverer.discoverCalls.Load(), discoverer.successfulCalls.Load())
+		}
+	})
+}
+
+func TestModelInvalidationDuringDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		warm bool
+		err  error
+	}{
+		{name: "first load"},
+		{name: "late auth failure", warm: true, err: ports.ErrAgentModelDiscoveryCredentialRejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				discoverer := &switchingDiscoverer{binaryAwareDiscoverer: &binaryAwareDiscoverer{
+					fakeModelDiscoverer: successfulModelDiscoverer(), configVersion: "before",
+				}}
+				svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, &fakeModelCache{}, discoverer)
+				ctx := t.Context()
+				if tc.warm {
+					if _, err := svc.RevalidateModels(ctx, "cursor", ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+				blocked, release := make(chan struct{}), make(chan struct{})
+				discoverer.err = tc.err
+				discoverer.duringDiscover = func() {
+					close(blocked)
+					<-release
+				}
+				results := make(chan ports.AgentModelCatalog, 2)
+				load := func() {
+					catalog, err := svc.ModelCatalog(ctx, "cursor", "", true)
+					if err != nil {
+						t.Error(err)
+					}
+					results <- catalog
+				}
+				go load()
+				<-blocked
+				discoverer.configVersion = "after"
+				discoverer.err = nil
+				discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "after", Label: "After"}}
+				svc.InvalidateModelCatalogs("cursor")
+				go load()
+				synctest.Wait()
+				if tc.warm {
+					queued, ok, err := svc.cachedCatalog(ctx, "cursor", "")
+					if err != nil || !ok || queued.RefreshState != "queued" || queued.Generation != svc.modelInvalidatedAt["cursor"] {
+						t.Errorf("while obsolete discovery is blocked: saved=%+v ok=%v err=%v", queued, ok, err)
+					}
+				}
+				close(release)
+				for range 2 {
+					if got := <-results; got.Warning != "" || !reflect.DeepEqual(modelIDs(got), []string{"after"}) {
+						t.Errorf("refresh returned obsolete result: %+v", got)
+					}
+				}
+				synctest.Wait()
+				saved, ok, err := svc.cachedCatalog(ctx, "cursor", "")
+				if err != nil || !ok || saved.RefreshState != "idle" || saved.RetryCount != 0 || !reflect.DeepEqual(modelIDs(saved.Catalog), []string{"after"}) {
+					t.Fatalf("after login: saved=%+v ok=%v err=%v", saved, ok, err)
+				}
+				want := int32(2)
+				if tc.warm {
+					want++
+				}
+				if got := discoverer.discoverCalls.Load(); got != want {
+					t.Fatalf("discoveries = %d, want %d including one after login", got, want)
+				}
+			})
+		})
+	}
+}
+
 // After a login, the cached rejection must disappear immediately instead of
 // lingering until the background rediscovery finishes.
 func TestInvalidateModelCatalogsClearsAuthWarningAndRediscovers(t *testing.T) {
-	cache := &fakeModelCache{}
-	discoverer := &fakeModelDiscoverer{version: "v1", err: wrapAuthError(ports.ErrAgentModelDiscoveryCredentialRejected, "Anthropic rejected the credential"), catalog: ports.AgentModelCatalog{
-		SelectionMode: ports.ModelSelectionCatalog,
-		Models:        []ports.AgentModelInfo{{ID: "opus", Label: "Opus"}},
-	}}
-	svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, cache, discoverer)
-	if catalog, err := svc.Models(context.Background(), "claude-code", "", true); err != nil || catalog.WarningCode == "" {
-		t.Fatalf("setup catalog = %+v, err = %v", catalog, err)
-	}
-
-	discoverer.mu.Lock()
-	discoverer.err = nil
-	discoverer.catalog = ports.AgentModelCatalog{
-		SelectionMode: ports.ModelSelectionCatalog,
-		Models:        []ports.AgentModelInfo{{ID: "claude-opus-5-5", Label: "Claude Opus 5.5"}},
-		Source:        "provider",
-	}
-	discoverer.mu.Unlock()
-	svc.InvalidateModelCatalogs("claude-code")
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		record, ok, _ := cache.GetAgentModelCatalog(context.Background(), "claude-code", "")
-		var catalog ports.AgentModelCatalog
-		if ok && json.Unmarshal([]byte(record.CatalogJSON), &catalog) == nil &&
-			catalog.Warning == "" && catalog.WarningCode == "" && len(catalog.Models) == 1 && catalog.Models[0].ID == "claude-opus-5-5" {
-			return
+	synctest.Test(t, func(t *testing.T) {
+		cache := &fakeModelCache{}
+		discoverer := &fakeModelDiscoverer{version: "v1", err: wrapAuthError(ports.ErrAgentModelDiscoveryCredentialRejected, "Anthropic rejected the credential"), catalog: ports.AgentModelCatalog{
+			SelectionMode: ports.ModelSelectionCatalog,
+			Models:        []ports.AgentModelInfo{{ID: "opus", Label: "Opus"}},
+		}}
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, cache, discoverer)
+		if catalog, err := svc.Models(t.Context(), "claude-code", "", true); err != nil || catalog.WarningCode == "" {
+			t.Fatalf("setup catalog = %+v, err = %v", catalog, err)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("invalidation did not clear the auth warning and rediscover the catalog")
+
+		discoverer.delay = time.Second
+		discoverer.err = nil
+		discoverer.catalog = ports.AgentModelCatalog{
+			SelectionMode: ports.ModelSelectionCatalog,
+			Models:        []ports.AgentModelInfo{{ID: "claude-opus-5-5", Label: "Claude Opus 5.5"}},
+			Source:        "provider",
+		}
+
+		svc.InvalidateModelCatalogs("claude-code")
+
+		queued, err := svc.ModelCatalog(t.Context(), "claude-code", "", false)
+		if err != nil || queued.Warning != "" || queued.WarningCode != "" || queued.RefreshState != "queued" || queued.RetryAt != nil || len(queued.Models) != 0 {
+			t.Fatalf("while rediscovering: catalog = %+v, err = %v", queued, err)
+		}
+		synctest.Wait()
+		picker, err := svc.Models(t.Context(), "claude-code", "", false)
+		if err != nil || picker.RefreshState != "queued" || len(picker.Models) != 0 {
+			t.Fatalf("persisted queue exposed old choices: %+v, %v", picker, err)
+		}
+		time.Sleep(discoverer.delay)
+		synctest.Wait()
+		saved, ok, err := svc.cachedCatalog(t.Context(), "claude-code", "")
+		if err != nil || !ok || saved.RefreshState != "idle" || saved.Catalog.Warning != "" || saved.Catalog.WarningCode != "" || !reflect.DeepEqual(modelIDs(saved.Catalog), []string{"claude-opus-5-5"}) {
+			t.Fatalf("after rediscovery: saved=%+v ok=%v err=%v", saved, ok, err)
+		}
+	})
 }
 
 // Exercise the real discoverer and shared cache together: a failure supplies
@@ -336,6 +489,11 @@ func TestExpiredClaudeLoginKeepsOnlyItsOwnSavedModels(t *testing.T) {
 				svc.listModelsForRenewedClaudeLogin(context.Background())
 			}
 			signIn(tc.config, tc.token, time.Now().Add(-time.Hour))
+			saved, ok, err := svc.cachedCatalog(t.Context(), "claude-code", "")
+			if err != nil || !ok {
+				t.Fatalf("catalog before expiry: %v, %v", ok, err)
+			}
+			queueCachedModels(t, svc, saved.Catalog)
 			got, err := svc.Models(context.Background(), "claude-code", "", true)
 			if err != nil || got.WarningCode != ports.ModelCatalogWarningAuthExpired {
 				t.Fatalf("after expiry = %#v, %v; want the expired-login code", got, err)
@@ -459,4 +617,136 @@ func (e testAuthError) Unwrap() error { return e.kind }
 
 func wrapAuthError(kind error, message string) error {
 	return testAuthError{kind: kind, message: message}
+}
+
+type delayedInvalidationCache struct {
+	*fakeModelCache
+	resume chan struct{}
+}
+
+func (c *delayedInvalidationCache) ListAgentModelCatalogsByAgent(ctx context.Context, agentID string) ([]ports.CachedAgentModelCatalog, error) {
+	<-c.resume
+	return c.fakeModelCache.ListAgentModelCatalogsByAgent(ctx, agentID)
+}
+
+func TestOpenCodeV2TimedOutRefreshHidesSupersededAuthWarning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const agentID = "opencode-v2"
+		cache := &delayedInvalidationCache{fakeModelCache: &fakeModelCache{}, resume: make(chan struct{})}
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent(agentID, "OpenCode 2", nil)}, cache, successfulModelDiscoverer())
+		ctx := t.Context()
+		catalog := ports.AgentModelCatalog{AgentID: agentID, Warning: "old login", WarningCode: "auth_required", Models: []ports.AgentModelInfo{{ID: "saved"}}}
+		if err := svc.saveCatalog(ctx, "", catalog, svc.nextModelGeneration(), 0); err != nil {
+			t.Fatal(err)
+		}
+		for range cap(svc.discoverySlots) {
+			svc.discoverySlots <- struct{}{}
+		}
+		defer func() {
+			close(cache.resume)
+			for range cap(svc.discoverySlots) {
+				<-svc.discoverySlots
+			}
+			synctest.Wait()
+		}()
+		svc.InvalidateModelCatalogs(agentID)
+		queued, err := svc.ModelCatalog(ctx, agentID, "", false)
+		if err != nil || queued.RefreshState != "queued" || queued.WarningCode != "" {
+			t.Fatalf("read returned %+v, %v", queued, err)
+		}
+		pending, err := svc.RefreshModels(ctx, agentID, "", false, true)
+		if err != nil || pending.RefreshState != "refreshing" || pending.WarningCode != "" || pending.Warning != "" || !reflect.DeepEqual(modelIDs(pending), []string{"saved"}) {
+			t.Fatalf("refresh restored obsolete state: %+v, %v", pending, err)
+		}
+	})
+}
+
+func TestClaudeRevisionChecksTheWarmCatalogAndLateDiscovery(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", t.TempDir())
+	for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
+		t.Setenv(key, "")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		discoverer := successfulModelDiscoverer()
+		cache := &fakeModelCache{}
+		agent := string(domain.HarnessClaudeCode)
+		var login atomic.Value
+		login.Store("A")
+		service := func() *Service {
+			svc := newService([]agentregistry.HarnessAgent{harnessAgent(agent, "Claude Code", nil)}, cache, discoverer)
+			svc.SetSavedDefaultLaunchEnv(func(context.Context, domain.AgentHarness) (map[string]string, error) {
+				return map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": login.Load().(string)}, nil
+			})
+			return svc
+		}
+		svc := service()
+		first, err := svc.RevalidateModels(ctx, agent, "")
+		if err != nil || first.ModelLoginRevision == "" {
+			t.Fatalf("first: %v, %v", first, err)
+		}
+		synctest.Wait()
+		svc = service()
+		login.Store("B")
+		discoverer.delay = 5 * time.Second
+		discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "only-B"}}
+		for range 2 {
+			got, err := svc.ModelCatalog(ctx, agent, "", false)
+			if err != nil || got.RefreshState != "queued" || len(got.Models) != 0 {
+				t.Fatalf("during replacement: %v, %v", got, err)
+			}
+			synctest.Wait()
+		}
+		login.Store("A")
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		got, err := svc.Models(ctx, agent, "", false)
+		if err != nil || len(got.Models) != 0 {
+			t.Fatalf("late B published: %v, %v", got, err)
+		}
+		discoverer.mu.Lock()
+		discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "current-A"}}
+		discoverer.mu.Unlock()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		got, err = svc.Models(ctx, agent, "", false)
+		if err != nil || got.ModelLoginRevision != first.ModelLoginRevision || !reflect.DeepEqual(modelIDs(got), []string{"current-A"}) || discoverer.discoverCalls.Load() != 3 {
+			t.Fatalf("recovered A: %v err=%v discoveries=%d", got, err, discoverer.discoverCalls.Load())
+		}
+		synctest.Wait()
+		login.Store("")
+		discoverer.signOut()
+		got, err = svc.ModelCatalog(ctx, agent, "", false)
+		if err != nil || len(got.Models) != 0 || got.RefreshState != "queued" {
+			t.Fatalf("logout: %v err=%v", got, err)
+		}
+		synctest.Wait()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		for range 3 {
+			got, err = svc.ModelCatalog(ctx, agent, "", false)
+			if err != nil || len(got.Models) != 0 || got.ModelLoginRevision != "" || got.WarningCode != ports.ModelCatalogWarningAuthRequired || got.RefreshState != "idle" || got.RefreshRecommended {
+				t.Fatalf("signed out: %v err=%v", got, err)
+			}
+			synctest.Wait()
+		}
+		if calls := discoverer.discoverCalls.Load(); calls != 4 {
+			t.Fatalf("unexpected logout retries: %d listings", calls)
+		}
+		login.Store("C")
+		discoverer.signIn(ports.AgentModelInfo{ID: "recovered-C"})
+		got, err = svc.ModelCatalog(ctx, agent, "", false)
+		if err != nil || got.RefreshState != "queued" {
+			t.Fatalf("new login: %v err=%v", got, err)
+		}
+		synctest.Wait()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		got, err = svc.ModelCatalog(ctx, agent, "", false)
+		if err != nil || !reflect.DeepEqual(modelIDs(got), []string{"recovered-C"}) || got.ModelLoginRevision == "" || discoverer.discoverCalls.Load() != 5 {
+			t.Fatalf("new login: %v err=%v", got, err)
+		}
+	})
 }

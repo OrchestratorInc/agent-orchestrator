@@ -72,9 +72,13 @@ import {
 import { awaitsFirstCheck, rememberKnownAgents, withKnownAgents } from "../lib/known-agents";
 import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
+	agentModelCatalogRevision,
+	agentModelLoginRevision,
 	agentModelEffortsQueryOptions,
 	agentModelsQueryKey,
 	agentModelsQueryOptions,
+	invalidateAgentModelCatalogs,
+	isRefreshingCatalog,
 	modelCatalogAuthIssue,
 	refreshAgentModels,
 	revalidateAgentModels,
@@ -115,6 +119,7 @@ type CreateTaskInput = {
 	model?: string;
 	/** A Cloud task's custom model endpoint (modelConnectionId): model is one of its models. */
 	modelConnectionId?: string;
+	modelLoginRevision?: string;
 	effort?: string;
 	mode?: "chat" | "tui";
 	approvalMode?: ApprovalMode;
@@ -163,10 +168,11 @@ function cancelTaskPreparation(token: string, hostId?: string): void {
 const EARLY_AGENT_DELAY_MS = 400;
 
 /** The agent choices a send and an early start both give the host. */
-function agentSelectionBody(input: Pick<CreateTaskInput, "agent" | "model" | "effort" | "mode" | "approvalMode" | "accountId" | "fastMode" | "autoCompactWindow">) {
+function agentSelectionBody(input: Pick<CreateTaskInput, "agent" | "model" | "modelLoginRevision" | "effort" | "mode" | "approvalMode" | "accountId" | "fastMode" | "autoCompactWindow">) {
 	return {
 		agent: input.agent,
 		...(input.model ? { model: input.model } : {}),
+		...(input.modelLoginRevision ? { modelLoginRevision: input.modelLoginRevision } : {}),
 		...(input.effort !== undefined ? { effort: input.effort } : {}),
 		...(input.mode ? { mode: input.mode } : {}),
 		...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
@@ -307,6 +313,7 @@ export type LaunchReplay = {
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
 	/** The Cloud endpoint the send ran on; absent when it ran on none. */
 	modelConnectionId?: string;
+	modelLoginRevision?: string;
 	folder?: string;
 };
 
@@ -662,6 +669,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					prompt: input.brief,
 					displayName,
 					model: input.model,
+					...(input.modelLoginRevision ? { modelLoginRevision: input.modelLoginRevision } : {}),
 					...(input.effort ? { effort: input.effort } : {}),
 					...(input.mode ? { mode: input.mode } : {}),
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
@@ -952,6 +960,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 	});
 	// A read that is off still holds this computer's saved catalog, which a cloud task does not run.
 	const localCatalog = localCatalogInUse ? localModelCatalogQuery.data : undefined;
+	const localClaude = !isCloudProject && selectedAgent === "claude-code";
+	const claudeLogin = localClaude ? agentModelLoginRevision(queryClient, selectedAgent, hostId) : 0;
+	const claudePending = localClaude && (localCatalog?.refreshState === "queued" || localModelCatalogQuery.isPending ||
+		(localModelCatalogQuery.isFetching && localModelCatalogQuery.dataUpdatedAt === 0));
+	const claudeFailed = localClaude && (localCatalog?.warningCode === "auth_required" ||
+		(!localCatalog?.models.length && (localCatalog?.refreshState === "error" || (claudeLogin > 0 && localModelCatalogQuery.isError))));
+	const withholdClaude = claudePending || claudeFailed;
+	const claudeScope = localClaude && localCatalog && !withholdClaude
+		? localCatalog.modelAccountScope || localCatalog.modelLoginRevision || localCatalog.inputFingerprint || String(claudeLogin) : undefined;
 	// A model chosen for one Cloud server, account or organization may not exist on
 	// another, so a change of any of them starts over; values that arrive while the
 	// composer loads are not a change. A new credential for an agent drops only
@@ -959,7 +976,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// a change: their choices stay, and the next Cloud project is compared with
 	// the last one.
 	const previousCloudIdentity = useRef<readonly string[] | undefined>(undefined);
-	const cloudCredentialScopes = useRef<Record<string, string>>({});
+	const credentialScopes = useRef<Record<string, string>>({});
 	useEffect(() => {
 		const identity = [projectId ?? "", cloudBaseUrl, cloudUserId, cloudOrg?.id ?? ""];
 		const previous = previousCloudIdentity.current;
@@ -968,14 +985,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 		if (isCloudProject) previousCloudIdentity.current = identity;
 		if (identityChanged) {
 			setAgentDrafts({});
-			cloudCredentialScopes.current = {};
+			credentialScopes.current = {};
 		}
 		let credentialChanged = false;
-		if (isCloudProject && selectedAgent && cloudConnectionsQuery.data !== undefined) {
-			const scope = JSON.stringify([selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
-			const previousScope = cloudCredentialScopes.current[selectedAgent];
+		if (claudeScope !== undefined || (isCloudProject && selectedAgent && cloudConnectionsQuery.data !== undefined)) {
+			const key = localClaude ? JSON.stringify([hostId, selectedAgent]) : selectedAgent;
+			const scope = claudeScope ?? JSON.stringify([selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
+			const previousScope = credentialScopes.current[key];
 			credentialChanged = previousScope !== undefined && previousScope !== scope;
-			cloudCredentialScopes.current[selectedAgent] = scope;
+			credentialScopes.current[key] = scope;
 			if (credentialChanged) {
 				setAgentDrafts((current) => {
 					if (!Object.prototype.hasOwnProperty.call(current, selectedAgent)) return current;
@@ -993,7 +1011,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setEffortTouched(false);
 		setFastMode(false);
 		setAutoCompactWindow(undefined);
-	}, [cloudBaseUrl, cloudConnectionsQuery.data, cloudOrg?.id, cloudUserId, isCloudProject, projectId, selectedAgent, selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
+	}, [claudeScope, localClaude, hostId, cloudBaseUrl, cloudConnectionsQuery.data, cloudOrg?.id, cloudUserId, isCloudProject, projectId, selectedAgent, selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
 	// Local picks name this computer's models, which a Cloud worker may not run,
 	// and Cloud picks name the account's, which this computer may not. Moving
 	// between a local and a Cloud project parks the picks of the project left,
@@ -1042,7 +1060,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			localCatalog?.validatedAt ?? "",
 		],
 		queryFn: () => revalidateAgentModels(selectedAgent, modelScope, hostId),
-		enabled: selectedAgent !== "" && localCatalog?.refreshRecommended === true,
+		enabled: selectedAgent !== "" && !claudePending && localCatalog?.refreshRecommended === true,
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
 	});
@@ -1071,7 +1089,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// with the fix in place. A cloud task never runs on this computer's login,
 	// so its composer never asks for it.
 	const modelAuthIssue = !isCloudProject && revalidationWarning === undefined ? modelCatalogAuthIssue(localCatalog) : undefined;
-	useModelCatalogAuthRecovery(selectedAgent, hostId, modelAuthIssue);
+	useModelCatalogAuthRecovery(isCloudProject ? "" : selectedAgent, hostId, modelAuthIssue);
 	// Settings → Harness → Models picks the models a picker offers, for Cloud
 	// tasks too: a switched-off model is left out of the Cloud catalog as well.
 	const { models: localOfferedModels } = useOfferedModels(selectedAgent, localCatalog?.models, {
@@ -1103,7 +1121,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// A model the project pins that the account's list lacks (Codex lists only the
 	// models an account offers) stays selectable, with a note, rather than reading
 	// as a bare id with no row behind it. The agent still decides at launch (#5679).
-	const unlistedProjectModel = !isCloudProject && localCatalog && isConcreteModelID(projectModelForSelectedAgent) &&
+	const unlistedProjectModel = !isCloudProject && !withholdClaude && localCatalog && isConcreteModelID(projectModelForSelectedAgent) &&
 		!offeredModels.some((item) => item.id === projectModelForSelectedAgent)
 		? projectModelForSelectedAgent
 		: "";
@@ -1183,6 +1201,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: "";
 	// A harness on its own endpoint opens on the endpoint's default model, else its first.
 	const endpointDefaultOption = endpointCatalog?.models.find((item) => item.default && selectableModels.some((option) => option.id === item.id))?.id ?? "";
+	const localOpenCode = !isCloudProject && (selectedAgent === "opencode" || selectedAgent === "opencode-v2");
 	const rememberedModelIsValid =
 		namesModel(rememberedModel) &&
 		!cloudModelUnavailable(rememberedModel) &&
@@ -1220,7 +1239,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// model, else the model its Cloud orchestrator runs now.
 	const defaultModelForSelectedAgent =
 		(settingsModelIsValid ? settingsDefault.model : "") ||
-		(rememberedModelIsValid ? rememberedModel : "") ||
+		// Keep a missing OpenCode pick visible for correction instead of
+		// substituting the first model while the catalog changes.
+		(rememberedModelIsValid || (localOpenCode && isConcreteModelID(rememberedModel)) ? rememberedModel : "") ||
 		(projectModelIsValid ? projectModelForSelectedAgent : "") ||
 		(orchestratorModelIsValid ? orchestratorModelForSelectedAgent : "") ||
 		cloudStartOption ||
@@ -1235,8 +1256,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject ? projectModeForSelectedAgent : "") ||
 		(catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
 		(catalogUsesModes ? catalogPick : "");
-	const selectedModel = model || (modelTouched ? (catalogUsesModes ? "" : catalogPick) : defaultModelForSelectedAgent);
-	const selectedMode = mode || (modelTouched ? (catalogUsesModes ? catalogPick : "") : defaultModeForSelectedAgent);
+	const selectedModel = withholdClaude ? "" : model || (modelTouched ? (catalogUsesModes ? "" : catalogPick) : defaultModelForSelectedAgent);
+	const selectedMode = withholdClaude ? "" : mode || (modelTouched ? (catalogUsesModes ? catalogPick : "") : defaultModeForSelectedAgent);
 	const selectedModelOrMode = (selectedModel || selectedMode).trim();
 	const projectModelOrMode = projectModelForSelectedAgent || projectModeForSelectedAgent;
 	// An untouched Settings default is left for the daemon to apply, so one the
@@ -1254,6 +1275,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const modelFromSettings = settingsModelShown && !daemonSeesProjectModel;
 	const cloudStartShown = cloudStartOption !== "" && !modelTouched && selectedModel === cloudStartOption &&
 		!rememberedModelIsValid && !projectModelIsValid && !orchestratorModelIsValid;
+	const listedClaude = localClaude && localCatalog?.models.some((item) => item.id === selectedModelOrMode);
+	const modelLoginRevision = listedClaude ? localCatalog?.modelLoginRevision : undefined;
+	// A picked catalog row that vanishes during rediscovery is never a custom entry.
+	const [claudePick, setClaudePick] = useState<{ hostId?: string; id: string }>();
+	const removedClaudePick = localClaude && modelTouched && !listedClaude && selectedModelOrMode !== "" &&
+		claudePick?.id === selectedModelOrMode && claudePick.hostId === hostId;
 	const requestedModel = modelFromSettings || cloudStartShown ? undefined : isCloudProject
 		// A cloud task sends the model shown; Default sends none.
 		? (namesModel(selectedModelOrMode) ? selectedModelOrMode : undefined)
@@ -1325,22 +1352,23 @@ export function useTaskLaunch({ projectId, hostId }: {
 		settings?.defaultSessionMode === "chat" &&
 		!(chatHarnesses ?? []).includes(selectedAgent);
 	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
-	const effortNeedsChatLaunch = !isCloudProject &&
-		(selectedAgent === "opencode" || selectedAgent === "opencode-v2" || selectedAgent === "grok");
+	const effortNeedsChatLaunch = localOpenCode || (!isCloudProject && selectedAgent === "grok");
 	const launchWillBeChat = isChatOnlyAgent(selectedAgent) ||
 		(!requiresTuiFallback && settings?.defaultSessionMode === "chat");
 	const effortBlockedForLaunch = effortNeedsChatLaunch && !launchWillBeChat;
 	const selectedCatalogModel = catalogModels.find((item) => item.id === selectedModel);
-	const effortProbeModel = !isCloudProject && !effortBlockedForLaunch && modelScope === "" &&
-		(selectedAgent === "opencode" || selectedAgent === "opencode-v2") &&
+	// A saved snapshot is for display only. Wait for the daemon before
+	// asking the CLI about a model which may already have disappeared.
+	const catalogFailed = localOpenCode && (localModelCatalogQuery.isError || localCatalog?.refreshState === "error" || modelAuthIssue === "required");
+	const checkingCatalog = localOpenCode && !catalogFailed && (localModelCatalogQuery.dataUpdatedAt === 0 || isRefreshingCatalog(localCatalog));
+	const effortProbeModel = localOpenCode && !checkingCatalog && !catalogFailed && !effortBlockedForLaunch && modelScope === "" &&
 		selectedCatalogModel !== undefined && !selectedCatalogModel.isDefault &&
 		selectedCatalogModel.efforts === undefined
 		? selectedModel
 		: "";
-	const modelEffortsQuery = useQuery({
-		...agentModelEffortsQueryOptions(selectedAgent, modelScope, effortProbeModel, hostId),
-		enabled: effortProbeModel !== "",
-	});
+	const revision = localOpenCode ? agentModelCatalogRevision(queryClient, selectedAgent, localCatalog, hostId) : "";
+	const probe = agentModelEffortsQueryOptions(selectedAgent, modelScope, effortProbeModel, revision, hostId);
+	const modelEffortsQuery = useQuery(probe);
 	const effortCatalogModels = useMemo(() => {
 		const efforts = modelEffortsQuery.data;
 		if (!efforts || effortProbeModel === "" || selectedModel !== effortProbeModel) return catalogModels;
@@ -1349,8 +1377,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: item);
 	}, [catalogModels, effortProbeModel, modelEffortsQuery.data, selectedModel]);
 	const resetEffortForModel = useCallback(
-		(value: string) => setEffort(effortTouched ? value : undefined),
-		[effortTouched],
+		(value: string) => {
+			if (!localOpenCode) setEffort(effortTouched ? value : undefined);
+		},
+		[effortTouched, localOpenCode],
 	);
 	const { selected: effortModel, effortChoices, unverifiedEfforts } = useModelTuning({
 		models: cloudEffortsUnknown ? undefined : effortCatalogModels,
@@ -1377,7 +1407,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		effortModel.efforts.includes(defaultEffortForSelectedAgent);
 	const resolvedEffort = effort !== undefined
 		? effort
-		: ((defaultEffortSupported ? defaultEffortForSelectedAgent : "") || cloudDefaultEffort);
+		: ((defaultEffortSupported || localOpenCode ? defaultEffortForSelectedAgent : "") || cloudDefaultEffort);
 	// A refreshed Freebuff catalog can remove a rung without changing the selected model.
 	const selectedEffort = resolvedEffort && resolvedEffort !== "default" && (!freebuffEffortsKnown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : "";
 	const inheritedEffortForAgent = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
@@ -1503,9 +1533,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const cloudAgentWithdrawnText = cloudAgentWithdrawn && cloudOffering.loaded ? t("move.cloudAgentUnsupported", { agent: selectedAgentLabel }) : undefined;
 	const cloudAgentSignedOut = !cloudAgentWithdrawn && isCloudProject && cloudConnectionsQuery.isSuccess && selectedAgent !== "" &&
 		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection && !endpointConnection;
+	const checkingChoice = claudePending || checkingCatalog || (effortProbeModel !== "" && (modelEffortsQuery.isPending || modelEffortsQuery.isFetching));
+	const probeFailed = effortProbeModel !== "" && modelEffortsQuery.isError;
+	const missingModel = removedClaudePick || localOpenCode && isConcreteModelID(selectedModel) && selectedModel !== unlistedProjectModel &&
+		(!selectedCatalogModel || !isModelSelectable(selectedCatalogModel));
+	// Undefined capabilities are unknown. Only an advertised list (including
+	// an empty one) can disprove a choice. Keep the pick until the user edits it.
+	const incompatibleEffort = localOpenCode && !effortBlockedForLaunch && selectedEffort !== "" &&
+		effortModel?.efforts !== undefined && !effortOptions.includes(selectedEffort);
+	const checkFailed = claudeFailed || catalogFailed || probeFailed;
+	const localChoiceError = checkFailed ? t("newTask.modelCheckUnavailable", { agent: selectedAgentLabel })
+		: checkingChoice ? undefined
+		: missingModel ? t("newTask.selectedModelUnsupported")
+		: incompatibleEffort ? t("newTask.selectedEffortUnsupported")
+		: undefined;
 	// An omitted agent or failed permission probe must still reach daemon admission
 	// and its default-Chat-to-TUI fallback once initial discovery settles.
 	const canSubmit =
+		!checkingChoice && !localChoiceError &&
 		hostConnected &&
 		Boolean(projectId) &&
 		!cloudCatalogLoading &&
@@ -1533,9 +1578,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Scratchpad never reads a project, but its disabled query still sees an entry
 	// another view cached under the same key, so that entry's error is not its own.
 	const projectError = isCloudProject || isStandalone ? undefined : projectQuery.error;
-	const remoteLoadError = !hostId ? (projectError instanceof Error ? projectError.message : (settings === undefined ? settingsError : undefined) ?? standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
+	const loadError = !hostId ? (projectError instanceof Error ? projectError.message : (settings === undefined ? settingsError : undefined) ?? standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
 			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
+	// Keep the sign-in action available when authentication caused discovery to fail.
+	const remoteLoadError = loadError ?? (modelAuthIssue === "required" ? undefined : localChoiceError);
 	const refreshSelectedModels = useCallback(async () => {
 		if (isCloudProject && endpointId) {
 			// The endpoint's models: the control plane asks the endpoint again.
@@ -1547,7 +1594,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// computer only when the answer still points here.
 			if (!cloudCatalogAgent || !cloudOrg?.id) return;
 			const result = await cloudModelCatalogQuery.refetch();
-			if (result.data || !listsLocalModelsForCloud(cloudModelCatalogGap(result.error), selectedAgent, modelScope)) return;
+			if (!result || result.data || !listsLocalModelsForCloud(cloudModelCatalogGap(result.error), selectedAgent, modelScope)) return;
 		}
 		const refreshed = await refreshAgentModels(selectedAgent, modelScope, hostId);
 		queryClient.setQueryData(agentModelsQueryKey(selectedAgent, modelScope, hostId), refreshed);
@@ -1571,7 +1618,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const showModelNotice = Boolean(modelAuthIssue) && !loginRenewsItself;
 	// Reading the list again can clear a failed or stale read, not a model the
 	// account's own list lacks: that one is changed in the picker or settings.
-	const modelWarningRetries = !(isCloudProject && cloudCatalog !== undefined &&
+	const modelWarningRetries = !checkingChoice && !(isCloudProject && cloudCatalog !== undefined &&
 		(cloudModelUnavailable(selectedModelOrMode) || projectModelUnavailable));
 	const modelWarning = isCloudProject
 		? cloudAgentSignedOut
@@ -1585,7 +1632,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			onLogin={startAgentLogin}
 			onRetry={refreshSelectedModels}
 		/>
-	) : modelAuthIssue ? undefined : modelWarningText;
+	) : modelAuthIssue ? undefined : modelWarningText ?? (checkingChoice ? t("settings.models.loading") : undefined);
 	// An endpoint that takes over the harness, or replaces its endpoint, runs
 	// only the models it lists: a pick from the list before it starts over on
 	// the endpoint's default.
@@ -1645,6 +1692,28 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// delegate payload follow the same rule.
 	const launchEffort = (mode: TaskLaunchOptions["interfaceMode"]) =>
 		mode === "tui" && effortNeedsChatLaunch ? undefined : requestedEffort;
+
+	// Attachments and the one automatic capability retry can outlive the
+	// selection checked at render. Never replay that payload across discovery.
+	const checkLaunchCatalog = () => {
+		if (!localOpenCode && !localClaude) return;
+		const catalog = queryClient.getQueryState<typeof localCatalog>(agentModelsQueryKey(selectedAgent, modelScope, hostId));
+		const result = effortProbeModel ? queryClient.getQueryState(probe.queryKey) : undefined;
+		if (localClaude) {
+			if (claudeLogin !== agentModelLoginRevision(queryClient, selectedAgent, hostId) || catalog?.data?.refreshState === "queued" ||
+				catalog?.data?.warningCode === "auth_required" || modelLoginRevision !== undefined &&
+				(modelLoginRevision !== catalog?.data?.modelLoginRevision || !catalog?.data?.models.some((item) => item.id === selectedModelOrMode)) ||
+				(localCatalog?.inputFingerprint && localCatalog.inputFingerprint !== catalog?.data?.inputFingerprint)) {
+				throw new TaskCreateError(t("newTask.modelCheckUnavailable", { agent: selectedAgentLabel }), "MODEL_CAPABILITIES_UNAVAILABLE");
+			}
+			return;
+		}
+		if (catalog?.status !== "success" || isRefreshingCatalog(catalog.data) || catalog.data?.refreshState === "error" ||
+			agentModelCatalogRevision(queryClient, selectedAgent, catalog.data, hostId) !== revision ||
+			(effortProbeModel && (result?.status !== "success" || result.fetchStatus !== "idle" || result.data !== modelEffortsQuery.data))) {
+			throw new TaskCreateError(t("newTask.modelCheckUnavailable", { agent: selectedAgentLabel }), "MODEL_CAPABILITIES_UNAVAILABLE");
+		}
+	};
 
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files, folder }: TaskLaunchOptions = {}): Promise<string> => {
@@ -1716,6 +1785,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const taskEndpointId = replay ? replay.modelConnectionId
 				: request.agent ? usableHarnessConnection(customConnections, request.agent)?.id : undefined;
 			if (taskEndpointId) request.modelConnectionId = taskEndpointId;
+			if (!isCloudProject && request.agent === "claude-code") {
+				const revision = replay ? replay.modelLoginRevision : modelLoginRevision;
+				if (revision) request.modelLoginRevision = revision;
+			}
 			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
 			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
 			if (requestRef.current?.payload !== payload) {
@@ -1723,6 +1796,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
 			let sessionId: string;
+			checkLaunchCatalog();
 			try {
 				sessionId = await createTask(createRequest);
 			} catch (err) {
@@ -1730,6 +1804,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// retry once; the same request id cannot create a second session.
 				if (!(err instanceof TaskCreateError) || err.code !== "MODEL_CAPABILITIES_UNAVAILABLE") throw err;
 				await refreshSelectedModels().catch(() => undefined);
+				checkLaunchCatalog();
 				try {
 					sessionId = await createTask(createRequest);
 				} catch (retryErr) {
@@ -1788,15 +1863,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 			if (submittedPreparation && taskPreparationRef.current !== submittedPreparation) cancelTaskPreparation(submittedPreparation, hostId);
 			let message = err instanceof Error ? err.message : t("newTask.unableToStart");
 			if (err instanceof TaskCreateError) {
-				if (err.code === "UNSUPPORTED_MODEL") {
-					if (!modelTouched && catalogDefaultOption) {
+				if (err.code === "MODEL_LOGIN_CHANGED" && !isCloudProject) {
+					void invalidateAgentModelCatalogs(queryClient, "claude-code", hostId);
+				} else if (err.code === "UNSUPPORTED_MODEL") {
+					if (!localOpenCode && !modelTouched && catalogDefaultOption) {
 						if (catalogUsesModes) setMode(catalogDefaultOption);
 						else setModel(catalogDefaultOption);
 						setModelTouched(true);
 						message = t("newTask.savedModelUnsupported", { defaultValue: "The saved model is unavailable. The agent default is selected. Review it and start again." });
 					} else message = t("newTask.selectedModelUnsupported", { defaultValue: "The selected model is unavailable. Choose another model before starting." });
 				} else if (err.code === "UNSUPPORTED_EFFORT") {
-					if (!effortTouched) {
+					if (!localOpenCode && !effortTouched) {
 						setEffort(effortModel?.defaultEffort ?? "");
 						setEffortTouched(true);
 						message = t("newTask.savedEffortUnsupported", { defaultValue: "The saved effort is unavailable. The agent default is selected. Review it and start again." });
@@ -1857,6 +1934,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		? JSON.stringify(agentSelectionBody({
 			agent: selectedAgent as CreateTaskInput["agent"],
 			model: requestedModel,
+			modelLoginRevision,
 			effort: launchEffort(submitMode),
 			mode: submitMode,
 			approvalMode: launchApproval,
@@ -2081,6 +2159,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		launchSnapshot: (): LaunchReplay => ({
 			agent: selectedAgent || undefined,
 			model: requestedModel,
+			modelLoginRevision,
 			effort: requestedEffort,
 			approvalMode: launchApproval,
 			mode: submitMode,
@@ -2107,7 +2186,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		canSubmit,
 		isSubmitting,
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
-		error,
+		error: localChoiceError ? undefined : error,
 		status,
 		errorAction: errorAction === "update-agent" && agentUpdate ? {
 			label: agentUpdate.starting ? t("newTask.updatingAgent") : t("newTask.updateAgent"),
@@ -2137,8 +2216,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 			},
 		} : errorAction === "free-cloud-used" && cloudOrg?.id ? freeCloudTrialAction(cloudOrg.id) : undefined,
 		remoteLoadError,
+		remoteLoadErrorAction: !loadError && remoteLoadError && checkFailed ? {
+			label: t("newTask.modelNotice.retry"),
+			onClick: () => {
+				if (probeFailed) void modelEffortsQuery.refetch({ cancelRefetch: false });
+				else if (localModelCatalogQuery.isError) void localModelCatalogQuery.refetch({ cancelRefetch: false });
+				else void refreshSelectedModels().catch(() => undefined);
+			},
 		// "Set one up in Settings" gets the way there. A remote host's agents are set up on that host.
-		remoteLoadErrorAction: !hostId && remoteLoadError === t("newTask.noReadyAgent") ? {
+		} : !hostId && remoteLoadError === t("newTask.noReadyAgent") ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
 			onClick: () => openGlobalSettings("harness", { harnessView: isCloudProject ? "cloud" : "local", preserveProject: true }),
 		} : undefined,
@@ -2172,9 +2258,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 					? localModelCatalogQuery.isFetching && localModelCatalogQuery.data === undefined
 					: cloudModelCatalogQuery.isFetching && cloudCatalog === undefined),
 			onModelChange: (value: string) => {
+				if (localClaude) {
+					setClaudePick(localCatalog?.models.some((item) => item.id === value) ? { hostId, id: value } : undefined);
+				}
 				setModel(value);
 				setMode("");
 				setModelTouched(true);
+				// OpenCode keeps an explicit pick visible for correction while the
+				// new model's levels are being checked.
+				if (localOpenCode) return;
 				// Effort levels are per-model, so a level the newly chosen model
 				// does not advertise has to be dropped rather than carried over. A
 				// cloud model Cloud's catalog does not list may still take it. The

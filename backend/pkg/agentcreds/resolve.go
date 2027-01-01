@@ -314,3 +314,14 @@ func claudeConfigDir(opts ResolveOptions) (string, error) {
 	}
 	return filepath.Abs(dir)
 }
+
+// ClaudeLoginRevision identifies the selected credential without checking authorization.
+func ClaudeLoginRevision(ctx context.Context, dir string, env map[string]string) string {
+	opts := (ResolveOptions{AllowKeychain: true, WorkingDir: dir, CommandEnv: env}).WithClaudeSettings(ctx)
+	provider, ok := ResolveProvider("", opts)
+	if !ok {
+		return ""
+	}
+	credential, _ := ResolveLocal(ctx, provider, opts)
+	return credential.LoginRevision()
+}

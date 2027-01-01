@@ -91,6 +91,7 @@ func (m *Manager) LaunchColdChatSwitch(
 		m.augmentAgentRuntimeEnv(agent, env)
 	}
 	return start(ctx, ChatStart{
+		CurrentClaudeEnv:        m.currentClaudeEnv(targetRec),
 		SessionID:               rec.ID,
 		ProjectID:               rec.ProjectID,
 		Kind:                    rec.Kind,

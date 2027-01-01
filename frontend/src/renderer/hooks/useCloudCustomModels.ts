@@ -43,7 +43,7 @@ export function customModelSuggestions(connection: CloudCpCustomModelConnection)
 }
 
 export function useCloudCustomModels(orgId: string | undefined, enabled = true) {
-	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
 	const queryClient = useQueryClient();
 	// The connections are the signed-in user's own, so another user in the same
 	// organization never reads them from the cache.

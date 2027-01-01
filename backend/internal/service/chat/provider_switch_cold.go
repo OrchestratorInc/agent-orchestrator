@@ -250,6 +250,7 @@ func (s *Service) coldSwitchProvider(
 
 		targetCfg := cloneStartConfig(base)
 		targetCfg.Harness = request.TargetHarness
+		targetCfg.ModelLoginRevision = request.ModelLoginRevision
 		targetCfg.ProviderConversationID = ""
 		targetCfg.ReconnectOnly = false
 		targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{

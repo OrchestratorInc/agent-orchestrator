@@ -249,11 +249,13 @@ func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controller
 
 // Controller drives one Chat session.
 type Controller struct {
-	sessionID    domain.SessionID
-	reviewID     string
-	conversation domain.ConversationRecord
-	generation   string
-	harness      domain.AgentHarness
+	loginRevision     string
+	checkOpeningLogin func(context.Context) error
+	sessionID         domain.SessionID
+	reviewID          string
+	conversation      domain.ConversationRecord
+	generation        string
+	harness           domain.AgentHarness
 	// workspacePath is the worktree whose files are snapshotted before each turn
 	// and restored by a rollback.
 	workspacePath string
@@ -2673,7 +2675,11 @@ func (c *Controller) dispatch(
 	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
-	ref, err := c.conv.SendTurn(ctx, msg)
+	var ref ports.ChatTurnRef
+	err := c.verifyOpeningLogin(ctx)
+	if err == nil {
+		ref, err = c.conv.SendTurn(ctx, msg)
+	}
 	if err != nil {
 		c.cancelSnapshot()
 		waitBaseline()
@@ -2784,6 +2790,9 @@ func (c *Controller) dispatch(
 		// ACP reports no separate acceptance, so its pickup ends at this start.
 		c.reportDispatched(clientIDs...)
 	}
+	c.mu.Lock()
+	c.checkOpeningLogin = nil
+	c.mu.Unlock()
 	if len(followers) > 0 {
 		if err := c.store.CompleteQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, followers, ref.ProviderTurnID, "", c.now()); err != nil {
 			failFollowers("batch provider acceptance could not be recorded: " + err.Error())
@@ -2929,6 +2938,16 @@ func excerptDeliveryMessage(msg ports.ChatUserMessage) ports.ChatUserMessage {
 	msg.Content = content
 	msg.Text += fallback.String()
 	return msg
+}
+
+func (c *Controller) verifyOpeningLogin(ctx context.Context) error {
+	c.mu.Lock()
+	check := c.checkOpeningLogin
+	c.mu.Unlock()
+	if check != nil {
+		return check(ctx)
+	}
+	return nil
 }
 
 // drain sends the next queued message now that the agent is free.
@@ -3120,6 +3139,9 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 			return err
 		}
 		break
+	}
+	if err := c.verifyOpeningLogin(ctx); err != nil {
+		return err
 	}
 	batch, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, true, take, c.now())
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
