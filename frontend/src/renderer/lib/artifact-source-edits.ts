@@ -184,7 +184,7 @@ export function removeSourceElement(source: string, target: SourceTarget): strin
 	return source.slice(0, start) + source.slice(end);
 }
 
-/** Whether an empty element is the same one in a newer source: its slide reads the same, or only its slide changed and has no other like it. */
+/** Whether an empty element is the same one in a newer source: its slide and its equals kept their places, or only its slide changed. */
 function keepsElement(older: string, newer: string, path: string): boolean {
 	const placed = [older, newer].map((source) => {
 		const doc = new DOMParser().parseFromString(source, "text/html");
@@ -197,7 +197,10 @@ function keepsElement(older: string, newer: string, path: string): boolean {
 	});
 	const [was, now] = placed as [typeof placed[number], typeof placed[number]];
 	if (was.at < 0 || was.at !== now.at) return false;
-	if (was.slides[was.at] === now.slides[now.at]) return true;
+	if (was.slides[was.at] === now.slides[now.at]) {
+		const same = [was, now].map(({ slides }) => slides.flatMap((slide, index) => slide === was.slides[was.at] ? [index] : []).join());
+		return same[0] === same[1];
+	}
 	return was.start === now.start && was.alike === 1 && now.alike === 1 && was.slides.length === now.slides.length
 		&& was.slides.every((slide, index) => index === was.at || slide === now.slides[index]);
 }
