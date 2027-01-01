@@ -1048,6 +1048,8 @@ export interface CloudCpSession {
 	createdByUserId?: string;
 	/** The bot (Cloud key) that owns the session. */
 	ownerName?: string;
+	/** The orchestrator session this one reports to, always in the same project. Absent without one, and from older control planes. */
+	parentSessionId?: string;
 	/** The automation run the session was started for; such a session is shared only to watch, with teams and by link. */
 	automationRunId?: string;
 	/** What the session owns. Absent from older control planes. */
