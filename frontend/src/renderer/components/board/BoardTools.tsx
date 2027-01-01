@@ -40,6 +40,7 @@ export function BoardTools({ onHistory, onPicture, onTool, shape, tool }: {
 		<div
 			aria-label={t("artifacts.board.tools")}
 			className="board-tools editor-surface absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-var(--space-6))] -translate-x-1/2 flex-wrap items-center justify-center gap-0.5 rounded-(--radius-overlay) border p-1 shadow-(--shadow-popover)"
+			data-board-tools=""
 			role="toolbar"
 		>
 			{pick("select", t("artifacts.board.select"), "V", <MousePointer2 aria-hidden="true" className={icon} />)}

@@ -1,6 +1,6 @@
 import "./board.css";
-import { Background, ConnectionMode, EdgeToolbar, NodeToolbar, Position, ReactFlow, ReactFlowProvider, useReactFlow, useViewport, type Connection, type EdgeChangeset, type FinalConnectionState, type NodeChangeset, type Viewport } from "@xyflow/react";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { Background, ConnectionMode, ReactFlow, ReactFlowProvider, useReactFlow, useViewport, type Connection, type EdgeChangeset, type FinalConnectionState, type NodeChangeset, type Viewport } from "@xyflow/react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Minus, Plus } from "@/components/app-icons";
 import { BOARD_SHAPES, freshId, readBoard, writeBoard, writeEnd, type Board, type BoardChange, type BoardEdit, type BoardEnd, type BoardFields, type BoardItem, type BoardShape, type Point } from "../../lib/board-file";
@@ -423,6 +423,8 @@ function Canvas({ board, cameraKey, commit, label, onHandover, onHistory, pictur
 		setEditing(id);
 		if (id === null && !root.current?.contains(document.activeElement?.closest("[role=toolbar]") ?? null)) queueMicrotask(() => { if (document.activeElement === document.body) focusBoard(); });
 	}, [focusBoard]);
+	// The agent may remove the item whose words are being typed.
+	useEffect(() => { if (editing !== null && !byId.has(editing)) edit(null); }, [byId, edit, editing]);
 	const latest = useRef({ byId, commit, gripAt, pins, pull });
 	useLayoutEffect(() => { latest.current = { byId, commit, gripAt, pins, pull }; });
 	const actions = useMemo<BoardActions>(() => ({
@@ -547,6 +549,15 @@ function Canvas({ board, cameraKey, commit, label, onHandover, onHistory, pictur
 		for (const { data, id } of edges) all.set(id, { ...routeMiddle(data!.points), w: 0, h: 0 });
 		return all;
 	}, [edges, rects]);
+	const toolsAt = useMemo(() => {
+		const around = pickedArrow
+			? pickedArrow.data!.points.map(({ x, y }) => ({ x, y, w: 0, h: 0 }))
+			: picked.flatMap(({ id }) => rects.get(id) ?? []);
+		if (!around.length) return null;
+		const x = Math.min(...around.map((rect) => rect.x));
+		const y = Math.min(...around.map((rect) => rect.y));
+		return { x, y, w: Math.max(...around.map((rect) => rect.x + rect.w)) - x, h: Math.max(...around.map((rect) => rect.y + rect.h)) - y };
+	}, [picked, pickedArrow, rects]);
 	const selectionTools = <SelectionTools items={pickedItems} onDelete={remove} onDuplicate={duplicate} onSet={setAll} />;
 	return (
 		<BoardContext.Provider value={actions}>
@@ -637,13 +648,8 @@ function Canvas({ board, cameraKey, commit, label, onHandover, onHistory, pictur
 						zoomOnDoubleClick={false}
 					>
 						{picture ? null : <Background color="color-mix(in oklab, var(--foreground) 14%, transparent)" gap={24} size={1.5} />}
-						{readOnly || !picked.length ? null : (
-							<NodeToolbar isVisible={!moving && editing === null} nodeId={picked.map(({ id }) => id)} offset={28} position={Position.Top}>{selectionTools}</NodeToolbar>
-						)}
-						{readOnly || !pickedArrow || pull || editing !== null ? null : (
-							<EdgeToolbar alignY="bottom" edgeId={pickedArrow.id} isVisible x={routeMiddle(pickedArrow.data!.points).x} y={Math.min(...pickedArrow.data!.points.map(({ y }) => y)) - 16}>{selectionTools}</EdgeToolbar>
-						)}
 					</ReactFlow>
+					{readOnly || moving || pull || editing !== null || !toolsAt ? null : <ItemToolsPlace at={toolsAt} gap={pickedArrow ? 16 : 28}>{selectionTools}</ItemToolsPlace>}
 					{readOnly || tool === "select" || tool === "hand" ? null : <DrawLayer onDrawn={drawn} tool={tool} />}
 					{page && !picture ? <BoardComments page={page} rects={places} /> : null}
 					{readOnly ? null : (
@@ -663,6 +669,35 @@ function Canvas({ board, cameraKey, commit, label, onHandover, onHistory, pictur
 			</div>
 		</BoardContext.Provider>
 	);
+}
+
+const TOOLS_EDGE = 8;
+
+/** The picked items' tools: above them, under them where the top has no room, and always inside the board. */
+function ItemToolsPlace({ at, children, gap }: { at: Rect; children: ReactNode; gap: number }) {
+	const box = useRef<HTMLDivElement>(null);
+	const { x, y, zoom } = useViewport();
+	useLayoutEffect(() => {
+		const element = box.current!;
+		const stage = element.parentElement!;
+		const place = () => {
+			const { clientWidth: width, clientHeight: height } = stage;
+			const end = (stage.querySelector<HTMLElement>("[data-board-tools]")?.offsetTop ?? height) - TOOLS_EDGE;
+			const [left, top, right, bottom] = [x + at.x * zoom, y + at.y * zoom, x + (at.x + at.w) * zoom, y + (at.y + at.h) * zoom];
+			element.style.visibility = right < 0 || left > width || bottom < 0 || top > height ? "hidden" : "visible";
+			const over = top - gap - element.offsetHeight;
+			const under = bottom + gap;
+			const wanted = over >= TOOLS_EDGE || under + element.offsetHeight > end ? over : under;
+			element.style.left = `${Math.max(TOOLS_EDGE, Math.min((left + right - element.offsetWidth) / 2, width - element.offsetWidth - TOOLS_EDGE))}px`;
+			element.style.top = `${Math.max(TOOLS_EDGE, Math.min(wanted, end - element.offsetHeight))}px`;
+		};
+		place();
+		const observer = new ResizeObserver(place);
+		observer.observe(element);
+		observer.observe(stage);
+		return () => observer.disconnect();
+	}, [at, gap, x, y, zoom]);
+	return <div className="absolute z-10 w-max" ref={box}>{children}</div>;
 }
 
 function ZoomTools({ onFit }: { onFit: () => void }) {
