@@ -181,6 +181,7 @@ export type { InputResponse } from "../../../shared/cloud/conversation-types";
  * are meaningful without making the phone infer protocol-specific structures.
  */
 export type ActivityDetail = {
+	sentAt?: string;
 	text?: string;
 	textTruncated?: boolean;
 	command?: string;

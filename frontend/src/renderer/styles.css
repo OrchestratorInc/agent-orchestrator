@@ -670,7 +670,7 @@ html[data-ao-platform="darwin"][data-native-fullscreen] [data-artifact-fullscree
 	min-height: 2.25rem;
 	padding-inline: var(--space-2);
 }
-html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, [data-artifact-fullscreen-header], .workspace-topbar-actions) :is(button, a, input, select, textarea, label, form, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [title]) {
+html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, [data-artifact-fullscreen-header], .workspace-topbar-actions, [data-orchestrator-crumb]) :is(button, a, input, select, textarea, label, form, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [title]) {
 	-webkit-app-region: no-drag;
 }
 
@@ -1432,7 +1432,8 @@ html[data-window-translucent="true"] [data-orchestrators-list] {
 	padding-block: var(--space-1);
 }
 
-.settings-grouped-rows > * + * {
+.settings-grouped-rows > * + *,
+.settings-grouped-rows > fieldset > * + * {
 	border-top: 1px solid var(--color-border);
 }
 
@@ -1495,7 +1496,8 @@ button.settings-row-bar {
 	background-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
-[data-project-settings] .settings-grouped-rows > * + * {
+[data-project-settings] .settings-grouped-rows > * + *,
+[data-project-settings] .settings-grouped-rows > fieldset > * + * {
 	border-top-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
@@ -3114,10 +3116,17 @@ html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-ste
 }
 
 /* A step's boxes lift off the chat's canvas with a tint of the text colour, which reads
-   in light, dark and translucent windows alike. */
+   in light, dark and translucent windows alike. A reply's code blocks, diagrams and
+   tables take the same fill. */
 .activity-step-branch > *,
-.activity-file-inset > .chat-code {
+.activity-file-inset > .chat-code,
+.chat-md :is(.chat-code, [data-markdown="code-block"], [data-markdown="table-scroller"]) {
 	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--color-bg-primary));
+}
+
+/* A chip in a filled table steps up a tone, so it still reads on the fill. */
+.chat-md [data-markdown="table-scroller"]:not(.chat-reply-bubble *) :is(.bg-surface, :not(pre) > [data-markdown="code"]) {
+	background-color: var(--color-raised);
 }
 
 html[data-new-desktop-ui] .activity-row-toggle[data-step-open] {
@@ -3241,13 +3250,13 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream [data-markdown="a"] { @apply text-markdown-link underline decoration-markdown-link/45 underline-offset-2; }
 .chat-md-stream [data-markdown="blockquote"] { @apply my-2.5 border-l-2 border-border-strong pl-3 text-muted-foreground; }
 .chat-md-stream [data-markdown="hr"] { @apply my-3 border-border; }
-.chat-md-stream [data-markdown="table-scroller"] { @apply my-2.5 overflow-x-auto rounded-lg border border-border; }
+.chat-md-stream [data-markdown="table-scroller"] { @apply my-2.5 overflow-x-auto rounded-panel border border-border; }
 .chat-md-stream [data-markdown="table"] { @apply w-full border-collapse text-xs; }
 .chat-md-stream [data-markdown="thead"] { @apply bg-raised/40; }
 .chat-md-stream [data-markdown="th"] { @apply border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground; }
 .chat-md-stream [data-markdown="td"] { @apply border-b border-border/60 px-2.5 py-1.5 align-top; }
 .chat-md-stream :not(pre) > [data-markdown="code"] { @apply rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]; }
-.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-[var(--radius-panel)] border border-border bg-background; }
+.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-[var(--radius-panel)] border border-border; }
 .chat-md-stream [data-markdown="code-header"] { @apply flex min-h-10 items-center gap-2.5 pt-1 pr-2 pl-3 text-control leading-5 text-muted-foreground; }
 .chat-md-stream [data-markdown="code-block"] pre { @apply scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3; }
 .chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center; }
@@ -5272,6 +5281,25 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);
 }
 
+/* A quick reply under the orchestrator's message: an opaque fill with no outline.
+   The one it recommends is drawn as the person's own bubble: the bot's colour, white text. */
+.chat-quick-reply {
+	background: color-mix(in oklab, var(--foreground) 12%, var(--background));
+}
+
+.chat-quick-reply:not(:disabled):hover {
+	background: color-mix(in oklab, var(--foreground) 16%, var(--background));
+}
+
+.chat-quick-reply[data-recommended] {
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 82%, black);
+	color: #fff;
+}
+
+.chat-quick-reply[data-recommended]:not(:disabled):hover {
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 72%, black);
+}
+
 /* Under a bot's panel, the Summary sections that follow it (Artifacts, the
    account) read like the panel's own: the same small heading, and the same
    30px from one list to the next heading. Session Summaries are unchanged. */
@@ -5562,7 +5590,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
    lines sit on the bubble's fill, whether the block is a piece of its own, still
    being written, or part of a longer message. */
 [data-bubble-turn] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) .chat-code,
-[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble :is(.chat-code, [data-markdown="code-block"]) {
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble :is(.chat-code, [data-markdown="code-block"], [data-markdown="table-scroller"]) {
 	background: transparent;
 }
 
@@ -10464,7 +10492,8 @@ html[data-new-desktop-ui] .settings-grouped-rows {
 	border-radius: var(--radius-control);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .settings-grouped-rows > * + * {
+html[data-new-desktop-ui]:not([data-theme="light"]) .settings-grouped-rows > * + *,
+html[data-new-desktop-ui]:not([data-theme="light"]) .settings-grouped-rows > fieldset > * + * {
 	border-top-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
 }
 
@@ -11062,6 +11091,133 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar 
 	--canvas-pane-radius: 0px;
 	--canvas-tool-inset: 4px;
 	--canvas-tool-radius: max(5px, calc(var(--canvas-pane-radius) - var(--canvas-tool-inset)));
+}
+
+/* The slide toolbars hold the canvas's design controls (CanvasDesignBar). */
+.slide-deck__tools {
+	--canvas-tool-radius: var(--radius-control);
+}
+
+/* A slide deck's floating rail and toolbars. In a dark theme they sit well
+ * below the stage around them, near black, with a faint edge and their tools
+ * at full strength, so the slide stays the brightest thing on screen. */
+.editor-surface {
+	border-color: var(--color-border-overlay);
+	background-color: var(--color-overlay);
+	color: var(--color-foreground);
+}
+
+/* A slide's speaker notes, in their field under the stage and in the presenter view. */
+.slide-notes__text {
+	overflow-wrap: break-word;
+	white-space: break-spaces;
+}
+
+.slide-notes__text p:not(:last-child),
+.slide-notes__text > :is(ul, ol):not(:last-child) {
+	margin-block-end: 0.5em;
+}
+
+.slide-notes__text ul {
+	list-style: disc;
+	padding-inline-start: 1.5em;
+}
+
+.slide-notes__text ol {
+	list-style: decimal;
+	padding-inline-start: 1.5em;
+}
+
+.slide-notes__text b {
+	font-weight: 600;
+}
+
+/* Presenting with notes covers the whole window, so it is solid where the app is see-through. */
+.slide-show {
+	background-color: var(--solid-bg-primary, var(--color-bg-primary));
+}
+
+/* A spreadsheet's grid is IronCalc's own, in the app's type and colours. Its
+ * canvas reads the --palette-sheet ones, which SheetWorkbook sets as plain hex
+ * for the theme; its bars, tabs and menus give way to the app's. */
+.sheet-view .ic-widget {
+	--toolbar-height: 0px;
+	--navigation-height: 0px;
+	--formula-bar-height: 36px;
+}
+
+.sheet-view.ic-root {
+	--typography-font-family: var(--font-sans);
+	--typography-font-size: 13px;
+	--palette-grey-50: var(--color-interactive-hover);
+	--palette-grey-100: var(--color-interactive-hover);
+	--palette-grey-200: var(--color-interactive-hover);
+	--palette-grey-300: var(--color-border);
+	--palette-grey-400: var(--color-text-muted);
+	--palette-grey-500: var(--color-text-muted);
+	--palette-grey-600: var(--color-text-muted);
+	--palette-grey-700: var(--color-text-primary);
+	--palette-grey-800: var(--color-text-primary);
+	--palette-grey-900: var(--color-text-primary);
+	--palette-surface-elevated: var(--color-overlay);
+	--palette-surface-elevated-border: var(--color-border-overlay);
+	--palette-sheet-default-cell-font-family: var(--font-sans);
+	--palette-sheet-header-font: 500 12px var(--font-sans);
+	--palette-sheet-outline-editing-color: transparent;
+}
+
+.sheet-view :is(.ic-toolbar-wrapper, .ic-sheet-tab-bar-container, .ic-formula-bar-address, .ic-formula-bar-divider) {
+	display: none;
+}
+
+.sheet-view .ic-formula-bar-root {
+	border-top: 0;
+	border-bottom: 1px solid var(--color-border);
+	background: transparent;
+	color: var(--color-text-muted);
+	padding-inline: 92px 8px;
+}
+
+.sheet-view .ic-formula-bar-editor-wrapper::before {
+	position: absolute;
+	overflow: hidden;
+	color: var(--color-text-muted);
+	font-family: var(--font-sans);
+	font-size: var(--typography-font-size);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	inset: 0;
+	content: var(--sheet-hint);
+}
+
+.sheet-view .ic-formula-bar-editor-wrapper .ic-editor-container {
+	background: transparent;
+}
+
+.sheet-view .ironcalc-cell-handle {
+	width: 7px;
+	height: 7px;
+	border-radius: 9999px;
+	margin: -1px 0 0 -1px;
+}
+
+/* Leads to the library's own site, in English. */
+.sheet-view .ic-fh-link {
+	display: none;
+}
+
+.sheet-view__place {
+	top: 5px;
+	width: 80px;
+	height: 26px;
+}
+
+.sheet-view__tools {
+	bottom: 24px;
+	left: 50%;
+	max-width: calc(100% - 24px);
+	transform: translateX(-50%);
+	transition: translate var(--duration-quick) var(--ease-out);
 }
 
 /* The design canvas fills the rail panel, whose top edge runs just under the

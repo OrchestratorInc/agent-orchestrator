@@ -40,7 +40,9 @@ import {
 	getChatComposerMutation,
 	getChatInlineEditMutation,
 	prepareChatInlineEditDelivery,
+	readChatElicitationDraft,
 	readChatSessionDraft,
+	writeChatElicitationDraft,
 	writeChatInlineEdit,
 	writeChatComposerText,
 	writeChatExcerptReferences,
@@ -2578,6 +2580,65 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("😂")).toBeNull();
 		expect(screen.getByText("👍")).toBeInTheDocument();
 		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("leaves nothing in the chat after a reaction the orchestrator stays silent on", () => {
+		const createdAt = "2026-08-11T10:01:00Z";
+		const turn = (id: string) => ({ id, state: "completed" as const, requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt });
+		const said = (id: string, turnId: string, sequence: number, text: string) => ({ kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt });
+		const chat = (reply: string) => (
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace sessionRole="orchestrator" orchestratorV2 snapshot={{
+						...chatFixtureEmpty, latestSequence: 3, turns: [turn("t1"), turn("t2")],
+						items: [
+							said("answer", "t1", 1, "Deploying now."),
+							{ kind: "message", id: "reaction", turnId: "t2", sequence: 2, revision: 0, role: "user", origin: "human", text: "👍", streaming: false, createdAt,
+								content: [{ type: "excerpt", text: "Deploying now.", annotationId: "bot-reaction:1", sourceMessageId: "answer", sourceRevision: 0, snapshot: { version: 1, captureMode: "exact", rawText: "Deploying now.", sourceRange: { start: 0, end: 14, offsetUnit: "utf-16" } } }] },
+							said("reply", "t2", 3, reply),
+						],
+					}} excerptsEnabled onSend={vi.fn()} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>
+		);
+		const { rerender } = render(chat("[silent]"));
+		expect(document.querySelectorAll("[data-bubble-row]")).toHaveLength(1);
+		expect(document.querySelectorAll("[data-bubble-turn]")).toHaveLength(1);
+		expect(screen.getByText("👍").closest("[data-bubble-row]")).toHaveTextContent("Deploying now.");
+		rerender(chat("Type your approval to deploy."));
+		expect(screen.getByText("Type your approval to deploy.")).toBeVisible();
+	});
+
+	it("draws a Cloud reaction that joined running work on its message, and what was said to it", () => {
+		const createdAt = "2026-08-11T10:01:00Z";
+		const turn = (id: string, hasEventPrompt = false) => ({ id, hasEventPrompt, state: "completed" as const, requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt });
+		const said = (id: string, turnId: string, sequence: number, text: string) => ({ kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt });
+		const quote = { type: "excerpt", text: "Deploying now.", annotationId: "bot-reaction:1", sourceMessageId: "answer", sourceRevision: 0, snapshot: { version: 1 as const, captureMode: "exact" as const, rawText: "Deploying now.", sourceRange: { start: 0, end: 14, offsetUnit: "utf-16" as const } } };
+		const chat = (...answer: ReturnType<typeof said>[]) => (
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace sessionRole="orchestrator" orchestratorV2 snapshot={{
+						...chatFixtureEmpty, latestSequence: 6, turns: [turn("t1"), turn("t2", true)],
+						items: [
+							said("answer", "t1", 1, "Deploying now."),
+							{ kind: "message", id: "wake", turnId: "t2", sequence: 2, revision: 0, role: "user", origin: "automation", text: "CI finished", streaming: false, createdAt },
+							said("private", "t2", 3, "Checking the workers."),
+							{ kind: "activity", id: "reaction", turnId: "t2", sequence: 4, revision: 0, activityKind: "system", status: "completed", summary: "Steered: 👍", createdAt,
+								detail: { event: "steer", origin: "human", text: "👍", clientMessageId: "c1", content: [quote] } },
+							...answer,
+							said("reply", "t2", 6, "[silent]"),
+						],
+					}} excerptsEnabled onSend={vi.fn()} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>
+		);
+		const { rerender } = render(chat());
+		expect(screen.getByText("👍").closest("[data-bubble-row]")).toHaveTextContent("Deploying now.");
+		expect(document.querySelectorAll("[data-bubble-row]")).toHaveLength(1);
+		expect(screen.queryByText("Checking the workers.")).toBeNull();
+		rerender(chat(said("question", "t2", 5, "What would you change?")));
+		expect(screen.getByText("What would you change?")).toBeVisible();
+		expect(screen.queryByText("Checking the workers.")).toBeNull();
 	});
 
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
@@ -11620,5 +11681,184 @@ describe("activityRevealScrollDelta", () => {
 	});
 	it("leaves a row whose header is already in the upper half", () => {
 		expect(activityRevealScrollDelta({ top: 150, bottom: 174, height: 24 }, view, false)).toBe(0);
+	});
+});
+
+describe("ChatWorkspace elicitation draft lifecycle", () => {
+	const userInputActivity = (status: "pending" | "resolved"): ConversationActivity => ({
+		kind: "activity",
+		id: "input-1",
+		sequence: 100,
+		revision: 1,
+		turnId: "turn-1",
+		activityKind: "user_input",
+		status,
+		summary: "Choose a direction",
+		requestId: "input-1",
+		inputResponse: status === "resolved" ? { action: "accept", content: { question_0: "acp" } } : undefined,
+		detail: {
+			inputMode: "form",
+			message: "Choose a direction",
+			schema: {
+				type: "object",
+				properties: {
+					question_0: {
+						type: "string",
+						title: "Which harness?",
+						oneOf: [{ const: "acp", title: "ACP" }],
+					},
+				},
+			},
+		},
+		createdAt: "2026-08-24T00:00:00Z",
+	});
+
+	it("clears the saved draft when the request is resolved elsewhere", async () => {
+		const sessionId = "elicitation-clear-resolved";
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const running = structuredClone(chatFixture);
+		running.sessionId = sessionId;
+		running.turns = [{ ...running.turns[0]!, id: "turn-1", state: "running" }];
+		running.items = [...running.items, userInputActivity("pending")];
+
+		const view = render(<ChatWorkspace snapshot={running} settingsReady onResolveInput={vi.fn()} />);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+
+		const resolved = structuredClone(running);
+		resolved.items = resolved.items.map((item) =>
+			item.kind === "activity" && item.requestId === "input-1" ? userInputActivity("resolved") : item,
+		);
+		view.rerender(<ChatWorkspace snapshot={resolved} settingsReady onResolveInput={vi.fn()} />);
+
+		await waitFor(() => {
+			expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+		});
+	});
+
+	it("clears a draft saved after mount when the pending request resolves elsewhere", async () => {
+		const sessionId = "elicitation-saved-after-mount";
+		const running = structuredClone(chatFixture);
+		running.sessionId = sessionId;
+		running.turns = [{ ...running.turns[0]!, id: "turn-1", state: "running" }];
+		running.items = [...running.items, userInputActivity("pending")];
+
+		const view = render(<ChatWorkspace snapshot={running} settingsReady onResolveInput={vi.fn()} />);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+
+		const resolved = structuredClone(running);
+		resolved.items = resolved.items.map((item) =>
+			item.kind === "activity" && item.requestId === "input-1" ? userInputActivity("resolved") : item,
+		);
+		view.rerender(<ChatWorkspace snapshot={resolved} settingsReady onResolveInput={vi.fn()} />);
+
+		await waitFor(() => {
+			expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+		});
+	});
+
+	it("preserves a live elicitation draft while a saved snapshot is shown, then clears once live settled history arrives", async () => {
+		const sessionId = "elicitation-preserve-saved-copy";
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const settledWithoutPending = idleSnapshot({ ...chatFixtureSettled, sessionId });
+
+		const view = render(
+			<ChatWorkspace snapshot={settledWithoutPending} savedCopy settingsReady onResolveInput={vi.fn()} />,
+		);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+
+		view.rerender(
+			<ChatWorkspace snapshot={settledWithoutPending} savedCopy={false} settingsReady onResolveInput={vi.fn()} />,
+		);
+		await waitFor(() => {
+			expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+		});
+	});
+
+	it("preserves a live elicitation draft while older history is still paginated", async () => {
+		const sessionId = "elicitation-preserve-has-older";
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const settledWithoutPending = idleSnapshot({ ...chatFixtureSettled, sessionId });
+
+		const view = render(
+			<ChatWorkspace snapshot={settledWithoutPending} hasOlder settingsReady onResolveInput={vi.fn()} />,
+		);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+
+		view.rerender(
+			<ChatWorkspace snapshot={settledWithoutPending} hasOlder={false} settingsReady onResolveInput={vi.fn()} />,
+		);
+		await waitFor(() => {
+			expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+		});
+	});
+
+	it("preserves a live elicitation draft while a turn is running", () => {
+		const sessionId = "elicitation-preserve-running-turn";
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const runningWithoutPending = structuredClone(chatFixture);
+		runningWithoutPending.sessionId = sessionId;
+		runningWithoutPending.turns = [{ ...runningWithoutPending.turns[0]!, id: "turn-1", state: "running" }];
+
+		render(<ChatWorkspace snapshot={runningWithoutPending} settingsReady onResolveInput={vi.fn()} />);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+	});
+
+	it("restores the saved elicitation draft after retrying failed draft persistence", async () => {
+		const sessionId = "elicitation-retry-persistence";
+		const draftOwner = { sessionId, incarnation: "inc-1" };
+		writeChatElicitationDraft(draftOwner, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const pending = structuredClone(chatFixture);
+		pending.sessionId = sessionId;
+		pending.turns = [{ ...pending.turns[0]!, id: "turn-1", state: "running" }];
+		pending.items = [...pending.items, userInputActivity("pending")];
+
+		const originalGetItem = window.localStorage.getItem.bind(window.localStorage);
+		const getItemSpy = vi.spyOn(window.localStorage, "getItem").mockImplementation((key: string) => {
+			if (key.startsWith("ao.chat.draft")) {
+				throw new DOMException("SecurityError", "SecurityError");
+			}
+			return originalGetItem(key);
+		});
+		try {
+			render(<ChatWorkspace snapshot={pending} draftOwner={draftOwner} settingsReady onResolveInput={vi.fn()} />);
+			const radio = screen.getByRole("radio", { name: "ACP" }) as HTMLInputElement;
+			expect(radio.checked).toBe(false);
+		} finally {
+			getItemSpy.mockRestore();
+		}
+
+		act(() => {
+			window.dispatchEvent(new Event("focus"));
+		});
+		await waitFor(() => {
+			expect((screen.getByRole("radio", { name: "ACP" }) as HTMLInputElement).checked).toBe(true);
+		});
 	});
 });

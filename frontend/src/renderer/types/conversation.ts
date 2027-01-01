@@ -222,6 +222,19 @@ export interface ConversationTurn {
 	artifacts?: TurnArtifactChange[];
 	/** The agent's plan for this turn, or absent when it made none. */
 	plan?: ConversationPlan;
+	/** The replies the orchestrator offered with this turn's message; stale once the user wrote after `sequence`. */
+	quickReplies?: TurnQuickReplies;
+}
+
+export interface QuickReply {
+	label: string;
+	text: string;
+	recommended?: boolean;
+}
+
+export interface TurnQuickReplies {
+	replies: QuickReply[];
+	sequence: number;
 }
 
 /** How a file changed. The daemon's neutral names, not a provider's. */
@@ -798,6 +811,8 @@ export interface SystemEventDetail {
 	mentions?: TimelineMention[];
 	/** steer: the aside it started in a shared Cloud session, as on a message. */
 	asideId?: string;
+	/** steer: when it went to the agent, which may answer before the steer is recorded. */
+	sentAt?: string;
 	/** steer: the queued turns whose messages this steer carried into the running turn. */
 	providerInputSourceTurnIds?: string[];
 	/** steer: complete provider-neutral content copied from a promoted queue item. */
@@ -813,6 +828,10 @@ export interface SystemEventDetail {
 			selectedText?: string;
 		};
 		fileReference?: ChatFileReference;
+		annotationId?: string;
+		sourceMessageId?: string;
+		sourceRevision?: number;
+		snapshot?: ChatExcerptSnapshot;
 	}>;
 }
 

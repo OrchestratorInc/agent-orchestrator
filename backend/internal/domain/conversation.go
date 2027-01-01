@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // The durable conversation model for Chat-mode sessions.
@@ -670,6 +671,17 @@ type ConversationTurn struct {
 	// shell command. Nil for a turn AO did not watch from its start, or one that
 	// changed none. A pointer, as Diff is, so a turn stays comparable.
 	Artifacts *ConversationTurnArtifacts `json:"artifacts,omitempty"`
+	// QuickReplies are the one-click replies an orchestrator offered with this
+	// turn's message. Nil when it offered none.
+	QuickReplies *ConversationQuickReplies `json:"quickReplies,omitempty"`
+}
+
+// ConversationQuickReplies are the one-click replies offered with a turn's message.
+type ConversationQuickReplies struct {
+	Replies []quickreply.Reply `json:"replies"`
+	// Sequence is the conversation's latest sequence when they were offered: a
+	// message of the user's after it makes them stale.
+	Sequence int64 `json:"sequence"`
 }
 
 // ConversationTurnArtifacts is the set of session artifact files a turn changed.

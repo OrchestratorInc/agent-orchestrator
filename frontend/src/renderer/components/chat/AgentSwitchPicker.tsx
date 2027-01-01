@@ -36,7 +36,7 @@ import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { cn } from "../../lib/utils";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import type { ApprovalMode, TurnSettings } from "../../types/conversation";
-import { formatEffortLabel } from "../settings/EffortPicker";
+import { EffortMenuItems, formatEffortLabel } from "../settings/EffortPicker";
 import {
 	OptionMenu,
 	OptionMenuContent,
@@ -196,6 +196,7 @@ export interface PickerSource {
 	onPickModel?: (id: string) => void;
 	efforts: Array<{ value: string; label: string }>;
 	effort?: string;
+	unverifiedEfforts?: boolean;
 	onPickEffort?: (value: string) => void;
 	/** Resets the saved effort to the agent's default. */
 	onClearEffort?: () => void;
@@ -649,39 +650,62 @@ export function AgentModelPicker({
 		) : null,
 		// Ultracode lives in the effort's side menu, so it opens for Ultracode alone when there are no levels
 		// to pick (a starting agent's), and Ultracode stays reachable.
-		settable && !waiting && (source.efforts.length > 0 || source.ultracode !== undefined) ? (
+		settable && !waiting && (source.efforts.length > 0 || (source.effort && source.effort !== "default") || source.ultracode !== undefined) ? (
 			<OptionMenuSub key="effort" closeOnSelect>
-				<OptionMenuSubTrigger label={t("agentSwitch.effort")} value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? t("agentSwitch.defaultModel")} />
+				<OptionMenuSubTrigger
+					label={t("agentSwitch.effort")}
+					value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? (source.effort ? formatEffortLabel(source.effort, t) : t("agentSwitch.defaultModel"))}
+				/>
 				<OptionMenuSubContent align="end" sideOffset={10} className={SUB_CLASS}>
-					{source.efforts.map((choice) => (
-						<OptionMenuItem
-							key={choice.value}
-							active={choice.value === source.effort}
-							radio
-							disabled={!source.onPickEffort}
-							onSelect={() => {
+					{source.unverifiedEfforts ? (
+						<EffortMenuItems
+							value={!source.effort || source.effort === "default" ? "" : source.effort}
+							choices={source.efforts}
+							defaultValue=""
+							availability={source.onPickEffort ? "supported" : "unknown"}
+							unverified
+							agentId={shownHarness}
+							compact
+							onChange={(value) => {
 								markModelPick();
 								// Remembered in every chat, so a switch to this agent starts at it next time.
-								if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, choice.value);
-								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
+								if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, value);
+								if (value !== source.effort) source.onPickEffort?.(value);
 							}}
-							className="text-xs text-foreground"
-						>
-							{/* On its own span: the row's highlight would otherwise be clipped to the text. */}
-							<span className={isUltraEffort(choice.value) ? "ultra-text" : undefined}>{choice.label}</span>
-						</OptionMenuItem>
-					))}
-					{source.onClearEffort ? (
-						<OptionMenuItem
-							className="text-xs text-foreground"
-							onSelect={() => {
-								markModelPick();
-								source.onClearEffort?.();
-							}}
-						>
-							{t("settings.models.clearEffort")}
-						</OptionMenuItem>
-					) : null}
+						/>
+					) : (
+						<>
+							{source.efforts.map((choice) => (
+								<OptionMenuItem
+									key={choice.value}
+									active={choice.value === source.effort}
+									radio
+									disabled={!source.onPickEffort}
+									onSelect={() => {
+										markModelPick();
+										// Remembered in every chat, so a switch to this agent starts at it next time.
+										if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, choice.value);
+										if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
+									}}
+									className="text-xs text-foreground"
+								>
+									{/* On its own span: the row's highlight would otherwise be clipped to the text. */}
+									<span className={isUltraEffort(choice.value) ? "ultra-text" : undefined}>{choice.label}</span>
+								</OptionMenuItem>
+							))}
+							{source.onClearEffort ? (
+								<OptionMenuItem
+									className="text-xs text-foreground"
+									onSelect={() => {
+										markModelPick();
+										source.onClearEffort?.();
+									}}
+								>
+									{t("settings.models.clearEffort")}
+								</OptionMenuItem>
+							) : null}
+						</>
+					)}
 					{/* Claude Code's Ultracode works at any level, so it is a switch under them, not one of them. */}
 					{source.ultracode !== undefined ? (
 						<>

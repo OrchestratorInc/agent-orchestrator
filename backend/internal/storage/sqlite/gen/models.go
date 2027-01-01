@@ -205,6 +205,7 @@ type AppSetting struct {
 	StandaloneDefault                 string
 	BrowserScripts                    bool
 	BackgroundCI                      bool
+	MoreArtifacts                     bool
 }
 
 type Automation struct {
@@ -526,6 +527,7 @@ type ConversationTurn struct {
 	ReasoningEffort                string
 	UsageLimitArmVersion           int64
 	UsageLimitRequiresVerification int64
+	QuickRepliesJson               string
 }
 
 type DeletedSessionAccountUsage struct {

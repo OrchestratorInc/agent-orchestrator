@@ -1,10 +1,11 @@
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../chat/types";
-import { cloudConversationSnapshot as projectCloudConversation } from "../../../shared/cloud/conversation";
+import { assistantDeltaText, cloudConversationSnapshot as projectCloudConversation, eventPayload } from "../../../shared/cloud/conversation";
 import type { ScriptRun } from "../../../shared/cloud/script-runs";
 import { namesCloudModel } from "../../../shared/models/agent-model-choices";
 import { cloudAgentLabel } from "./agents";
 import { effortLabel } from "../modelEffort";
 import { readCloudRenderRef } from "../chat/renderFrameModel";
+import { reuseUnchangedRows } from "../chat/snapshot";
 import { cloudDelivery } from "./turnLifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 export { cloudPlan, cloudTurnDiff, cloudUsage, promptAuthorName, showsConversation, CHAT_BRANCH_ACTIVATED_EVENT } from "../../../shared/cloud/conversation";
@@ -189,6 +190,46 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		controller: { state: session.isTerminated ? "stopped" : active ? "busy" : delivery.state === "open" ? "ready" : delivery.reason === "paused" ? "hibernated" : "connecting" },
 	};
 }
+export function cloudConversationProjector(session: CloudSession, options: CloudSnapshotOptions & { now: number }) {
+	let previous: { events: readonly CloudClientEvent[]; snapshot: ConversationSnapshot } | undefined;
+	return (events: readonly CloudClientEvent[]): ConversationSnapshot => {
+		const extended = previous && extendReply(previous.snapshot, previous.events, events);
+		const snapshot = extended ?? reuseUnchangedRows(previous ? [previous.snapshot] : [], cloudConversationSnapshot(session, events, options));
+		previous = { events, snapshot };
+		return snapshot;
+	};
+}
+
+function extendReply(snapshot: ConversationSnapshot, previous: readonly CloudClientEvent[], events: readonly CloudClientEvent[]): ConversationSnapshot | undefined {
+	if (events.length <= previous.length) return;
+	const reply = snapshot.items.at(-1);
+	if (reply?.kind !== "message" || reply.role !== "assistant" || !reply.streaming || !reply.turnId) return;
+	// Each revision accounts for one delta. Any intervening event needs the full projection.
+	const first = previous[previous.length - reply.revision];
+	if (first?.sequence !== reply.sequence || first.type !== "chat.assistant_delta") return;
+	const start = eventPayload(first);
+	if (start.turnId !== reply.turnId) return;
+	if (snapshot.turns.some((turn) => turn.anchorSequence !== undefined)) return;
+	if (!snapshot.turns.some((turn) => turn.id === reply.turnId && turn.state === "running")) return;
+	let text = reply.text;
+	let latestSequence = snapshot.latestSequence;
+	for (let i = previous.length; i < events.length; i++) {
+		const event = events[i];
+		if (event.type !== "chat.assistant_delta" || event.sessionId !== snapshot.sessionId) return;
+		if (!Number.isSafeInteger(event.sequence) || event.sequence <= latestSequence) return;
+		const payload = eventPayload(event);
+		if (payload.turnId !== reply.turnId || payload.itemId !== start.itemId || payload.attempt !== start.attempt) return;
+		const delta = assistantDeltaText(payload, snapshot.harness);
+		if (!delta) return;
+		text += delta;
+		latestSequence = event.sequence;
+	}
+	for (let i = 0; i < previous.length; i++) if (previous[i] !== events[i]) return;
+	const items = snapshot.items.slice();
+	items[items.length - 1] = { ...reply, text, revision: reply.revision + events.length - previous.length };
+	return { ...snapshot, latestSequence, items };
+}
+
 export function runningCloudTurnId(snapshot: ConversationSnapshot): string | undefined {
 	return snapshot.turns.find((turn) => turn.state === "running")?.id;
 }

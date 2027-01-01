@@ -34,6 +34,7 @@ type FilterStore interface {
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	CloseOrchestratorFollowUpAttempt(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	RearmOrchestratorFollowUp(ctx context.Context, id string, dueAt time.Time) (bool, error)
+	RearmPRWatch(ctx context.Context, id string) (bool, error)
 	SetOrchestratorFollowUpFiredTurn(ctx context.Context, id, turnID string) error
 	RecentDeliveredReport(ctx context.Context, id domain.SessionID, state domain.ReportState, since time.Time) (domain.ReportRecord, bool, error)
 	HoldRepeatReport(ctx context.Context, report domain.ReportRecord, repeats int64, replaced []string, reason string, availableAt, at time.Time) (bool, error)
@@ -139,7 +140,8 @@ func (f *Filter) plainName(ctx context.Context, id domain.SessionID) string {
 	return string(id)
 }
 
-// DueEvents renders the project's follow-ups due by at; each closes once its message is sent.
+// DueEvents renders the project's follow-ups due by at. Each closes once its message is sent, except a PR watch, which
+// waits for what happens next.
 func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at time.Time) ([]reportsvc.DueEvent, error) {
 	timers, err := f.store.ListDueOrchestratorTimers(ctx, at)
 	if err != nil {
@@ -182,10 +184,16 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			status = domain.FollowUpTimedOut
 			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
 		}
-		id := fu.ID
-		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+		id, stays := fu.ID, fu.ForPR() && !fu.EndsPRWatch()
+		out = append(out, reportsvc.DueEvent{Key: fu.FiringKey(), Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
 			firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
-			if _, err := f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC()); err != nil {
+			var err error
+			if stays {
+				_, err = f.store.RearmPRWatch(ctx, id)
+			} else {
+				_, err = f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC())
+			}
+			if err != nil {
 				return err
 			}
 			return firedErr

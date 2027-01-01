@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
 import { isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
-import { daemonTurnIds, drawnText, shownWakeItems, turnFacts, userAwaits } from "./background-turns";
+import { daemonTurnIds, drawnText, isDeliveredSteer, shownWakeItems, turnFacts, userAwaits } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
@@ -97,6 +97,29 @@ describe("a wake the user's message joined", () => {
 	it("keeps what it said before an answer hidden when nothing followed", () => {
 		const answer: ConversationActivity = { ...steer, detail: { ...steer.detail, clientMessageId: "input-answer:q1" } };
 		expect(shown([lead("wake"), say("private", 2, "Noted the merge."), answer], "completed")).toEqual(["wake-lead", "ask"]);
+	});
+
+	it.each([
+		["local", { type: "excerpt", excerpt: { reference: { id: "bot-reaction:1" } } }],
+		["Cloud", { type: "excerpt", annotationId: "bot-reaction:1" }],
+	])("stays a wake when only a %s reaction joined it, and still answers what the user typed before one", (_name, block) => {
+		const reaction: ConversationActivity = { ...steer, id: "reaction", sequence: 5, detail: { event: "steer", origin: "human", text: "👍", content: [block] } };
+		expect(isDeliveredSteer(reaction)).toBe(true);
+		const silent = say("silent", 6, "[silent] Just a thumbs up.");
+		expect(shown([lead("wake"), reaction, silent], "completed")).toEqual([]);
+		expect(userAwaits([lead("wake"), reaction], true)).toBe(false);
+		expect(userAwaits([lead("wake"), steer, reaction], true)).toBe(true);
+		expect(shown([lead("wake"), steer, say("answer", 4, "All green."), reaction, silent], "completed")).toContain("answer");
+		const before = [lead("wake"), say("private", 2, "Noted the merge."), reaction, say("change", 6, "What would you change?")];
+		const step: ConversationActivity = { ...steer, id: "step", sequence: 7, activityKind: "command", detail: {} };
+		expect(shown([...before, step, say("end", 8, "[silent] Nothing else.")], "completed")).toEqual(["change"]);
+		const tell: ConversationActivity = { ...steer, id: "tell", sequence: 9, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "What would you change?" } } };
+		expect(shown([...before, tell], "completed")).toEqual(["change"]);
+		const late = { ...reaction, sequence: 7, detail: { ...reaction.detail, sentAt: "2026-12-20T00:00:00.500Z" } };
+		const early = { ...say("private", 2, "Noted the merge."), createdAt: "2026-12-20T00:00:00Z" };
+		expect(shown([lead("wake"), early, { ...say("change", 6, "What would you change?"), createdAt: "2026-12-20T00:00:00.700Z" }, late, say("end", 8, "[silent]")], "completed")).toEqual(["change"]);
+		const typed = { ...steer, sequence: 7 };
+		expect(shown([...before, typed, say("status", 8, "All green.")], "completed")).toEqual(["wake-lead", "reaction", "change", "ask", "status"]);
 	});
 
 	it("keeps the wake hidden when an agent's message joined it", () => {
