@@ -2309,6 +2309,10 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 	return s.listPage(ctx, filter, false)
 }
 
+type orchestratorSessionLister interface {
+	ListOrchestratorSessions(ctx context.Context) ([]domain.SessionRecord, error)
+}
+
 func (s *Service) listPage(ctx context.Context, filter ListFilter, liveOnly bool) (ListPage, error) {
 	recoveryRevision := s.statusRecoveryRevision()
 	if filter.Limit < 0 || filter.Limit > MaxListLimit {
@@ -2329,6 +2333,8 @@ func (s *Service) listPage(ctx context.Context, filter ListFilter, liveOnly bool
 	var err error
 	if liveOnly {
 		recs, err = s.store.ListLiveSessions(ctx)
+	} else if lister, ok := s.store.(orchestratorSessionLister); ok && filter.ProjectID == "" && filter.OrchestratorOnly {
+		recs, err = lister.ListOrchestratorSessions(ctx)
 	} else {
 		recs, err = s.listRecords(ctx, filter.ProjectID)
 	}

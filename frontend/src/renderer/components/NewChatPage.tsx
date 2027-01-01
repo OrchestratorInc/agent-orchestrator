@@ -310,6 +310,8 @@ function NewChat({ projectId, hostId, namedHost, defaultMachine, report, home = 
 			projectId: task.catalogProjectId,
 			hostId,
 			models: providerOptions ? [] : task.chatModels,
+			catalogSource: task.catalogSource,
+			customEndpointCatalog: task.customEndpointCatalog,
 			settings,
 			configOptions: providerOptions,
 			showApprovalMode: !task.approvalModes || task.approvalModes.length > 0,
@@ -815,6 +817,8 @@ function NewChat({ projectId, hostId, namedHost, defaultMachine, report, home = 
 					<>
 						<TurnSettingsBar
 							models={barSettings.models}
+							catalogSource={barSettings.catalogSource}
+							customEndpointCatalog={barSettings.customEndpointCatalog}
 							settings={barSettings.settings}
 							harness={harness}
 							onChange={providerOptions && hasProviderPermissionMode(providerOptions) ? undefined : task.chooseTurnSettings}
