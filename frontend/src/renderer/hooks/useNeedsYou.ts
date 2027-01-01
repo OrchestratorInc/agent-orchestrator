@@ -11,7 +11,9 @@ import { useCloudOffering } from "./useCloudOffering";
 import type { OrchestratorTarget } from "./useProjectBot";
 
 /** One thing the user has to do for one of an orchestrator's workers, in the order the daemon lists them. */
-export type NeedsYouItem = Pick<components["schemas"]["NeedsYouItem"], "id" | "kind" | "title" | "more" | "text" | "sessionId" | "sessionName" | "activityId" | "prUrl" | "since">;
+export type NeedsYouItem = Pick<components["schemas"]["NeedsYouItem"], "id" | "title" | "more" | "text" | "sessionId" | "sessionName" | "activityId" | "prUrl" | "since"> & {
+	kind: Exclude<components["schemas"]["NeedsYouItem"]["kind"], "review">;
+};
 
 /** A reply in the chat clears an item without a change to the session list, so the list is also read on a timer. */
 const NEEDS_YOU_REFRESH_MS = 10_000;
@@ -32,15 +34,20 @@ export function needsYouFromSessions(sessions: readonly WorkspaceSession[]): Nee
 			? [{ ...base, id: `failed:${session.id}`, kind: "failed", ...(session.provisionError ? { title: session.provisionError, text: session.provisionError } : {}) }]
 			: [];
 		return [...failed, ...session.prs.flatMap((pr): NeedsYouItem[] => {
-			if (pr.state !== "open" || pr.ci !== "passing" || pr.reviewComments) return [];
-			const kind = pr.review === "review_required" ? "review" : pr.mergeability === "mergeable" && pr.review !== "changes_requested" ? "merge" : undefined;
-			return kind ? [{ ...base, id: `${kind}:${session.id}:${pr.url}`, kind, prUrl: pr.url, ...(pr.title ? { title: pr.title, text: pr.title } : {}) }] : [];
+			if (pr.state !== "open" || pr.ci !== "passing" || pr.reviewComments || pr.mergeability !== "mergeable") return [];
+			if (pr.review === "review_required" || pr.review === "changes_requested") return [];
+			return [{ ...base, id: `merge:${session.id}:${pr.url}`, kind: "merge", prUrl: pr.url, ...(pr.title ? { title: pr.title, text: pr.title } : {}) }];
 		})];
 	});
 }
 
+/** An older daemon or control plane still lists pull requests to review, which the list does not show. */
+function isShown<T extends { kind: string }>(item: T): item is T & { kind: Exclude<T["kind"], "review"> } {
+	return item.kind !== "review";
+}
+
 /** A Cloud question or permission request, by the id its card has in the session's chat. */
-function fromCloud({ requestId, ...item }: CloudCpNeedsYouList["items"][number]): NeedsYouItem {
+function fromCloud({ requestId, ...item }: CloudCpNeedsYouList["items"][number] & Pick<NeedsYouItem, "kind">): NeedsYouItem {
 	return requestId ? { ...item, activityId: `cloud-${item.kind === "permission" ? "approval" : "input"}-${requestId}` } : item;
 }
 
@@ -55,11 +62,11 @@ export function useNeedsYou(projectId: string, target: OrchestratorTarget, sessi
 	const { data, isError } = useQuery({
 		queryKey: ["orchestrator-needs-you", owner, projectId],
 		queryFn: async ({ signal }): Promise<NeedsYouItem[] | null> => {
-			if (cloudOrgId) return (await cloudClient.listNeedsYou(cloudOrgId, projectId, { signal })).items.map(fromCloud);
+			if (cloudOrgId) return (await cloudClient.listNeedsYou(cloudOrgId, projectId, { signal })).items.filter(isShown).map(fromCloud);
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/needs-you", { params: { path: { id: projectId } }, signal });
 			if (apiErrorCode(error) === "ROUTE_NOT_FOUND") return null;
 			if (error) throw error;
-			return data.items ?? [];
+			return (data.items ?? []).filter(isShown);
 		},
 		refetchInterval: NEEDS_YOU_REFRESH_MS,
 		retry: false,

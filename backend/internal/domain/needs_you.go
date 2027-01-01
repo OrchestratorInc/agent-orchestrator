@@ -14,7 +14,6 @@ type NeedsYouKind string
 const (
 	NeedsYouPermission NeedsYouKind = "permission"
 	NeedsYouQuestion   NeedsYouKind = "question"
-	NeedsYouReview     NeedsYouKind = "review"
 	NeedsYouMerge      NeedsYouKind = "merge"
 	NeedsYouFailed     NeedsYouKind = "failed"
 	NeedsYouStuck      NeedsYouKind = "stuck"

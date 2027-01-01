@@ -440,7 +440,7 @@ func startedAt(rec domain.SessionRecord) time.Time {
 	return at
 }
 
-// pullRequests are the workers' PRs that are ready for the user or stuck, and how each worker's open PRs are named. What a
+// pullRequests are the workers' PRs that are ready to merge or stuck, and how each worker's open PRs are named. What a
 // PR is ready for and since when is what its needs_user watch saw. Without a watch neither the wait nor a reply is known.
 func (n *NeedsYou) pullRequests(ctx context.Context, projectID domain.ProjectID, workers map[domain.SessionID]domain.SessionRecord, followUps []domain.OrchestratorFollowUp) ([]need, map[domain.SessionID][]string, error) {
 	watches := map[string]domain.OrchestratorFollowUp{}
@@ -474,7 +474,7 @@ func (n *NeedsYou) pullRequests(ctx context.Context, projectID domain.ProjectID,
 		stuck := state.StuckSince()
 		switch {
 		case state.Ready == rules.ReadyReview:
-			kind, since = domain.NeedsYouReview, state.ReadyAt
+			return
 		case state.Ready == rules.ReadyMerge:
 			kind, since = domain.NeedsYouMerge, state.ReadyAt
 		case !stuck.IsZero() && !stuck.After(n.now()):
