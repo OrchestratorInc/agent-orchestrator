@@ -197,6 +197,13 @@ describe("ThreadView stale-edit conflict handling", () => {
 		expect(draftOrigins.get("c2")).toBe("Yes, will add.");
 		rerender(<Wrapper><ThreadView comments={actions(edit, drafts, draftOrigins)} thread={polled} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
 		expect(screen.getByRole("textbox", { name: "Edit" })).toHaveValue("Window 1 draft");
+		fireEvent.click(screen.getByRole("button", { name: "Continue with latest" }));
+		expect(drafts.get("c2")).toBe("Window 1 draft");
+		expect(draftOrigins.get("c2")).toBe("Window 2 saved.");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		edit.mockResolvedValueOnce({ ...polled.comments[1], body: "Window 1 draft" });
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(edit).toHaveBeenLastCalledWith("c2", "Window 1 draft", "Window 2 saved."));
 	});
 
 	it("allows retrying after an unverifiable preflight without losing the draft", async () => {
@@ -223,10 +230,14 @@ describe("ThreadView stale-edit conflict handling", () => {
 		const deletedEdit = vi.fn().mockRejectedValueOnce(new ArtifactCommentEditConflictError("deleted"));
 		const deletedThread = thread({ comments: [thread().comments[0], { ...thread().comments[1], deleted: true }] });
 		const Wrapper = wrap(fakeClient());
-		const { rerender } = render(<Wrapper><ThreadView comments={actions(deletedEdit, deletedDrafts, deletedOrigins)} thread={thread()} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
+		const { rerender, unmount } = render(<Wrapper><ThreadView comments={actions(deletedEdit, deletedDrafts, deletedOrigins)} thread={thread()} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
 		fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("This comment was deleted elsewhere. Your draft is kept here."));
 		rerender(<Wrapper><ThreadView comments={actions(deletedEdit, deletedDrafts, deletedOrigins)} thread={deletedThread} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
+		expect(screen.getByRole("textbox", { name: "Edit" })).toHaveValue("Unsaved after delete");
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		unmount();
+		render(<Wrapper><ThreadView comments={actions(deletedEdit, deletedDrafts, deletedOrigins)} thread={deletedThread} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
 		expect(screen.getByRole("textbox", { name: "Edit" })).toHaveValue("Unsaved after delete");
 		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 	});
