@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -186,4 +188,8 @@ func TestSubmitPolicy(t *testing.T) {
 			t.Errorf("allow %q = %v, want %v", command, allowed, want)
 		}
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	errorstest.RequireOriginStack(t, writeReviewerAgent(t.TempDir(), ports.ReviewInvocation{}), "adapters/reviewer/kiro")
 }

@@ -149,6 +149,17 @@ export function attachAppShortcuts(
 ): void {
 	contents.on("before-input-event", (event, input) => {
 		if (input.type !== "keyDown") return;
+		// All bindings require Ctrl/Alt/Meta (shared/shortcuts.ts); only Escape is handled bare.
+		if (
+			!input.meta &&
+			!input.control &&
+			!input.alt &&
+			input.key !== "Escape" &&
+			input.key !== "PageUp" &&
+			input.key !== "PageDown"
+		) {
+			return;
+		}
 		if (
 			input.key === "Escape" &&
 			!input.control && !input.meta && !input.shift && !input.alt &&

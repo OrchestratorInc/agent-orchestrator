@@ -1,0 +1,104 @@
+name: Security audit
+
+# Known-vulnerability checks for what ships: the Go binaries, the desktop app's
+# runtime dependencies, Electron and the ACP runtime. Not part of ci-ok, so an
+# advisory published today cannot block unrelated pull requests. The weekly run
+# catches advisories published after a merge.
+
+on:
+  pull_request:
+    paths: &paths
+      - "backend/go.mod"
+      - "backend/go.sum"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - ".github/actions/setup-go-cached/action.yml"
+      - ".github/workflows/security-audit.yml"
+      - "scripts/audit-shipped-deps.mjs"
+  push:
+    branches: [main]
+    paths: *paths
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-audit-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-go-cached
+        with:
+          name: govulncheck
+
+      # Binary mode scans what users run, built with the Go version from go.mod.
+      - name: Build shipped binaries
+        run: |
+          for os in linux darwin windows; do
+            mkdir -p "$RUNNER_TEMP/bin/$os"
+            GOOS=$os go build -o "$RUNNER_TEMP/bin/$os/" ./cmd/ao ./cmd/ao-mcp ./cmd/ao-chat-host
+          done
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+      - name: Scan
+        run: |
+          status=0
+          for bin in "$RUNNER_TEMP"/bin/*/*; do
+            echo "::group::govulncheck ${bin#"$RUNNER_TEMP/bin/"}"
+            "$(go env GOPATH)/bin/govulncheck" -mode=binary "$bin" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+  npm-audit:
+    name: npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Shipped dependencies
+        run: node scripts/audit-shipped-deps.mjs
+
+      # Report only: build and dev dependencies still have a backlog.
+      - name: Full audit (all lockfiles, dev included)
+        if: always()
+        run: |
+          {
+            echo "### npm audit, dev dependencies included"
+            echo
+            echo "| Lockfile | Critical | High | Moderate | Low |"
+            echo "| --- | ---: | ---: | ---: | ---: |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          git ls-files 'package-lock.json' '*/package-lock.json' | xargs -n1 dirname | while read -r dir; do
+            (cd "$dir" && npm audit --json > "$RUNNER_TEMP/audit.json") || true
+            node -e '
+              const [file, dir] = process.argv.slice(1);
+              let v = {};
+              try { v = require(file).metadata?.vulnerabilities ?? {}; } catch {}
+              console.log(`| ${dir} | ${v.critical ?? "?"} | ${v.high ?? "?"} | ${v.moderate ?? "?"} | ${v.low ?? "?"} |`);
+            ' "$RUNNER_TEMP/audit.json" "$dir" >> "$GITHUB_STEP_SUMMARY"
+          done

@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
-import { accountFailure, turnStanding } from "../components/chat/background-turns";
+import { accountFailure, ownTurnPlans, turnStanding } from "../components/chat/background-turns";
 import { indexWorkerUpdates, placeBatchedReports } from "../components/chat/WorkerUpdates";
 import { fetchRecentConversation } from "../hooks/useConversation";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { isUserQueuePrompt } from "../types/conversation";
-import type { WorkspaceSession } from "../types/workspace";
+import { worksOutOfSight, type WorkspaceSession } from "../types/workspace";
 
 const STORAGE_KEY = "ao.orchestrator.replies";
 
@@ -65,12 +66,13 @@ function settledTurnsStandOut(id: string, sessionId: string, hostId: string | un
 			const from = Math.floor(since / 1000) * 1000;
 			const settled = snapshot.turns.filter((turn) => turn.state !== "cancelled" && Date.parse(turn.completedAt ?? "") >= from);
 			const ids = new Set(settled.map((turn) => turn.id));
+			const plans = ownTurnPlans(snapshot);
 			const drained = (snapshot.batchedDeliveries ?? []).filter((delivery) => ids.has(delivery.deliveredWithTurnId));
 			const standsOut = [...settled, ...drained.map((delivery) => ({ id: delivery.turnId, state: "completed", hasHumanPrompt: false }))].some((turn) => {
 				if (turn.hasHumanPrompt || accountFailure(turn)) return true;
 				const items = snapshot.items.filter((item) => item.turnId === turn.id);
 				if (items.length === 0 && !ids.has(turn.id)) return false;
-				const standing = turnStanding(items, turn, index, under);
+				const standing = turnStanding(items, turn, index, under, plans.get(turn.id));
 				return standing !== "background" && standing !== "replaced";
 			});
 			const started = snapshot.turns.some((turn) => {
@@ -110,6 +112,7 @@ export function useOrchestratorReplyState({ projectId, hostId, orchestrator, vie
 	const quiet = orchestrator?.mode === "chat" && !orchestrator.cloud;
 	const lastUserAt = Date.parse(orchestrator?.lastUserMessageAt ?? "") || 0;
 	const working = activityState === "active";
+	const v2 = useOrchestratorMode(Boolean(orchestrator)) === "v2";
 	const previous = useRef<{ id?: string; working: boolean; since: number; observed: boolean } | null>(null);
 	const viewedAt = useRef(0);
 	useEffect(() => {
@@ -147,6 +150,6 @@ export function useOrchestratorReplyState({ projectId, hostId, orchestrator, vie
 		if (viewing && key && replyAt > seenAt) useOrchestratorReplyStore.getState().markSeen(key, replyAt);
 	}, [key, replyAt, seenAt, viewing]);
 	if (!orchestrator || viewing) return null;
-	if (working && (!quiet || lastUserAt > handledAt)) return "working";
+	if (working && !worksOutOfSight(orchestrator, v2) && (!quiet || lastUserAt > handledAt)) return "working";
 	return replyAt > seenAt ? "unread" : null;
 }

@@ -13,6 +13,8 @@ const HOLD_SHARE = 0.12;
 const START_AFTER_S = 1.3;
 
 const MARQUEE_RESIZE_SETTLE_MS = 150;
+// The end fade's width (24px in styles.css). A slide no longer than that would hide more of the start under the left fade than it shows at the end.
+const MIN_SLIDE_PX = 24;
 
 type Watched = {
 	box: HTMLElement;
@@ -42,14 +44,16 @@ function applyDistance(record: Watched, distance: number) {
 	record.settleTimer = undefined;
 	record.appliedDistance = distance;
 	const { box } = record;
-	if (distance) {
-		box.dataset.overflow = "";
+	if (distance) box.dataset.overflow = "";
+	else delete box.dataset.overflow;
+	if (distance > MIN_SLIDE_PX) {
+		box.dataset.marquee = "";
 		box.style.setProperty("--marquee-distance", `${distance}px`);
 		const duration = Math.max(MIN_PASS_S, distance / SPEED_PX_PER_S / TRAVEL_SHARE);
 		box.style.setProperty("--marquee-duration", `${duration.toFixed(2)}s`);
 		box.style.setProperty("--marquee-delay", `${(START_AFTER_S - duration * HOLD_SHARE).toFixed(2)}s`);
 	} else {
-		delete box.dataset.overflow;
+		delete box.dataset.marquee;
 		box.style.removeProperty("--marquee-distance");
 		box.style.removeProperty("--marquee-duration");
 		box.style.removeProperty("--marquee-delay");
@@ -104,7 +108,8 @@ function unwatch(record: Watched) {
 
 /**
  * Marks a one-line title that doesn't fit so CSS can fade its cut edge instead
- * of an ellipsis, and scroll it on hover. Sets `data-overflow` on the box plus
+ * of an ellipsis, and scroll it on hover when it is more than `MIN_SLIDE_PX` too
+ * long. Sets `data-overflow` on the box, plus `data-marquee` and
  * `--marquee-distance` (how far the text must move to show its end),
  * `--marquee-duration` (one pass) and `--marquee-delay`, straight on the
  * element so a resize never re-renders the row.

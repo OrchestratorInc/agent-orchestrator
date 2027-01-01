@@ -11,7 +11,7 @@ export type { SegmentedControlProps } from "./segmented-control.types";
  * checks the chosen segment as well as filling it, so the choice does not rest
  * on colour alone, and gives each segment its 48dp target and radio semantics.
  */
-export function SegmentedControl<T extends string>({ options, value, onChange, testID, width }: SegmentedControlProps<T>) {
+export function SegmentedControl<T extends string>({ options, value, onChange, testID, width, disabled = false }: SegmentedControlProps<T>) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const select = (next: T) => {
@@ -25,6 +25,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, t
 				{options.map((option) => (
 					<SegmentedButton
 						key={option.value}
+						enabled={!disabled}
 						selected={option.value === value}
 						onClick={() => select(option.value)}
 						colors={{
@@ -38,7 +39,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, t
 						modifiers={[testIDModifier(`${testID}-${option.value}`)]}
 					>
 						<SegmentedButton.Label>
-							<Text maxLines={1} style={{ typography: "labelLarge", fontFamily: "DMSans_500Medium" }}>
+							<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: "DMSans_500Medium" }}>
 								{option.label}
 							</Text>
 						</SegmentedButton.Label>

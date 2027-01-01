@@ -1,20 +1,22 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronDown, ExternalLink, KeyRound, LoaderCircle, UserRound } from "@/components/app-icons";
+import { KeyRound, LoaderCircle, UserRound } from "@/components/app-icons";
 import { Trans, useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Pressable } from "../ui/pressable";
 import { agentLabel } from "../../lib/agent-options";
 import type { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
 import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
 import { useCloudCp } from "../../hooks/useCloudCp";
-import { cloudAgentAccountsQueryKey } from "../../hooks/useCloudAgentAccounts";
-import { providerConnectionsQueryKey } from "../../hooks/useProviderConnections";
+import { refreshCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpAddAgentAccountRequest } from "../../lib/cloud-cp";
 import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { CloudEndpointMethod } from "./harness/CloudHarnessEndpoint";
+import { LOGIN_METHOD_FORM_CLASS } from "./harness/CustomEndpointMethod";
+import { closeLoginMethodOnEscape, LoginMethodRow } from "./harness/harness-ui";
 
 const BROWSER_LOGIN = "browser_login";
 
@@ -52,6 +54,9 @@ const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 		{ value: "api_key", kind: "apiKey", provider: "Cursor", help: { site: "cursor.com/dashboard", url: "https://cursor.com/dashboard?tab=integrations" } },
 	],
 	agy: [{ value: BROWSER_LOGIN, kind: "browser", provider: "Google" }],
+	grok: [
+		{ value: "api_key", kind: "apiKey", provider: "Grok Build", help: { site: "grok.com/dashboard", url: "https://grok.com/dashboard/api-keys" } },
+	],
 	opencode: [
 		{ value: "opencode_api_key", kind: "apiKey", provider: "OpenCode", help: { site: "opencode.ai/auth", url: "https://opencode.ai/auth" } },
 		{ value: "anthropic_api_key", kind: "apiKey", provider: "Anthropic", help: ANTHROPIC_KEY_HELP },
@@ -88,22 +93,28 @@ function loginMethodsFor(agent: CloudHarness, credentialType: string | undefined
 // credential is personal: it runs the caller's cloud sessions in every org they
 // belong to. Without `account` the login replaces the harness's one login
 // (PUT /me/providers/{agent}); with it, it adds or signs in one of its accounts.
-export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChange }: {
+export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPendingChange }: {
 	agent: CloudHarness;
 	account?: CloudHarnessLoginAccount;
+	/** Ends the API keys with the harness's custom base URL, as the local panel
+	 * does; initiallyOpen opens it at once (its Edit button). */
+	endpoint?: { initiallyOpen?: boolean };
 	onClose: () => void;
 	/** Whether a browser login is waiting, so the page keeps this harness open until it ends. */
 	onPendingChange?: (pending: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const { client, baseUrl } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
 	const methods = loginMethodsFor(agent, account?.id === "new" ? undefined : account?.credentialType);
+	const { org } = useCloudOrg(Boolean(endpoint));
+	// The custom base URL row is open, so no key form is.
+	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
 	// Like the local panel: a sign-in starts on click, a key or token opens its
 	// field under its row. With no sign-in to offer, the first key opens at once.
-	const [openMethod, setOpenMethod] = useState<string | null>(methods.some((method) => method.kind === "browser") ? null : methods[0].value);
+	const [openMethod, setOpenMethod] = useState<string | null>(endpoint?.initiallyOpen || methods.some((method) => method.kind === "browser") ? null : methods[0].value);
 	const [secret, setSecret] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [agyLoginAvailable, setAgyLoginAvailable] = useState<boolean | null>(null);
@@ -182,10 +193,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 	// On success the panel closes; the row's status line shows the connection.
 	// A panel that already left closes nothing, so a newer panel stays open.
 	const finish = async () => {
-		await Promise.all([
-			queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
-			queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey }),
-		]);
+		await refreshCloudAgentAccounts(queryClient, baseUrl, userId);
 		if (!unmountedRef.current) onClose();
 	};
 
@@ -249,6 +257,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 			return;
 		}
 		setOpenMethod(openMethod === method.value ? null : method.value);
+		setEndpointOpen(false);
 		setSecret("");
 		setError(null);
 	};
@@ -287,24 +296,14 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 					{/* Rows run flush to the card's edges with hairlines between them, like the local panel's. */}
 					<div className={cn("-mx-3 flex flex-col divide-y divide-border border-y border-border", methodGroups.length === 1 && "-mt-3 border-t-0")}>
 						{group.items.map((method) => {
-							const label = methodLabel(method);
 							const open = openMethod === method.value;
-							const MethodIcon = method.kind === "browser" ? UserRound : KeyRound;
 							return <div key={method.value}>
-								<Pressable data-login-method="" aria-describedby={method.kind === "browser" ? titleId + "-" + method.value : undefined} aria-expanded={method.kind === "browser" ? undefined : open} onClick={() => choose(method)} className="group/method relative flex min-h-9 w-full items-center gap-2.5 px-3 py-2 transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60">
-									<MethodIcon className="size-icon-sm shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
-									<span className="min-w-0 flex-1 truncate text-control leading-5 text-settings-label">{label}</span>
-									{method.kind === "browser"
-										? <ExternalLink className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />
-										: <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />}
-								</Pressable>
-								{method.kind === "browser" ? <span id={titleId + "-" + method.value} className="sr-only">{browserHint}</span> : null}
-								{open && method.kind !== "browser" ? <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
+								<LoginMethodRow icon={method.kind === "browser" ? UserRound : KeyRound} label={methodLabel(method)} open={method.kind === "browser" ? undefined : open} hint={method.kind === "browser" ? browserHint : undefined} onClick={() => choose(method)} />
+								{open && method.kind !== "browser" ? <div className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => closeLoginMethodOnEscape(event, () => choose(method))}>
 									<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{t(method.kind === "setupToken" ? "settings.harness.loginUi.setupToken" : "settings.harness.loginUi.apiKey")}</label>
 									<div className="flex min-w-0 items-center gap-2">
 										<Input id={titleId + "-secret"} className={cn(KEY_FIELD_CLASS, "min-w-0 flex-1")} type="password" autoComplete="off" spellCheck={false} autoFocus aria-invalid={error ? true : undefined} placeholder={placeholder(method)} value={secret} onChange={(event) => { setSecret(event.target.value); setError(null); }} />
-										<Button type="submit" disabled={!canSubmit}>
-											{busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+										<Button loading={busy} loadingLabel={t("settings.agentAccounts.saving")} type="submit" disabled={!canSubmit}>
 											{t("settings.harness.loginUi.save")}
 										</Button>
 									</div>
@@ -322,6 +321,10 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 								</div> : null}
 							</div>;
 						})}
+						{group.id === "keys" && endpoint && org?.id ? <CloudEndpointMethod agentId={agent} orgId={org.id} open={endpointOpen} disabled={busy}
+							onToggle={() => { setOpenMethod(null); setSecret(""); setError(null); setEndpointOpen((value) => !value); }}
+							// A save that ends after this panel left closes nothing, as finish does.
+							onChanged={() => { if (!unmountedRef.current) onClose(); }} /> : null}
 					</div>
 				</div>)}
 			</fieldset>

@@ -1,20 +1,24 @@
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { GitPullRequest, Loader2 } from "@/components/app-icons";
-import { useCloudOrg } from "../hooks/useCloudOrg";
+import { Filter, GitPullRequest } from "@/components/app-icons";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { useCloudProjectsQuery, useCloudSessionsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST } from "../lib/hosts";
-import { handleTabListKeyDown } from "../lib/terminal-tabs";
 import { useNavigateToSession } from "../lib/navigate-to-session";
+import { useShellMaybe } from "../lib/shell-context";
+import { handleTabListKeyDown } from "../lib/terminal-tabs";
 import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow, sessionPullRequestRows } from "../lib/pull-requests-list";
 import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
+import { EmptyState } from "./EmptyState";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
+import { FilterChip, ToolbarSearch } from "./PageToolbar";
 import { prStateIcon } from "./PRPills";
 import { Button } from "./ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 type PullRequestFilter = PRState | "all";
 
@@ -30,25 +34,25 @@ export function PullRequestsView() {
 	);
 }
 
-export function PullRequestsList() {
+function PullRequestsList() {
 	const workspaceQuery = useWorkspaceQuery();
-	const cloudProjects = useCloudProjectsQuery();
-	const cloudSessions = useCloudSessionsQuery();
-	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
-	const cloudOrg = useCloudOrg();
-	const orgQuery = { isError: cloudOrg.org === undefined && Boolean(cloudOrg.error), isLoading: cloudOrg.org === undefined && cloudOrg.isLoading, refetch: cloudOrg.refetch };
-	const cloudQueries = cloudOrg.ready ? (cloudOrg.org !== undefined ? [cloudProjects, cloudSessions, sharedWorkspaces] : [orgQuery, sharedWorkspaces]) : [];
-	const failed = [workspaceQuery, ...cloudQueries].filter((query) => query.isError);
-	const loading = workspaceQuery.isLoading || cloudQueries.some((query) => query.isLoading);
-	const rows = useMemo(() => collectPullRequests(workspaceQuery.data), [workspaceQuery.data]);
+	const remoteHosts = useShellMaybe()?.remoteHosts;
+	const remoteHostIds = useMemo(() => remoteHosts?.map((host) => host.hostId), [remoteHosts]);
+	const remote = useRemoteWorkspaces({ cachedHostIds: remoteHostIds });
+	const rows = useMemo(() => {
+		const hostLabels = new Map((remoteHosts ?? []).map((host) => [host.hostId, host.label]));
+		return collectPullRequests([...(workspaceQuery.data ?? []), ...remote.data]).map((row) => {
+			const hostLabel = row.hostId && hostLabels.get(row.hostId);
+			return hostLabel && row.projectName ? { ...row, projectName: `${row.projectName} · ${hostLabel}` } : row;
+		});
+	}, [remote.data, remoteHosts, workspaceQuery.data]);
 	const openSession = useNavigateToSession();
 	return (
 		<PullRequestsTabs
-			loading={loading}
-			onOpen={(row) => openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST)}
-			onRetry={failed.length > 0 ? () => {
-				for (const query of failed) void query.refetch();
-			} : undefined}
+			compact={false}
+			onOpen={(row) => {
+				if (row.sessionId) openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST);
+			}}
 			rows={rows}
 		/>
 	);
@@ -56,14 +60,21 @@ export function PullRequestsList() {
 
 export function SessionPullRequestsList({ session, prs, onOpen }: { session: WorkspaceSession; prs: readonly SessionPRSummary[]; onOpen: (url: string) => void }) {
 	const rows = useMemo(() => sessionPullRequestRows(session, prs), [prs, session]);
-	return <PullRequestsTabs compact onOpen={(row) => onOpen(row.pr.url)} rows={rows} />;
+	return <PullRequestsTabs onOpen={(row) => onOpen(row.pr.url)} rows={rows} />;
 }
 
-function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onOpen }: { rows: readonly PullRequestListRow[]; compact?: boolean; loading?: boolean; onRetry?: () => void; onOpen: (row: PullRequestListRow) => void }) {
+function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly PullRequestListRow[]; compact?: boolean; onOpen: (row: PullRequestListRow) => void }) {
 	const { t } = useTranslation();
-	const counts = useMemo(() => ({ all: rows.length, ...countPullRequestsByState(rows) }), [rows]);
+	const [query, setQuery] = useState("");
+	const [projectId, setProjectId] = useState("");
+	const projectOptions = useMemo(() => [...new Map(rows.flatMap((row) => (row.projectId ? [[projectKey(row), { id: projectKey(row), name: row.projectName ?? row.projectId }] as const] : []))).values()], [rows]);
+	const projectFilterName = projectOptions.find((option) => option.id === projectId)?.name ?? projectId;
+	const inProject = useMemo(() => (projectId ? rows.filter((row) => projectKey(row) === projectId) : rows), [projectId, rows]);
+	const needle = query.trim().toLocaleLowerCase();
+	const matched = useMemo(() => (needle ? inProject.filter((row) => `${row.title} ${row.projectName ?? ""} ${row.repository ?? ""} #${row.pr.number}`.toLocaleLowerCase().includes(needle)) : inProject), [inProject, needle]);
+	const counts = useMemo(() => ({ all: matched.length, ...countPullRequestsByState(matched) }), [matched]);
 	const [status, setStatus] = useState<PullRequestFilter>("all");
-	const shown = useMemo(() => (status === "all" ? rows : rows.filter((row) => row.pr.state === status)), [rows, status]);
+	const shown = useMemo(() => (status === "all" ? matched : matched.filter((row) => row.pr.state === status)), [matched, status]);
 	const tabsId = useId();
 	const tabId = (state: PullRequestFilter) => `${tabsId}-tab-${state}`;
 	const panelId = `${tabsId}-panel`;
@@ -74,15 +85,14 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 		merged: t("pullRequests.tab.merged"),
 		closed: t("pullRequests.tab.closed"),
 	};
-	const empty: Record<PullRequestFilter, string> = {
-		all: t("pullRequests.empty.all"),
+	const empty: Partial<Record<PullRequestFilter, string>> = {
 		open: t("pullRequests.empty.open"),
 		draft: t("pullRequests.empty.draft"),
 		merged: t("pullRequests.empty.merged"),
 		closed: t("pullRequests.empty.closed"),
 	};
 	return (
-		<section aria-label={t("pullRequests.list")} className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-pull-requests-compact={compact || undefined}>
+		<section aria-label={t("pullRequests.list")} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
 			<div className={cn("flex min-h-control-md shrink-0 items-center gap-1", compact ? "px-2 pt-2" : "pt-3 pr-4 pl-(--space-4_5)")}>
 				<div aria-label={t("pullRequests.tabs")} className="flex flex-wrap items-center gap-1" onKeyDown={handleTabListKeyDown} role="tablist">
 					{PULL_REQUEST_FILTERS.map((state) => (
@@ -103,21 +113,58 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 						</Pressable>
 					))}
 				</div>
-			</div>
-			<div aria-labelledby={tabId(status)} className={cn("min-h-0 flex-1 overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
-				{onRetry ? (
-					<div className="flex flex-col items-start gap-2 px-3 py-3" data-pull-requests-error="">
-						<p className="text-xs text-muted-foreground" role="alert">{t("pullRequests.loadFailed")}</p>
-						<Button onClick={onRetry} size="sm" type="button" variant="secondary">{t("pullRequests.retry")}</Button>
+				{!compact && rows.length > 0 ? (
+					<div className="ms-auto flex shrink-0 items-center gap-0.5">
+						<ToolbarSearch label={t("pullRequests.search")} query={query} onQueryChange={setQuery} />
+						{projectOptions.length > 1 ? (
+							<DropdownMenu>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<DropdownMenuTrigger asChild>
+											<Button type="button" size="icon-sm" variant="quiet" aria-label={t("pullRequests.filter.label")} data-active={projectId ? "true" : undefined}>
+												<Filter aria-hidden="true" className="size-icon-sm" />
+											</Button>
+										</DropdownMenuTrigger>
+									</TooltipTrigger>
+									<TooltipContent side="bottom">{t("pullRequests.filter.label")}</TooltipContent>
+								</Tooltip>
+								<DropdownMenuContent align="end" className="max-h-96 min-w-52 overflow-y-auto" data-browser-native-overlay="true">
+									<DropdownMenuLabel>{t("pullRequests.filter.project")}</DropdownMenuLabel>
+									<DropdownMenuRadioGroup value={projectId} onValueChange={setProjectId}>
+										<DropdownMenuRadioItem value="">{t("pullRequests.filter.allProjects")}</DropdownMenuRadioItem>
+										{projectOptions.map((option) => <DropdownMenuRadioItem key={option.id} value={option.id}><span className="truncate">{option.name}</span></DropdownMenuRadioItem>)}
+									</DropdownMenuRadioGroup>
+								</DropdownMenuContent>
+							</DropdownMenu>
+						) : null}
 					</div>
 				) : null}
-				{loading && shown.length === 0 ? (
-					<p className="flex items-center gap-2 px-3 py-6 text-xs text-muted-foreground" role="status">
-						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-						{t("pullRequests.loading")}
-					</p>
-				) : shown.length === 0 ? (
-					onRetry ? null : <p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+			</div>
+			{!compact && projectId ? (
+				<div className="flex shrink-0 flex-wrap items-center gap-1.5 pt-2 pr-4 pl-(--space-4_5)">
+					<FilterChip
+						label={t("pullRequests.filter.project")}
+						value={projectFilterName}
+						removeLabel={t("pullRequests.filter.remove", { filter: `${t("pullRequests.filter.project")}: ${projectFilterName}` })}
+						onRemove={() => setProjectId("")}
+					/>
+				</div>
+			) : null}
+			<div aria-labelledby={tabId(status)} className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
+				{shown.length === 0 ? (
+					rows.length === 0 && (status === "all" || status === "open") ? (
+						// No pull requests at all gets Ruto; a filter that hides some keeps the plain line.
+						<EmptyState
+							className="flex-1 justify-center px-3 pb-empty-offset-y"
+							data-pull-requests-empty=""
+							description={t("pullRequests.emptyState.description")}
+							scene="pullRequests"
+							size={compact ? "panel" : "page"}
+							title={t("pullRequests.emptyState.title")}
+						/>
+					) : (
+						<p className="mx-auto flex max-w-xs flex-1 items-center justify-center px-3 pb-empty-offset-y text-center text-control text-muted-foreground" data-pull-requests-empty="">{needle ? t("pullRequests.noMatches") : (empty[status] ?? t("pullRequests.noMatches"))}</p>
+					)
 				) : (
 					<ul className="flex flex-col gap-0.5" role="list">
 						{shown.map((row) => (
@@ -130,6 +177,10 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 			</div>
 		</section>
 	);
+}
+
+function projectKey(row: PullRequestListRow): string {
+	return row.hostId ? `${row.hostId}/${row.projectId ?? ""}` : (row.projectId ?? "");
 }
 
 function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; compact: boolean; onOpen: () => void }) {
@@ -175,7 +226,6 @@ function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; com
 				{blockers.map((label) => (
 					<span className="rounded-full bg-raised px-1.5 py-px text-foreground" data-pull-request-blocker="" key={label}>{label}</span>
 				))}
-				{row.otherSessions > 0 ? <span data-pull-request-others="">{t("pullRequests.otherSessions", { count: row.otherSessions })}</span> : null}
 			</span>
 		</Pressable>
 	);

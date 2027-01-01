@@ -42,6 +42,23 @@ func TestMissingCapabilitiesForPermissions(t *testing.T) {
 	if got := MissingCapabilitiesForPermissions(caps, PermissionModeBypassPermissions); len(got) != 0 {
 		t.Fatalf("bypass missing = %v, want none", got)
 	}
+	if got := MissingCapabilitiesForPermissions(caps, PermissionModeAuto); !reflect.DeepEqual(
+		got, []ChatCapability{ChatCapabilityApprovals},
+	) {
+		t.Fatalf("auto missing = %v, want approvals", got)
+	}
+
+	caps[ChatCapabilityAutoApproves] = true
+	if got := MissingCapabilitiesForPermissions(caps, PermissionModeAuto); len(got) != 0 {
+		t.Fatalf("auto-approving auto missing = %v, want none", got)
+	}
+	for _, mode := range []PermissionMode{PermissionModeDefault, PermissionModeAcceptEdits} {
+		if got := MissingCapabilitiesForPermissions(caps, mode); !reflect.DeepEqual(
+			got, []ChatCapability{ChatCapabilityApprovals},
+		) {
+			t.Fatalf("auto-approving %s missing = %v, want approvals", mode, got)
+		}
+	}
 
 	delete(caps, ChatCapabilityInterrupt)
 	if got := MissingCapabilitiesForPermissions(caps, PermissionModeBypassPermissions); !reflect.DeepEqual(

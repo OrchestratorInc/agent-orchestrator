@@ -9,27 +9,8 @@ vi.mock("@expo/ui", async () => {
 	const host = (name: string) => (props: { children?: ReactNode }) => createElement(name, props, props.children);
 	return { FieldGroup: Object.assign(host("FieldGroup"), { Section: host("FieldGroupSection") }), Host: "Host", ListItem: "ListItem" };
 });
-vi.mock("@expo/ui/jetpack-compose", async () => {
-	const { createElement } = await import("react");
-	const host = (name: string) => (props: { children?: ReactNode }) => createElement(name, props, props.children);
-	return {
-		ListItem: Object.assign(host("ComposeListItem"), {
-			LeadingContent: host("LeadingContent"),
-			HeadlineContent: host("HeadlineContent"),
-			SupportingContent: host("SupportingContent"),
-			TrailingContent: host("TrailingContent"),
-		}),
-		RadioButton: "RadioButton",
-		RNHostView: "RNHostView",
-		Surface: host("Surface"),
-		Text: "ComposeText",
-	};
-});
-vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({
-	alpha: (value: number) => ({ alpha: value }),
-	fillMaxWidth: () => ({ fillMaxWidth: true }),
-	selectable: (selected: boolean, handler: () => void, role: string) => ({ selectable: { selected, handler, role } }),
-}));
+vi.mock("@expo/ui/jetpack-compose", () => ({}));
+vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({}));
 vi.mock("@expo/ui/swift-ui", () => ({ Text: "SwiftUIText" }));
 vi.mock("@expo/ui/swift-ui/modifiers", () => ({
 	accessibilityAddTraits: (traits: string[]) => ({ traits }),
@@ -38,6 +19,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => ({
 	foregroundStyle: (style: unknown) => ({ foregroundStyle: style }),
 	refreshable: (handler: () => Promise<void>) => ({ refreshable: handler }),
 	scrollContentBackground: (visible: string) => ({ scrollContentBackground: visible }),
+	scrollIndicators: (visible: string) => ({ scrollIndicators: visible }),
 }));
 vi.mock("react-native", async () => {
 	const { createElement } = await import("react");
@@ -48,6 +30,7 @@ vi.mock("react-native", async () => {
 	return {
 		FlatList,
 		Platform: { get OS() { return platform.OS; } },
+		Pressable: "Pressable",
 		RefreshControl: "RefreshControl",
 		StyleSheet: { create: <T,>(styles: T) => styles },
 		Text: "Text",
@@ -62,7 +45,16 @@ vi.mock("./ThemeProvider", () => ({
 	useThemeState: () => ({ scheme: "dark" }),
 }));
 
+vi.mock("./haptics", () => ({ haptics: { select() {} } }));
+vi.mock("./ui", () => ({ SheetHeader: "SheetHeader" }));
+vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("./chat/ComposerSearchField", () => ({ ComposerSearchField: "ComposerSearchField" }));
+
+import { ModelPickerSheet } from "./ModelPickerSheet";
 import { NativePickerList, pickerSections, type PickerOption } from "./NativePickerList";
+
+import { cloudModelCatalog } from "./cloud/spawnSource";
+import { availableSpawnModel, defaultRowModelToSend, menuModels, modelOverride, modelVariantAtEffort, variantEffortModel } from "./spawnModel";
 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
@@ -98,22 +90,20 @@ function render(over: Partial<Parameters<typeof NativePickerList>[0]> = {}) {
 const byType = (type: string) => renderer!.root.findAll((node) => (node.type as unknown) === type);
 
 describe("Android picker list", () => {
-	it("draws each choice as a Material list item led by a radio button", () => {
+	it("exposes each choice as a radio button and leaves disabled choices inert", () => {
 		const { onSelect } = render();
-		expect(byType("RadioButton").map((node) => node.props.selected)).toEqual([true, false, false]);
-		const [, second, third] = byType("ComposeListItem");
-		expect(second.props.modifiers[0].selectable).toMatchObject({ selected: false, role: "radioButton" });
-		act(() => second.props.modifiers[0].selectable.handler());
+		const rows = byType("Pressable");
+		expect(rows.map((row) => row.props.accessibilityRole)).toEqual(["radio", "radio", "radio"]);
+		expect(rows.map((row) => row.props.accessibilityState.checked)).toEqual([true, false, false]);
+		const [first, second, third] = rows;
+		expect(first.findByType(Logo)).toBeDefined();
+		expect(second.props.accessibilityLabel).toBe("Codex, Needs auth");
+		act(() => second.props.onPress());
 		expect(onSelect).toHaveBeenCalledExactlyOnceWith("codex");
-		// Not choosable: dimmed, not selectable, and inside a disabled click
-		// target, which TalkBack reads as one node that is disabled.
-		const surfaces = byType("Surface");
-		expect(surfaces).toHaveLength(1);
-		expect(surfaces[0].props.enabled).toBe(false);
-		expect(surfaces[0].findByType("ComposeListItem" as never)).toBe(third);
-		// Its handler never picks the row: Codex, above, is still the only choice made.
-		surfaces[0].props.onClick();
-		expect(onSelect).toHaveBeenCalledExactlyOnceWith("codex");
+		expect(third.props.accessibilityLabel).toBe("Aider, Needs install");
+		expect(third.props.accessibilityState.disabled).toBe(true);
+		expect(third.props.disabled).toBe(true);
+		expect(third.props.onPress).toBeUndefined();
 	});
 
 	it("refreshes from a pull, keeps taps while the keyboard is up, and says why it is empty", () => {
@@ -179,4 +169,57 @@ describe("picker sections", () => {
 		const headers = renderer!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.accessibilityRole === "header");
 		expect(headers.map((node) => node.props.children)).toEqual(["Working tree", "Commits"]);
 	});
+});
+
+it("keeps the chosen effort and shows why locked Cloud models cannot be picked", () => {
+	const reason = "Needs Google AI Pro or Ultra";
+	const selected = "gemini-4-hydrogen-low";
+	const catalog = cloudModelCatalog("agy", {
+		models: [{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+			{ id: selected, displayName: "Gemini 4 Hydrogen (Low)", default: false },
+			{ id: "gemini-4-carbon-low", displayName: "Gemini 4 Carbon (Low)", default: false }],
+		unavailableModels: [{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false, description: reason },
+			{ id: "gemini-4-neon-low", displayName: "Gemini 4 Neon (Low)", default: false, description: reason },
+			{ id: "gemini-4-carbon-high", displayName: "Gemini 4 Carbon (High)", default: false, description: reason }],
+	});
+	const menu = menuModels(catalog.models, "", Infinity, "agy");
+	expect(menu.models.map((model) => model.label)).toEqual(["Gemini 4 Carbon", "Gemini 4 Neon"]);
+	const locked = menu.models.find((model) => model.unavailableReason)!;
+	for (const os of ["ios", "android"]) {
+		platform.OS = os;
+		const onSelect = vi.fn();
+		act(() => { renderer = create(<ModelPickerSheet catalog={catalog} selected={selected} onSelect={onSelect} onClose={() => {}} onRefresh={async () => {}} />); });
+		if (os === "ios") {
+			const row = byType("ListItem").find((node) => node.props.children === locked.label)!;
+			expect(row.props.supportingText.props.children).toBe(reason);
+			expect(row.props.onPress).toBeUndefined();
+		} else {
+			const row = byType("Pressable").find((node) => node.props.accessibilityLabel.startsWith(locked.label))!;
+			expect(row.findAllByType("Text" as never).some((node) => node.props.children === reason)).toBe(true);
+			expect(row.props.onPress).toBeUndefined();
+		}
+		act(() => renderer!.root.findByType(NativePickerList).props.onSelect(locked.id));
+		expect(onSelect).not.toHaveBeenCalled();
+		if (os === "ios") {
+			const row = byType("ListItem").find((node) => node.props.children === "Gemini 4 Hydrogen")!;
+			expect(row.props.trailing?.props.name).toBe("checkmark");
+			act(() => row.props.onPress());
+		} else {
+			const row = byType("Pressable").find((node) => node.props.accessibilityState.checked)!;
+			expect(row.props.accessibilityLabel).toContain("Gemini 4 Hydrogen");
+			act(() => row.props.onPress());
+		}
+		expect(onSelect).toHaveBeenCalledExactlyOnceWith(selected);
+		act(() => renderer?.unmount());
+		renderer = undefined;
+	}
+	for (const model of catalog.models.filter((model) => model.unavailableReason)) {
+		const available = availableSpawnModel(model.id, catalog.models);
+		const fallback = defaultRowModelToSend({ catalog, projectPin: available });
+		expect(modelOverride(available, true, fallback)).toBe("gemini-4-hydrogen-high");
+		expect(modelOverride(available, false, fallback)).toBe("gemini-4-hydrogen-high");
+		expect(modelVariantAtEffort(catalog.models, model.id, "high")).toBeUndefined();
+		expect(variantEffortModel("agy", catalog.models, model.id)).toBeUndefined();
+	}
+	expect(modelVariantAtEffort(catalog.models, "gemini-4-carbon-low", "high")).toBe("gemini-4-carbon-low");
 });

@@ -9,8 +9,11 @@ describe("ChangedFilesList", () => {
 	it("lists files flat in path order with their full workspace paths", async () => {
 		const onOpenFile = vi.fn();
 		render(<ChangedFilesList files={[file("src/b.ts", "modified", 2, 1), file("README.md", "added", 4, 0)]} id="l" onOpenAll={() => {}} onOpenFile={onOpenFile} />);
-		const rows = screen.getAllByRole("listitem");
-		expect(rows.map((row) => row.textContent)).toEqual(["README.md+4A, added", "src/b.ts+2−1M, modified", "View all changes"]);
+		const rows = screen.getAllByRole("button");
+		expect(rows[0]).toHaveAccessibleName(/^README\.md\s*4 lines added\s*, added$/);
+		expect(rows[1]).toHaveAccessibleName(/^src\/b\.ts\s*2 lines added, 1 line deleted\s*, modified$/);
+		expect(rows[1]).toHaveTextContent("src/b.ts+2−1");
+		expect(rows[2]).toHaveAccessibleName("View all changes");
 		expect(screen.getByText("src/")).toHaveClass("shrink-0");
 		expect(screen.getByText("b.ts")).toHaveClass("flex-auto", "truncate");
 		await userEvent.click(screen.getByRole("button", { name: /b\.ts/ }));
@@ -34,7 +37,7 @@ describe("ChangedFilesList", () => {
 
 	it("leaves out a count with nothing on it", () => {
 		render(<ChangedFilesList files={[file("a.ts", "modified", 0, 3), file("b.png", "added", 0, 0)]} id="l" onOpenAll={() => {}} />);
-		expect(screen.getByRole("button", { name: /a\.ts/ })).toHaveTextContent(/^a\.ts−3M/);
+		expect(screen.getByRole("button", { name: /^a\.ts\s*3 lines deleted\s*, modified$/ })).toHaveTextContent(/^a\.ts−3/);
 		expect(screen.getByRole("button", { name: /b\.png/ })).not.toHaveTextContent(/[+−]/);
 	});
 

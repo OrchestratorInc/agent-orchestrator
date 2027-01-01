@@ -104,7 +104,7 @@ async function settledMenuRows() {
 async function renderBoth(spec: TabMenuSpec, agent: SessionTabAgentMenu | undefined, splitOn: boolean) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	queryClient.setQueryData(editorHandoffQueryKey("sess-1"), editorState);
-	const split = splitOn ? (key: string) => (key === "session" ? { right: vi.fn(), down: vi.fn(), newTerminal: true } : { right: vi.fn() }) : undefined;
+	const split = splitOn ? (key: string) => (key === "session" ? { right: vi.fn(), down: vi.fn() } : { right: vi.fn() }) : undefined;
 	render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>

@@ -1,6 +1,8 @@
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { agentLabel } from "../../../product-ui/src/agents";
 import { AgentLogo } from "../AgentLogo";
+import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
+import { WorkingOrchestratorFace } from "../orchestrator/WorkingOrchestratorFace";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, space, type } from "../tokens";
@@ -13,6 +15,8 @@ import { fontScaleCap, space, type } from "../tokens";
 const BAR_CHROME = 180;
 const MAX_TITLE_WIDTH = 260;
 const DOT = 7;
+/** A V2 orchestrator's face: as tall as the title's two lines, so it reads as the chat's avatar. */
+const FACE = 36;
 
 /** The agent's state in a word: the dot shows it, screen readers hear this. */
 export function conversationStateLabel(state: string): string {
@@ -41,11 +45,20 @@ export function ConversationTitle({
 	subtitle,
 	harness,
 	state,
+	face,
+	working = false,
+	owner,
 }: {
 	title: string;
 	subtitle: string;
 	harness?: string | null;
 	state?: string;
+	/** A V2 orchestrator's look token: its face leads instead of the agent's logo. */
+	face?: string;
+	/** That orchestrator is at work, not waiting on the reader, and its chat is on screen: the face moves. */
+	working?: boolean;
+	/** The V2 orchestrator that started this worker: named under the title, which then opens its chat. */
+	owner?: { name: string; look: string; onOpen(): void };
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -56,30 +69,40 @@ export function ConversationTitle({
 	const stateColor = state === "busy" ? t.orange : state === "ready" ? t.green : state === "stopped" ? t.red : t.amber;
 	const stateLabel = state ? conversationStateLabel(state) : undefined;
 
-	return (
-		<View
-			accessible
-			accessibilityRole="header"
-			accessibilityLabel={conversationTitleAccessibilityLabel(title, subtitle, harness, state)}
-			style={[styles.header, { maxWidth }]}
-		>
-			<AgentLogo harness={harness} size={22} />
-			<View style={styles.copy}>
-				{/* Capped: past them the title grew out of the bar into the status bar. */}
-				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={styles.title}>{title}</Text>
-				{/* Always laid out, a line tall: a row that appeared with the first
-				    state or project shifted the title up. */}
-				<View style={styles.subtitleRow}>
-					{stateLabel ? <View style={[styles.dot, { backgroundColor: stateColor }]} /> : null}
-					{subtitle ? <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.subtitle}>{subtitle}</Text> : null}
-				</View>
+	const shownSubtitle = owner ? `by ${owner.name}` : subtitle;
+	const label = conversationTitleAccessibilityLabel(title, shownSubtitle, harness, state);
+	// The lead mark and the two lines, as the bar's direct children either way.
+	const body = [
+		face ? <WorkingOrchestratorFace key="mark" look={face} size={FACE} working={working} /> : <AgentLogo key="mark" harness={harness} size={22} />,
+		<View key="copy" style={styles.copy}>
+			{/* Capped: past them the title grew out of the bar into the status bar. */}
+			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={styles.title}>{title}</Text>
+			{/* Always laid out, a line tall: a row that appeared with the first
+			    state or project shifted the title up. */}
+			<View style={styles.subtitleRow}>
+				{stateLabel ? <View style={[styles.dot, { backgroundColor: stateColor }]} /> : null}
+				{owner ? <OrchestratorFace look={owner.look} size={12} /> : null}
+				{shownSubtitle ? <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.subtitle}>{shownSubtitle}</Text> : null}
 			</View>
+		</View>,
+	];
+	if (owner) {
+		return (
+			<Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={`Opens ${owner.name}`} onPress={owner.onOpen} style={({ pressed }) => [styles.header, { maxWidth }, pressed && styles.pressed]}>
+				{body}
+			</Pressable>
+		);
+	}
+	return (
+		<View accessible accessibilityRole="header" accessibilityLabel={label} style={[styles.header, { maxWidth }]}>
+			{body}
 		</View>
 	);
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	header: { flexDirection: "row", alignItems: "center", gap: space.sm },
+	pressed: { opacity: 0.6 },
 	copy: { minWidth: 0, flexShrink: 1, alignItems: "flex-start", justifyContent: "center" },
 	title: { fontFamily: "DMSans_600SemiBold", maxWidth: "100%", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
 	subtitleRow: { maxWidth: "100%", minHeight: type.footnote.lineHeight, flexDirection: "row", alignItems: "center", gap: space.xs },

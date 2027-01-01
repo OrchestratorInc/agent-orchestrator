@@ -2,10 +2,11 @@ import { ChevronLeft, ChevronRight, Gauge, RefreshCw } from "lucide-react";
 import { Filter } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { useNow } from "../../hooks/useNow";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
 import { cloudDailyUsageQueryKey, useCloudPlanUsageAvailable } from "../../hooks/useCloudDailyUsage";
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
@@ -17,6 +18,7 @@ import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
+import { EmptyState } from "../EmptyState";
 import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
 import { FilterChip } from "../PageToolbar";
 import { Button } from "../ui/button";
@@ -37,11 +39,11 @@ import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
 
-/** Spend and Limits in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
-type UsageTab = "spend" | "limits" | "aoCloud";
-const LOCAL_VIEWS: UsageTab[] = ["spend", "limits"];
+/** Limits and Spend in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
+export type UsageTab = "limits" | "spend" | "aoCloud";
+const LOCAL_VIEWS: UsageTab[] = ["limits", "spend"];
 /** Where the sessions ran: this computer (the daemon's report) or AO Cloud. */
-type UsageScope = "local" | "cloud";
+export type UsageScope = "local" | "cloud";
 const SCOPES: UsageScope[] = ["local", "cloud"];
 const ALL_PROJECTS = "all";
 const PERIODS = [
@@ -50,23 +52,15 @@ const PERIODS = [
 	{ days: 30, label: "usage.period.month" },
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
+const DEFAULT_DAYS = 7;
 
-function useNow(intervalMs: number): Date {
-	const [now, setNow] = useState(() => new Date());
-	useEffect(() => {
-		const id = window.setInterval(() => setNow(new Date()), intervalMs);
-		return () => window.clearInterval(id);
-	}, [intervalMs]);
-	return now;
-}
-
-export function UsageView() {
+export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
-	const [tab, setTab] = useState<UsageTab>("spend");
-	const [selectedScope, setScope] = useState<UsageScope>("local");
+	const [tab, setTab] = useState<UsageTab>(initialView);
+	const [selectedScope, setScope] = useState<UsageScope>(initialScope ?? (initialView === "aoCloud" ? "cloud" : "local"));
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
-	const [days, setDays] = useState(7);
+	const [days, setDays] = useState(DEFAULT_DAYS);
 	const [offset, setOffset] = useState(0);
 	const [projectFilter, setProjectFilter] = useState(ALL_PROJECTS);
 	// A refresh in flight: a vendor read (Codex limits) can outlast every query's fetch.
@@ -82,10 +76,10 @@ export function UsageView() {
 	const scope: UsageScope = cloudAvailable ? selectedScope : "local";
 	const isCloud = scope === "cloud";
 	const views: UsageTab[] = isCloud
-		? [...(tokenUsageAvailable ? (["spend", "limits"] as const) : []), ...(planUsageAvailable ? (["aoCloud"] as const) : [])]
+		? [...(tokenUsageAvailable ? (["limits", "spend"] as const) : []), ...(planUsageAvailable ? (["aoCloud"] as const) : [])]
 		: LOCAL_VIEWS;
 	// A view the other scope lacks (AO Cloud, in Local) falls back to its first.
-	const view: UsageTab = views.includes(tab) ? tab : views[0] ?? "spend";
+	const view: UsageTab = views.includes(tab) ? tab : views[0] ?? "limits";
 	const cloudSpend = isCloud && view === "spend";
 	const cloudLimitsView = isCloud && view === "limits";
 	const cloudPlan = isCloud && view === "aoCloud";
@@ -101,11 +95,13 @@ export function UsageView() {
 		[projects, t],
 	);
 	const filterProjects = useMemo(() => projects.filter((project) => project.id !== STANDALONE_WORKSPACE_ID), [projects]);
-	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter);
+	const localSpend = !isCloud && view === "spend";
+	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter, localSpend);
 	const accounts = useAgentAccounts(!isCloud && view === "limits");
 	const accountActions = useAgentAccountActions();
 	const isLimits = !isCloud && view === "limits";
 	const showPeriod = view === "spend";
+	const periodChosen = days !== DEFAULT_DAYS || offset !== 0;
 	// AO Cloud's subscription logins and their plan limits: Cloud's Limits view.
 	const cloudAccounts = useCloudAgentAccounts(cloudLimitsView);
 	const cloudLimits = useCloudAgentAccountLimits(cloudLimitsView);
@@ -152,14 +148,14 @@ export function UsageView() {
 	const cloudLimitsError = cloudLimitsView ? cloudAccounts.error ?? cloudLimits.error : null;
 	const cloudLimitsBody = cloudLimits.data === null ? (
 		// The control plane keeps accounts but doesn't report their limits.
-		<div className="flex flex-col items-center gap-1 py-16 text-center">
+		<div className="flex flex-1 flex-col items-center justify-center gap-1 pb-empty-offset-y text-center">
 			<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
 			<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
 		</div>
 	) : cloudAccounts.data ? (
 		<>
 			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
-			<CloudUsageLimits accounts={cloudAccounts.data} limits={cloudLimits.data ?? []} now={now} />
+			<CloudUsageLimits accounts={cloudAccounts.data} illustration={!cloudLimitsError} limits={cloudLimits.data ?? []} now={now} />
 		</>
 	) : cloudAccounts.error ? (
 		failed(cloudAccounts.error)
@@ -176,7 +172,7 @@ export function UsageView() {
 					<div className="flex min-h-control-md items-center gap-2">
 						<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
 							{views.map((value) => (
-								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => setTab(value)}>
+								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => { setTab(value); setScope(scope); }}>
 									{t(`usage.view.${value}`)}
 								</Button>
 							))}
@@ -232,8 +228,8 @@ export function UsageView() {
 							) : null}
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} disabled={refreshing} onClick={() => void refresh()}>
-										<RefreshCw aria-hidden="true" className={cn("size-icon-sm", refreshing && "animate-spin motion-reduce:animate-none")} />
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} loading={refreshing} onClick={() => void refresh()}>
+										<RefreshCw aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</TooltipTrigger>
 								<TooltipContent side="bottom">{t("usage.refresh")}</TooltipContent>
@@ -263,16 +259,17 @@ export function UsageView() {
 			</div>
 			<ScrollArea.Root asChild type="hover" scrollHideDelay={500}>
 				<main className="relative min-h-0 flex-1 overflow-hidden">
-					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none">
-						<div className="mx-auto w-full max-w-6xl px-6 pt-5 pb-6">
+					{/* An empty page sits in the middle of the height; Radix's inner box has to stretch for that. */}
+					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none [&>div]:flex! [&>div]:min-h-full [&>div]:flex-col">
+						<div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pt-5 pb-6">
 							<UsageNudge className="mb-5" />
 							{isCloud ? (
 								<>
 									{cloudPlan ? <CloudPlanUsage now={now} /> : cloudLimitsView ? cloudLimitsBody : cloudUsage.data ? (
 										<>
 											{staleError(cloudUsage.error)}
-											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
-												<CloudTokenUsage usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
+											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60", cloudUsage.data.report.rows.length === 0 && "flex flex-1 flex-col")}>
+												<CloudTokenUsage illustration={!periodChosen && !cloudUsage.error} usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
 											</div>
 										</>
 									) : cloudUsage.error ? (
@@ -285,7 +282,7 @@ export function UsageView() {
 								accounts.data ? (
 									<>
 										{staleError(accounts.error)}
-										<UsageLimits accounts={accounts.data} now={now} />
+										<UsageLimits accounts={accounts.data} illustration={!accounts.error} now={now} />
 									</>
 								) : accounts.isLoading ? (
 									loading
@@ -306,10 +303,7 @@ export function UsageView() {
 							) : report.error ? (
 								failed(report.error)
 							) : (
-								<div className="flex flex-col items-center gap-1 py-16 text-center">
-									<p className="text-control font-medium text-foreground">{t("usage.empty.title")}</p>
-									<p className="max-w-sm text-xs text-muted-foreground">{t("usage.empty.body")}</p>
-								</div>
+								<EmptyState className="flex-1 justify-center pb-empty-offset-y" scene={periodChosen || projectFilter !== ALL_PROJECTS ? undefined : "usage"} title={t("usage.empty.title")} description={t("usage.empty.body")} />
 							)}
 						</div>
 					</ScrollArea.Viewport>

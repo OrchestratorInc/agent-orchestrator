@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { artifactLinkForPath, artifactLinkForTarget, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath } from "./session-links";
+import { artifactLinkForPath, artifactLinkForTarget, cloudSessionWebLink, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath, sessionLink, sessionLinkForWebLink } from "./session-links";
 
 describe("session links", () => {
 	it.each([
@@ -8,13 +8,31 @@ describe("session links", () => {
 		["ao://sessions/project%20one/session%2Done", { projectId: "project one", sessionId: "session-one" }],
 	])("parses %s", (url, expected) => expect(parseSessionLink(url)).toEqual(expected));
 
+	it("names the machine of a session elsewhere, and never resolves it to a session here with the same ID", () => {
+		const link = sessionLink("project", "session", "h 1");
+		expect(link).toBe("ao://sessions/project/session?host=h%201");
+		expect(parseSessionLink(link)).toEqual({ projectId: "project", sessionId: "session", hostId: "h 1" });
+		expect(resolveSessionLink(link, [{ id: "project", sessions: [{ id: "session" }] }])).toBeUndefined();
+	});
+
 	it.each([
 		"AO://sessions/project/session", "a0://sessions/project/session", "ao://session/project/session",
 		"ao://sessions/project", "ao://sessions/project/session/extra", "ao://sessions//session",
-		"ao://sessions/project/session?kill=true", "ao://sessions/project/session#chat",
+		"ao://sessions/project/session?kill=true", "ao://sessions/project/session?host=", "ao://sessions/project/session?host=a&kill=true", "ao://sessions/project/session#chat",
 		"ao://user@sessions/project/session", "ao://sessions/project/%ZZ", "ao://sessions/project/%2Faction",
 		"ao://sessions/project/session/kill", "ao://sessions/%20/%20", "ao://sessions/project/%09",
 	])("rejects unsupported value %s", (url) => expect(parseSessionLink(url)).toBeUndefined());
+
+	it("maps only a listed session's exact web link to its in-app route", () => {
+		const url = "https://orchestrator.inc/open/session/__standalone__/s-1?host=h_1";
+		const workspaces = [{ id: "__standalone__", sessions: [{ id: "s-1", url }] }];
+		expect(sessionLinkForWebLink(url, workspaces)).toBe("ao://sessions/__standalone__/s-1");
+		expect(sessionLinkForWebLink(url.replace("h_1", "h_2"), workspaces)).toBeUndefined();
+	});
+
+	it("builds the Cloud web link the CLI prints", () => {
+		expect(cloudSessionWebLink("prj_1", "ses_1", "org_1")).toBe("https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1");
+	});
 
 	it("trims adjacent punctuation while preserving encoded IDs", () => {
 		expect(findSessionLinks("See (ao://sessions/p/s), then ao://sessions/p/t.")).toEqual([
@@ -55,6 +73,7 @@ describe("session links", () => {
 
 	it.each([
 		["ao://sessions/p/s/artifacts/plan.md", { projectId: "p", sessionId: "s", path: "plan.md" }],
+		["ao://sessions/p/s/artifacts/plan.md?host=h_1", { projectId: "p", sessionId: "s", path: "plan.md", hostId: "h_1" }],
 		["ao://sessions/p/s/artifacts/plans/my%20plan.md", { projectId: "p", sessionId: "s", path: "plans/my plan.md" }],
 	])("parses artifact link %s", (url, expected) => {
 		expect(parseArtifactLink(url)).toEqual(expected);

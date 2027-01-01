@@ -3,15 +3,14 @@ package session
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // branchStateWriter is the narrow store write for observed branch facts.
@@ -44,13 +43,15 @@ type branchTarget struct {
 	remotesUnread bool
 }
 
-// branchRemoteURLs is one repository's remote URLs by remote name, kept with
-// every config file git read to answer, included files among them, and those
-// files' stats when they were read.
+// branchRemoteURLs is one worktree's effective remote URLs by remote name,
+// kept with the branch it was read on (a conditional include can depend on
+// it), every config file git read to answer, included files among them, and
+// those files' stats when they were read.
 type branchRemoteURLs struct {
-	files []string
-	stamp string
-	urls  map[string]string
+	branch string
+	files  []string
+	stamp  string
+	urls   map[string]string
 }
 
 // ReconcileBranchStates refreshes every live session's persisted branch facts.
@@ -62,7 +63,11 @@ func (s *Service) ReconcileBranchStates(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	recs, err := s.store.ListAllSessions(ctx)
+	// Serialized from the record read on, so a pass can never compare with, or
+	// persist over, what an overlapping pass on the same session just wrote.
+	s.branchStateMu.Lock()
+	defer s.branchStateMu.Unlock()
+	recs, err := s.store.ListLiveSessions(ctx)
 	if err != nil {
 		return err
 	}
@@ -76,6 +81,8 @@ func (s *Service) ReconcileSessionBranchState(ctx context.Context, id domain.Ses
 	if !ok {
 		return nil
 	}
+	s.branchStateMu.Lock()
+	defer s.branchStateMu.Unlock()
 	rec, found, err := s.store.GetSession(ctx, id)
 	if err != nil || !found {
 		return err
@@ -83,16 +90,16 @@ func (s *Service) ReconcileSessionBranchState(ctx context.Context, id domain.Ses
 	return s.reconcileBranchStates(ctx, writer, []domain.SessionRecord{rec}, false)
 }
 
+// reconcileBranchStates runs with branchStateMu held.
 func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateWriter, recs []domain.SessionRecord, full bool) error {
-	// Serialized so an older read can never persist over a newer one when the
-	// tick and a workspace change reconcile the same session at once.
-	s.branchStateMu.Lock()
-	defer s.branchStateMu.Unlock()
 	if s.branchTips == nil {
 		s.branchTips = map[domain.SessionID]string{}
 	}
 	if s.branchMissingBases == nil {
 		s.branchMissingBases = map[domain.SessionID]string{}
+	}
+	if s.branchUnknownMerges == nil {
+		s.branchUnknownMerges = map[domain.SessionID]time.Time{}
 	}
 
 	type projectLookup struct {
@@ -103,7 +110,7 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 	repos := map[string][]branchTarget{}
 	live := map[domain.SessionID]bool{}
 	for _, rec := range recs {
-		if rec.IsTerminated || rec.Metadata.WorkspacePath == "" || isStandaloneScratchWorkspace(rec) {
+		if rec.IsTerminated || rec.Kind == domain.KindSubagent || rec.Metadata.WorkspacePath == "" || isStandaloneScratchWorkspace(rec) {
 			continue
 		}
 		live[rec.ID] = true
@@ -119,7 +126,7 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 		if project.ok && project.rec.Kind.WithDefault() == domain.ProjectKindWorkspace {
 			continue
 		}
-		commonDir, branch, head, ok := readGitHead(rec.Metadata.WorkspacePath)
+		commonDir, _, branch, head, ok := readGitHead(rec.Metadata.WorkspacePath)
 		if !ok {
 			continue
 		}
@@ -146,6 +153,11 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 			if !live[id] {
 				delete(s.branchTips, id)
 				delete(s.branchMissingBases, id)
+			}
+		}
+		for id := range s.branchUnknownMerges {
+			if !live[id] {
+				delete(s.branchUnknownMerges, id)
 			}
 		}
 	}
@@ -215,8 +227,15 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		// this pass reads moving, such as the PR files view fetching it into
 		// refs/ao/pr. Only that one object is rechecked; a snapshot already
 		// resolved keeps the idle pass free of git processes.
+		// A merge that could not decide is retried at most once per
+		// conflictMissRecheck, since a git without merge-tree never decides.
 		missing := s.branchMissingBases[rec.ID]
-		if missing == "" || !gitCommitExists(ctx, root, missing) {
+		unknownAt, mergeUnknown := s.branchUnknownMerges[rec.ID]
+		recheck := mergeUnknown && s.now().Sub(unknownAt) >= conflictMissRecheck
+		if !recheck && missing != "" {
+			recheck, _ = gitPRBaseCommitExists(ctx, root, missing)
+		}
+		if !recheck {
 			return nil
 		}
 	}
@@ -225,7 +244,7 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	if target.hasPR {
 		sha, ref, ok, snapshotMissing, known := prBranchBase(ctx, root, target.pr, target.prRef, prTip)
 		if !known {
-			// Which tip is further along is unknown: write nothing and keep the
+			// Git could not determine the base: write nothing and keep the
 			// fingerprint, so the next pass decides again.
 			return nil
 		}
@@ -237,6 +256,7 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		}
 	}
 	state := domain.SessionBranchState{Branch: target.branch, Head: local}
+	mergeUnknown := false
 	switch {
 	case base != "" && baseRef != "":
 		// One call counts both sides, so reading how far behind the base the
@@ -255,6 +275,10 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		if ahead > 0 && behind > 0 {
 			files, ok := gitMergeConflictFiles(ctx, root, base, local)
 			state.Conflicts = ok && len(files) > 0
+			mergeUnknown = !ok
+			if mergeUnknown {
+				s.branchUnknownMerges[rec.ID] = s.now()
+			}
 		}
 	case base != "":
 		// Only a recorded commit: there is no base branch to be behind.
@@ -294,6 +318,9 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		s.branchMissingBases[rec.ID] = missingSnapshot
 	} else {
 		delete(s.branchMissingBases, rec.ID)
+	}
+	if !mergeUnknown {
+		delete(s.branchUnknownMerges, rec.ID)
 	}
 	return nil
 }
@@ -462,16 +489,13 @@ func branchBaseNames(ref string) (name, display string) {
 // own repository. A fork checkout keeps that repository on a remote other than
 // origin, whose same-named branch can lag it by thousands of commits.
 func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []branchTarget) {
-	var remotes map[string]string
-	read, readOK := false, false
 	for i := range targets {
 		if !targets[i].hasPR {
 			continue
 		}
-		if !read {
-			remotes, readOK = s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
-			read = true
-		}
+		// Each worktree reads its own effective config: linked worktrees can
+		// set remotes in config.worktree or through on-branch includes.
+		remotes, readOK := s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
 		if !readOK {
 			targets[i].remotesUnread = true
 			continue
@@ -483,9 +507,11 @@ func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []
 }
 
 // prRemote names the remote whose URL is the PR's repository, preferring
-// origin when several are.
+// origin when several are. Only the exact repository name matches: a recorded
+// rename can be stale once another repository reuses the old name, and its
+// main would then move the branch counts.
 func prRemote(remotes map[string]string, pr domain.PullRequest) string {
-	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr) {
+	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr, nil) {
 		return defaultBranchRemote
 	}
 	names := make([]string, 0, len(remotes))
@@ -494,19 +520,23 @@ func prRemote(remotes map[string]string, pr domain.PullRequest) string {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if remoteURLMatchesPR(remotes[name], pr) {
+		if remoteURLMatchesPR(remotes[name], pr, nil) {
 			return name
 		}
 	}
 	return ""
 }
 
-// repoRemoteURLs reads a repository's remote URLs, reusing the last read while
-// every config file behind it is unchanged, so an idle pass starts no git
+// repoRemoteURLs reads a worktree's remote URLs, reusing the last read while
+// its branch and config files are unchanged, so an idle pass starts no git
 // process for it. ok is false when git failed; an empty map with ok true means
 // no remotes.
 func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) (urls map[string]string, ok bool) {
-	if cached, hit := s.branchRemotes[commonDir]; hit && cached.stamp == configFilesStamp(cached.files) {
+	_, gitDir, branch, _, headOK := readGitHead(root)
+	if !headOK {
+		return nil, false
+	}
+	if cached, hit := s.branchRemotes[gitDir]; hit && cached.branch == branch && cached.stamp == configFilesStamp(cached.files) {
 		return cached.urls, true
 	}
 	urls, files, ok := readRemoteURLs(ctx, root)
@@ -515,13 +545,15 @@ func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) (u
 		// pass asks again.
 		return nil, false
 	}
-	// The repository's own config is watched even when it sets nothing, so a
-	// remote or include added to it later is noticed.
-	if repoConfig := filepath.Clean(filepath.Join(commonDir, "config")); !slices.Contains(files, repoConfig) {
-		files = append(files, repoConfig)
+	// Watch both files even when they do not exist or supply no entries yet,
+	// so a remote or include added to either later is noticed.
+	for _, path := range []string{filepath.Join(commonDir, "config"), filepath.Join(gitDir, "config.worktree")} {
+		if path = filepath.Clean(path); !slices.Contains(files, path) {
+			files = append(files, path)
+		}
 	}
 	sort.Strings(files)
-	s.branchRemotes[commonDir] = branchRemoteURLs{files: files, stamp: configFilesStamp(files), urls: urls}
+	s.branchRemotes[gitDir] = branchRemoteURLs{branch: branch, files: files, stamp: configFilesStamp(files), urls: urls}
 	return urls, true
 }
 
@@ -580,7 +612,7 @@ func readRemoteURLs(ctx context.Context, root string) (urls map[string]string, f
 // target branch. ok is false when neither commit is available locally, which
 // leaves the session's recorded base in place. snapshotMissing reports a
 // provider snapshot whose commit is not local yet, so it can be rechecked.
-// known is false when git could not say which tip is further along.
+// known is false when a lookup or ancestry check could not answer.
 func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef, prTip string) (sha, ref string, ok, snapshotMissing, known bool) {
 	ref = prRef
 	if ref == "" {
@@ -588,8 +620,11 @@ func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef
 	}
 	sha = prTip
 	if snapshot := strings.TrimSpace(pr.BaseSHA); snapshot != "" && snapshot != sha {
+		exists, answered := gitPRBaseCommitExists(ctx, root, snapshot)
 		switch {
-		case !gitCommitExists(ctx, root, snapshot):
+		case !answered:
+			return "", "", false, false, false
+		case !exists:
 			snapshotMissing = true
 		case sha == "":
 			sha = snapshot
@@ -606,16 +641,37 @@ func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef
 	return sha, ref, sha != "", snapshotMissing, true
 }
 
+// gitPRBaseCommitExists uses the batch protocol, where a missing commit is
+// reported on stdout without a command failure. Diagnostics or any other
+// unexpected response leave the lookup unanswered.
+func gitPRBaseCommitExists(ctx context.Context, root, snapshot string) (exists, answered bool) {
+	revision := snapshot + "^{commit}"
+	cmd := offlineGitCommand(ctx, root, "cat-file", "--batch-check=%(objecttype)")
+	cmd.Stdin = strings.NewReader(revision + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		return false, false
+	}
+	switch string(out) {
+	case "commit\n":
+		return true, true
+	case revision + " missing\n":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
 // gitAncestry reports whether ancestor is reachable from descendant. Unlike
 // gitIsAncestor, a failed query is unanswered rather than a "no": git answers
 // "no" with exit status 1 and nothing else.
 func gitAncestry(ctx context.Context, root, ancestor, descendant string) (isAncestor, answered bool) {
-	err := workspaceGitCommand(ctx, root, "merge-base", "--is-ancestor", ancestor, descendant).Run()
-	var exitErr *exec.ExitError
+	cmd := workspaceGitCommand(ctx, root, "merge-base", "--is-ancestor", ancestor, descendant)
+	err := cmd.Run()
 	switch {
 	case err == nil:
 		return true, true
-	case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
+	case cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1:
 		return false, true
 	default:
 		return false, false
@@ -624,20 +680,20 @@ func gitAncestry(ctx context.Context, root, ancestor, descendant string) (isAnce
 
 // readGitHead reads a worktree's common git dir and HEAD from the files git
 // itself reads, so finding them costs no git process.
-func readGitHead(root string) (commonDir, branch, head string, ok bool) {
-	gitDir := filepath.Join(root, ".git")
+func readGitHead(root string) (commonDir, gitDir, branch, head string, ok bool) {
+	gitDir = filepath.Join(root, ".git")
 	info, err := os.Stat(gitDir)
 	if err != nil {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	if !info.IsDir() {
 		raw, err := os.ReadFile(gitDir)
 		if err != nil {
-			return "", "", "", false
+			return "", "", "", "", false
 		}
 		path, found := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")
 		if !found {
-			return "", "", "", false
+			return "", "", "", "", false
 		}
 		gitDir = filepath.FromSlash(strings.TrimSpace(path))
 		if !filepath.IsAbs(gitDir) {
@@ -653,14 +709,14 @@ func readGitHead(root string) (commonDir, branch, head string, ok bool) {
 	}
 	raw, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
 	if err != nil {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	text := strings.TrimSpace(string(raw))
 	if ref, symbolic := strings.CutPrefix(text, "ref: "); symbolic {
 		branch, ok = strings.CutPrefix(ref, "refs/heads/")
-		return filepath.Clean(commonDir), branch, "", ok
+		return filepath.Clean(commonDir), filepath.Clean(gitDir), branch, "", ok
 	}
-	return filepath.Clean(commonDir), "", text, text != ""
+	return filepath.Clean(commonDir), filepath.Clean(gitDir), "", text, text != ""
 }
 
 func gitRevListCount(ctx context.Context, root, rangeSpec string) (int, bool) {
