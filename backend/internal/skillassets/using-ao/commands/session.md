@@ -196,6 +196,8 @@ ao session get mer-3 --transcript 1 --before 142 --cap 0
 Print a session's completed turns, newest first, in full. Use it after taking
 over a session to read what the handoff note left out. A turn that is still
 running is not listed; `ao session get <id>` shows whether the session is working.
+With `--host cloud`, a turn that took more messages while it ran shows each of
+them and everything the agent wrote in it.
 
 **Syntax:**
 ```

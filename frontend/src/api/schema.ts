@@ -5258,6 +5258,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/quick-replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer one-click replies under the message of the turn an orchestrator is running, without waiting for the user */
+        post: operations["suggestSessionConversationReplies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/settings": {
         parameters: {
             query?: never;
@@ -8946,6 +8963,7 @@ export interface components {
             allowCustom: boolean;
             binaryVersion?: string;
             configuredProviders?: string[];
+            customEndpoint?: boolean;
             /** @enum {string} */
             customModelEntry: "none" | "direct" | "configured";
             /** Format: date-time */
@@ -11438,6 +11456,16 @@ export interface components {
             prompt: string;
             turnId: string;
         };
+        ConversationQuickRepliesResponse: {
+            replies: components["schemas"]["ConversationQuickReply"][];
+            /** Format: int64 */
+            sequence: number;
+        };
+        ConversationQuickReply: {
+            label: string;
+            recommended?: boolean;
+            text: string;
+        };
         ConversationRateLimitsPayload: {
             planLabel?: string;
             /** Format: int64 */
@@ -11547,6 +11575,7 @@ export interface components {
             model?: string;
             plan?: components["schemas"]["ConversationPlanResponse"];
             providerTurnId?: string;
+            quickReplies?: components["schemas"]["ConversationQuickRepliesResponse"];
             reasoningEffort?: string;
             requestedAt: string;
             resetContext?: boolean;
@@ -11956,6 +11985,25 @@ export interface components {
         };
         DomainDigestConfig: {
             enabled?: boolean;
+        };
+        DomainObjectiveReview: {
+            /** Format: date-time */
+            at: string;
+            from?: string;
+            /** Format: date-time */
+            sentAt?: string;
+            sentFrom?: string;
+            told?: boolean;
+        };
+        DomainObjectiveSetup: {
+            objective: string;
+            prWatch?: boolean;
+            routines?: components["schemas"]["OrchestratorRoutine"][];
+            routinesEnded?: boolean;
+            rules?: string;
+            template?: string;
+            /** Format: date-time */
+            watchesEndedAt?: string;
         };
         DomainPRBlockLink: {
             number: number;
@@ -13003,10 +13051,13 @@ export interface components {
             firstFocus?: string;
             name?: string;
             objective?: string;
+            objectiveReview?: components["schemas"]["DomainObjectiveReview"];
             objectiveRules?: string;
+            objectiveRulesFor?: string;
             objectiveTemplate?: string;
             prWatch?: boolean;
             prWatchLimit?: number;
+            previousSetup?: components["schemas"]["DomainObjectiveSetup"];
             setUp?: boolean;
             stoppedWork?: components["schemas"]["DomainStoppedOrchestratorWork"];
             v2Marked?: boolean;
@@ -13018,9 +13069,14 @@ export interface components {
             nameSet: boolean;
             objective?: string;
             objectiveRules?: string;
+            objectiveRulesStale?: boolean;
             objectiveTemplate?: string;
             orchestratorId?: string;
             prWatch?: boolean;
+            /**
+             * @deprecated
+             * @description Deprecated and never set. Any number of PRs can be watched.
+             */
             prWatchLimit?: number;
             setUp: boolean;
         };
@@ -13952,7 +14008,10 @@ export interface components {
             /** @enum {string} */
             runAs: "worker" | "orchestrator";
             schedule: string;
+            /** @description The schedule in words, such as Weekdays at 9:00 am, followed by its time zone in brackets when the routine names one. */
             scheduleText: string;
+            /** @description IANA time zone the schedule runs in: the routine's, or this machine's when it names none. Absent when the machine's has no known name. */
+            timezone?: string;
         };
         SaveMediaArtifactRequest: {
             /** @description Name for the file. Characters a file system refuses are replaced. */
@@ -14804,6 +14863,10 @@ export interface components {
             objectiveRules?: null | string;
             objectiveTemplate?: null | string;
             prWatch?: null | boolean;
+            /**
+             * @deprecated
+             * @description Deprecated and ignored. Any number of PRs can be watched.
+             */
             prWatchLimit?: null | number;
             setUp?: null | boolean;
         };
@@ -15478,6 +15541,9 @@ export interface components {
             runId: string;
             /** @description Review verdict: approved or changes_requested. */
             verdict: string;
+        };
+        SuggestConversationRepliesRequest: {
+            replies: components["schemas"]["ConversationQuickReply"][];
         };
         SuggestObjectiveRequest: {
             objective: string;
@@ -26916,6 +26982,13 @@ export interface operations {
                     "application/json": components["schemas"]["ListSessionsResponse"];
                 };
             };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
@@ -27191,6 +27264,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ListProjectsResponse"];
                 };
+            };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Internal Server Error */
             500: {
@@ -36109,6 +36189,76 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ReorderQueuedConversationTurnsRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    suggestSessionConversationReplies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestConversationRepliesRequest"];
             };
         };
         responses: {
