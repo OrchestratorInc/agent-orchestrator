@@ -220,18 +220,22 @@ func (s *Service) managedReleasesRunning(ctx context.Context, snapshot managedPr
 		return s.goos == "linux" || beforeSwitch(process)
 	}
 	children := map[int][]managedProcess{}
+	// launches holds every process that answers for its own release, true for a suspect.
+	launches := map[int]bool{}
 	var suspects, probes []managedProcess
 	for _, process := range snapshot.processes {
 		children[process.parent] = append(children[process.parent], process)
 		explicit := mark(process.command)
 		switch {
 		case s.commandUsesPaths(process.command, shared...):
-			if mayBeOld(process) {
+			launches[process.pid] = mayBeOld(process)
+			if launches[process.pid] {
 				suspects = append(suspects, process)
 			} else {
 				probes = append(probes, process)
 			}
 		case !explicit && processNamed(process.command, record.CLI):
+			launches[process.pid] = false
 			probes = append(probes, process)
 		}
 	}
@@ -242,6 +246,9 @@ func (s *Service) managedReleasesRunning(ctx context.Context, snapshot managedPr
 		seen := map[int]bool{suspect.pid: true}
 		family := []managedProcess{suspect}
 		for next := 0; next < len(family); next++ {
+			if _, separate := launches[family[next].pid]; separate && next > 0 {
+				continue
+			}
 			for _, child := range children[family[next].pid] {
 				// What an old process started after the switch says nothing about its own release.
 				if !seen[child.pid] && (beforeSwitch(child) || !beforeSwitch(suspect)) {
@@ -267,13 +274,18 @@ func (s *Service) managedReleasesRunning(ctx context.Context, snapshot managedPr
 		if executables[family[0].pid] == "" {
 			return nil, false
 		}
+		host := orchestratorExecutable(executables[family[0].pid])
 		// A terminal host stays open after its agent exits.
-		if host := family[0].pid; len(children[host]) == 0 && orchestratorExecutable(executables[host]) {
+		if host && len(children[family[0].pid]) == 0 {
 			continue
 		}
-		identified := false
-		for _, process := range family {
-			identified = mark(executables[process.pid]) || identified
+		identified := mark(executables[family[0].pid])
+		for _, process := range family[1:] {
+			suspect, separate := launches[process.pid]
+			// A script can start a newer release than its own; only a host runs none itself.
+			if host || !separate {
+				identified = identified || suspect || mark(executables[process.pid])
+			}
 		}
 		if !identified {
 			return nil, false
