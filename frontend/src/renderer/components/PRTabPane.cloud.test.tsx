@@ -124,6 +124,22 @@ describe("PRTabPane for an AO Cloud PR", () => {
 		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps individual checks and comments visible when checks, reviewers and threads are incomplete", async () => {
+		cloudCp.getPullRequestDetails.mockResolvedValue({
+			description: "Recovered body", checks: [{ name: "build", status: "passed" }], requestedReviewers: [], threads: [], commits: [], labels: [],
+			conversation: [{ id: "c1", author: "grace", body: "Please test resizing.", createdAt: "2026-12-01T00:00:00Z" }],
+			detailsObservedAt: "2026-12-01T00:01:00Z", unavailableSections: ["checks", "reviewers", "threads"],
+		});
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
+		expect(await pane.findByText("build")).toBeVisible();
+		expect(pane.getByRole("alert")).toHaveTextContent(/reviewers/i);
+		expect(pane.queryByText(/No reviewers|Ready to merge/)).toBeNull();
+		expect(pane.queryByRole("progressbar", { name: "Checks" })).toBeNull();
+		await userEvent.click(pane.getByRole("tab", { name: "Comments" }));
+		expect(await pane.findByText("Please test resizing.")).toBeVisible();
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
+	});
+
 	it("does not settle incomplete checks into no checks or enable merge", async () => {
 		summary.prs = [cloudPR({ ci: { ...cloudPR().ci, state: "unknown" } })];
 		cloudCp.getPullRequestDetails.mockResolvedValue({

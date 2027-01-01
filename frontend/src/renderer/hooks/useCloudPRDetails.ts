@@ -34,7 +34,7 @@ export function useCloudPRAccess(session: WorkspaceSession | undefined): { detai
 /** An AO Cloud PR with the details the control plane read, as local AO's daemon stores them. */
 export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRequestDetails): SessionPRSummary {
 	const live = details.summary;
-	const missing = details.unavailableSections ?? [];
+	const missing = [...new Set((details.unavailableSections ?? []).map((key) => key === "reviewers" ? "requestedReviewers" : key))];
 	const observed = Date.parse(pr.observedAt || pr.updatedAt);
 	const ciObserved = Date.parse(pr.ciObservedAt || pr.observedAt || pr.updatedAt);
 	const reviewObserved = Date.parse(pr.reviewObservedAt || pr.observedAt || pr.updatedAt);
