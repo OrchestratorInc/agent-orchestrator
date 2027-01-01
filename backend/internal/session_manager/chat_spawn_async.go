@@ -201,8 +201,8 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		m.saveRequestedBranch(ctx, id, in.cfg)
 	}
 	if reusePublishedWorkspace {
-		ws = workspaceInfo(in.record)
-		if in.projectKind == domain.ProjectKindWorkspace {
+		ws, err = m.workspaceFor(ctx, in.record)
+		if err == nil && in.projectKind == domain.ProjectKindWorkspace {
 			var rows []ports.WorkspaceRepoInfo
 			rows, _, err = m.workspaceProjectRows(ctx, in.record)
 			if err == nil {
