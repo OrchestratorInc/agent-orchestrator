@@ -2579,6 +2579,17 @@ func (o *Observer) unresolvedThreadsDue(ctx context.Context, key string, local d
 }
 
 func (o *Observer) prepareForPersistence(obs ports.SCMObservation, local domain.PullRequest, opts persistenceOptions, now time.Time) ports.SCMObservation {
+	switch domain.PRState(obs.PR.State) {
+	case domain.PRStateMerged:
+		obs.PR.Merged = true
+	case domain.PRStateClosed:
+		obs.PR.Closed = true
+	case domain.PRStateDraft:
+		obs.PR.Draft = true
+	}
+	if obs.PR.Draft {
+		obs.PR.State = normalizePRState(true, obs.PR.Merged, obs.PR.Closed)
+	}
 	metadataHash := metadataSemanticHash(obs)
 	if opts.preserveLocalMetadataHash {
 		metadataHash = local.MetadataHash

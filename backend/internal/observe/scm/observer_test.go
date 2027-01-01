@@ -478,6 +478,26 @@ func TestMetadataHashLeavesOutPRDetails(t *testing.T) {
 	}
 }
 
+func TestPollNormalizesDraftForStorageAndFeedback(t *testing.T) {
+	for _, state := range []string{"draft", "open"} {
+		read := testObs(1)
+		read.PR.State, read.PR.Draft = state, state == "open"
+		store, provider, _ := detailsPollFixture(testObs(1))
+		provider.observations[prKey(testRepo, 1)] = read
+		lc := &fakeLifecycle{}
+		observer := newTestObserver(store, provider, lc, time.Unix(100, 0).UTC())
+		if err := observer.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(lc.observed) != 1 || !lc.observed[0].PR.Draft || lc.observed[0].PR.State != "draft" {
+			t.Fatalf("state %q reached lifecycle as %+v", state, lc.observed)
+		}
+		if len(store.writes) == 0 || !store.writes[len(store.writes)-1].pr.Draft {
+			t.Fatalf("state %q lost the draft flag in storage", state)
+		}
+	}
+}
+
 func TestMetadataHashChangesWhenDraftBecomesReadyAtSameHead(t *testing.T) {
 	draft := ports.SCMObservation{Provider: "github", Repo: "o/r", PR: ports.SCMPRObservation{URL: "u", Number: 1, HeadSHA: "sha1", Draft: true, UpdatedAtProvider: time.Unix(50, 0).UTC()}}
 	ready := draft
