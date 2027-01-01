@@ -1779,7 +1779,9 @@ func (c *conversation) finishPrompt(
 	if c.activeTurn == turnID {
 		c.activeTurn = ""
 		c.settlingTurn = ""
-		c.completedTurn = turnID
+		if c.proc != nil && c.proc.terminate != nil {
+			c.completedTurn = turnID
+		}
 		c.turnCancel = nil
 		c.turnCtx = nil
 		c.resetPromptSteeringLocked()

@@ -283,7 +283,17 @@ func TestACPReplayProjectsExactlyOnceAcrossDaemonRestarts(t *testing.T) {
 	t.Log("third daemon-style restart reattached ready to the same native conversation")
 }
 
-func TestStopWhileACPTurnSettlesKeepsTheQueuedMessage(t *testing.T) {
+func TestStopWhileACPTurnSettles(t *testing.T) {
+	t.Run("keeping the queue sends the queued message", func(t *testing.T) {
+		stopWhileACPTurnSettles(t, (*chatsvc.Controller).InterruptPreservingQueue, domain.TurnStateCompleted)
+	})
+	t.Run("a user's Stop cancels the queued message", func(t *testing.T) {
+		stopWhileACPTurnSettles(t, (*chatsvc.Controller).Interrupt, domain.TurnStateInterrupted)
+	})
+}
+
+func stopWhileACPTurnSettles(t *testing.T, stop func(*chatsvc.Controller, context.Context) error, wantQueued domain.TurnState) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	st := openStore(t)
@@ -350,10 +360,10 @@ func TestStopWhileACPTurnSettlesKeepsTheQueuedMessage(t *testing.T) {
 		t.Fatal("the first turn never settled")
 	}
 	time.AfterFunc(100*time.Millisecond, func() { close(settle) })
-	if err := ctrl.InterruptPreservingQueue(ctx); err != nil {
+	if err := stop(ctrl, ctx); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	for _, id := range []string{first.ID, queued.ID} {
+	for id, want := range map[string]domain.TurnState{first.ID: domain.TurnStateCompleted, queued.ID: wantQueued} {
 		var turn domain.ConversationTurn
 		awaitACPReplay(ctx, t, "turn settled", func() bool {
 			if turn, err = st.TurnByID(ctx, id); err != nil {
@@ -361,8 +371,8 @@ func TestStopWhileACPTurnSettlesKeepsTheQueuedMessage(t *testing.T) {
 			}
 			return turn.State.Terminal()
 		})
-		if turn.State != domain.TurnStateCompleted {
-			t.Fatalf("turn %s = %s (%s), want completed", id, turn.State, turn.ErrorMessage)
+		if turn.State != want {
+			t.Fatalf("turn %s = %s (%s), want %s", id, turn.State, turn.ErrorMessage, want)
 		}
 	}
 }

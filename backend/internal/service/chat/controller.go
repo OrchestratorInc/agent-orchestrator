@@ -4146,8 +4146,18 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 	c.notifyInterrupt()
 	if err := c.conv.Interrupt(ctx, turn); err != nil {
 		if errors.Is(err, ports.ErrChatNoActiveTurn) {
-			if errors.Is(err, ports.ErrChatTurnSettling) && c.awaitTurnSettled(ctx, turn) {
-				return nil
+			if errors.Is(err, ports.ErrChatTurnSettling) {
+				if stop != nil {
+					// Cancel durably first: the wait can end with this controller.
+					if err := c.store.CancelQueuedTurns(context.WithoutCancel(ctx), c.conversation.ID, stop.cutoff, c.now(), stop.harness); err != nil {
+						c.removeQueueStop(stop)
+						restoreSteering()
+						return errors.Errorf("cancel queued turns: %w", err)
+					}
+				}
+				if c.awaitTurnSettled(ctx, turn) {
+					return nil
+				}
 			}
 			// Serialize durable settlement, memory cleanup, and queue promotion so
 			// a message arriving after Stop cannot slip between those steps.
