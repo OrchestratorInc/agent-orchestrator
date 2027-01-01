@@ -3559,6 +3559,7 @@ function ChatWorkspaceContent({
 										key={limitedTurn.id}
 										className="justify-end"
 										usageLimit={limitedTurn.usageLimit}
+										limitedAt={limitedTurn.completedAt}
 										onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
 										resumeOn={retryControl.resumeOn}
 										onAutoResumeChange={retryControl.setAutoResume

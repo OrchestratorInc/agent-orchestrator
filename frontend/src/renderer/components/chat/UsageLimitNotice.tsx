@@ -5,8 +5,13 @@ import { cn } from "../../lib/utils";
 import type { ConversationUsageLimit } from "../../types/conversation";
 import { Button } from "../ui/button";
 
+/** How long the daemon may take to look up a reset time the provider left out. */
+const RESET_LOOKUP_MS = 10_000;
+
 export interface UsageLimitNoticeProps {
 	usageLimit: ConversationUsageLimit;
+	/** When the turn hit the limit. Resume waits for the reset lookup that follows. */
+	limitedAt?: string;
 	onResume?: () => void;
 	/** The picked agent or model Resume carries on with now. The limited one's reset does not matter to it, so Resume is all that is offered. */
 	resumeOn?: string;
@@ -33,6 +38,7 @@ export function UsageLimitMarker() {
 /** The timer updates presentation only; the daemon owns automatic resumption. */
 export function UsageLimitNotice({
 	usageLimit,
+	limitedAt,
 	onResume,
 	resumeOn,
 	onAutoResumeChange,
@@ -47,18 +53,20 @@ export function UsageLimitNotice({
 	const parsedReset = usageLimit.resetsAt ? Date.parse(usageLimit.resetsAt) : NaN;
 	const resetAt = Number.isFinite(parsedReset) ? parsedReset : undefined;
 	const ready = resetAt === undefined || now >= resetAt;
+	const lookupEndsAt = (limitedAt ? Date.parse(limitedAt) || 0 : 0) + RESET_LOOKUP_MS;
+	const changesAt = resetAt ?? lookupEndsAt;
 	const actionError = error ?? usageLimit.resumeError;
 	const picked = Boolean(onResume && resumeOn);
 	const scheduled = usageLimit.autoResume && !picked;
-	const showResume = onResume && (picked || (resetAt === undefined && !scheduled));
+	const showResume = onResume && (picked || (resetAt === undefined && !scheduled && now >= lookupEndsAt));
 	const showAutoResume = onAutoResumeChange && !picked && (scheduled || (resetAt !== undefined && !ready));
 	const resetTime = resetAt === undefined || ready ? null : new Intl.DateTimeFormat(i18n.language,
 		resetAt - now < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }).format(resetAt);
 
 	useEffect(() => {
-		if (resetAt === undefined || ready) return;
+		if (now >= changesAt) return;
 		const update = () => setNow(Date.now());
-		const timer = window.setTimeout(update, Math.min(resetAt - Date.now(), 2_147_483_647));
+		const timer = window.setTimeout(update, Math.min(changesAt - Date.now(), 2_147_483_647));
 		window.addEventListener("focus", update);
 		document.addEventListener("visibilitychange", update);
 		return () => {
@@ -66,7 +74,7 @@ export function UsageLimitNotice({
 			window.removeEventListener("focus", update);
 			document.removeEventListener("visibilitychange", update);
 		};
-	}, [resetAt, ready, now]);
+	}, [changesAt, now]);
 
 	if (!showResume && !showAutoResume && !actionError) return null;
 	return (
