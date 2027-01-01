@@ -43,7 +43,8 @@ vi.mock("../lib/api-client", () => ({
 
 const uploadCloudAttachment = vi.hoisted(() => vi.fn());
 vi.mock("../lib/cloud-attachments", () => ({ uploadCloudAttachment }));
-vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ POST: postMock }) }));
+const hostClient = vi.hoisted(() => vi.fn(() => ({ POST: postMock })));
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: hostClient }));
 
 const hookState = vi.hoisted(() => ({
 	navigate: vi.fn(),
@@ -2399,10 +2400,32 @@ describe("BrowserPanel", () => {
 		expect(sendSessionMessage.mock.calls[1][2]).toMatchObject({ attachmentIds: ["screenshot"], text: expect.stringContaining("capture.png") });
 	});
 
+	it("recovers from a host disconnect while the next annotation is queued", async () => {
+		let finish!: () => void;
+		postMock.mockImplementationOnce(() => new Promise(done => { finish = () => done({ data: {} }); }))
+			.mockResolvedValue({ data: {} });
+		const mount = () => renderHook(() => useBrowserAnnotationQueue({ hostId: "host-1", sessionId: "disconnect" }));
+		const hook = mount();
+		act(() => hook.result.current.enqueue(annotationPayload("First")));
+		await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
+		act(() => hook.result.current.enqueue(annotationPayload("Second")));
+		hostClient.mockImplementationOnce(() => { throw new Error("Host disconnected"); });
+		act(() => finish());
+		await waitFor(() => expect(hook.result.current.status).toBe("error"));
+		hook.unmount();
+		const restored = mount();
+		act(() => restored.result.current.retryQueued());
+		await waitFor(() => expect(restored.result.current.status).toBe("sent"));
+		expect(postMock).toHaveBeenCalledTimes(2);
+		expect(postMock.mock.calls[0][1].body.message).toContain("First");
+		expect(postMock.mock.calls[1][1].body.message).toContain("Second");
+	});
+
 	it("resolves a queued remote preview even when preview settings change before Retry", async () => {
 		const viewed = `https://ao-preview-${"a".repeat(32)}.localhost:4321/second`;
 		const mapped = "http://localhost:5173/second";
-		const resolve = vi.spyOn(aoBridge.remotes, "resolvePreviewUrl").mockImplementation(async (_, __, url) => url === viewed ? mapped : url);
+		let current = mapped;
+		const resolve = vi.spyOn(aoBridge.remotes, "resolvePreviewUrl").mockImplementation(async (_, __, url) => url === viewed ? current : url);
 		let finish!: () => void;
 		postMock.mockImplementationOnce(() => new Promise(done => { finish = () => done({ data: {} }); }))
 			.mockResolvedValueOnce({ error: { message: "Away" } }).mockResolvedValue({ data: {} });
@@ -2416,6 +2439,7 @@ describe("BrowserPanel", () => {
 			const next = annotationPayload("Second");
 			next.session.page.url = viewed;
 			act(() => hook.result.current.enqueue(next));
+			current = "http://localhost:3000/second";
 			act(() => finish());
 			await waitFor(() => expect(hook.result.current.status).toBe("error"));
 			hook.rerender({ sourcePreviewUrl: "" });

@@ -220,7 +220,18 @@ export type BrowserAnnotationQueueModel = {
 	retryQueued: () => void;
 };
 
+// Preview origins can be remapped while an earlier send is in flight.
+// Resolve at submission and never expose an unresolved preview capability.
+async function annotationPageUrl(hostId: string, sessionId: string, viewed: string): Promise<string> {
+	try {
+		return await aoBridge.remotes.resolvePreviewUrl(hostId, sessionId, viewed);
+	} catch {
+		return "";
+	}
+}
+
 type AnnotationWork = {
+	pageUrl?: Promise<string>;
 	payload: BrowserAnnotationSubmitPayload;
 	delivery: AnnotationDelivery;
 	sessionId: string;
@@ -320,7 +331,6 @@ export function useBrowserAnnotationQueue({
 		// The preceding send may have started before this batch's offering
 		// loaded. Use the submitting account's client and settings throughout.
 		const { payload, delivery, sessionId: sendSessionId, hostId, cloud: cloudTarget } = work;
-		const client = clientForSessionHost(hostId);
 		const previousTurn = delivery.turn;
 		let endTurn = (): void => undefined;
 		delivery.turn = new Promise((resolve) => { endTurn = resolve; });
@@ -333,6 +343,7 @@ export function useBrowserAnnotationQueue({
 				// A send from before the queue was reset may still be running.
 				if (previousTurn) await previousTurn;
 				if (work.discarded) return;
+				const client = clientForSessionHost(hostId);
 				if (delivery.batch !== annotationBatch(payload)) {
 					const accepted = cloudTarget?.client.listChatEvents
 						? await reconcileAnnotationDelivery(delivery, payload, cloudTarget.client.listChatEvents, cloudTarget.orgId, sendSessionId)
@@ -363,16 +374,8 @@ export function useBrowserAnnotationQueue({
 						}
 						screenshotPaths = staged.data.paths;
 					}
-					let sendPayload = payload;
-					// Preview metadata can disappear before Retry. The host resolves
-					// its own URLs, passes ordinary URLs through and rejects other previews.
-					if (hostId) {
-						let pageUrl = "";
-						try {
-							pageUrl = await aoBridge.remotes.resolvePreviewUrl(hostId, sendSessionId, payload.session.page.url);
-						} catch { /* A disconnected host cannot resolve a preview capability. */ }
-						sendPayload = { ...payload, session: { ...payload.session, page: { ...payload.session.page, url: pageUrl } } };
-					}
+					const page = { ...payload.session.page, url: work.pageUrl ? await work.pageUrl : payload.session.page.url };
+					const sendPayload = { ...payload, session: { ...payload.session, page } };
 					planAnnotationDelivery(
 						delivery, payload, attachmentIds,
 						(arrived, continued) => formatBrowserAnnotationMessages(sendPayload, { screenshotPaths, arrived, continued }),
@@ -449,7 +452,8 @@ export function useBrowserAnnotationQueue({
 		const different = (work: AnnotationWork) => !sameDraft(payload, work.payload);
 		queue.failed = queue.failed.filter(different);
 		queue.waiting = queue.waiting.filter(different);
-		queue.waiting.push({ payload, delivery, sessionId, hostId, cloud });
+		const pageUrl = hostId ? annotationPageUrl(hostId, sessionId, payload.session.page.url) : undefined;
+		queue.waiting.push({ payload, delivery, sessionId, hostId, cloud, pageUrl });
 		queue.show("queued");
 		drainAnnotationQueue();
 	}, [cloud, drainAnnotationQueue, hostId, queue, scope, sessionId]);
