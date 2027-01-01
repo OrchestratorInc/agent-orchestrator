@@ -31,6 +31,7 @@ import {
 	goToCommands,
 	findSubmenuEntries,
 	menuEntryCommands,
+	projectBotOf,
 	type PaletteMenuView,
 	displayGroups,
 	filterCommands,
@@ -70,6 +71,7 @@ import { useTerminateSession } from "../hooks/useTerminateSession";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
 import { BotMascot } from "./bots/BotMascot";
+import { projectBotTarget } from "./projectbots/ProjectBotsSidebar";
 import { useStayAwake } from "../hooks/useStayAwake";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
 import { RoundedInterfaceIcon } from "./SessionInterfaceSwitch";
@@ -721,13 +723,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			canPin,
 			isPinned: canPin && pinnedProjectIds.includes(workspace.id),
 			restarting: restartingProjectIds.has(workspace.id),
-			hasOrchestrator: Boolean(findProjectOrchestrator(workspaces, workspace.id)),
+			hasOrchestrator: Boolean(findProjectOrchestrator(workspaces, workspace.id) || (!workspace.shared && projectBotOf(workspace, orchestrators))),
 			setPinned: (pinned) => useSidebarOrderStore.getState().setProjectPinned(workspace.id, pinned),
 			copyPath: () => copyToClipboard(workspace.path),
 			// Remote projects remove through their host, which the sidebar handles.
 			...(removeProject && !workspace.hostId ? { remove: () => setRemoveTarget(workspace) } : {}),
 		}, t);
-	}, [workspaces, pinnedProjectIds, restartingProjectIds, copyToClipboard, removeProject, t]);
+	}, [workspaces, orchestrators, pinnedProjectIds, restartingProjectIds, copyToClipboard, removeProject, t]);
 	const menuViewItems = useMemo((): CommandItemModel[] => {
 		switch (view.mode) {
 			case "menu-submenu":
@@ -1173,6 +1175,12 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 
 	const openOrchestrator = useCallback(
 		async (projectId: string, isCurrentRun: () => boolean) => {
+			const workspace = workspaces.find((candidate) => candidate.id === projectId);
+			if (workspace && projectBotOf(workspace, orchestrators)) {
+				void navigate(projectBotTarget(workspace));
+				closePalette();
+				return;
+			}
 			if (blockedByRestart(projectId)) return;
 			const orchestrator = findProjectOrchestrator(workspaces, projectId);
 			if (orchestrator) {
@@ -1180,7 +1188,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				closePalette();
 				return;
 			}
-			const workspace = workspaces.find((candidate) => candidate.id === projectId);
 			// Cloud projects carry no local orchestrator-agent config; spawn the
 			// orchestrator as a cloud session in its own sandbox instead of falling
 			// through to the project-settings page.
@@ -1210,7 +1217,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			// A palette reopened while the spawn ran stays open.
 			if (isCurrentRun()) closePalette();
 		},
-		[workspaces, navigateToTarget, queryClient, closePalette, blockedByRestart, sessionRoute],
+		[workspaces, orchestrators, navigate, navigateToTarget, queryClient, closePalette, blockedByRestart, sessionRoute],
 	);
 
 	const resumeSession = useCallback(

@@ -1199,11 +1199,14 @@ describe("the blank palette", () => {
 	it("draws a project's bot as the bot in Orchestrator V2, still found by the project's name", () => {
 		const bots = [{ ...workspaces()[0]!, identity: { name: "Bo", color: "blue.tuner", nameSet: true } }] as WorkspaceSummary[];
 		const row = byId(buildCommands({ workspaces: bots, orchestrators: true })).get("project:proj-1");
-		expect(row).toMatchObject({ title: "Bo", botLook: "blue.tuner" });
+		expect(row).toMatchObject({ title: "Bo", botLook: "blue.tuner", action: { kind: "open-orchestrator", projectId: "proj-1" } });
 		expect(filterCommands([row!], "app").map((item) => item.id)).toEqual(["project:proj-1"]);
 		const v1 = byId(buildCommands({ workspaces: bots })).get("project:proj-1");
 		expect(v1?.title).toBe("app");
 		expect(v1?.botLook).toBeUndefined();
+		expect(v1?.action?.kind).toBe("navigate");
+		const cloud = [{ ...bots[0]!, kind: CLOUD_PROJECT_KIND, cloudOrchestratorMode: "v2" }] as WorkspaceSummary[];
+		expect(byId(buildCommands({ workspaces: cloud })).get("project:proj-1")).toMatchObject({ botLook: "blue.tuner", action: { kind: "open-orchestrator" } });
 	});
 
 	it("lists every project and session from Go to project and Go to session", () => {

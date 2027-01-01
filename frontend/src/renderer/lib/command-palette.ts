@@ -564,6 +564,11 @@ export type ProjectActionContext = {
 	remove?: () => void;
 };
 
+/** The bot a project shows as; a Cloud project switched to V2 does in V1 too, as in the sidebar. */
+export function projectBotOf(workspace: WorkspaceSummary, orchestrators = false): WorkspaceSummary["identity"] | undefined {
+	return (orchestrators || workspace.cloudOrchestratorMode === "v2") && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
+}
+
 /** A project's actions, as its sidebar ⋮ and right-click menu offer them. */
 export function buildProjectActions(workspace: WorkspaceSummary, ctx: ProjectActionContext, t: TFunction = appI18n.t): CommandItem[] {
 	const isStandalone = workspace.id === STANDALONE_WORKSPACE_ID;
@@ -745,7 +750,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 
 	// Cloud standalone agents belong to Sessions, not projects; their sessions are listed.
 	for (const workspace of workspaces.filter((candidate) => candidate.id !== STANDALONE_WORKSPACE_ID && !candidate.standaloneAgent)) {
-		const bot = ctx.orchestrators && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
+		const bot = projectBotOf(workspace, ctx.orchestrators);
 		items.push({
 			id: `project:${workspace.id}`,
 			group: "projects",
@@ -754,7 +759,9 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 			...(workspace.kind === CLOUD_PROJECT_KIND ? { subtitle: t("shell.cloudProjectBadge") } : {}),
 			keywords: bot ? [workspace.path, workspace.name] : [workspace.path],
 			names: [workspace.repo && repositoryPath(workspace.repo)?.toLowerCase()].filter((name): name is string => Boolean(name)),
-			action: { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } },
+			action: bot
+				? { kind: "open-orchestrator", projectId: workspace.id }
+				: { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } },
 			secondaryAction: { kind: "open-view", view: { mode: "project-actions", projectId: workspace.id } },
 		});
 	}
