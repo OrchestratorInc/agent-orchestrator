@@ -119,6 +119,7 @@ const sideMocks = vi.hoisted(() => ({
 	retryControl: undefined as { resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
+	shownSettings: undefined as unknown,
 	connectorRestart: undefined as ConnectorRestart | undefined,
 	connectorsMenu: undefined as ((fullscreenSurface: HTMLElement | null) => ReactNode) | undefined,
 	rollback: undefined as unknown,
@@ -291,6 +292,7 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.workspaceSend = onSend;
 			sideMocks.stageAttachments = onStageAttachments;
 			sideMocks.settingsReady = settingsReady;
+			sideMocks.shownSettings = snapshot.settings;
 			sideMocks.connectorRestart = connectorDock?.props.restart;
 			sideMocks.connectorsMenu = connectorsMenu;
 			sideMocks.attach = onAddToSideChat;
@@ -473,12 +475,11 @@ describe("SessionChatSurface recovery", () => {
 		expect(sideMocks.stageAttachments).toEqual(expect.any(Function));
 	});
 
-	it("shows an archived chat's saved settings before a message restores it", () => {
+	it("shows a stopped chat's saved settings, archived or not", () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" }, settings: { model: "gpt-5" } };
 		const client = new QueryClient();
 		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
-		// A live session's stopped agent has no settings to show.
-		expect(sideMocks.settingsReady).toBe(false);
+		expect(sideMocks.settingsReady).toBe(true);
 		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, isTerminated: true }} /></Wrapper>);
 		expect(sideMocks.settingsReady).toBe(true);
 	});
@@ -1919,6 +1920,20 @@ describe("SessionChatSurface link routing", () => {
 		expect(screen.getByText(`Mounted ${session.id}`)).toBe(mounted);
 		expect(screen.getByTestId("send-blocked")).toBeEmptyDOMElement();
 		expect(screen.getByTestId("can-answer")).toHaveTextContent("true true");
+	});
+
+	it.each([
+		["its saved page", { model: "gpt-saved", reasoningEffort: "high" }, { model: "gpt-saved", reasoningEffort: "high" }, "gpt-listed"],
+		["the session list", undefined, { model: "gpt-listed", reasoningEffort: "high" }, "gpt-listed"],
+		["the agent's default", undefined, { model: undefined, reasoningEffort: "high" }, undefined],
+	])("names the agent, model and effort from %s while the conversation loads", (_source, saved, shown, listed) => {
+		conversationState.snapshot = undefined;
+		conversationState.savedSnapshot = saved ? { ...snapshotFor(session.id), settings: saved } : undefined;
+		conversationState.isLoading = true;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={{ ...session, model: listed, effort: "high" }} /></Wrapper>);
+		expect(sideMocks.settingsReady).toBe(true);
+		expect(sideMocks.agentSwitch).toBeDefined();
+		expect(sideMocks.shownSettings).toEqual(shown);
 	});
 
 	it("keeps orchestrator chat mounted until its conversation and provisioning are ready", () => {

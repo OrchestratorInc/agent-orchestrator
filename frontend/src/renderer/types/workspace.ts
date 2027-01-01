@@ -177,6 +177,8 @@ export type WorkspaceSession = {
 	 * sessions from before the daemon recorded it.
 	 */
 	roleAgent?: AgentProvider;
+	model?: string;
+	effort?: string;
 	/** Reviewer selected for this session; absent means use the project default. */
 	reviewerHarness?: ReviewerHarnessId;
 	/** Per-session reviewer override, including hidden fields preserved across saves. */
