@@ -7392,11 +7392,12 @@ export function Timeline({
 		// adds it to the position it noted then.
 		const moved = node.scrollTop - anchor.scrollTop;
 		if (Math.abs(moved) < 0.5) return;
+		if (virtualized) virtualizer.scrollOffset = node.scrollTop;
 		historyShift.current = moved;
 		queueMicrotask(() => { historyShift.current = 0; });
 		lastScrollTop.current = node.scrollTop;
 		updateScrollbar();
-	}, [shiftScroll, updateScrollbar]);
+	}, [shiftScroll, updateScrollbar, virtualized, virtualizer]);
 
 	// A disclosure animation changes the content box but is not new conversation
 	// content. Re-measure it without re-pinning the viewport to the bottom; doing

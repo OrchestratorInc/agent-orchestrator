@@ -7390,6 +7390,7 @@ describe("ChatWorkspace timeline", () => {
 		fireEvent.scroll(log);
 		const readerRow = () => screen.getByText("Preserved reader anchor").closest<HTMLElement>("[data-chat-scroll-anchor]")!;
 		await waitFor(() => expect(readerRow()).toBeInTheDocument());
+		log.scrollTop -= 85;
 		const top = readerRow().getBoundingClientRect().top;
 		view.rerender(<ChatWorkspace snapshot={full} />);
 		fireEvent.scroll(log);
