@@ -247,7 +247,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const needsAuthentication = (agentId: AgentId): boolean => needsHarnessLogin(agentAuthPlans.get(agentId), readinessAgents.get(agentId)?.authentication.state);
 	const normalizedSearch = search.trim().toLowerCase();
 	const focused = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
-	const upgraded = operationAttempts["opencode-v2"]?.operation === "install" && installed.has("opencode-v2");
+	const upgraded = lastOpenCodeAction === "opencode-v2" && installed.has("opencode-v2");
 	const targetAgentId = focused && (!installed.has(focused) || (focused === "opencode" && upgraded)) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
 	const listed = new Set(withOneOpenCode(AGENT_OPTIONS.map((agentId) => readinessAgents.get(agentId) ?? unknownAgentReadiness(agentId, agentLabel(agentId)))).map((agent) => agent.id));
 	const rows = AGENT_OPTIONS.filter((agentId) => agentId === targetAgentId || (listed.has(agentId) && agentId !== otherOpenCode(targetAgentId ?? "")))

@@ -3263,6 +3263,7 @@ describe("HarnessSettingsSection", () => {
 	});
 
 	it.each(["login", "notice", "verification"])("handles OpenCode %s after an upgrade failure", async (action) => {
+		let confirmUpgrade = false;
 		const readiness = { agents: [
 			agentReadiness("opencode", "OpenCode", { installation: "installed", authentication: "unauthorized" }),
 			agentReadiness("opencode-v2", "OpenCode", { installation: "not_installed", authentication: "unknown" }),
@@ -3277,7 +3278,13 @@ describe("HarnessSettingsSection", () => {
 		});
 		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
 			if (path === "/api/v1/agents/{agent}/auth") throw new Error("Login terminal failed");
-			if (path === "/api/v1/agents/{agent}/probe") throw new Error("Probe failed");
+			if (path === "/api/v1/agents/{agent}/probe") {
+				if (!confirmUpgrade) throw new Error("Probe failed");
+				return { data: { agent: { id: upgrade.target }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure" && confirmUpgrade) {
+				return { data: { agents: [agentReadiness("opencode-v2", "OpenCode", { installation: "installed", authentication: "unknown" })] } } as never;
+			}
 			if (path === "/api/v1/agents/{agent}/verify") return { data: { ...upgrade, status: "succeeded", error: "" } } as never;
 			return { data: readiness } as never;
 		});
@@ -3300,10 +3307,16 @@ describe("HarnessSettingsSection", () => {
 		}
 		await userEvent.click(screen.getByRole("button", { name: "Verify again" }));
 		await screen.findByText("Could not complete the check. Try again or copy diagnostics.");
+		expect(document.querySelector('div[data-agent="opencode"]')).toBeInTheDocument();
+		confirmUpgrade = true;
 		vi.mocked(apiClient.POST).mockClear();
 		await userEvent.click(screen.getByRole("button", { name: "Verify again" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "opencode-v2" } } });
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
+		await waitFor(() => expect(document.querySelector('div[data-agent="opencode-v2"]')).toBeInTheDocument());
+		backToList();
+		expect(await findListRow("opencode-v2")).toBeInTheDocument();
+		expect(document.querySelector('button[data-agent="opencode"]')).toBeNull();
 	});
 
 	it("treats a separate OpenCode major as ordinarily not installed", async () => {
