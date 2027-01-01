@@ -27,9 +27,13 @@ Open source. Run a fleet of coding agents on your machine or in the cloud, with 
 <tr>
 <td width="50%" valign="middle">
 
-### Orchestrate a Fleet
+### Orchestrate a fleet
 
-Tell the orchestrator what you want built. It splits the work, starts an agent on each piece in its own branch and worktree, and comes back only when something needs you.
+Tell the orchestrator what you want built. It plans the work and hands each piece to its own agent.
+
+- **Its own branch and worktree**: agents never step on each other
+- **Any agent**: mix Claude Code, Codex, Cursor, and more
+- **You stay out of it**: until something needs a decision
 
 [Docs →](https://docs.orchestrator.inc/guides/parallel-issues)
 
@@ -41,141 +45,118 @@ Tell the orchestrator what you want built. It splits the work, starts an agent o
 <tr>
 <td width="50%" valign="middle">
 
-### Open a PR and Forget It
+### Open a PR and forget it
 
-Failing checks, review comments, and merge conflicts go straight back to the agent that owns the branch. It fixes them, pushes, and replies on the thread.
+Whatever comes back on the PR, the agent picks it up and handles it, turn by turn.
+
+- **CI failures**: reads the logs, fixes it, pushes again
+- **Review comments**: makes the change and replies on the thread
+- **Merge conflicts**: rebases when main moves on
 
 [CI recovery](https://docs.orchestrator.inc/guides/ci-recovery) · [Review loop](https://docs.orchestrator.inc/guides/review-loop)
 
 </td>
 <td width="50%">
-  <a href="https://docs.orchestrator.inc/guides/review-loop"><img src="docs/assets/readme/features/pull-requests.webp" alt="An agent fixing failing checks, a review comment, and a merge conflict on the same pull request" width="100%" /></a>
+  <a href="https://docs.orchestrator.inc/guides/ci-recovery"><img src="docs/assets/readme/features/pull-requests.webp" alt="An agent fixing failing checks, a review comment, and a merge conflict on the same pull request" width="100%" /></a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-### One Board for Everything
+### Run in the cloud, from anywhere
 
-Every session on one live board, placed by its agent, PR, CI, and reviews. See at a glance what is building, in review, or ready.
+Hand work off your laptop and pick up the pull request when it is done.
 
-[Docs →](https://docs.orchestrator.inc/dashboard)
+- **No machines to manage**: we run the servers, you write the prompt
+- **Works while you're away**: close your laptop, agents keep going
+- **Remote machines**: run agents on servers you own (experimental)
+
+[Cloud docs](https://docs.orchestrator.inc/guides/cloud) · [Pricing](https://orchestrator.inc/#pricing) · [Remote hosts](docs/self-hosted-remote.md)
 
 </td>
 <td width="50%">
-  <a href="https://docs.orchestrator.inc/dashboard"><img src="docs/assets/readme/features/board.jpg" alt="The board with Building, Validating, and In review lanes" width="100%" /></a>
+  <a href="https://docs.orchestrator.inc/guides/cloud"><img src="docs/assets/readme/features/cloud.webp" alt="Starting a cloud task and watching cloud workers on the board" width="100%" /></a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-### Merge Without Leaving
+### Control from your pocket
 
-Read the PR, check its CI, and merge it beside the chat. The session tidies itself away once the PR lands.
+Get pinged when an agent needs you, then reply or take over right from your phone.
 
-[Docs →](https://docs.orchestrator.inc/dashboard)
-
-</td>
-<td width="50%">
-  <a href="https://docs.orchestrator.inc/dashboard"><img src="docs/assets/readme/features/merge.webp" alt="Merging a pull request from the panel next to the agent chat" width="100%" /></a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Switch Agents Mid-Chat
-
-Start on Codex, finish on Claude Code. Change the agent, model, or effort in the same conversation, in chat or the terminal.
-
-[Docs →](https://docs.orchestrator.inc/guides/per-role-agents)
-
-</td>
-<td width="50%">
-  <a href="https://docs.orchestrator.inc/guides/per-role-agents"><img src="docs/assets/readme/features/switch-agents.webp" alt="Switching a conversation from Codex to Claude Code in the message box" width="100%" /></a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Agents That Use the Browser
-
-Agents click through the app they just built, and stop to ask before they pay, post, or delete anything.
-
-[Docs →](https://docs.orchestrator.inc/dashboard)
-
-</td>
-<td width="50%">
-  <a href="https://docs.orchestrator.inc/dashboard"><img src="docs/assets/readme/features/browser.webp" alt="An agent testing a store checkout and asking before it places the order" width="100%" /></a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Run in the Cloud
-
-Close your laptop and the work keeps going. Start cloud agents from the same app. Local agents stay free; cloud needs a paid plan.
-
-[Docs →](https://docs.orchestrator.inc/guides/cloud) · [Pricing](https://orchestrator.inc/#pricing)
-
-</td>
-<td width="50%">
-  <a href="https://docs.orchestrator.inc/guides/cloud"><img src="docs/assets/readme/features/cloud.webp" alt="Starting a cloud task and watching cloud workers move across the board" width="100%" /></a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Your Fleet in Your Pocket
-
-Get pinged when an agent needs you. Reply, approve, or send it a screenshot of the bug, from wherever you are.
+- **Every machine**: your laptop, your servers, and the cloud in one list
+- **Full control**: chat, approve, start work, and follow PRs
+- **Share to an agent**: send a screenshot of the bug straight to a worker
 
 [App Store](https://apps.apple.com/app/ao-mobile/id6792552173) · [Google Play](https://play.google.com/store/apps/details?id=aoagents.dev) · [Docs →](https://docs.orchestrator.inc/configuration/remote-access)
 
 </td>
 <td width="50%">
-  <a href="https://docs.orchestrator.inc/configuration/remote-access"><img src="docs/assets/readme/features/mobile.webp" alt="Sharing a screenshot from a phone to a worker, which starts on the fix" width="100%" /></a>
+  <a href="https://apps.apple.com/app/ao-mobile/id6792552173"><img src="docs/assets/readme/features/mobile.webp" alt="Sharing a screenshot from a phone to a worker, which starts on the fix" width="100%" /></a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-### Point at What to Change
+### Agents that can click and type
 
-Agents turn out pages, reports, and mockups. Click the exact spot, say what is wrong, and send it back to the agent.
+Agents open the built-in browser, or the app windows you allow, and ask before anything risky.
 
-[Docs →](https://docs.orchestrator.inc/guides/artifacts)
+- **Browser use**: any site, in the built-in browser
+- **Computer use**: native apps on your machine, once you turn it on
+
+[Docs →](https://docs.orchestrator.inc/dashboard)
 
 </td>
 <td width="50%">
-  <a href="https://docs.orchestrator.inc/guides/artifacts"><img src="docs/assets/readme/features/artifacts.webp" alt="Pinning a comment to a checkout button and sending it to the agent" width="100%" /></a>
+  <a href="https://docs.orchestrator.inc/dashboard"><img src="docs/assets/readme/features/click-and-type.webp" alt="An agent testing a checkout and asking before it places the order, then using Calculator and TextEdit" width="100%" /></a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-### Build It Together
+### Build it together, as a team
 
-Share a live Cloud session with your team. Watch, or take turns telling the agent what to do.
+Bring teammates into the work from the desktop app or your phone.
 
-[Docs →](https://docs.orchestrator.inc/guides/cloud)
+- **Share live sessions**: teammates watch or write in a Cloud session, and take turns
+- **Publish artifacts**: share any file an agent makes as a link
+- **Review together**: comment on any part, send it to the agent
+
+[Cloud docs](https://docs.orchestrator.inc/guides/cloud) · [Artifacts](https://docs.orchestrator.inc/guides/artifacts)
 
 </td>
 <td width="50%">
   <a href="https://docs.orchestrator.inc/guides/cloud"><img src="docs/assets/readme/features/team.webp" alt="Sharing a session with teammates, one of whom asks the agent for a teaser video" width="100%" /></a>
 </td>
 </tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Any harness, any subscription
+
+Use the plans and API keys you already have. Switch the agent, model, or effort mid-chat without starting over.
+
+[All 45 agents](#supported-agents) · [Docs →](https://docs.orchestrator.inc/plugins/agents)
+
+</td>
+<td width="50%">
+  <a href="#supported-agents"><img src="docs/assets/readme/features/switch-agents.webp" alt="Switching a conversation from Codex to Claude Code in the message box" width="100%" /></a>
+</td>
+</tr>
 </table>
 
 **Also in the box:**
 
+- **[Live board](https://docs.orchestrator.inc/dashboard)**: every session in one place, sorted by its agent, PR, CI, and reviews.
 - **[Built-in reviewer](https://docs.orchestrator.inc/guides/review-loop)**: a separate agent can read every PR before you do, and send its comments to the worker.
 - **[Automations](https://docs.orchestrator.inc/configuration/lifecycle-automation)**: run a prompt on a schedule, like daily issue triage or weekly release notes.
 - **[Session forks](https://docs.orchestrator.inc/guides/session-forks)**: branch a conversation at any turn and try another way.
 - **[Side chats](https://docs.orchestrator.inc/guides/side-chats)**: ask a question with `/btw` without interrupting the agent.
 - **[Import sessions](https://docs.orchestrator.inc/guides/import-sessions)**: bring over the chats you already have.
-- **Computer use**: let agents click and type in native apps. Off until you turn it on.
+- **Merge in the app**: read the PR, check its CI, and merge it beside the chat.
 - **Device tab**: open an iOS Simulator, an Android Emulator, or a connected Android phone beside the chat.
-- **[Remote hosts](docs/self-hosted-remote.md)** (experimental): run Orchestrator on your own Linux VM and use it from your desktop and phone.
 - **[`ao` CLI](docs/cli/README.md)**: start and follow tasks from a script, or let another agent do it.
 
 ---
