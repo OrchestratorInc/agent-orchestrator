@@ -1945,3 +1945,28 @@ it("reads the encrypted page offline after losing memory and replaces it on refr
 	expect(chat.saved).toBe(false);
 	expect(chat.snapshot?.items).toEqual([]);
 });
+
+it("restores shared messages offline without an initial project", async () => {
+	const { conversationSaver } = await import("../chat/savedConversations");
+	const client = cloud();
+	function Screen({ initial }: { initial?: CloudSession }) {
+		chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial, shared: true, active: true, accountId: "viewer" });
+		return null;
+	}
+	client.listChatEvents.mockResolvedValue(page(range(1, 3)));
+	act(() => { renderer = create(<Screen initial={SESSION} />); });
+	await settle();
+	await conversationSaver.flush();
+	close();
+	forgetCloudAccountCaches();
+	vi.mocked(client.getSession).mockRejectedValue(new CloudError("Offline", { status: 0 }));
+	client.listChatEvents.mockRejectedValue(new CloudError("Offline", { status: 0 }));
+	act(() => { renderer = create(<Screen />); });
+	await settle();
+	expect(chat.saved).toBe(true);
+	expect(chat.snapshot?.items).toMatchObject([{ text: "Prompt t1" }, { streaming: false }]);
+	const { deniedProject } = await import("../../../shared/cloud/saved-chat");
+	const { forgetCloudPages } = await import("./savedChats");
+	await act(async () => { await forgetCloudPages(deniedProject("org", SESSION.projectId)); });
+	expect(chat.saved).toBe(false);
+});

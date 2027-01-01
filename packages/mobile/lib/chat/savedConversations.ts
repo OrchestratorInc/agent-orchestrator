@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AESEncryptionKey, AESSealedData, CryptoDigestAlgorithm, digestStringAsync, aesDecryptAsync, aesEncryptAsync } from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
+import { chatPageKey, matchesChat } from "../../../shared/cloud/saved-chat";
 import type { ConversationPage } from "./snapshot";
 import type { ConversationItem, ConversationTurn } from "./types";
 import type { HostMetadata } from "../hosts";
@@ -81,9 +82,19 @@ export function savedFileName(key: string): string | null {
 }
 
 export const hashedPrefix = "cloud-hash/";
+function sharedIdentity(key: string) {
+	let identity: string | undefined;
+	matchesChat(key, ([url, account, org, session, shared]) => {
+		if (shared) identity = chatPageKey(url, account, org, session, true);
+		return shared;
+	});
+	return identity;
+}
+
 async function storageKey(key: string) {
-	if (!key.startsWith("cloud1/") || savedFileName(key)) return key;
-	return hashedPrefix + await digestStringAsync(CryptoDigestAlgorithm.SHA256, key);
+	const shared = sharedIdentity(key);
+	if (!shared && (!key.startsWith("cloud1/") || savedFileName(key))) return key;
+	return hashedPrefix + await digestStringAsync(CryptoDigestAlgorithm.SHA256, shared ?? key);
 }
 
 /** The chat a file holds (its page, or a replacement being written), or null for a file that is neither. */
@@ -167,7 +178,7 @@ async function readSavedFile(file: File, key: string, encryptionKey: AESEncrypti
 	}
 }
 
-export async function loadSavedConversation(key: string, now = Date.now()): Promise<ConversationPage | null> {
+export async function loadSavedConversation(key: string, now = Date.now(), onScope?: (scope: string) => void): Promise<ConversationPage | null> {
 	void clearLegacySavedPages();
 	try {
 		const stored = await storageKey(key);
@@ -183,7 +194,12 @@ export async function loadSavedConversation(key: string, now = Date.now()): Prom
 		// replaced them since they were read; the next write prunes or replaces them.
 		for (const file of files) {
 			const saved = await readSavedFile(file, stored, encryptionKey, now);
-			if (saved && (stored === key ? saved.scope === undefined : saved.scope === key)) return savedPageView(saved.page);
+			if (!saved) continue;
+			if (stored === key && saved.scope === undefined) return savedPageView(saved.page);
+			if (stored !== key && saved.scope && (saved.scope === key || sharedIdentity(saved.scope) === key)) {
+				onScope?.(saved.scope);
+				return savedPageView(saved.page);
+			}
 		}
 		return null;
 	} catch {

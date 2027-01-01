@@ -21,8 +21,12 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, co
 	useEffect(() => {
 		if (!key) return;
 		let current = true;
+		let scope = key;
+		const pending: ChatFilter[] = [];
+		let resolving = loading && matchesChat(key, candidate => candidate[4] && !candidate[5]);
 		const forget = (filter: ChatFilter) => {
-			if (!matchesChat(key, filter)) return;
+			if (resolving) pending.push(filter);
+			if (!matchesChat(scope, filter)) return;
 			current = false;
 			setSaved(undefined);
 			setRevoked({ key, generation: invalidateChatAccess() });
@@ -30,7 +34,9 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, co
 		listeners.add(forget);
 		if (loading) void import("../chat/savedConversations").then(async ({ loadSavedConversation }) => {
 			await removal;
-			const page = readSavedChat(await loadSavedConversation(key), sessionId);
+			const page = readSavedChat(await loadSavedConversation(key, Date.now(), stored => { scope = stored; }), sessionId);
+			resolving = false;
+			if (pending.some(filter => matchesChat(scope, filter))) return;
 			if (current && page) setSaved({ key, page });
 		}).catch(() => {});
 		return () => { current = false; listeners.delete(forget); };
