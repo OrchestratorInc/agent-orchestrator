@@ -513,6 +513,9 @@ type WorkspaceDefaultBranch struct {
 	// Fetched reports that resolving the target already fetched BaseRef from
 	// the remote, so the caller's own refresh would fetch it a second time.
 	Fetched bool
+	// Requested marks a branch the caller named, not a default: a fetch that
+	// gets no answer about it reports ErrWorkspaceBranchNotFetched.
+	Requested bool
 }
 
 // WorkspaceObserver is an optional read-only capability implemented by
@@ -571,7 +574,8 @@ var (
 	ErrWorkspaceBranchCheckedOutElsewhere = errors.New("workspace: branch is already checked out in another worktree")
 	ErrWorkspaceBranchAlreadyExists       = errors.New("workspace: branch name already exists")
 	// ErrWorkspaceBranchNotFetched reports the requested branch exists nowhere
-	// reachable (no local head, no remote-tracking branch, no tag).
+	// reachable (no local head, no remote-tracking branch, no tag), or has no
+	// local or remote-tracking branch and its remote could not be asked.
 	ErrWorkspaceBranchNotFetched = errors.New("workspace: branch is not fetched")
 	// ErrWorkspaceDefaultBranchUnresolved reports that automatic branch
 	// selection found no authoritative repository default. Callers should ask
@@ -718,7 +722,8 @@ type WorkspaceConfig struct {
 	BaseBranch string
 	// BaseRef is the exact canonical ref selected before any best-effort fetch.
 	// Restore carries it forward without re-resolving repository defaults.
-	BaseRef string
+	BaseRef       string
+	RestoreUnborn bool
 	// StartRef starts a FreshBranch at exactly this commit instead of the
 	// repository default. Only session import sets it.
 	StartRef string
@@ -787,6 +792,9 @@ type WorkspaceProjectRepoConfig struct {
 	BaseBranch string
 	BaseRef    string
 }
+
+// UnbornCreationSHA records Git's null object ID for a worktree created without a commit.
+const UnbornCreationSHA = "0000000000000000000000000000000000000000"
 
 // WorkspaceProjectInfo returns the root worktree plus every child worktree.
 // Worktrees are ordered root first, then children in creation order.

@@ -51,8 +51,8 @@ export interface AuthCallbackPage {
 	returnUrl?: string;
 }
 
-// An <img> rather than inline markup, so the logo's own ids and gradients
-// can't clash with the page's.
+// An <img> rather than inline markup, so the logo's own ids and style can't
+// clash with the page's, and its baton follows the page's light or dark scheme.
 const LOGO_SRC = `data:image/svg+xml;base64,${Buffer.from(logoSvg).toString("base64")}`;
 
 /** How long the success page shows before it returns to the app. */

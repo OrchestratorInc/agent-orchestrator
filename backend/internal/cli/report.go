@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 type reportOptions struct {
@@ -150,10 +153,31 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		apiOutputs[i] = reportAPIOutput{Kind: string(output.Kind), Reference: output.Reference}
 	}
 	var response reportAPIResponse
-	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs, FollowUpID: strings.TrimSpace(o.followUp), WaitingFor: strings.TrimSpace(o.waitingFor)}, &response); err != nil || !o.json {
+	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs, FollowUpID: strings.TrimSpace(o.followUp), WaitingFor: strings.TrimSpace(o.waitingFor)}, &response); err != nil {
 		return err
 	}
+	if selected == domain.ReportDone {
+		c.remindUnregisteredArtifacts(ctx, sessionID)
+	}
+	if !o.json {
+		return nil
+	}
 	return writeJSON(c.deps.Out, response)
+}
+
+// remindUnregisteredArtifacts is best effort: the report is already recorded.
+func (c *commandContext) remindUnregisteredArtifacts(ctx context.Context, sessionID string) {
+	var res struct {
+		Session struct {
+			ArtifactFiles []domain.SessionArtifactFile `json:"artifactFiles"`
+		} `json:"session"`
+	}
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sessionID), &res); err != nil {
+		return
+	}
+	if reminder := sessionartifacts.UnregisteredReminder(res.Session.ArtifactFiles); reminder != "" {
+		_, _ = fmt.Fprintln(c.deps.Err, reminder)
+	}
 }
 
 func legacyReportStatus(value string) bool {

@@ -1,11 +1,12 @@
 import { act, fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { readChatElicitationDraft, writeChatElicitationDraft } from "../../lib/chat-drafts";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { AnsweredQuestions, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { ElicitationDock } from "./ElicitationDock";
-import { keepQuestionDraft, questionDraft } from "./questionDrafts";
+import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 
 /** The card's time and Copy carry tooltips, which the app provides once for every chat. */
 function render(ui: ReactElement) {
@@ -279,5 +280,57 @@ describe("AnsweredQuestions", () => {
 	it("has no Back or Next for a single question", () => {
 		render(<AnsweredQuestions activity={asked({ question_0: repo })} content={{ question_0: "alpha" }} ending="Cancelled" />);
 		expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+	});
+});
+
+describe("BotQuestionCard draft preservation with ElicitationDock", () => {
+	it("preserves a saved draft when an untouched card mounts before switching to the dock", async () => {
+		localStorage.clear();
+		forgetQuestionDraft("q-saved");
+		const scope = { sessionId: "s-saved", incarnation: "inc-saved" };
+		const form = {
+			...asked({ question_0: repo, question_1: { ...repo, description: "And then?" } }),
+			id: "q-saved",
+			requestId: "req-saved",
+		};
+		writeChatElicitationDraft(scope, {
+			requestId: "req-saved",
+			values: { question_0: "alpha" },
+			activeQuestion: 1,
+		});
+
+		const card = render(<BotQuestionCard activity={form} draftScope={scope} onResolve={vi.fn()} />);
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		card.unmount();
+
+		render(<ElicitationDock activity={form} draftScope={scope} onResolve={vi.fn()} />);
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 200));
+		});
+		expect(readChatElicitationDraft(scope, "req-saved")).toMatchObject({
+			values: { question_0: "alpha" },
+			activeQuestion: 1,
+		});
+	});
+
+	it("keeps schema defaults when an untouched card mounts before switching to the dock", () => {
+		localStorage.clear();
+		forgetQuestionDraft("q-default");
+		const scope = { sessionId: "s-default", incarnation: "inc-default" };
+		const form = {
+			...asked({ question_0: { ...repo, default: "landing" } }),
+			id: "q-default",
+			requestId: "req-default",
+		};
+
+		const card = render(<BotQuestionCard activity={form} draftScope={scope} onResolve={vi.fn()} />);
+		card.unmount();
+
+		const onResolve = vi.fn().mockResolvedValue(undefined);
+		render(<ElicitationDock activity={form} draftScope={scope} onResolve={onResolve} />);
+		expect(screen.getByRole("radio", { name: "ao-landing" })).toBeChecked();
+		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+		expect(onResolve).toHaveBeenCalledWith("req-default", "accept", { question_0: "landing" });
 	});
 });

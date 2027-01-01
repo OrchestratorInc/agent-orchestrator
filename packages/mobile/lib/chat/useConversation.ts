@@ -39,7 +39,7 @@ import {
 	conversationMessageStatus,
 	type ConversationPage,
 } from "./api";
-import type { ChatConfigOption, ChatExcerpt, ChatImage, ChatModel, ChatResource, ChatSkill, ConversationSnapshot, TurnSettings } from "./types";
+import type { ChatConfigOption, ChatExcerpt, ChatImage, ChatModel, ChatResource, ChatSkill, ConversationItem, ConversationSnapshot, TurnSettings } from "./types";
 import { cacheConversationPages, cachedConversationState, createMobileConversationPageCache, discardHistoricalPages, olderPageFits, streamingTextChanges, withLivePage } from "./snapshot";
 import { createLiveReplies, type LiveReplies } from "./liveReplies";
 import { conversationActionError, conversationErrorCode, conversationErrorIsPermanent, ignoreStaleApproval } from "./conversationErrors";
@@ -242,6 +242,13 @@ function markResolving(key: string, id?: string) {
 	for (const listener of resolutionListeners) listener();
 }
 
+/** The pull requests an open review question lists, sent with its answer so the daemon refuses one given before another joined. */
+function offeredPullRequests(items: readonly ConversationItem[] | undefined, requestId: string): string[] | undefined {
+	const question = items?.find((item) => item.kind === "activity" && item.requestId === requestId && item.status === "pending");
+	const offer = question?.kind === "activity" ? question.detail?.schema?._meta?.["ao/review"] : undefined;
+	return (offer as { prs?: { url: string }[] } | undefined)?.prs?.map((pr) => pr.url);
+}
+
 /**
  * `verified` is the connection, used only to make requests; it is null in
  * the background and while endpoints are raced. `machine` (the store's, see
@@ -344,6 +351,7 @@ export function useMobileConversation(
 		setShownReplyState(value ? { key, replyAt: value } : undefined);
 	}, []);
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
+	const liveArrived = useRef(false);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ key: string; at: number; message: string } | undefined>(undefined);
 	const [error, setError] = useState<string>();
@@ -437,6 +445,8 @@ export function useMobileConversation(
 	// The agent the chat runs, for a retried switch's send (see deliver).
 	const harnessRef = useRef(snapshot?.harness);
 	harnessRef.current = snapshot?.harness;
+	const itemsRef = useRef(snapshot?.items);
+	itemsRef.current = snapshot?.items;
 	// Read by the event subscription, which must not resubscribe as it changes.
 	const controllerStateRef = useRef(snapshot?.controller.state);
 	controllerStateRef.current = snapshot?.controller.state;
@@ -524,6 +534,8 @@ export function useMobileConversation(
 				if (quietRetryTimer.current) clearTimeout(quietRetryTimer.current);
 				quietRetryTimer.current = null;
 				quietFailures.current = 0;
+				liveArrived.current = true;
+				savedPage.current = undefined;
 				setSavedShown(false);
 				savedShownNow.current = false;
 				if (replyAtSent) setShownReplyAt(cacheKey, replyAtSent);
@@ -666,12 +678,13 @@ export function useMobileConversation(
 		setShownReplyAt(cacheKey, undefined);
 		// Another chat's saved page is not this one's.
 		savedPage.current = undefined;
+		liveArrived.current = false;
 		// Nothing in memory (the app was closed since): the page saved on the phone
 		// shows, read-only, until the first read answers, which replaces it.
 		if (!cacheKey || cached.pages.length) return;
 		let active = true;
 		void savedRead(cacheKey).then((saved) => {
-			if (!active || !saved) return;
+			if (!active || !saved || liveArrived.current) return;
 			savedPage.current = saved;
 			setPages((current) => current.length ? current : [saved]);
 			setSavedShown(true);
@@ -1322,10 +1335,13 @@ export function useMobileConversation(
 		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const resolveInputAction = useCallback(
-		(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) =>
-			runAction("input", () => withConnection((c) => options?.reviewId
+		(requestId: string, action: "accept" | "decline" | "cancel", given?: Record<string, unknown>) => {
+			const offered = offeredPullRequests(itemsRef.current, requestId);
+			const content = given && offered ? { ...given, offered } : given;
+			return runAction("input", () => withConnection((c) => options?.reviewId
 				? resolveReviewerInput(c, options.reviewId, requestId, action, content)
-				: resolveInput(c, sessionId, requestId, action, content))),
+				: resolveInput(c, sessionId, requestId, action, content)));
+		},
 		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const compact = useCallback(
