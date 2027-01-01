@@ -1,3 +1,4 @@
+import { chatAccount } from "./cloud-chat-cache";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { artifactMimeType } from "./artifact-attachment";
 import type { CloudCpClientEvent } from "./cloud-cp";
@@ -25,7 +26,7 @@ export interface CloudSentMessage {
 
 export const LOCAL_TURN_PREFIX = "local:";
 
-const sentKey = (orgId: string, sessionId: string) => ["cloud-sent-messages", orgId, sessionId] as const;
+const sentKey = (orgId: string, sessionId: string) => ["cloud-sent-messages", orgId, sessionId, ...(chatAccount() ? [chatAccount()] : [])] as const;
 const NONE: CloudSentMessage[] = [];
 
 export function recordCloudSend(queryClient: QueryClient, orgId: string, sessionId: string, sent: CloudSentMessage): void {

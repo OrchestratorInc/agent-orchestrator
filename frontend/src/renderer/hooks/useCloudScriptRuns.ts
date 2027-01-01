@@ -1,7 +1,7 @@
 import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { CloudCpError, type CloudCpClientEvent } from "../lib/cloud-cp";
-import { cloudChatHistoryPartial } from "../lib/cloud-chat-history";
+import { cloudChatHistoryPartial, cloudChatEventsKey } from "../lib/cloud-chat-history";
 import { cloudSessionScriptsEnded, groupScriptRuns, mergeScriptStepEvents, SCRIPT_RUN_END_EVENTS, SCRIPT_STEP_EVENT, type ScriptRun } from "../lib/cloud-script-runs";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudSessionEventListener } from "./useCloudSessionEvents";
@@ -17,7 +17,7 @@ export function cloudScriptStepsQueryKey(orgId: string, sessionId: string) {
 
 /** The chat surface's own event list (CloudSessionChatSurface); read, never fetched, here. */
 export function cloudChatEventsQueryKey(orgId: string, sessionId: string) {
-	return ["cloud-chat-events", orgId, sessionId] as const;
+	return cloudChatEventsKey(orgId, sessionId);
 }
 
 /**

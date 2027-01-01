@@ -277,6 +277,8 @@ vi.mock("../hooks/useSessionInterfaceTransition", async (importOriginal) => ({
 }));
 
 vi.mock("../lib/api-client", () => ({
+	subscribeApiBaseUrl: () => () => {},
+	getApiBaseUrl: () => null,
 	apiClient: {
 		// The move banner reads the agent's ask to move; the queued answers are for the reviews.
 		GET: vi.fn((path: string, ...args: unknown[]) =>
@@ -1971,6 +1973,32 @@ describe("SessionView", () => {
 		workspaceQueryState.data = [];
 		render(<SessionView projectId="shared-project" sessionId="was-shared" />);
 		expect(screen.getByText("This session is no longer shared with you. Pick another from the sidebar.")).toBeInTheDocument();
+	});
+
+	it("opens the account's saved Cloud transcript while the sidebar is offline", async () => {
+		const cache = await import("../lib/cloud-chat-cache");
+		const { writeSidebarSnapshot, sidebarScope } = await import("../lib/sidebar-snapshot");
+		const { savedChatPage } = await import("../../../../packages/shared/cloud/saved-chat");
+		const page = savedChatPage({ sessionId: "offline", harness: "codex", items: [{
+			kind: "message", id: "prompt", role: "user", text: "Offline prompt", origin: "human",
+			createdAt: "2026-01-01T10:00:00Z", sequence: 1, revision: 1, turnId: "turn",
+		}] });
+		const read = vi.spyOn(cache, "useSavedCloudChat").mockImplementation(key => key ? page : undefined);
+		workspaceQueryState.data = [];
+		const scope = sidebarScope("https://cloud.example.test", "guest-user");
+		const session = { ...workerSession("sess-1"), id: "offline", workspaceId: "proj-1", mode: "chat" as const, cloud: { orgId: "org" } };
+		const saved: SidebarSnapshot = { workspaces: [{ id: "proj-1", name: "Project", path: "", kind: "cloud", sessions: [session] }], remoteWorkspaces: [], hosts: [] };
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		writeSidebarSnapshot(scope, saved);
+		publishSavedRows(scope, saved, none, () => "failed");
+		try {
+			const view = render(<SessionView projectId="proj-1" sessionId="offline" />);
+			expect(await screen.findByText("Offline prompt")).toBeInTheDocument();
+			view.unmount();
+		} finally {
+			read.mockRestore();
+			publishSavedRows(undefined, undefined, none, () => "ready");
+		}
 	});
 
 	it("waits for the source of a saved sidebar row, then leaves for Home with a toast once the row is gone", () => {

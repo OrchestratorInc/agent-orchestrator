@@ -1018,6 +1018,52 @@ describe("CloudSessionChatSurface", () => {
 		}, 20_000);
 	});
 
+	it("shows only saved messages after restart until a fresh page replaces them", async () => {
+		const disk = new Map<string, unknown>();
+		function request(result: unknown) {
+			const pending = { result, onsuccess: undefined as undefined | (() => void) };
+			queueMicrotask(() => pending.onsuccess?.());
+			return pending;
+		}
+		const store = {
+			get: (key: string) => request(disk.get(key)),
+			getAllKeys: () => request([...disk.keys()]),
+			index: () => ({ getAllKeys: (expired?: number) => request(expired ? [] : [...disk.keys()]) }),
+			delete: (key: string) => disk.delete(key),
+			put: (entry: { key: string }) => disk.set(entry.key, structuredClone(entry)),
+		};
+		vi.stubGlobal("IDBKeyRange", { upperBound: (limit: number) => limit });
+		vi.stubGlobal("indexedDB", { open: () => request({ transaction: () => ({ objectStore: () => store }) }) });
+		onTestFinished(() => { vi.unstubAllGlobals(); });
+		const open = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} />
+		</QueryClientProvider>);
+		const events = [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Old prompt", turnId: "turn-1" }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: 2, type: "chat.assistant_delta", payload: { text: "Old answer", turnId: "turn-1", itemId: "reply" }, createdAt: session.updatedAt },
+		];
+		const page = { events, hasMore: false, nextAfter: 2, hasOlder: false, nextBefore: 1 };
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue(page);
+		const first = open();
+		const snapshot = () => cloudMocks.chatProps.mock.lastCall?.[0].snapshot;
+		await waitFor(() => expect(snapshot().items).toHaveLength(2));
+		await waitFor(() => expect(disk.size).toBe(1), { timeout: 2500 });
+		first.unmount();
+		let answer!: (result: typeof page) => void;
+		cloudMocks.listChatEvents.mockReset().mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+		open();
+		await waitFor(() => expect(snapshot().items).toHaveLength(2));
+		expect(snapshot().controller.state).toBe("ready");
+		expect(snapshot().turns[0].state).toBe("recovered");
+		await act(async () => answer({ ...page, events: [{ ...events[0]!, payload: { turnId: "turn-1", text: "Edited" } }] }));
+		await waitFor(() => expect(snapshot().items).toMatchObject([{ text: "Edited" }]));
+		const { switchChatAccount } = await import("../../lib/cloud-chat-cache");
+		await act(async () => switchChatAccount("other"));
+		await waitFor(() => expect(disk.size).toBe(0));
+		await act(async () => switchChatAccount(""));
+	});
+
 	it("holds a chat it hasn't read yet as one with history, and reopens a closed chat from its cache", async () => {
 		const events = [
 			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Why?", turnId: "turn-1" }, createdAt: session.updatedAt },

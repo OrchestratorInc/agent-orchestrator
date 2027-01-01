@@ -66,7 +66,9 @@ import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, type ScriptRun } from "../../lib/cloud-script-runs";
-import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
+import { chatAccount, useSavedCloudChat } from "../../lib/cloud-chat-cache";
+import { chatPageKey } from "../../../../../packages/shared/cloud/saved-chat";
+import { cloudChatEventsKey, CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
@@ -641,10 +643,12 @@ export { CHAT_EVENTS_CACHE_MS };
  * the stream is down.
  */
 function useCloudChatEventStream(orgId: string | undefined, sessionId: string, enabled: boolean): boolean {
-	const { baseUrl } = useCloudCp();
+	const { baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	const batch = useRef<{ key: string; events: CloudCpClientEvent[]; timer?: number }>({ key: "", events: [] });
-	const streamKey = `${orgId ?? ""}|${sessionId}`;
+	const streamKey = JSON.stringify([userId, orgId, sessionId]);
+	const owner = chatAccount();
+	const streamEventsKey = useMemo(() => cloudChatEventsKey(orgId ?? "", sessionId, owner), [orgId, sessionId, owner]);
 	useEffect(() => () => {
 		if (batch.current.timer !== undefined) window.clearTimeout(batch.current.timer);
 		batch.current = { key: "", events: [] };
@@ -659,24 +663,24 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 			const events = pending.events;
 			pending.events = [];
 			if (!events.length || batch.current !== pending) return;
-			queryClient.setQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId, sessionId], (current) =>
+			queryClient.setQueryData<CloudCpClientEvent[]>(streamEventsKey, (current) =>
 				mergeCloudEvents(current ?? [], streamedCloudChatEvents(queryClient, orgId, sessionId, current ?? [], events)));
 		}, STREAM_FLUSH_MS);
-	}, [orgId, queryClient, sessionId, streamKey]);
+	}, [orgId, queryClient, sessionId, streamKey, streamEventsKey]);
 	// Before the poll's first page there is nothing to resume from, and the
 	// poll loads the history: the stream waits for it.
 	const resumeAfter = useCallback(() => {
-		const loaded = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId]);
+		const loaded = queryClient.getQueryData<CloudCpClientEvent[]>(streamEventsKey);
 		return loaded ? loaded.at(-1)?.sequence ?? 0 : "loading" as const;
-	}, [orgId, queryClient, sessionId]);
+	}, [queryClient, streamEventsKey]);
 	const open = useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
 	// A reopened stream reads the chat again, so a turn that ended while it was down cannot stay running.
 	const openedFor = useRef<string>(undefined);
 	useEffect(() => {
 		if (!open || !orgId) return;
-		if (openedFor.current === streamKey) void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
+		if (openedFor.current === streamKey) void queryClient.invalidateQueries({ queryKey: streamEventsKey });
 		openedFor.current = streamKey;
-	}, [open, orgId, queryClient, sessionId, streamKey]);
+	}, [open, orgId, queryClient, streamKey, streamEventsKey]);
 	return open;
 }
 
@@ -1806,7 +1810,7 @@ export function CloudSessionChatSurface({
 			: modelsRetryDelay(failures, error),
 		queryFn: async ({ signal }) => {
 			const selectionVersionAtFetch = catalogSyncRef.current.version;
-			const sequenceAtFetch = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud!.orgId, session.id])?.at(-1)?.sequence;
+			const sequenceAtFetch = queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(cloud!.orgId, session.id))?.at(-1)?.sequence;
 			const catalog = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.listChatModels(cloud!.orgId, session.id, { signal }));
 			// The worker listed the account's own models, which the control plane
 			// keeps as the account's Cloud list: every New Task and settings picker
@@ -1842,7 +1846,7 @@ export function CloudSessionChatSurface({
 	const retrySkills = useCallback(() => { void refetchSkills(); }, [refetchSkills]);
 	const streaming = useCloudChatEventStream(cloud?.orgId, session.id, Boolean(cloud && ready));
 	const eventsQuery = useQuery({
-		queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id],
+		queryKey: cloudChatEventsKey(cloud?.orgId ?? "", session.id),
 		enabled: Boolean(cloud && ready),
 		gcTime: CHAT_EVENTS_CACHE_MS,
 		// Each opening needs a history read, even within the cache's freshness
@@ -2163,7 +2167,7 @@ export function CloudSessionChatSurface({
 		}
 	}, [cloud?.orgId, eventsQuery.data, queryClient, session.id, session.runtimeConnected]);
 	const invalidate = () =>
-		queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id] });
+		queryClient.invalidateQueries({ queryKey: cloudChatEventsKey(cloud?.orgId ?? "", session.id) });
 	const together = useSharedComposer({ client, orgId: cloud?.orgId, sessionId: session.id, live, canWrite: !readOnly });
 	const collaboration = together.collaboration;
 	const shared = together.people.length > 0;
@@ -2206,7 +2210,7 @@ export function CloudSessionChatSurface({
 	const [acceptedThrough, setAcceptedThrough] = useState<Readonly<Record<string, number>>>({});
 	// Turns the control plane answered TURN_FINISHED for, per session, with the newest sequence the chat held then.
 	const [endedTurns, setEndedTurns] = useState<Readonly<Record<string, Readonly<Record<string, EndedTurnMarker>>>>>({});
-	const heldSequence = (sessionId: string) => queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud?.orgId ?? "", sessionId])?.at(-1)?.sequence ?? 0;
+	const heldSequence = (sessionId: string) => queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(cloud?.orgId ?? "", sessionId))?.at(-1)?.sequence ?? 0;
 	// Read before the refused request, so a later attempt started while it was on its way still counts as a restart.
 	const markTurnEnded = (sessionId: string, turnId: string, held: number) =>
 		setEndedTurns((current) => {
@@ -2598,6 +2602,10 @@ export function CloudSessionChatSurface({
 		if (arrival) return { ...steerable, items: [] };
 		return shownItems === snapshot.items ? steerable : { ...steerable, items: shownItems };
 	}, [arrival, queuedSteerOffered, shownItems, snapshot]);
+	const pageKey = userId && cloud && !session.isTerminated && !arrival && !mentionFocus ? chatPageKey(baseUrl, userId, cloud.orgId, session.id, Boolean(cloud.shared)) : undefined;
+	const saved = useSavedCloudChat(pageKey, session.id,
+		eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && !chatControls.branchesUnknown && !sends.length ? shownSnapshot : undefined,
+		eventsQuery.data === undefined || chatControls.branchesUnknown);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
 	const failedLogin = latestFailedTurn && ownLogin && ready
 		? JSON.stringify([baseUrl, userId, cloud?.orgId, session.id, session.provider, latestFailedTurn, agentAccounts]) : undefined;
@@ -3513,7 +3521,7 @@ export function CloudSessionChatSurface({
 		<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
 		<ShowMessageAuthors.Provider value={shared}>
 		<ChatWorkspace
-			snapshot={shownSnapshot}
+			snapshot={saved ?? shownSnapshot}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
 			// session says nothing of its messages, so it opens as one that has some.
@@ -3522,8 +3530,8 @@ export function CloudSessionChatSurface({
 			// worker may start with its task, and a woken session has history: both
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
-			historyPending={historyPending}
-			historyUnknown={eventsQuery.data === undefined}
+			historyPending={!saved && historyPending}
+			historyUnknown={!saved && eventsQuery.data === undefined}
 			hasOlder={history?.hasOlder && !sinceMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}

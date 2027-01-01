@@ -1,3 +1,5 @@
+import { forgetCloudPages } from "../lib/cloud-chat-cache";
+import { missingChats, missingShares } from "../../../../packages/shared/cloud/saved-chat";
 import { markApiError } from "../lib/reported-errors";
 import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
@@ -1103,6 +1105,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 			const readStartedAt = renameReadStarted();
 			const keepFolders = cloudFoldersRead(queryClient, orgId);
 			const response = await client.listSessions(orgId, { limit: 100 });
+			if (response.page?.hasMore === false) forgetCloudPages(missingChats(orgId, response.items));
 			keepFolders(response.folders);
 			// Sessions an earlier build started ahead of a brief and never used.
 			void cleanUpLegacyPreparedCloudSessions(client, orgId);
@@ -1297,6 +1300,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 					shared: share,
 				};
 			}));
+			forgetCloudPages(missingShares(workspaces.flatMap(w => w.sessions.map(s => ({ orgId: s.cloud!.orgId, id: s.id })))));
 			rememberSharedSessions(baseUrl, userId, workspaces.flatMap((workspace) => workspace.sessions.map((session) => session.id)));
 			if (reads.length > 0) void Promise.all(reads).then(() => queryClient.invalidateQueries({ queryKey, exact: true }));
 			return workspaces;

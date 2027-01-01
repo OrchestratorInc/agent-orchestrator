@@ -13,6 +13,7 @@
  * id, prefer it here.
  */
 
+import { forgetCloudPages } from "../lib/cloud-chat-cache";
 import { useQuery } from "@tanstack/react-query";
 import type { CloudCpOrganization, CloudCpUser } from "../lib/cloud-cp";
 import { selectActiveOrganization } from "../lib/cloud-offering";
@@ -70,6 +71,7 @@ export function useCloudOrg(enabled = true): UseCloudOrgResult {
 		queryFn: async (): Promise<CloudCpOrganization> => {
 			const me = await client.me();
 			const active = selectActiveOrganization(me.organizations, me.activeOrganizationId);
+			forgetCloudPages(([, user, org, , shared]) => user === userId && !shared && org !== active?.id);
 			if (active !== undefined) return active;
 			const created = await client.createOrganization({
 				displayName: orgDisplayNameForAccount(me.user),

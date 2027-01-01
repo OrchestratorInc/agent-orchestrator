@@ -1,3 +1,4 @@
+import { chatAccount } from "./cloud-chat-cache";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import type { CloudCpInterfaceMode } from "./cloud-cp";
 
@@ -15,7 +16,7 @@ export interface CloudOpening {
 	interfaceMode?: CloudCpInterfaceMode;
 }
 
-const openingKey = (orgId: string, sessionId: string) => ["cloud-opening", orgId, sessionId] as const;
+const openingKey = (orgId: string, sessionId: string) => ["cloud-opening", orgId, sessionId, ...(chatAccount() ? [chatAccount()] : [])] as const;
 
 /** Records a new Cloud session's brief for its view to show before the control plane's chat read lands. */
 export function seedCloudOpening(queryClient: QueryClient, orgId: string, sessionId: string, opening: CloudOpening): void {
