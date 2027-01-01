@@ -16,7 +16,7 @@ import { followUpRow, isReminder } from "./followUps";
 import { useFollowUps } from "./useFollowUps";
 
 /** An orchestrator's open reminders and watches, once it has any, each with a way to remove it. */
-export function OrchestratorFollowUps({ backend, projectId, workers, readOnly }: { backend: OrchestratorBackend; projectId: string; workers: readonly DashboardSession[]; readOnly: boolean }) {
+export function OrchestratorFollowUps({ backend, projectId, sessions, readOnly }: { backend: OrchestratorBackend; projectId: string; sessions: readonly DashboardSession[]; readOnly: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("icon");
@@ -45,7 +45,7 @@ export function OrchestratorFollowUps({ backend, projectId, workers, readOnly }:
 		<>
 			<Text style={styles.section}>Reminders & watches</Text>
 			{open.map((followUp) => {
-				const { name, detail } = followUpRow(followUp, workers.find((worker) => worker.id === followUp.workerSessionId)?.displayName ?? undefined);
+				const { name, detail } = followUpRow(followUp, sessions.find((session) => session.id === followUp.workerSessionId)?.displayName ?? undefined);
 				const busy = removing.has(followUp.id);
 				return (
 					<View key={followUp.id} testID={`details-follow-up-${followUp.id}`} style={styles.row}>

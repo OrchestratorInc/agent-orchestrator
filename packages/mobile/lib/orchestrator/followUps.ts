@@ -71,7 +71,7 @@ export function followUpRow(followUp: FollowUp, workerName?: string, now?: Date)
 	if (isReminder(followUp)) return { name: followUp.instruction, detail: ["Reminder", time].filter(Boolean).join(" · ") };
 	const condition = conditionOf(followUp);
 	return {
-		name: followUp.target === "pr" ? followUp.pr ?? "" : followUp.target === "user" ? "You" : workerName || "a worker",
+		name: followUp.target === "pr" ? followUp.pr ?? "" : followUp.target === "user" ? "You" : workerName || "A worker",
 		detail: [followUp.target === "pr" ? "PR watch" : "Watch", condition && time ? `${condition} · stops ${time}` : condition || time].filter(Boolean).join(" · "),
 	};
 }

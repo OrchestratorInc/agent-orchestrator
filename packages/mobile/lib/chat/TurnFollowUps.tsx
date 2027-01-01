@@ -12,12 +12,13 @@ import { useSession } from "./AutomationMessage";
 
 /** Under an orchestrator's reply: whether a reminder or a watch woke it, then each open one the reply set up. */
 export function TurnFollowUps({ turnId }: { turnId: string }) {
+	const styles = useThemedStyles(makeStyles);
 	const list = useContext(FollowUpsContext)?.list ?? [];
 	const fired = list.filter((followUp) => followUp.firedTurnId === turnId);
 	const open = list.filter((followUp) => followUp.status === "open" && followUp.createdTurnId === turnId);
 	if (!fired.length && !open.length) return null;
 	return (
-		<View testID="turn-follow-ups">
+		<View testID="turn-follow-ups" style={styles.lines}>
 			{fired.some(isReminder) ? <Line reminder text="Reminder you asked for" /> : null}
 			{fired.some((followUp) => !isReminder(followUp)) ? <Line reminder={false} text="Update from a watch" /> : null}
 			{open.map((followUp) => <OpenFollowUp key={followUp.id} followUp={followUp} />)}
@@ -69,6 +70,7 @@ function OpenFollowUp({ followUp }: { followUp: FollowUp }) {
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({
+	lines: { paddingBottom: space.sm },
 	line: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 },
 	text: { flexShrink: 1, fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	action: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

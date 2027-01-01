@@ -25,7 +25,7 @@ import { OrchestratorRoutines } from "./OrchestratorRoutines";
 
 type Shown = Extract<OrchestratorPresentation, { kind: "orchestrator" }>;
 
-export function OrchestratorDetails({ backend, config, projectId, presentation, machineName, projects, workers, readOnly = false, onSaved, onOpenChat, onOpenWorker }: {
+export function OrchestratorDetails({ backend, config, projectId, presentation, machineName, projects, sessions, workers, readOnly = false, onSaved, onOpenChat, onOpenWorker }: {
 	backend: OrchestratorBackend;
 	/** Its machine, whose folders can be added; none for Cloud. */
 	config?: ServerConfig;
@@ -34,6 +34,8 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 	machineName: string;
 	/** The machine's projects, whose folders it can add. */
 	projects: readonly ProjectInfo[];
+	/** Every session on its machine: a watch can be on a worker it did not start. */
+	sessions: readonly DashboardSession[];
 	/** The workers its session started. */
 	workers: readonly DashboardSession[];
 	/** Someone else's: it can be talked to, with nothing here to change. */
@@ -191,7 +193,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 			{savedObjective && !objectiveDirty && !readOnly ? <Button title="Clear objective" variant="danger" disabled={saving} onPress={clearObjective} /> : null}
 
 			<OrchestratorRoutines backend={backend} projectId={projectId} revision={routinesRevision} readOnly={readOnly} />
-			<OrchestratorFollowUps backend={backend} projectId={projectId} workers={workers} readOnly={readOnly} />
+			<OrchestratorFollowUps backend={backend} projectId={projectId} sessions={sessions} readOnly={readOnly} />
 
 			<Text style={styles.section}>{workers.length ? `Workers · ${workers.length}` : "Workers"}</Text>
 			{workers.length === 0 ? <Text style={styles.empty}>None yet</Text> : null}

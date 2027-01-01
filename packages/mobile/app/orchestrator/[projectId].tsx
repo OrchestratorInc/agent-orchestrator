@@ -82,6 +82,7 @@ export default function OrchestratorDetailsScreen() {
 					presentation={presentation}
 					machineName={inCloud ? "Cloud" : host.name}
 					projects={host.projects}
+					sessions={host.sessions}
 					workers={workers}
 					readOnly={inCloud && !canManageCloudOrchestrator(cloudProjects.find((item) => item.id === projectId), org?.role)}
 					onSaved={() => void (inCloud ? refreshProjects() : refreshHost(host.hostId))}

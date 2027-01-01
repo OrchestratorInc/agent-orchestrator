@@ -47,7 +47,7 @@ async function render(element: React.ReactElement): Promise<ReactTestRenderer> {
 
 const presentation = { kind: "orchestrator" as const, name: "Release Captain", look: "orange.drummer", character: "drummer" as const, objective: "Ship it." };
 const props = (extra = {}) => ({
-	backend, config: {} as never, projectId: "release", presentation, machineName: "Mac", projects: [{ id: "site", name: "site", path: "/repos/site" }] as never, workers: [{ id: "w-1", displayName: "Fix flaky test", status: "working" }] as never,
+	backend, config: {} as never, projectId: "release", presentation, machineName: "Mac", projects: [{ id: "site", name: "site", path: "/repos/site" }] as never, workers: [{ id: "w-1", displayName: "Fix flaky test", status: "working" }] as never, sessions: [{ id: "w-9", displayName: "Draft the guide", status: "working" }] as never,
 	onSaved: vi.fn(), onOpenChat: vi.fn(), onOpenWorker: vi.fn(), ...extra,
 });
 const texts = (tree: ReactTestRenderer) => tree.root.findAll((node) => node.type === ("Text" as never)).flatMap((node) => node.children).filter((child) => typeof child === "string");
@@ -73,12 +73,12 @@ describe("OrchestratorDetails", () => {
 	it("lists open reminders and watches, removes one, and only reads them in someone else's", async () => {
 		const open = [
 			{ id: "f1", kind: "timer", target: "user", instruction: "Send the release notes", status: "open" },
-			{ id: "f2", kind: "event_watch", target: "worker", workerSessionId: "w-1", event: "done", instruction: "Tell me", status: "open" },
+			{ id: "f2", kind: "event_watch", target: "worker", workerSessionId: "w-9", event: "done", instruction: "Tell me", status: "open" },
 			{ id: "f3", kind: "timer", target: "user", instruction: "Gone off", status: "fired", firedTurnId: "t1" },
 		];
 		backend.listFollowUps.mockResolvedValue(open);
 		const tree = await render(<OrchestratorDetails {...props()} />);
-		expect(texts(tree)).toEqual(expect.arrayContaining(["Reminders & watches", "Send the release notes", "Watch · until it finishes"]));
+		expect(texts(tree)).toEqual(expect.arrayContaining(["Reminders & watches", "Send the release notes", "Draft the guide", "Watch · until it finishes"]));
 		expect(texts(tree)).not.toContain("Gone off");
 		backend.listFollowUps.mockResolvedValue(open.slice(1));
 		await act(async () => tree.root.findByProps({ accessibilityLabel: "Remove Send the release notes" }).props.onPress());
@@ -86,7 +86,7 @@ describe("OrchestratorDetails", () => {
 		expect(texts(tree)).not.toContain("Send the release notes");
 		const theirs = await render(<OrchestratorDetails {...props({ readOnly: true })} />);
 		expect(texts(theirs)).toContain("Watch · until it finishes");
-		expect(theirs.root.findAllByProps({ accessibilityLabel: "Remove Fix flaky test" })).toHaveLength(0);
+		expect(theirs.root.findAllByProps({ accessibilityLabel: "Remove Draft the guide" })).toHaveLength(0);
 	});
 
 	it("saves a new look at once, and puts the old one back when the save fails", async () => {
