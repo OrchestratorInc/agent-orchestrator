@@ -56,8 +56,8 @@ if (source.includes(PREV_MARKER)) {
 		process.exit(1);
 	}
 	source = source.replace(oldPredicate, newPredicate).replace(PREV_MARKER, MARKER);
-	fs.writeFileSync(targetPath, source);
 	fs.rmSync(viteCacheDir, { recursive: true, force: true });
+	fs.writeFileSync(targetPath, source);
 	process.exit(0);
 }
 
@@ -69,5 +69,5 @@ for (const [index, [search, replace]] of replacements.entries()) {
 	source = source.replace(search, replace);
 }
 
-fs.writeFileSync(targetPath, source);
 fs.rmSync(viteCacheDir, { recursive: true, force: true });
+fs.writeFileSync(targetPath, source);
