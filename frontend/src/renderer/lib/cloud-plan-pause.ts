@@ -16,8 +16,6 @@ export const PLAN_PAUSED_WEEK = "weekly_limit";
 
 /** The session notice a control plane writes on a session its usage enforcer paused. */
 export const PLAN_PAUSE_NOTICE_CODE = "plan_limit_paused";
-/** The chat.turn_interrupted reason of a turn the usage enforcer's pause cut off. */
-export const PLAN_LIMIT_INTERRUPT_REASON = "plan_limit";
 
 const LIMIT_SCOPES: Record<string, "window" | "week"> = {
 	WINDOW_LIMIT_REACHED: "window",

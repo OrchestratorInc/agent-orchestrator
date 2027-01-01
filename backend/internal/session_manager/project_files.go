@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // WriteProjectFiles rewrites orchestrator.yaml, restarts V2 orchestrators whose
@@ -146,8 +147,15 @@ func projectNameForFiles(project domain.ProjectRecord) string {
 // cleanup and the file views treat it the way it was made.
 func (m *Manager) loadSessionProject(ctx context.Context, rec domain.SessionRecord) (domain.ProjectRecord, error) {
 	project, err := m.loadProject(ctx, rec.ProjectID)
-	if err != nil || rec.WorkspaceLayout != domain.SessionWorkspaceLayoutSingle || project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+	if err != nil {
 		return project, err
+	}
+	return m.sessionProjectView(ctx, project, rec)
+}
+
+func (m *Manager) sessionProjectView(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (domain.ProjectRecord, error) {
+	if rec.WorkspaceLayout != domain.SessionWorkspaceLayoutSingle || project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return project, nil
 	}
 	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
@@ -156,23 +164,101 @@ func (m *Manager) loadSessionProject(ctx context.Context, rec domain.SessionReco
 	view := project
 	view.Kind = domain.ProjectKindSingleRepo
 	view.RootManaged = false
-	source := filepath.Clean(rec.Metadata.WorkspaceRepoPath)
-	for _, repo := range repos {
-		path := repo.SourcePathUnder(project.Path)
-		if rec.Metadata.WorkspaceRepoPath != "" && filepath.Clean(path) != source {
-			continue
-		}
-		view.Path = path
+	if repo, ok := singleSessionSourceRepo(project, repos, rec); ok {
+		view.Path = repo.SourcePathUnder(project.Path)
 		view.Config.DefaultBranch = repo.DefaultBranch
 		view.Config.Symlinks = repo.Setup.Symlinks
 		view.Config.PostCreate = repo.Setup.PostCreate
 		view.Config.PreRemove = repo.Setup.PreRemove
 		return view, nil
 	}
-	if rec.Metadata.WorkspaceRepoPath != "" {
-		view.Path = rec.Metadata.WorkspaceRepoPath
+	if rec.Metadata.WorkspaceRepoPath == "" {
+		return domain.ProjectRecord{}, errors.Errorf("session %s was checked out from a single repo before project %s moved onto its own root, and no repo in the project is that one: %w", rec.ID, project.ID, ports.ErrWorkspaceRepoUnavailable)
 	}
+	view.Path = rec.Metadata.WorkspaceRepoPath
 	return view, nil
+}
+
+// singleSessionSourceRepo is the repo a single-repo session on a converted
+// project came from: the one at its recorded path or, for a session too old to
+// have recorded one, the only top-level repo the project had when it was made.
+func singleSessionSourceRepo(project domain.ProjectRecord, repos []domain.WorkspaceRepoRecord, rec domain.SessionRecord) (domain.WorkspaceRepoRecord, bool) {
+	if rec.Metadata.WorkspaceRepoPath != "" {
+		source := filepath.Clean(rec.Metadata.WorkspaceRepoPath)
+		for _, repo := range repos {
+			if filepath.Clean(repo.SourcePathUnder(project.Path)) == source {
+				return repo, true
+			}
+		}
+		return domain.WorkspaceRepoRecord{}, false
+	}
+	var found []domain.WorkspaceRepoRecord
+	for _, repo := range repos {
+		if !strings.Contains(filepath.ToSlash(repo.RelativePath), "/") && !addedAfter(repo, rec) {
+			found = append(found, repo)
+		}
+	}
+	if len(found) != 1 {
+		return domain.WorkspaceRepoRecord{}, false
+	}
+	return found[0], true
+}
+
+// sessionRepoPath is the repo rec's own checkout belongs to. It is empty only
+// when the project's repo is the right one, so a single-repo session made
+// before its project moved onto an owned root never reaches the new root.
+func (m *Manager) sessionRepoPath(ctx context.Context, rec domain.SessionRecord) (string, error) {
+	if rec.Metadata.WorkspaceRepoPath != "" || rec.WorkspaceLayout != domain.SessionWorkspaceLayoutSingle || rec.ProjectID == "" {
+		return rec.Metadata.WorkspaceRepoPath, nil
+	}
+	project, err := m.loadProject(ctx, rec.ProjectID)
+	if err != nil || project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return "", err
+	}
+	view, err := m.sessionProjectView(ctx, project, rec)
+	return view.Path, err
+}
+
+// workspaceFor is the workspace handle for rec's own checkout. Every workspace
+// call on an existing session goes through it rather than workspaceInfo.
+func (m *Manager) workspaceFor(ctx context.Context, rec domain.SessionRecord) (ports.WorkspaceInfo, error) {
+	info := workspaceInfo(rec)
+	repo, err := m.sessionRepoPath(ctx, rec)
+	if err != nil {
+		return ports.WorkspaceInfo{}, err
+	}
+	info.RepoPath = repo
+	return info, nil
+}
+
+// promptProject is the project as the session whose folder sessionID works in
+// knows it, so a subagent of a session made before its project moved onto an
+// owned root is told about that session's one repo. A session not stored yet
+// gets the project itself.
+func (m *Manager) promptProject(ctx context.Context, projectID domain.ProjectID, sessionID domain.SessionID) (domain.ProjectRecord, error) {
+	if projectID == "" || sessionID == "" {
+		return m.loadProject(ctx, projectID)
+	}
+	rec, ok, err := m.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return domain.ProjectRecord{}, errors.Errorf("read session %s: %w", sessionID, err)
+	}
+	if !ok || rec.ProjectID != projectID {
+		return m.loadProject(ctx, projectID)
+	}
+	seen := map[domain.SessionID]bool{}
+	for rec.BorrowsWorkspace() && !seen[rec.ID] {
+		seen[rec.ID] = true
+		parent, found, err := m.store.GetSession(ctx, rec.ParentSessionID)
+		if err != nil {
+			return domain.ProjectRecord{}, errors.Errorf("read session %s: %w", rec.ParentSessionID, err)
+		}
+		if !found || parent.ProjectID != projectID {
+			break
+		}
+		rec = parent
+	}
+	return m.loadSessionProject(ctx, rec)
 }
 
 // sessionSetupView is the project as a nested session made before its project

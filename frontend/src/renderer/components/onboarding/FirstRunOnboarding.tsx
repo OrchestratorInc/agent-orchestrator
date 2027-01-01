@@ -17,10 +17,11 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { MessageKey } from "../../i18n";
-import { useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
+import { recordAgentSignIn, useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
 import { useDocumentFlag } from "../../hooks/useElementFlag";
 import {
 	type AgentReadiness,
+	type AgentReadinessPurpose,
 	agentReadinessQueryKey,
 	cacheAgentReadiness,
 	ensureAgentReadiness,
@@ -45,6 +46,7 @@ import { readProjectDefaults, saveProjectDefaults } from "../../lib/project-defa
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { aoBridge } from "../../lib/bridge";
 import { useCloudSession } from "../../lib/cloud-session";
+import { isLocalOnly } from "../../lib/local-only";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { cloudOfferBadgeLabel, useCloudOfferBadge } from "../../lib/cloud-free";
 import type { OnboardingStep } from "../../lib/onboarding-steps";
@@ -65,6 +67,7 @@ import {
 } from "../../lib/onboarding-telemetry";
 import type { OnboardingMissing, OnboardingRunKind } from "../../lib/onboarding-telemetry-schema";
 import { usesPreviewWorkspaceData } from "../../lib/preview-mode";
+import { skipIntroScreens } from "../../lib/skip-intro-screens";
 import { useShell } from "../../lib/shell-context";
 import { cn } from "../../lib/utils";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
@@ -103,8 +106,8 @@ import { EASE_OUT, MOTION_S } from "@/lib/motion";
 // it applies, the first time a chat opens a PR (PRSettingsHint). Then the real
 // app takes over with Add Project open: no tour, the app has to make the first
 // project and task obvious on its own (FirstTaskFunnel only measures whether it does).
-const STEPS = ["tools", "signin"] as const;
-type Step = (typeof STEPS)[number];
+type Step = "tools" | "signin";
+const STEPS: readonly Step[] = isLocalOnly() ? ["tools"] : ["tools", "signin"];
 // Where a step stored by an earlier flow resumes. Sign in came second there,
 // before Tools, so a run stored on it resumes on Tools: resuming on Sign in,
 // now last, would finish setup without Tools or the defaults.
@@ -141,9 +144,9 @@ function readStoredStep(): Step {
 		const stored = window.localStorage.getItem(STEP_STORAGE_KEY);
 		if (STEPS.includes(stored as Step)) return stored as Step;
 		const legacy = window.localStorage.getItem(LEGACY_STEP_STORAGE_KEY);
-		return (legacy && LEGACY_STEPS[legacy]) || STEPS[0];
+		return (legacy && LEGACY_STEPS[legacy]) || "tools";
 	} catch {
-		return STEPS[0];
+		return "tools";
 	}
 }
 
@@ -190,7 +193,7 @@ export function FirstRunOnboarding({ shellReady = true }: {
 	// frame, before the daemon or the project list can answer.
 	const [launchOpened] = useState(() => useUiStore.getState().firstRunLaunch);
 	const endFirstRunLaunch = useUiStore((state) => state.endFirstRunLaunch);
-	const [status, setStatus] = useState<"loading" | "pending" | "seen">(launchOpened ? "pending" : "loading");
+	const [status, setStatus] = useState<"loading" | "pending" | "seen">(launchOpened ? "pending" : skipIntroScreens ? "seen" : "loading");
 	const [open, setOpen] = useState(launchOpened);
 	// Whether the person has moved through the flow (or resumed it past its
 	// start on a later launch), reported by the flow itself.
@@ -217,7 +220,7 @@ export function FirstRunOnboarding({ shellReady = true }: {
 		!sharedWorkspaces.isLoading;
 
 	useEffect(() => {
-		if (launchOpened) return;
+		if (launchOpened || skipIntroScreens) return;
 		let mounted = true;
 		void aoBridge.appState.getFirstRunProjectPrompt()
 			.then((next) => { if (mounted) setStatus(next); })
@@ -423,7 +426,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	const cloud = useCloudSession();
 	const toolsGate = useSystemRequirementsGate();
 	const ghAuth = useGitHubAuthRequirement();
-	const agentReadiness = useAgentReadinessQuery();
+	const agentReadiness = useAgentReadinessQuery(true, undefined, { followFirstChecks: true });
 	const attentive = useWindowAttention();
 	useEnsureAgentReadiness({
 		agentIds: ["opencode-v2"],
@@ -1183,9 +1186,9 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	const [authError, setAuthError] = useState<string | null>(null);
 	const [checking, setChecking] = useState(false);
 
-	const refresh = useCallback(async (agentIds: string[] = []) => {
+	const refresh = useCallback(async (agentIds: string[] = [], purpose: AgentReadinessPurpose = "display") => {
 		try {
-			cacheAgentReadiness(queryClient, await ensureAgentReadiness(agentIds, "display"));
+			cacheAgentReadiness(queryClient, await ensureAgentReadiness(agentIds, purpose));
 		} catch {
 			await readiness.refetch();
 		}
@@ -1206,7 +1209,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	const gh = gate.requirements.find((requirement) => requirement.id === "gh");
 	const ghInstalled = gh?.satisfied === true;
 	const ghSignedIn = ghAuth.data?.satisfied === true;
-	const ghChecking = gate.checking || ghAuth.isPending;
+	const ghChecking = gate.checking || (ghAuth.isPending && !ghLogin.terminal);
 	const ghView = ghInstall.view;
 
 	const { agents, more, anyReady } = useToolAgents();
@@ -1237,10 +1240,14 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	// ready (a login can finish while its terminal stays open), then close the
 	// terminal on the user's behalf.
 	useVerifyWhileSigningIn(signingInAgent, signingInReady, verify);
+	const needsConnection = useCallback((agentId: string) => Boolean(authPlans.data?.find((plan) => plan.agentId === agentId)?.connectCommand), [authPlans.data]);
 	useEffect(() => {
 		if (!signingInAgent || !signingInReady || !workflow) return;
-		void closeLoginWorkflow(workflow, setWorkflow, t("settings.harness.authFailed"));
-	}, [signingInAgent, signingInReady, workflow, setWorkflow, t]);
+		const connect = needsConnection(signingInAgent);
+		void closeLoginWorkflow(workflow, setWorkflow, t("settings.harness.authFailed")).then(async (closed) => {
+			if (closed && connect) await recordAgentSignIn(signingInAgent).catch(() => undefined);
+		});
+	}, [needsConnection, signingInAgent, signingInReady, workflow, setWorkflow, t]);
 
 	const signIn = async (agentId: string) => {
 		setAuthError(null);
@@ -1308,6 +1315,8 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 		const attempt = onboardingActionAttempt("agent_sign_in", workflow.agentId);
 		if (await closeLoginWorkflow(workflow, setWorkflow, t("settings.harness.authFailed"))) {
 			await verify([workflow.agentId]);
+			const signedIn = queryClient.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.some((agent) => agent.id === workflow.agentId && agent.effectiveReadiness === "ready");
+			if (signedIn && needsConnection(workflow.agentId)) await recordAgentSignIn(workflow.agentId).catch(() => undefined);
 			// Closed by the person before the harness was signed in.
 			if (attempt !== undefined) settleSignIn(workflow.agentId, "cancelled", attempt);
 		}
@@ -1375,8 +1384,11 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 				.filter(({ agent, state }) => !awaitingSignIn.length || state === "signin" ||
 					(agent.id === "opencode-v2" && agent.installation.state === "installed"))
 				.map(({ agent }) => agent.id);
+			const stillChecking = rows.filter((row) => row.state === "checking").map((row) => row.agent.id);
 			await Promise.all([
 				verifyAgentSignIn(queryClient, awaitingSignIn, () => refresh(refreshIds)),
+				// Display checks wait out the daemon's retry delay; launch checks run now.
+				stillChecking.length ? refresh(stillChecking, "launch") : undefined,
 				queryClient.invalidateQueries({ queryKey: systemRequirementsQueryKey }),
 				ghAuth.refetch(),
 			]);
@@ -1422,8 +1434,6 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 									: <GitHubLoginActions login={ghLogin} />}
 								// Installing shows as a short bar on the row; a failed install says why.
 								below={ghView.ended && !ghInstalled ? <InstallProblem view={ghView} docsUrl={GITHUB_CLI_URL} docsLabel={t("firstRun.ghDocs")} />
-									// Installed but signed out: the `gh auth login` terminal Sign in
-									// with GitHub opens, in the card.
 									: ghInstalled && !ghSignedIn && (ghLogin.terminal || ghLogin.startError) ? <GitHubLoginTerminal login={ghLogin} />
 									: undefined}
 							/>
@@ -1498,6 +1508,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 					/>
 				</div>
 			) : null}
+			{workflow && needsConnection(workflow.agentId) ? <p className="text-xs text-muted-foreground">{t("settings.harness.perplexityConnectAccess")}</p> : null}
 			{authError ? <p className="text-xs text-destructive" role="alert">{authError}</p> : null}
 			<StepAction>
 				{/* At least one ready agent is needed to orchestrate anything; GitHub

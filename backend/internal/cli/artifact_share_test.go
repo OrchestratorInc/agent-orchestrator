@@ -338,6 +338,9 @@ func TestArtifactShareStaysInItsOwnSession(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
+		{"artifact", "share", "", "proof/index.html"},
+		{"artifact", "unshare", "  ", "proof/index.html"},
+		{"artifact", "shares", ""},
 		{"artifact", "share", "proof/index.html", "--access", "anyone"},
 		{"artifact", "share", "proof/index.html", "--invite", "dev@acme.co"},
 		{"artifact", "share", "proof/index.html", "--uninvite", "dev@acme.co"},

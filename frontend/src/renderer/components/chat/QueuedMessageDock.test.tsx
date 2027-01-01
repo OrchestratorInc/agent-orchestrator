@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { chatFixture } from "../../lib/chat-fixture";
 import { renderChat } from "../../test/render-chat";
 
@@ -171,6 +172,21 @@ describe("QueuedMessageDock reorder", () => {
 });
 
 describe("QueuedMessageDock order and steering", () => {
+	it("keeps someone else's queued message out of both Steer and its shortcut", () => {
+		const messages = queuedMessages(["theirs", "mine"]);
+		const promote = vi.fn();
+		const dock = (request: number) => (
+			<QueuedMessageDock messages={messages} canSteer canSteerNext steerNextRequest={request}
+				canSteerMessage={(message) => message.turnId === "queued-2"} onPromoteQueuedTurn={promote} />
+		);
+		const view = render(dock(0));
+		view.rerender(dock(1));
+		expect(promote).not.toHaveBeenCalled();
+		const name = "Steer this queued message into the running turn";
+		expect(within(screen.getByTestId("queued-message-queued-1")).queryByRole("button", { name })).toBeNull();
+		expect(within(screen.getByTestId("queued-message-queued-2")).getByRole("button", { name })).toBeEnabled();
+	});
+
 	it("lists messages in send order with a pending send last", () => {
 		render(
 			<QueuedMessageDock
@@ -555,4 +571,17 @@ it("does not offer steering for a message that must start a fresh session", () =
 	render(<QueuedMessageDock messages={queuedMessages(["fresh request"]).map(message => ({ ...message, resetContext: true }))} canSteer onPromoteQueuedTurn={onPromoteQueuedTurn} />);
 	expect(screen.queryByRole("button", { name: "Steer this queued message into the running turn" })).not.toBeInTheDocument();
 	expect(screen.getByTestId("queued-message-queued-1")).toHaveTextContent("fresh request");
+});
+
+it("keeps local names for files without sender labels in the same queued turn", () => {
+	const local = ".ao/attachments/attachment-42.txt";
+	const sent = ".ao/attachments/attachment-sent.txt";
+	rememberAttachmentName(local, "local.txt");
+	rememberAttachmentName(sent, "stale.txt");
+	const heading = "Attached files (read these files in the workspace):";
+	render(<QueuedMessageDock messages={queuedMessages([`Check\n\n${heading}\n- ${local}\n\n${heading}\n- ${sent} (name "launch.txt")`])} canSteer onPromoteQueuedTurn={vi.fn()} />);
+	const files = screen.getByTestId("queued-message-files");
+	expect(files).toHaveAttribute("title", "local.txt, launch.txt");
+	expect(files).toHaveTextContent("local.txt");
+	expect(files).toHaveTextContent("launch.txt");
 });

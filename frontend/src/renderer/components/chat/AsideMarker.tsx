@@ -287,6 +287,7 @@ export function CommentTarget(props: {
 	authorName?: string;
 	/** The message is complete: not streaming, queued or being edited. */
 	finished: boolean;
+	className?: string;
 	children: ReactNode;
 }) {
 	const markers = useContext(CommentMarkersContext);
@@ -302,6 +303,7 @@ function CommentTargetWith({
 	text,
 	authorName,
 	finished,
+	className,
 	children,
 }: {
 	markers: CommentMarkers;
@@ -311,6 +313,7 @@ function CommentTargetWith({
 	text: string;
 	authorName?: string;
 	finished: boolean;
+	className?: string;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -355,7 +358,7 @@ function CommentTargetWith({
 
 	const markerLabel = comments?.state === "active" ? t("comment.closeMarker") : comments?.state === "unread" ? t("comment.openUnread") : t("comment.open");
 	return (
-		<div className="group/comment relative" data-comment-anchor={sequence} data-comment-author={authorName} data-comment-kind={kind} data-comment-unfinished={finished ? undefined : ""} onClick={onClick} ref={root}>
+		<div className={cn("group/comment relative", className)} data-comment-anchor={sequence} data-comment-author={authorName} data-comment-kind={kind} data-comment-unfinished={finished ? undefined : ""} onClick={onClick} ref={root}>
 			{children}
 			{finished && markers.canComment ? (
 				// In the right margin, as a document's add-comment button: it never

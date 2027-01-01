@@ -833,6 +833,47 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 	}
 }
 
+func TestSendDropsATypedHeaderOnlyWhenItNamesTheSender(t *testing.T) {
+	for _, tc := range []struct {
+		name, session, message, want string
+		flags                        []string
+	}{
+		{name: "own id", session: "project-1", message: "[from project-1] continue", want: "[from project-1] continue"},
+		{name: "own id repeated, steered", session: "project-1", message: "[from project-1 \"Docs\"]\n[via project-1] continue", want: "[from project-1] continue", flags: []string{"--steer"}},
+		{name: "another session", session: "project-1", message: "[from project-12] continue", want: "[from project-1] [from project-12] continue"},
+		{name: "own id over another", session: "project-1", message: "[from project-1] [from project-2] continue", want: "[from project-1] [from project-2] continue"},
+		{name: "same id on another machine", session: "project-1", message: "[via project-1 on box] continue", want: "[from project-1] [via project-1 on box] continue"},
+		{name: "outside caller naming a session", message: "[from project-1] continue", want: "[via ao send] [from project-1] continue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearCallerEnv(t)
+			t.Setenv("AO_SESSION_ID", tc.session)
+			cfg := setConfigEnv(t)
+			var body []byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/send") || strings.HasSuffix(r.URL.Path, "/steer-or-send") {
+					body, _ = io.ReadAll(r.Body)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			args := append([]string{"send", "--session", "demo-1", "--message", tc.message}, tc.flags...)
+			if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...); err != nil {
+				t.Fatalf("err=%v stderr=%s", err, stderr)
+			}
+			var req struct{ Message, Text string }
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Fatal(err)
+			}
+			if got := req.Message + req.Text; got != tc.want {
+				t.Fatalf("sent %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	clearCallerEnv(t)
@@ -955,5 +996,28 @@ func TestHostFlagInACloudSessionNeverReadsTheComputersProjectFromCloud(t *testin
 		if tc.wantPR != "" && (len(claims) != 1 || !strings.Contains(claims[0], tc.wantPR) || !strings.HasSuffix(claims[0], "host=build")) {
 			t.Fatalf("%v --host build claimed %q, want one claim on build with %s", tc.args, claims, tc.wantPR)
 		}
+	}
+}
+
+func TestSendFilesRefusesUnsupportedAndInvalidFiles(t *testing.T) {
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	srv, capture := sendServer(t, http.StatusBadRequest, `{"code":"INVALID_JSON","message":"Invalid JSON body"}`)
+	writeRunFileFor(t, cfg, srv)
+	file := t.TempDir() + "/test.svg"
+	if err := os.WriteFile(file, []byte("<svg/>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--attach", file}, {"--attach", t.TempDir()}, {"--attach", file, "--recover-only", "--steer", "--client-message-id", "abc"}, strings.Fields(strings.Repeat("--attach x ", 9))} {
+		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"send", "demo-1", "hello"}, args...)...); ExitCode(err) != 2 || capture.path != "" {
+			t.Fatalf("invalid files sent: %v %v", args, err)
+		}
+	}
+	if err := os.WriteFile(file+".txt", []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hello", "--attach", file+".txt")
+	if err == nil || !strings.Contains(err.Error(), "not supported yet") || !strings.HasPrefix(capture.body, "--") {
+		t.Fatalf("old daemon: %q, %v", capture.body, err)
 	}
 }

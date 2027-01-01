@@ -242,3 +242,27 @@ func TestInjectMarksAPageWrittenForAWhiteCanvas(t *testing.T) {
 		t.Error("Document changed an already marked page")
 	}
 }
+
+func TestInjectLeavesTheCanvasToAPageWithItsOwnBackground(t *testing.T) {
+	for _, page := range []string{
+		`<!doctype html><style>body { background: #f7f1e8 }</style><main>hi</main>`,
+		`<!doctype html><style>html{background-color:#fff}</style><p>hi</p>`,
+		`<!doctype html><body class="bg-stone-50"><p>hi</p></body>`,
+		`<!doctype html><style>body[data-x="a:b"]{background:white}</style><body data-x="a:b">Hi</body>`,
+	} {
+		if strings.Contains(inject(page), themeCanvasCSS) {
+			t.Errorf("theme background painted over the page's own canvas: %q", page)
+		}
+	}
+	for _, page := range []string{
+		`<!doctype html><p style="color:#333">hi</p>`,
+		`<!doctype html><style>body .card { background: #fff }</style><div class="card">hi</div>`,
+		`<!doctype html><!-- body { background: red } --><p>hi</p>`,
+		`<!doctype html><style>html{--background-color:red}</style><p>hi</p>`,
+		`<!doctype html><style>body::before{background:red}</style><p>hi</p>`,
+	} {
+		if !strings.Contains(inject(page), themeCanvasCSS) {
+			t.Errorf("page without its own background is missing the theme background: %q", page)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -162,7 +163,7 @@ func withoutObjective(project domain.ProjectRecord) domain.ProjectRecord {
 		return project
 	}
 	identity := *project.Config.Identity
-	identity.Objective, identity.ObjectiveTemplate, identity.ObjectiveRules, identity.PRWatch, identity.PRWatchLimit = "", "", "", false, 0
+	identity.Objective, identity.ObjectiveTemplate, identity.ObjectiveRules, identity.ObjectiveRulesFor, identity.PRWatch = "", "", "", "", false
 	project.Config.Identity = &identity
 	return project
 }
@@ -265,15 +266,32 @@ func (m *Manager) MoveTerminalOrchestratorsToChat(ctx context.Context) error {
 	return nil
 }
 
+// replacedOrchestrator reports whether the project has a newer orchestrator, awake or asleep, as when the user reopened its
+// earlier terminal in V1. Moving that one to Chat too would give the project two.
+func replacedOrchestrator(rec domain.SessionRecord, recs []domain.SessionRecord) bool {
+	return rec.Kind == domain.KindOrchestrator && slices.ContainsFunc(recs, func(other domain.SessionRecord) bool {
+		return other.Kind == domain.KindOrchestrator && other.ProjectID == rec.ProjectID && !other.IsTerminated &&
+			other.CreatedAt.After(rec.CreatedAt)
+	})
+}
+
 // moveTerminalOrchestratorToChat starts the switch once the orchestrator's turn ends. One that cannot switch stays in
-// its terminal, where its wakes still tell the user the plain facts.
+// its terminal, where its wakes still tell the user the plain facts. One with unsent text moves when the user opens it.
 func (m *Manager) moveTerminalOrchestratorToChat(ctx context.Context, rec domain.SessionRecord) {
 	if !m.chatOnlyOrchestrator(ctx, rec.Kind) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI ||
 		rec.IsTerminated || rec.HibernatedAt != nil || rec.Activity.State == domain.ActivityExited || rec.ProvisionState.IsProvisioning() ||
-		m.chat == nil || !m.chat.SupportsChat(rec.Harness) {
+		m.chat == nil || !m.chat.SupportsChat(rec.Harness) || m.probeComposer(ctx, rec, m.lastTerminalInputAt(rec), probeStop) != nil {
 		return
 	}
-	_, err := m.StartInterfaceTransition(ctx, rec.ID, domain.SessionModeChat,
+	recs, err := m.store.ListSessions(ctx, rec.ProjectID)
+	if err != nil {
+		m.logger.Warn("list a project's orchestrators", "sessionID", rec.ID, "error", err)
+		return
+	}
+	if replacedOrchestrator(rec, recs) {
+		return
+	}
+	_, err = m.StartInterfaceTransition(ctx, rec.ID, domain.SessionModeChat,
 		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
 	if err != nil && !errors.Is(err, ErrInterfaceTransitionInProgress) && !errors.Is(err, ErrInterfaceAlreadySelected) {
 		m.logger.Warn("move terminal orchestrator to chat", "sessionID", rec.ID, "error", err)
@@ -544,6 +562,6 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 func setObjective(cfg *systemPromptConfig, project domain.ProjectRecord, file string) {
 	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Objective) != "" {
 		cfg.Objective, cfg.ObjectiveFile = identity.Objective, file
-		cfg.ObjectiveRules, cfg.PRWatch, cfg.PRWatchLimit = identity.ObjectiveRules, identity.PRWatch, identity.PRWatchMax()
+		cfg.ObjectiveRules, cfg.ObjectiveRulesFor, cfg.PRWatch = identity.ObjectiveRules, identity.ObjectiveRulesFor, identity.PRWatch
 	}
 }

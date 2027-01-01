@@ -18,7 +18,7 @@ function drawnAs(item: ConversationItem): Drawn {
 	if (item.kind === "message") {
 		if (item.role === "assistant") return { ...drawn, side: item.senderLabel ? undefined : "bot" };
 		// Names or rows drawn above the person's bubble open a group of their own.
-		const plain = item.role === "user" && item.origin === "human" && !item.authorName && !item.senderSessionId && !sharedFrom(item) && !reactionOf(item) && piggybackedUpdates(item).length === 0;
+		const plain = item.role === "user" && item.origin === "human" && !item.continuation && !item.authorName && !item.senderSessionId && !sharedFrom(item) && !reactionOf(item) && piggybackedUpdates(item).length === 0;
 		return { ...drawn, side: plain ? "user" : undefined };
 	}
 	if (orchestratorMessageOf(item)) return { ...drawn, side: "bot" };

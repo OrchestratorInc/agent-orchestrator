@@ -43,8 +43,8 @@ const SHORTCUT_COMMANDS: { id: AppShortcutId; keywords: string[]; session?: true
 	{ id: "close-shell-terminal", keywords: ["close terminal"], session: true },
 	{ id: "reopen-closed-tab", keywords: ["undo close", "restore tab"], session: true },
 	{ id: "archive-session", keywords: ["hide", "done"], session: true },
-	{ id: "open-in-editor", keywords: ["vscode", "cursor", "ide", "code", "zed"], session: true },
-	// Copies the worktree path on this machine; a Cloud or remote session has none here.
+	// Both act on the worktree on this machine; a Cloud or remote session has none here.
+	{ id: "open-in-editor", keywords: ["vscode", "cursor", "ide", "code", "zed"], session: "local" },
 	{ id: "copy-session-path", keywords: ["worktree", "folder", "directory", "clipboard"], session: "local" },
 	{ id: "model-picker", keywords: ["switch model", "llm", "gpt", "claude", "opus", "sonnet"], session: true },
 	{ id: "toggle-inspector", keywords: ["show", "hide", "right panel", "details panel"], session: true },
@@ -124,6 +124,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "copy-on-select", section: "general", label: "settings.terminalCopyOnSelect", keywords: ["terminal copy", "selection", "clipboard"] },
 	{ id: "terminal-clicks", section: "general", label: "settings.terminalClicks", keywords: ["terminal mouse", "mouse reporting", "select text", "option drag"] },
 	{ id: "privacy", section: "general", label: "settings.privacy", keywords: ["data", "tracking"] },
+	{ id: "local-only", section: "general", label: "settings.localOnly.label", keywords: ["offline", "tailscale", "no internet", "self-hosted"] },
 	{ id: "analytics", section: "general", label: "settings.analytics.label", keywords: ["telemetry", "tracking", "opt out", "posthog"] },
 	{ id: "error-events", section: "general", label: "settings.telemetryEvents.label", keywords: ["crash reports", "sentry", "telemetry"] },
 	{ id: "developer-mode", section: "general", label: "settings.developerMode", keywords: ["advanced", "debug", "experimental"] },
@@ -137,7 +138,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "remote-hosts", section: "remoteHosts", label: "settings.remoteHosts", keywords: [] },
 	{ id: "remote-enable", section: "remoteHosts", label: "remote.enable", keywords: ["remote access"] },
 	{ id: "saved-hosts", section: "remoteHosts", label: "remote.savedHosts", keywords: ["servers", "ssh"] },
-	{ id: "connection-password", section: "remoteHosts", label: "remote.connectionPassword", keywords: ["password"] },
+	{ id: "add-host", section: "remoteHosts", label: "remote.addHost", keywords: ["password", "code", "pairing link"] },
 	{ id: "mobile", section: "mobile", label: "settings.mobile", keywords: [] },
 	{ id: "mobile-devices", section: "mobile", label: "mobile.devices.title", keywords: ["phones", "paired devices"] },
 	{ id: "keep-awake", section: "mobile", label: "mobile.keepAwake.label", keywords: ["sleep", "caffeinate", "lid closed", "clamshell"] },

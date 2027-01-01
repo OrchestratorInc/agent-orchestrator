@@ -5,6 +5,7 @@ import { Loader2, Network, type AppIcon } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
+import { isLocalOnly } from "../../lib/local-only";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
 import { CopyButton } from "../chat/CopyButton";
 import { Button } from "../ui/button";
@@ -17,7 +18,15 @@ const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
 const TAILSCALE_DNS_ADMIN_URL = "https://login.tailscale.com/admin/dns";
 const OPERATOR_COMMAND = "sudo tailscale set --operator=$USER";
 
-type TailscaleFailure = { reason: string; detail: string };
+export type TailscaleFailure = { reason: string; detail: string };
+
+export async function setUseTailscale(enabled: boolean): Promise<TailscaleFailure | null> {
+	const { error } = await apiClient.POST("/api/v1/mobile/tailscale", { body: { enabled } });
+	const reason = error?.details?.reason;
+	if (typeof reason === "string") return { reason, detail: String(error?.details?.detail ?? "") };
+	if (error) throw apiErrorException(error);
+	return null;
+}
 
 export function UseTailscaleSection() {
 	const { t } = useTranslation();
@@ -36,13 +45,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 	const status = useQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus }).data;
 
 	const change = useMutation({
-		mutationFn: async (enabled: boolean): Promise<TailscaleFailure | null> => {
-			const { error } = await apiClient.POST("/api/v1/mobile/tailscale", { body: { enabled } });
-			const reason = error?.details?.reason;
-			if (typeof reason === "string") return { reason, detail: String(error?.details?.detail ?? "") };
-			if (error) throw apiErrorException(error);
-			return null;
-		},
+		mutationFn: setUseTailscale,
 		onSettled: () => queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey }),
 	});
 
@@ -56,6 +59,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 
 	if (!status) return null;
 
+	const localOnly = isLocalOnly();
 	const checking = change.isPending && change.variables;
 	const failure = change.data ?? null;
 	const on = change.isPending ? change.variables : status.useTailscale === true;
@@ -73,7 +77,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 	} else if (change.error instanceof Error) {
 		note = <span className="text-error">{change.error.message}</span>;
 	} else if (status.useTailscale && !status.enabled) {
-		note = t("mobile.useTailscale.saved", "Saved. Starts when you turn on Connect mobile.");
+		note = t("mobile.useTailscale.saved", "Saved. Starts when you turn on access.");
 	} else if (status.useTailscale && status.securePairing?.active) {
 		const link = `https://${status.securePairing.host}`;
 		note = (
@@ -112,14 +116,14 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 			<Switch
 				aria-label={t("mobile.useTailscale.label", "Use Tailscale")}
 				checked={on}
-				disabled={change.isPending}
+				disabled={change.isPending || (localOnly && on)}
 				onCheckedChange={(next) => change.mutate(next)}
 			/>
 		</SettingsRow>
 	);
 }
 
-function TailscaleFailureNote({ failure, onRetry }: { failure: TailscaleFailure; onRetry: () => void }) {
+export function TailscaleFailureNote({ failure, onRetry, children }: { failure: TailscaleFailure; onRetry: () => void; children?: ReactNode }) {
 	const { t } = useTranslation();
 	const { reason, detail } = failure;
 	const message =
@@ -153,6 +157,7 @@ function TailscaleFailureNote({ failure, onRetry }: { failure: TailscaleFailure;
 				<Button type="button" variant="quiet" size="sm" onClick={onRetry}>
 					{t("mobile.useTailscale.tryAgain", "Try again")}
 				</Button>
+				{children}
 			</span>
 		</span>
 	);
