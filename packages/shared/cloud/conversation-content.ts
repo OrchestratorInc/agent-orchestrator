@@ -38,7 +38,7 @@ export function parseEventMentions(value: unknown): TimelineMention[] {
 	return value.flatMap((entry): TimelineMention[] => {
 		if (!entry || typeof entry !== "object") return [];
 		const mention = entry as Record<string, unknown>;
-		if (mention.kind !== "person" && mention.kind !== "team") return [];
+		if (mention.kind !== "person" && mention.kind !== "team" && mention.kind !== "orchestrator") return [];
 		if (typeof mention.id !== "string" || mention.id === "") return [];
 		if (typeof mention.name !== "string" || mention.name === "") return [];
 		return [{ kind: mention.kind, id: mention.id, name: mention.name }];

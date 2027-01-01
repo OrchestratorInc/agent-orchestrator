@@ -5,7 +5,7 @@ import { requestDockModel } from "../chat/requestDockModel";
 import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
 import { retryableTurnIds } from "../chat/turnRetry";
 import { groupConversationByTurn, nextPageSeams, type PageSeams, queuedConversationMessages, readableConversationItems } from "../chat/timelineModel";
-import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
+import { appendCloudEvents, cloudConversationProjector, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import { queuedMessageActions } from "./queuedMessages";
 import { waitsOnReader } from "../chat/liveStep";
 import { questionInChat } from "../chat/orchestratorQuestion";
@@ -23,6 +23,75 @@ const event = (type: string, payload: Record<string, unknown>): CloudClientEvent
 });
 
 describe("cloud conversation projection", () => {
+	it("extends a single streaming reply without mutating its previous frame or replaying completed turns", () => {
+		sequence = 0;
+		const held = session();
+		const project = cloudConversationProjector(held, { now: 0 });
+		const reply = { turnId: "current", itemId: "message", text: "A" };
+		const events = [
+			event("chat.user_message", { turnId: "first", text: "Hi" }),
+			event("chat.turn_started", { turnId: "first" }),
+			event("chat.turn_completed", { turnId: "first" }),
+			event("chat.user_message", { turnId: "current", text: "Go" }),
+			event("chat.turn_started", { turnId: "current" }),
+			event("chat.assistant_delta", reply),
+		];
+		const before = project(events);
+		const next = [...events, event("chat.assistant_delta", { ...reply, text: " " }), event("chat.assistant_delta", { ...reply, text: "B" })];
+		const after = project(next);
+		expect(after).toStrictEqual(cloudConversationSnapshot(held, next, { now: 0 }));
+		expect(before.items.at(-1)).toMatchObject({ text: "A", revision: 1 });
+		expect(after.items.at(-1)).toMatchObject({ text: "A B", revision: 3 });
+		expect(after.items[0]).toBe(before.items[0]);
+		expect(after.turns[0]).toBe(before.turns[0]);
+	});
+
+	it("recomputes partial history positions while keeping unchanged rows during a reply", () => {
+		sequence = 0;
+		const held = session();
+		const options = { now: 0, partial: true };
+		const project = cloudConversationProjector(held, options);
+		const events = [
+			event("chat.assistant_delta", { turnId: "older", text: "end of an earlier reply" }),
+			event("chat.turn_completed", { turnId: "older" }),
+			event("chat.user_message", { turnId: "current", text: "Go" }),
+			event("chat.turn_started", { turnId: "current" }),
+			event("chat.assistant_delta", { turnId: "current", text: "A" }),
+		];
+		const before = project(events);
+		const next = [...events, event("chat.assistant_delta", { turnId: "current", text: "B" })];
+		const after = project(next);
+		expect(after).toStrictEqual(cloudConversationSnapshot(held, next, options));
+		expect(after.turns[0].anchorSequence).not.toBe(before.turns[0].anchorSequence);
+		expect(after.items[0]).toBe(before.items[0]);
+		expect(after.turns[1]).toBe(before.turns[1]);
+	});
+
+	it("keeps retries, interleaved items, a corrected prefix and a page starting mid-turn equal to full replay", () => {
+		const held = session({ harness: "codex" });
+		const reply = { turnId: "t", itemId: "same", text: "reply" };
+		const delta = (changes = {}) => event("chat.assistant_delta", { ...reply, ...changes });
+		for (const options of [{ now: 0 }, { now: 0, partial: true }, { now: 0, hiddenTurnIds: new Set(["t"]) }]) {
+			const project = cloudConversationProjector(held, options);
+			const events = options.partial ? [] : [event("chat.user_message", { turnId: "t", text: "Go" }), event("chat.turn_started", { turnId: "t" })];
+			const first = delta();
+			events.push(first);
+			const check = () => expect(project([...events])).toStrictEqual(cloudConversationSnapshot(held, events, options));
+			check();
+			events[events.length - 1] = { ...first, payload: { ...reply, text: "corrected" } };
+			for (const part of [
+				delta({ text: " more" }),
+				delta({ text: "Reading additional input from stdin..." }),
+				delta({ itemId: "other" }), delta(),
+				delta({ attempt: 2 }), delta({ attempt: 2 }),
+				event("chat.turn_completed", { turnId: "t" }),
+			]) {
+				events.push(part);
+				check();
+			}
+		}
+	});
+
 	it("keeps the original text when file-reference blocks have no phone renderer", () => {
 		for (const displayText of ["", "Read this"]) {
 			sequence = 0;
@@ -482,6 +551,37 @@ describe("a Cloud V2 orchestrator's chat", () => {
 		expect(shown.map((item) => orchestratorMessageOf(item)?.text ?? (item.kind === "message" ? item.text : item.summary))).toEqual(["Hi, I'm QA.", "The run passed.", "Two PRs wait on you."]);
 	});
 
+	it("shows a message relayed from another chat, as nobody's own, and the reply to it", () => {
+		const relayed = (clientMessageId: string) => cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t", origin: "automation", clientMessageId, senderLabel: "Another chat", displayText: "@QA is it ready?", text: "[Passed on by Orchestrator] @QA is it ready?" }),
+			event("chat.assistant_delta", { turnId: "t", itemId: "a", text: "It is." }),
+			event("chat.turn_completed", { turnId: "t" }),
+		].map((item, index) => ({ ...item, sequence: index + 1 })));
+		const { items, turns } = relayed("orchestrator-mention:1");
+		expect(orchestratorV2Items(items, turns).map((item) => item.kind === "message" ? [item.text, item.origin, item.senderLabel] : item.summary)).toEqual([["@QA is it ready?", "automation", "Another chat"], ["It is.", "provider", undefined]]);
+		const wake = relayed("wake:1");
+		expect(orchestratorV2Items(wake.items, wake.turns)).toEqual([]);
+	});
+
+	it("shows what a mentioned orchestrator answered, and nothing it can't read", () => {
+		const reply = (id: string, botReply: unknown) => event("chat.activity", { activity: { id, kind: "system", summary: "", detail: { event: "bot_reply", botReply } } });
+		const base = { name: "Nova", projectId: "p2", sessionId: "s2", mention: "m1" };
+		const snapshot = cloudConversationSnapshot(session(), [
+			reply("1", { ...base, status: "needs_input", text: "Nova is waiting." }),
+			reply("2", { ...base, status: "answered", text: "It is ready." }),
+			reply("3", { ...base, mention: "m2", status: "answered", text: "", private: true }),
+			reply("4", { ...base, mention: "m3", sessionId: "", status: "failed", text: "", reason: "not_delivered" }),
+			reply("5", { ...base, mention: "m4", status: "surprise", text: "?" }),
+			reply("6", { ...base, name: "", mention: "m5", status: "answered", text: "?" }),
+		].map((item, index) => ({ ...item, sequence: index + 1 })));
+		const shown = readableConversationItems(snapshot, undefined, true).map((item) => item.kind === "activity" ? item.detail?.botReply : undefined);
+		expect(shown).toEqual([
+			{ ...base, status: "answered", text: "It is ready." },
+			{ ...base, mention: "m2", status: "answered", text: "", private: true },
+			{ ...base, mention: "m3", sessionId: "", status: "failed", text: "", reason: "not_delivered" },
+		]);
+	});
+
 	it("shows the reply to an earlier question's answer that joined a wake", () => {
 		const snapshot = cloudConversationSnapshot(session(), [
 			event("chat.user_message", { turnId: "ask", origin: "human", text: "Pick a database" }),
@@ -584,6 +684,11 @@ describe("the model a cloud session runs", () => {
 	it("is the agent's default when the current model is empty, whatever it launched with", () => {
 		expect(cloudSessionModel({ ...base, model: "opus", currentModel: "" })).toBeUndefined();
 		expect(cloudSessionModel({ ...base, currentModel: "default" })).toBeUndefined();
+	});
+
+	it("is Auto for Grok, a model of its own whose id is default", () => {
+		expect(cloudSessionModel({ ...base, harness: "grok", currentModel: "default" })).toBe("default");
+		expect(cloudSessionModel({ ...base, harness: "grok", currentModel: "" })).toBeUndefined();
 	});
 
 	it("is the launch model from a control plane that predates currentModel", () => {

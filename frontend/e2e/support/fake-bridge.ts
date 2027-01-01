@@ -100,6 +100,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						chooseZipFile: async () => null,
 						checkGitRepository: async () => true,
 						openExternal: async () => undefined,
+						flushStorage: () => undefined,
 						openChromeExtensions: async () => undefined,
 						scanImportFolder: async ({ path }: { path: string }) => ({ path, repos: [] }),
 						checkAncestorRepo: async () => undefined,
@@ -187,6 +188,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
+				artifactMedia: { save: async () => null },
 				sessionShareUrls: {
 					remember: async () => undefined,
 					recall: async () => ({}),
@@ -215,6 +217,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				cloudMove: {
 					uploadArtifacts: async () => ({ left: [] }),
 					downloadArtifacts: async () => ({ files: [], left: [] }),
+					cancelArtifacts: () => undefined,
 					onArtifactsProgress: () => () => undefined,
 				},
 				cloudArtifact: {
@@ -321,6 +324,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				},
 				browser: {
 					reconnectRuntime: async () => undefined,
+					giveBack: async () => undefined,
+					setAgentTurns: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 					nativeCompositionEnabled: true,
 					ensure: async (sessionId: string) => navState(`preview:${sessionId}`),
@@ -482,6 +487,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				appState: {
 					firstRunLaunch: () => false,
 					sideBySide: () => false,
+					localOnly: () => false,
 					getMigration: async () => ({ status: "completed" }),
 					setMigration: async () => undefined,
 					getExperimentCohort: async () => null,
@@ -1235,6 +1241,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						chooseZipFile: async () => null,
 						checkGitRepository: async () => true,
 						openExternal: async () => undefined,
+						flushStorage: () => undefined,
 						openChromeExtensions: async () => undefined,
 						scanImportFolder: async ({ path }: { path: string }) => ({ path, repos: [] }),
 						checkAncestorRepo: async () => undefined,
@@ -1318,6 +1325,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 					save: async () => true,
 				},
+				artifactMedia: { save: async () => null },
 				sessionShareUrls: {
 					remember: async () => undefined,
 					recall: async () => ({}),
@@ -1346,6 +1354,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				cloudMove: {
 					uploadArtifacts: async () => ({ left: [] }),
 					downloadArtifacts: async () => ({ files: [], left: [] }),
+					cancelArtifacts: () => undefined,
 					onArtifactsProgress: () => () => undefined,
 				},
 				cloudArtifact: {
@@ -1452,6 +1461,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				},
 				browser: {
 					reconnectRuntime: async () => undefined,
+					giveBack: async () => undefined,
+					setAgentTurns: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 					nativeCompositionEnabled: true,
 					ensure: async (sessionId: string) => navState(`preview:${sessionId}`),
@@ -1608,7 +1619,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					keepAlertingInBackground: async () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenOrchestrator: unsubscribe },
-				appState: { firstRunLaunch: () => false, sideBySide: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
+				appState: { firstRunLaunch: () => false, sideBySide: () => false, localOnly: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),

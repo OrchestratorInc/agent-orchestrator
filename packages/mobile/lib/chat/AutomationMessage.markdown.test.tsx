@@ -23,6 +23,7 @@ vi.mock("react-native", () => ({
 vi.mock("@bsky.app/react-native-uitextview", () => ({ UITextView: "UITextView" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
+vi.mock("../AccountAvatar", () => ({ AccountAvatar: "AccountAvatar" }));
 vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../api", () => ({ getSession: vi.fn() }));
 vi.mock("../store", () => ({
@@ -80,6 +81,9 @@ const textOf = (node: { children: unknown[] }): string => node.children.map((chi
 
 function draw(item: ConversationMessage) {
 	act(() => { renderer = create(<WorkerSessionsProvider><OriginMessageView message={item} fallback={null} /></WorkerSessionsProvider>); });
+	// A PR line starts closed; its comments show once it is opened.
+	const [line] = renderer!.root.findAll((node) => node.props.testID === "pull-request-feedback" && (node.type as unknown) === "View");
+	if (line) act(() => line.findAll((node) => (node.type as unknown) === "Pressable")[0]!.props.onPress());
 	return {
 		// ChatMarkdown draws through UITextView as well as Text; a link is whatever claims the role.
 		links: renderer!.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "link").map(textOf),

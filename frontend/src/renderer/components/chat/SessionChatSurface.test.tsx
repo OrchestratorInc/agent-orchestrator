@@ -1,3 +1,4 @@
+import type { PreparedSend } from "../../lib/cloud-sent-messages";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
@@ -65,8 +66,12 @@ const {
 		restartAgent: vi.fn(),
 		chooseSettings: vi.fn(),
 		pendingAcceptedTurnId: undefined as string | undefined,
+		pendingAcceptedRequestId: undefined as string | undefined,
+		localEchos: undefined as { clientMessageId: string; turnId: string; text: string; createdAt: string }[] | undefined,
 		acknowledgeAcceptedTurn: vi.fn(),
+		acknowledgeLocalEcho: vi.fn(),
 		echoBeforeSend: vi.fn(),
+		previewSend: vi.fn(),
 		dropEcho: vi.fn(),
 		rollback: vi.fn(),
 		switchAndContinue: vi.fn().mockResolvedValue({ status: "ok" }),
@@ -99,7 +104,7 @@ const switchFailure = vi.hoisted(() => ({
 }));
 
 const configState = vi.hoisted(() => ({
-	options: [] as ChatConfigOption[], loaded: false, error: undefined as string | undefined,
+	options: [] as ChatConfigOption[], loaded: false, error: undefined as string | undefined, clearError: vi.fn(),
 }));
 
 const sideMocks = vi.hoisted(() => ({
@@ -123,6 +128,7 @@ const sideMocks = vi.hoisted(() => ({
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
+	prepareSend: undefined as undefined | ((clientMessageId: string, preview: PreparedSend) => (() => void) | undefined),
 	sentOutsideTranscript: Symbol("chat.sentOutsideTranscript"),
 }));
 const stageAttachmentsMock = vi.hoisted(() => vi.fn());
@@ -231,6 +237,7 @@ vi.mock("./ChatWorkspace", async () => {
 			shellTarget,
 			onAddToSideChat,
 			onSend,
+			onPrepareSend,
 			onStageAttachments,
 			settingsReady,
 			connectorDock,
@@ -243,7 +250,9 @@ vi.mock("./ChatWorkspace", async () => {
 			onRollback,
 			onPromoteQueuedTurn,
 			hostAway,
+			sendBlockedReason,
 		}: {
+			sendBlockedReason?: string;
 			hostAway?: boolean;
 			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
@@ -252,6 +261,7 @@ vi.mock("./ChatWorkspace", async () => {
 			onPromoteQueuedTurn?: unknown;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
+			onPrepareSend?: typeof sideMocks.prepareSend;
 			onStageAttachments?: unknown;
 			settingsReady?: boolean;
 			onAddToSideChat?: typeof sideMocks.attach;
@@ -278,6 +288,7 @@ vi.mock("./ChatWorkspace", async () => {
 			shellTarget?: { handleId: string };
 		}) => {
 			sideMocks.workspaceSend = onSend;
+			sideMocks.prepareSend = onPrepareSend;
 			sideMocks.stageAttachments = onStageAttachments;
 			sideMocks.settingsReady = settingsReady;
 			sideMocks.connectorRestart = connectorDock?.props.restart;
@@ -339,6 +350,7 @@ vi.mock("./ChatWorkspace", async () => {
 						Open report link
 					</button>
 					{shellTarget ? <div data-testid="shell-target">{shellTarget.handleId}</div> : null}
+					<div data-testid="send-blocked">{sendBlockedReason}</div>
 					<div data-testid="host-away">{String(Boolean(hostAway))}</div>
 				</div>
 			);
@@ -417,8 +429,11 @@ beforeEach(() => {
 	conversationCommandState.busy = false;
 	conversationCommandState.resumingAgent = false;
 	conversationCommandState.pendingAcceptedTurnId = undefined;
+	conversationCommandState.pendingAcceptedRequestId = undefined;
+	conversationCommandState.localEchos = undefined;
 	conversationCommandState.acknowledgeAcceptedTurn.mockReset();
 	conversationCommandState.echoBeforeSend.mockReset();
+	conversationCommandState.previewSend.mockReset();
 	conversationCommandState.dropEcho.mockReset();
 	conversationCommandArgs.length = 0;
 	goalState.supported = false;
@@ -479,8 +494,8 @@ describe("SessionChatSurface recovery", () => {
 });
 
 describe("SessionChatSurface on a host that missed its checks", () => {
-	const view = (client: QueryClient, missedCheck: boolean) => {
-		const hosts: RemoteHost[] = [{ hostId: "h_air", label: "Air", url: "https://air.example.test", status: "connected", ...(missedCheck ? { missedCheck: true as const } : {}) }];
+	const view = (client: QueryClient, missedCheck?: RemoteHost["missedCheck"]) => {
+		const hosts: RemoteHost[] = [{ hostId: "h_air", label: "Air", url: "https://air.example.test", status: "connected", ...(missedCheck ? { missedCheck } : {}) }];
 		act(() => publishSavedRemoteHosts(hosts));
 		return (
 			<Wrapper client={client}>
@@ -496,18 +511,32 @@ describe("SessionChatSurface on a host that missed its checks", () => {
 		conversationState.snapshot = snapshotFor(session.id);
 		conversationState.refreshError = "Could not load this remote conversation.";
 		const client = new QueryClient();
-		const { rerender } = render(view(client, true));
+		const { rerender } = render(view(client, "silent"));
 		expect(screen.queryByText("Could not load this remote conversation.")).toBeNull();
 		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
-		rerender(view(client, false));
+		rerender(view(client));
 		expect(screen.getByText("Could not load this remote conversation.")).toBeVisible();
 		expect(screen.getByTestId("host-away")).toHaveTextContent("false");
+	});
+
+	it("keeps the chat, says the host is away and holds sends only while its connection is silent", () => {
+		conversationState.snapshot = snapshotFor(session.id);
+		const client = new QueryClient();
+		const { rerender } = render(view(client, "silent"));
+		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
+		expect(screen.getByTestId("send-blocked")).toHaveTextContent("Your message stays here");
+		expect(screen.getByText(`Rendered ${session.id}`)).toBeVisible();
+		rerender(view(client, "answering"));
+		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
+		expect(screen.getByTestId("send-blocked")).toBeEmptyDOMElement();
+		rerender(view(client));
+		expect(screen.getByTestId("send-blocked")).toBeEmptyDOMElement();
 	});
 
 	it("shows the reconnecting page, not an error, for a chat with nothing kept", () => {
 		conversationState.snapshot = undefined;
 		conversationState.error = "Failed to fetch";
-		render(view(new QueryClient(), true));
+		render(view(new QueryClient(), "silent"));
 		expect(screen.getByRole("heading", { name: "Reconnecting to Air…" })).toBeVisible();
 		expect(screen.queryByText("Failed to fetch")).toBeNull();
 	});
@@ -1174,6 +1203,29 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(conversationCommandState.echoBeforeSend).not.toHaveBeenCalled();
 	});
 
+	it("shows a message with files at once, and takes it back when its send fails", async () => {
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		const drop = sideMocks.prepareSend?.("prepared-message", {
+			text: "Look at these",
+			files: [
+				{ id: "upload-1", name: "shot.png", mimeType: "image/png", file: new File(["png"], "shot.png", { type: "image/png" }) },
+				{ id: "staged-1", name: "notes.txt", mimeType: "text/plain", bytes: 5, stagedPath: ".ao/attachments/attachment-notes01.txt" },
+			],
+			steer: false,
+		});
+		expect(drop).toBeTypeOf("function");
+		expect(conversationCommandState.previewSend).toHaveBeenCalledWith(
+			"prepared-message",
+			"Look at these\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-pending-upload-1.png (name \"shot.png\")\n- .ao/attachments/attachment-notes01.txt",
+			false,
+		);
+		conversationCommandState.send.mockRejectedValueOnce(new Error("The daemon is not answering."));
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Look at these", undefined, "prepared-message")).rejects.toThrow("The daemon is not answering.");
+		});
+		expect(conversationCommandState.dropEcho).toHaveBeenCalledWith("prepared-message");
+	});
+
 	it("omits switchDisplay when switching before any message has been sent", async () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns: [], items: [] };
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
@@ -1653,6 +1705,23 @@ describe("SessionChatSurface search reveal", () => {
 		expect(peekSessionSearchReveal("sess-1")).toBeUndefined();
 	});
 
+	it("only brings the chat forward for a docked request, which a chat loaded earlier may not hold yet", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onSelectChat = vi.fn();
+		requestSessionSearchReveal("sess-1", { messageId: "ask-1", text: "", docked: true });
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} onSelectChat={onSelectChat} />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(onSelectChat).toHaveBeenCalled());
+		act(() => requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "flaky" }));
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1"));
+		act(() => requestSessionSearchReveal("sess-1", { messageId: "ask-2", text: "", docked: true }));
+		expect(onSelectChat).toHaveBeenCalledTimes(3);
+		expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1");
+	});
+
 	// A match on another machine is keyed by host and id. This machine's open
 	// session with the same id must not take it, and that machine's session must.
 	it("takes only its own machine's search target", async () => {
@@ -1864,7 +1933,7 @@ describe("SessionChatSurface link routing", () => {
 			<Wrapper client={queryClient}><SessionChatSurface session={{ ...orchestrator, provisionState }} /></Wrapper>;
 		const view = render(tree());
 		const mounted = screen.getByText(`Mounted ${session.id}`);
-		expect(screen.queryByText("Loading conversation…")).not.toBeInTheDocument();
+		expect(screen.queryByText("Loading conversation")).not.toBeInTheDocument();
 		view.rerender(tree("ready"));
 		expect(useUiStore.getState().provisioningProjectIds.has(session.workspaceId)).toBe(true);
 		conversationState.snapshot = snapshotFor(session.id);
@@ -2155,6 +2224,23 @@ describe("SessionChatSurface link routing", () => {
 				queuedTurnCount: 0,
 			});
 		});
+	});
+
+	it("takes a reaction that joined running work as delivered", async () => {
+		conversationState.snapshot = {
+			capabilities: [],
+			controller: { state: "ready" },
+			turns: [],
+			items: [{ kind: "activity", id: "reaction", turnId: "wake", sequence: 2, revision: 0, activityKind: "system", status: "completed", summary: "Steered: 👍", createdAt: "2026-08-11T10:01:00Z",
+				detail: { event: "steer", origin: "human", text: "👍", clientMessageId: "c1", content: [{ type: "excerpt", excerpt: { reference: { id: "bot-reaction:1" } } }] } }],
+		};
+		conversationCommandState.pendingAcceptedTurnId = "turn-reaction";
+		conversationCommandState.pendingAcceptedRequestId = "c1";
+		conversationCommandState.localEchos = [{ clientMessageId: "c1", turnId: "turn-reaction", text: "👍", createdAt: "2026-08-11T10:01:00Z" }];
+		render(<Wrapper client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><SessionChatSurface session={session} /></Wrapper>);
+
+		await waitFor(() => expect(conversationCommandState.acknowledgeAcceptedTurn).toHaveBeenCalledWith("turn-reaction"));
+		expect(conversationCommandState.acknowledgeLocalEcho).toHaveBeenCalledWith("turn-reaction");
 	});
 
 	it("reports an accepted local turn while the conversation snapshot is still stale", async () => {

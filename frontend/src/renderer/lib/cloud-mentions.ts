@@ -38,7 +38,13 @@ export type TimelineMention = CloudCpEventMention;
 
 /** The token a chip sends beside the text. */
 export function mentionToken(mention: Pick<ComposerMention, "kind" | "id">): CloudCpMentionToken {
+	if (mention.kind === "bot") return { kind: "orchestrator", projectId: mention.id };
 	return mention.kind === "person" ? { kind: "person", userId: mention.id } : { kind: "team", teamId: mention.id };
+}
+
+/** The chips as the message's event will record them, for the message shown while it is being sent. */
+export function eventMentions(mentions: readonly ComposerMention[]): CloudCpEventMention[] {
+	return mentions.map(({ kind, id, name }) => ({ kind: kind === "bot" ? "orchestrator" : kind, id, name }));
 }
 
 /** Each person or team once, in the order they were first mentioned. */
@@ -169,6 +175,11 @@ export function mentionRefusalKey(reason: string): MessageKey {
 		: reason === "no_access" ? "mention.refused.noAccess"
 		: reason === "outside_session" ? "mention.refused.outsideSession"
 		: reason === "team_too_large" ? "mention.refused.teamTooLarge"
+		: reason === "orchestrator_unavailable" ? "mention.refused.orchestratorUnavailable"
+		: reason === "orchestrator_paused" ? "mention.refused.orchestratorPaused"
+		: reason === "orchestrator_self" ? "mention.refused.orchestratorSelf"
+		: reason === "too_many_orchestrators" ? "mention.refused.tooManyOrchestrators"
+		: reason === "orchestrator_not_here" ? "mention.bot.notHere"
 		: "mention.refused.unknown";
 }
 
@@ -192,7 +203,7 @@ export function isPathQuery(query: string): boolean {
 }
 
 function nameMatch(name: string, query: string): number | null {
-	const needle = query.trim().toLowerCase();
+	const needle = query.trimStart().toLowerCase();
 	const haystack = name.toLowerCase();
 	if (needle === "") return 0;
 	if (haystack.startsWith(needle)) return 1;

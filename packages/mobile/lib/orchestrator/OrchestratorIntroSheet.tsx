@@ -5,7 +5,7 @@ import { space, type } from "../tokens";
 import { Button, SheetScreen } from "../ui";
 import { OrchestratorFace } from "./OrchestratorFace";
 
-const SAMPLE_LOOKS = ["violet.listener", "teal.tuner", "orange.drummer"] as const;
+const SAMPLE_LOOKS = ["violet.listener", "teal.tuner", "lime.drummer"] as const;
 
 export const ORCHESTRATOR_INTRO_POINTS = [
 	{ title: "Chat with it", body: "Short replies in bubbles, with the steps behind them out of the way." },

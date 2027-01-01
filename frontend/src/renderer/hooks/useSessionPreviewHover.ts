@@ -180,7 +180,7 @@ function moveAim(p: Point) {
 // shut the card the moment the pointer left the row. This hook owns hover, so
 // it marks those events handled; Radix skips its handler for a prevented event.
 // Escape and outside presses still close through Radix.
-function claimFromRadix(event: PointerEvent) {
+function claimFromRadix(event: FocusEvent | PointerEvent) {
 	event.preventDefault();
 }
 
@@ -476,7 +476,10 @@ export function useSessionPreviewHover(suppressed: boolean) {
 			// must not reset suppression or close the preview before the click lands.
 			onBlur: (event: FocusEvent) => {
 				if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-				if (event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-session-preview-card]")) return;
+				if (event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-session-preview-card]")) {
+					claimFromRadix(event);
+					return;
+				}
 				clickSuppressedRef.current = false;
 				hide();
 			},

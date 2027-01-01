@@ -38,6 +38,7 @@ import type {
 	CloudProjectRepository,
 	CloudProjectRoutine,
 	CloudProviderConnection,
+	CloudMentionOrchestrator,
 	CloudSendMessageInput,
 	CloudSession,
 	CloudSessionPin,
@@ -76,6 +77,8 @@ import type {
 type Query = Record<string, string | number | boolean | readonly string[] | undefined>;
 
 type SendOptions = {
+	priority?: "prefetch";
+	ifNoneMatch?: string;
 	query?: Query;
 	body?: unknown;
 	idempotencyKey?: string;
@@ -231,6 +234,7 @@ export function createCloudClient(options: CloudClientOptions) {
 	const baseUrl = options.baseUrl.replace(/\/+$/, "");
 	// Unset, lib/request.ts sends with the global fetch.
 	const doFetch: typeof fetch | undefined = options.fetch;
+	const sessionTags = new WeakMap<CloudPage<CloudSession>, { url: string; etag: string }>();
 
 	// Checked once: the address is fixed for the client's life.
 	const addressSafe = cloudAddressIsSafe(baseUrl);
@@ -256,6 +260,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		const headers: Record<string, string> = { ...clientHeaders, Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
+		if (init.ifNoneMatch) headers["If-None-Match"] = init.ifNoneMatch;
 		if (init.timeZone) headers["X-AO-Timezone"] = init.timeZone;
 		const startedAt = Date.now();
 		let answered = false;
@@ -264,6 +269,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		try {
 			return await request(url, {
 				method,
+				lanePriority: init.priority,
 				headers,
 				body: init.body === undefined ? undefined : JSON.stringify(init.body),
 				signal: init.signal,
@@ -273,7 +279,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				answered = true;
 				answer = response;
 				noteRequestAnswered(startedAt);
-				if (!response.ok) throw await refusal(response, url, init.resourceForbidden);
+				if (!response.ok && !(init.ifNoneMatch && response.status === 304)) throw await refusal(response, url, init.resourceForbidden);
 				return read ? read(response) : response as unknown as T;
 			});
 		} catch (cause) {
@@ -373,8 +379,21 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudPage<CloudGitHubRepository>>("GET", `${org(orgId)}/github/repositories`, { query: { cursor: list.cursor, limit: list.limit ?? 100 }, signal: list.signal }),
 
 		// ---- Sessions
-		listSessions: (orgId: string, list: ListOptions & { projectId?: string } = {}) =>
-			json<CloudPage<CloudSession>>("GET", `${org(orgId)}/sessions`, { query: { projectId: list.projectId, cursor: list.cursor, limit: list.limit ?? 100 }, signal: list.signal }),
+		listSessions: (orgId: string, list: ListOptions & { projectId?: string; previous?: CloudPage<CloudSession> } = {}) => {
+			const path = `${org(orgId)}/sessions`;
+			const query = { projectId: list.projectId, cursor: list.cursor, limit: list.limit ?? 100 };
+			const url = buildUrl(baseUrl, path, query);
+			const previous = list.previous;
+			const tag = previous && sessionTags.get(previous);
+			const ifNoneMatch = tag?.url === url ? tag.etag : undefined;
+			return send("GET", path, { query, signal: list.signal, ifNoneMatch }, async (response) => {
+				if (response.status === 304 && previous) return previous;
+				const page = await response.json() as CloudPage<CloudSession>;
+				const etag = response.headers.get("etag");
+				if (etag) sessionTags.set(page, { url, etag });
+				return page;
+			});
+		},
 		getSession: (orgId: string, sessionId: string, signal?: AbortSignal) =>
 			json<{ session: CloudSession }>("GET", session(orgId, sessionId), { signal }),
 
@@ -557,6 +576,9 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudSessionPin>("POST", `${session(orgId, sessionId)}/pin`),
 		unpinSession: (orgId: string, sessionId: string) =>
 			json<CloudSessionPin>("DELETE", `${session(orgId, sessionId)}/pin`),
+		/** How far the signed-in person read its chat, for all their devices. */
+		markSessionRead: (orgId: string, sessionId: string, upTo: string) =>
+			json<{ sessionId: string; readAt: string }>("POST", `${session(orgId, sessionId)}/read`, { body: { upTo } }),
 		deleteSession: (orgId: string, sessionId: string) =>
 			json<{ session: { id: string; desiredState?: string } }>("DELETE", session(orgId, sessionId)),
 		restoreSession: (orgId: string, sessionId: string) =>
@@ -603,10 +625,13 @@ export function createCloudClient(options: CloudClientOptions) {
 		 * the newest below it (see chatHistory.ts); `since` narrows a `before`
 		 * read to events created at or after a time.
 		 */
-		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal }) =>
-			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal }),
+		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal; priority?: "prefetch" }) =>
+			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal, priority: query.priority }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey(), quotesOthers = false) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { query: { quotesOthers: quotesOthers || undefined }, body: input, idempotencyKey, timeZone: deviceTimeZone() }),
+		/** Whom a message here can mention; the phone offers only the orchestrators. Read once per chat, so it asks for the most Cloud lists. */
+		listMentionCandidates: (orgId: string, sessionId: string, signal?: AbortSignal) =>
+			json<{ orchestrators?: CloudMentionOrchestrator[] }>("GET", `${session(orgId, sessionId)}/mention-candidates`, { query: { limit: 50 }, signal }),
 		/** Sends a failed turn's message again (offering turn-retry). */
 		retryTurn: (orgId: string, sessionId: string, turnId: string, composerEpoch?: number, idempotencyKey = options.newKey()) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/retry`, { body: composerEpoch !== undefined ? { composerEpoch } : {}, idempotencyKey }),
@@ -634,8 +659,8 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Answers a question the agent asked in its turn; chat.input_resolved follows. */
 		resolveChatInput: (orgId: string, sessionId: string, requestId: string, answer: InputResponse) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/inputs/${seg(requestId)}/resolve`, { body: answer }),
-		listChatModels: (orgId: string, sessionId: string) =>
-			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
+		listChatModels: (orgId: string, sessionId: string, signal?: AbortSignal) =>
+			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS, signal }),
 		/** The models a new task can pick for an agent, before any session exists. */
 		listAgentModels: (orgId: string, agent: string) =>
 			json<CloudChatModels>("GET", `${org(orgId)}/providers/${seg(agent)}/models`, { timeoutMs: WORKER_TIMEOUT_MS }),
@@ -713,7 +738,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		abortArtifactShareUpload: (uploadToken: string) =>
 			send("POST", "/me/artifact-shares/uploads/abort", { body: { uploadToken } }).then(() => undefined),
 		/** Publishes a Cloud session's committed file: Cloud copies it, nothing is uploaded. Creator only. */
-		shareSessionArtifact: (orgId: string, sessionId: string, input: { path: string; sha256: string; shareId?: string; access?: CloudArtifactShareAccess; files?: CloudSessionShareFile[] }, signal?: AbortSignal) =>
+		shareSessionArtifact: (orgId: string, sessionId: string, input: { path: string; sha256: string; shareId?: string; access?: CloudArtifactShareAccess; privateOnly?: boolean; files?: CloudSessionShareFile[] }, signal?: AbortSignal) =>
 			json<CloudArtifactSharePublishResult & { pageFiles?: CloudSessionPageFilesResult }>("POST", `${session(orgId, sessionId)}/artifacts/share`, { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
 		setArtifactShareAccess: (shareId: string, access: CloudArtifactShareAccess) =>
 			json<CloudArtifactShare>("PATCH", `/me/artifact-shares/${seg(shareId)}`, { body: { access } }),

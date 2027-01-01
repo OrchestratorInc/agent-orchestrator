@@ -9,26 +9,25 @@ import { apiClient } from "../../lib/api-client";
 import { useCloudSession, watchSignedInAccount } from "../../lib/cloud-session";
 import { linkThisComputer, rememberComputerLabel } from "../../lib/link-this-computer";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
-import { Switch } from "../ui/switch";
 import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl, waitForTunnel } from "./ConnectMobileContent";
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { DeviceAccessLevels, disableRemoteAccess, PairingLinkRows, setViewOnly, type DeviceAccess } from "./ThisComputerPairing";
 import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 
 const CLOUD_ACCESS_LEVELS = ["off", "start", "full"] as const;
 
-async function disableRemoteAccess() {
-	const stopped = await apiClient.POST("/api/v1/mobile/disable");
-	// Disable can report an error after the listener has already stopped.
-	if (stopped.error && (await fetchMobileStatus()).enabled) throw apiErrorException(stopped.error);
-}
-
 /** Puts remote access back the way it was before a turn-on that did not link this computer. */
 async function restoreRemoteAccess(before: MobileStatus) {
+	await setViewOnly(Boolean(before.viewOnly)).catch(async (cause: unknown) => {
+		if (before.viewOnly) await disableRemoteAccess();
+		throw cause;
+	});
 	if (!before.enabled) await disableRemoteAccess();
 	// Remote access that was already on stays on. A LAN-only bridge loses the
 	// tunnel again but keeps its password, so a paired phone stays paired.
@@ -53,11 +52,12 @@ export function ThisComputerAccess() {
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
 	const accountHostsKey = ["account-remote-hosts", cloudBaseUrl] as const;
-	const [pending, setPending] = useState<boolean | null>(null);
-	const [needsConnector, setNeedsConnector] = useState(false);
+	const [pending, setPending] = useState<DeviceAccess | null>(null);
+	const [needsConnector, setNeedsConnector] = useState<DeviceAccess | null>(null);
 	const [error, setError] = useState("");
 	const [cloudAccessPending, setCloudAccessPending] = useState<CloudAccessLevel | null>(null);
 	const [cloudAccessError, setCloudAccessError] = useState("");
+	const [showLink, setShowLink] = useState(false);
 	const [draftName, setDraftName] = useState<string | null>(null);
 	const renames = useRef({ latest: "", done: Promise.resolve() });
 
@@ -88,8 +88,9 @@ export function ThisComputerAccess() {
 	const loaded = current !== undefined && accountHosts.data !== undefined;
 	const loadError = [status.error, accountHosts.error].find((cause) => cause instanceof Error)?.message ?? "";
 
-	const turnOn = async () => {
+	const turnOn = async (level: DeviceAccess) => {
 		const before = await fetchMobileStatus();
+		await setViewOnly(level === "view");
 		// Only a listing this turn-on added is taken back when it fails: one Connect Mobile or an earlier turn-on made stays.
 		let hostId = "";
 		let added = false;
@@ -120,7 +121,7 @@ export function ThisComputerAccess() {
 			if (access.error) throw apiErrorException(access.error);
 			const ready = await waitForTunnel(t("remote.shareThisComputerTimeout"));
 			if (!ready) {
-				setNeedsConnector(true);
+				setNeedsConnector(level);
 				return;
 			}
 			// No fixed address: listed at the quick tunnel's, as before fixed addresses.
@@ -144,13 +145,18 @@ export function ThisComputerAccess() {
 		await deleteAccountRemoteHost(cloudBaseUrl, hostId);
 	};
 
-	const change = (next: boolean) => {
+	const change = (next: DeviceAccess) => {
 		if (!current) return;
 		setPending(next);
-		setNeedsConnector(false);
+		setNeedsConnector(null);
 		setError("");
 		setCloudAccessError("");
-		void (next ? turnOn() : turnOff(current.hostId ?? ""))
+		const apply = async () => {
+			if (next === "off") return turnOff(current.hostId ?? "");
+			if (on) return setViewOnly(next === "view");
+			await turnOn(next);
+		};
+		void apply()
 			.catch((cause: unknown) => setError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")))
 			.finally(async () => {
 				// Hold the requested position until the refreshed facts land, so the switch does not flicker back.
@@ -206,36 +212,32 @@ export function ThisComputerAccess() {
 	const unreachable = on && current !== undefined && !current.useTailscale && !tunnelUrl(current);
 	const tunnelError = unreachable ? current?.tunnel?.lastError ?? "" : "";
 	let description = t("remote.shareThisComputerDescription");
-	if (pending === true || (unreachable && !tunnelError)) description = t("remote.shareThisComputerStarting");
+	if ((pending !== null && pending !== "off" && !on) || (unreachable && !tunnelError)) description = t("remote.shareThisComputerStarting");
 	else if (heldElsewhere) description = t("remote.shareThisComputerHeldElsewhere");
 	else if (on && record) description = t(current?.useTailscale ? "remote.shareThisComputerOnTailscale" : "remote.shareThisComputerOn", { name: record.label });
 	else if (current?.useTailscale) description = t("remote.shareThisComputerDescriptionTailscale", "Devices signed in to your account can open this computer through Tailscale.");
 	const shownError = error || tunnelError || loadError;
+	const level: DeviceAccess = on ? (current?.viewOnly ? "view" : "full") : "off";
+	const viewOnly = level === "view";
 
 	return (
 		<SettingsSection title={t("remote.thisComputer")} grouped>
 			<SettingsRow
-				label={t("remote.shareThisComputer")}
+				label={<span id="device-access-label">{t("remote.shareThisComputer")}</span>}
 				description={
 					<>
 						<span className="block" role="status">{description}</span>
+						<DeviceAccessLevels value={pending ?? level} disabled={!loaded || pending !== null} warning={t("remote.deviceAccess.fullWarning")} onChange={change} />
 						{needsConnector ? (
 							<>
 								<span className="mt-1 block">{t("remote.shareThisComputerNeedsCloudflared")}</span>
-								<InstallCloudflared onInstalled={() => change(true)} />
+								<InstallCloudflared onInstalled={() => change(needsConnector)} />
 							</>
 						) : null}
 						{shownError ? <span className="mt-1 block text-error" role="alert">{shownError}</span> : null}
 					</>
 				}
-			>
-				<Switch
-					aria-label={t("remote.shareThisComputer")}
-					checked={pending ?? on}
-					disabled={!loaded || pending !== null}
-					onCheckedChange={change}
-				/>
-			</SettingsRow>
+			/>
 			{on && record ? (
 				<SettingsRow label={t("remote.name")}>
 					<SettingsInlineInput
@@ -253,11 +255,12 @@ export function ThisComputerAccess() {
 					label={<span id="cloud-agents-label">{t("remote.cloudAgents")}</span>}
 					description={
 						<>
+							{viewOnly ? <span className="block">{t("remote.cloudAgents.needsFullAccess")}</span> : null}
 							<RadioGroup
 								aria-labelledby="cloud-agents-label"
 								className="mt-2"
 								value={cloudAccessPending ?? record.cloudAccess}
-								disabled={cloudAccessPending !== null || pending !== null}
+								disabled={cloudAccessPending !== null || pending !== null || viewOnly}
 								onValueChange={(next) => changeCloudAccess(record.hostId, next as CloudAccessLevel)}
 							>
 								{CLOUD_ACCESS_LEVELS.map((level) => (
@@ -280,6 +283,12 @@ export function ThisComputerAccess() {
 				/>
 			) : null}
 			<UseTailscaleRow />
+			{on && current && showLink ? <PairingLinkRows status={current} description={t("remote.pairingLinkDescriptionSignedIn")} /> : null}
+			{on && current && !showLink ? (
+				<SettingsRow label={t("remote.pairingLink")} description={t("remote.pairingLinkDescriptionSignedIn")}>
+					<Button onClick={() => setShowLink(true)} size="sm" type="button" variant="quiet">{t("remote.showPairingLink")}</Button>
+				</SettingsRow>
+			) : null}
 		</SettingsSection>
 	);
 }

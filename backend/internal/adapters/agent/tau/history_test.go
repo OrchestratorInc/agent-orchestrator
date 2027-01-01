@@ -13,10 +13,15 @@ import (
 
 func TestRestoreRejectsUnusableNativeHistory(t *testing.T) {
 	const id = "8bc1a3fbba2142bcb406fe4a4b6fe21b"
-	for _, kind := range []string{"missing", "empty", "malformed", "wrong header", "wrong cwd", "directory", "ambiguous", "valid", "legacy index"} {
+	for _, kind := range []string{"missing", "empty", "malformed", "wrong header", "wrong cwd", "directory", "ambiguous", "valid", "legacy index", "bracketed home"} {
 		t.Run(kind, func(t *testing.T) {
 			workspace := t.TempDir()
 			plugin := fixtureRestorePlugin(t, id, workspace)
+			if kind == "bracketed home" {
+				bracketed := filepath.Join(t.TempDir(), "Run [Notes]")
+				t.Setenv("TAU_HOME", bracketed)
+				writeNativeHistoryFixture(t, bracketed, id, workspace)
+			}
 			home := os.Getenv("TAU_HOME")
 			dir := filepath.Join(home, "sessions", "project")
 			history := filepath.Join(dir, id+".jsonl")
@@ -61,7 +66,7 @@ func TestRestoreRejectsUnusableNativeHistory(t *testing.T) {
 			}
 			before, readErr := os.ReadFile(history)
 			_, restorable, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: ports.SessionRef{WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: id}}, Permissions: ports.PermissionModeBypassPermissions})
-			valid := kind == "valid" || kind == "legacy index"
+			valid := kind == "valid" || kind == "legacy index" || kind == "bracketed home"
 			if valid {
 				if err != nil || !restorable {
 					t.Fatalf("valid history rejected: %v, %v", restorable, err)
