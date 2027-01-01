@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { startTransition } from "react";
+import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError, type CloudCpProject, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { CloudProjectCoderSettings } from "./CloudProjectSettingsForm";
 import { ProjectSettingsForm } from "./ProjectSettingsForm";
 import { SettingsDialog } from "./SettingsPageTestHarness";
+import { AutosaveTextField } from "./settings/AutosaveTextField";
 import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -711,6 +714,36 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
 		expect(project.identity!.objective).toBe("Keep CI green.!?");
 		expect(reopened).toHaveValue("Keep CI green.!?");
+	});
+
+	it("stops showing a save as running when it ends while settings are reopening", async () => {
+		let finish = () => {};
+		const save = (text: string) => new Promise<string>((resolve) => { finish = () => resolve(text); });
+		const notes = <AutosaveTextField id="notes" draftKey="reopening" label="Notes" value="" normalize={(text) => text} save={save} />;
+		const view = render(notes);
+		await userEvent.type(screen.getByRole("textbox", { name: "Notes" }), "Hi");
+		await userEvent.click(document.body);
+		view.unmount();
+
+		const EndsSaveMidRender = () => {
+			finish();
+			const end = performance.now() + 20;
+			while (performance.now() < end);
+			return null;
+		};
+		const container = document.body.appendChild(document.createElement("div"));
+		const root = createRoot(container);
+		const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+		environment.IS_REACT_ACT_ENVIRONMENT = false;
+		try {
+			startTransition(() => root.render(<>{notes}<EndsSaveMidRender /><span /></>));
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved"));
+			expect(screen.getByRole("textbox", { name: "Notes" })).toHaveValue("Hi");
+		} finally {
+			environment.IS_REACT_ACT_ENVIRONMENT = true;
+			act(() => root.unmount());
+			container.remove();
+		}
 	});
 
 	it("keeps settings open when closing would clear the objective, until that is answered", async () => {

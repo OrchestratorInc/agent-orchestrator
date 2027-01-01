@@ -82,9 +82,10 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 	const { t } = useTranslation();
 	const { report, run } = useContext(AutosaveFieldsContext);
 	const [kept] = useState(() => keptDrafts.get(draftKey));
+	const [leftRunning] = useState(() => runningSaves.get(draftKey));
 	const [saved, setSaved] = useState(value);
 	const [text, setText] = useState(kept ?? value);
-	const [phase, setPhase] = useState<FieldPhase>(runningSaves.has(draftKey) ? "saving" : kept !== undefined && normalize(kept) !== normalize(value) ? "failed" : "idle");
+	const [phase, setPhase] = useState<FieldPhase>(leftRunning ? "saving" : kept !== undefined && normalize(kept) !== normalize(value) ? "failed" : "idle");
 	const [error, setError] = useState<string>();
 	const [undo, setUndo] = useState<string>();
 	const [asking, setAsking] = useState<AutosaveConfirmation>();
@@ -142,9 +143,8 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 	const followLatest = useRef(follow);
 	followLatest.current = follow;
 	useEffect(() => {
-		const running = runningSaves.get(draftKey);
-		if (running) void followLatest.current(running, undefined, true);
-	}, [draftKey]);
+		if (leftRunning) void followLatest.current(leftRunning, undefined, true);
+	}, [leftRunning]);
 	const submit = () => {
 		if (saving.current) {
 			queued.current = true;
