@@ -3180,6 +3180,7 @@
 	"shell.earlierTerminalChat": "Chat de terminal anterior",
 	"shell.newerChat": "Chat más reciente",
 	"shell.openOrchestrator": "Abrir orquestador",
+	"shell.openNamedOrchestrator": "Abrir {{name}}",
 	"shell.orchestrator": "Orquestador",
 	"shell.orchestratorPreview.thisComputer": "Este ordenador",
 	"shell.orchestratorNewReply": "Nueva respuesta",

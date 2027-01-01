@@ -3115,6 +3115,7 @@
 	"shell.earlierTerminalChat": "以前のターミナルチャット",
 	"shell.newerChat": "新しいチャット",
 	"shell.openOrchestrator": "オーケストレーターを開く",
+	"shell.openNamedOrchestrator": "{{name}} を開く",
 	"shell.orchestrator": "オーケストレーター",
 	"shell.orchestratorPreview.thisComputer": "このコンピューター",
 	"shell.orchestratorNewReply": "新しい返信",

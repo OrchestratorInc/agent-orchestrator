@@ -3641,6 +3641,7 @@
 	"shell.earlierTerminalChat": "Önceki terminal sohbeti",
 	"shell.newerChat": "Daha yeni sohbet",
 	"shell.openOrchestrator": "Düzenleyiciyi aç",
+	"shell.openNamedOrchestrator": "{{name}} aç",
 	"shell.orchestrator": "Orchestrator",
 	"shell.orchestratorPreview.thisComputer": "Bu bilgisayar",
 	"shell.orchestratorNewReply": "Yeni yanıt",

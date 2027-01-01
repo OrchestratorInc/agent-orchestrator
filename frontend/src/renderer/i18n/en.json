@@ -3721,6 +3721,7 @@
 	"shell.earlierTerminalChat": "Earlier terminal chat",
 	"shell.newerChat": "Newer chat",
 	"shell.openOrchestrator": "Open orchestrator",
+	"shell.openNamedOrchestrator": "Open {{name}}",
 	"shell.orchestrator": "Orchestrator",
 	"shell.orchestratorPreview.thisComputer": "This computer",
 	"shell.orchestratorNewReply": "New reply",

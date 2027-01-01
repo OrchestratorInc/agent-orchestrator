@@ -3115,6 +3115,7 @@
 	"shell.earlierTerminalChat": "이전 터미널 채팅",
 	"shell.newerChat": "최신 채팅",
 	"shell.openOrchestrator": "오케스트레이터 열기",
+	"shell.openNamedOrchestrator": "{{name}} 열기",
 	"shell.orchestrator": "오케스트레이터",
 	"shell.orchestratorPreview.thisComputer": "이 컴퓨터",
 	"shell.orchestratorNewReply": "새 답장",
