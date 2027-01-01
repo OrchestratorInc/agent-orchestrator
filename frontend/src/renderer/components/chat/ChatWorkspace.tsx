@@ -1329,11 +1329,12 @@ function ChatWorkspaceContent({
 		const items = withPendingAnswer(receivedSnapshot.items, sendingAnswer, answeredQuestionRequestId);
 		return items === receivedSnapshot.items ? receivedSnapshot : { ...receivedSnapshot, items };
 	}, [receivedSnapshot, sendingAnswer]);
-	const onResolveInput = useMemo<ChatWorkspaceProps["onResolveInput"]>(() => resolveInput && (async (id, action, content) => {
+	const onResolveInput = useMemo<ChatWorkspaceProps["onResolveInput"]>(() => resolveInput && (async (...args) => {
+		const [id, action, content] = args;
 		const row = action === "accept" && content ? pendingAnswer(receivedSnapshot.items, id, content) : undefined;
 		if (row) setSendingAnswer(row);
 		try {
-			return await resolveInput(id, action, content);
+			return await resolveInput(...args);
 		} catch (error) {
 			setSendingAnswer((current) => current === row ? undefined : current);
 			throw error;
