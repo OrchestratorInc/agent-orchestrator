@@ -9757,6 +9757,7 @@ function sentHumanItems(snapshot: ConversationSnapshot, openingTurnId: string | 
 				((item.kind === "message" && item.role === "user" && item.origin === "human" && !item.senderSessionId) || isHumanSteer(item)) &&
 				!senderHostOf(item) &&
 				!(item.kind === "message" ? item.authorName : item.detail?.authorName) &&
+				!botReactionOf(item) &&
 				(!item.turnId || !skipped.has(item.turnId)),
 		)
 		.sort((a, b) => a.sequence - b.sequence);

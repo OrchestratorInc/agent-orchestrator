@@ -714,12 +714,13 @@ describe("Last request header", () => {
 		expect(lines()).toEqual([newest("Yes, the changelog too")]);
 	});
 
-	it("leaves out messages from another person or another machine's agent", () => {
+	it("leaves out emoji reactions and messages from another person or another machine's agent", () => {
 		render(<ChatWorkspace snapshot={snapshotOf([
 			message("first", 0, "turn-0", "user", "human", "Hi"),
 			message("mine", 1, "turn-1", "user", "human", "Plan the uploader work"),
 			{ ...message("theirs", 2, "turn-2", "user", "human", "Rename it first"), authorName: "Sam" },
 			{ ...message("remote", 3, "turn-3", "user", "human", "Remote guidance"), senderHost: { hostId: "host-1", sessionId: "remote-1" } },
+			{ ...message("reaction", 4, "turn-4", "user", "human", "👍"), content: [{ type: "excerpt", annotationId: "bot-reaction:1", sourceMessageId: "first" }] },
 		])} />);
 		expect(lines()).toEqual(["You: Hi", newest("Plan the uploader work")]);
 	});

@@ -2028,6 +2028,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
       AND conversation_messages.sender_session_id = ''
       AND conversation_messages.sender_host_id = ''
       AND conversation_messages.continuation = 0
+      AND instr(conversation_messages.delivery_content_json, '"id":"bot-reaction:') = 0
       AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
           SELECT hidden.id FROM conversation_turns AS hidden
           WHERE hidden.conversation_id = sqlc.arg(conversation_id)
@@ -2051,6 +2052,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
             AND COALESCE(json_extract(conversation_activities.detail_json, '$.senderSessionId'), '') = ''
             AND COALESCE(json_extract(conversation_activities.detail_json, '$.senderHost.hostId'), '') = ''
             AND COALESCE(json_extract(conversation_activities.detail_json, '$.continuation'), 0) = 0
+            AND instr(conversation_activities.detail_json, '"id":"bot-reaction:') = 0
             AND NOT EXISTS (
                 SELECT 1 FROM conversation_messages AS source
                 WHERE source.conversation_id = sqlc.arg(conversation_id)

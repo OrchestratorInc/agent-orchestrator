@@ -74,6 +74,19 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 	if err := s.SettleTurn(ctx, conversation, "provider-turn-remote", domain.TurnStateCompleted, "", at); err != nil {
 		t.Fatal(err)
 	}
+	at = at.Add(time.Second)
+	if _, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "turn-reaction-prompt", Text: "👍", Origin: domain.MessageOriginHuman,
+		DeliveryContentJSON: `[{"type":"excerpt","excerpt":{"reference":{"id":"bot-reaction:2","messageId":"m"}}}]`,
+	}, "turn-reaction", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindTurnToProvider(ctx, "turn-reaction", "provider-turn-reaction", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleTurn(ctx, conversation, "provider-turn-reaction", domain.TurnStateCompleted, "", at); err != nil {
+		t.Fatal(err)
+	}
 	prompt("turn-queued", "Still waiting in the queue", domain.MessageOriginHuman, "", false)
 	got := lastRequest()
 	if !reflect.DeepEqual(requestIDs(got), []string{"turn-user-prompt"}) || got.Requests[0].Text != "Now make it collapsible" || replied(got) != "turn-ci-3 reply" || got.Opening {
@@ -93,6 +106,7 @@ func TestConversationSnapshotCarriesTheLastUserRequest(t *testing.T) {
 		{"steer-mine", `{"event":"steer","text":"Also run the full suite","origin":"human"}`},
 		{"steer-peer", `{"event":"steer","text":"Peer guidance","origin":"human","senderSessionId":"peer-session"}`},
 		{"steer-remote", `{"event":"steer","text":"Remote guidance","origin":"human","senderHost":{"hostId":"host-1","sessionId":"remote-1"}}`},
+		{"steer-reaction", `{"event":"steer","text":"👍","origin":"human","content":[{"type":"excerpt","excerpt":{"reference":{"id":"bot-reaction:1","messageId":"m"}}}]}`},
 		{"system-plain", "not json"},
 		{"steer-continue-flag", `{"event":"steer","text":"Continue from where you stopped.","origin":"human","continuation":true}`},
 		{"steer-continue-source", `{"event":"steer","text":"Continue from where you stopped.","origin":"human","sourceTurnId":"turn-continue"}`},
