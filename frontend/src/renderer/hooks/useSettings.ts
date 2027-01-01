@@ -55,6 +55,7 @@ export interface Settings {
 	claudeInChrome?: "follow" | "on" | "off";
 	/** Orchestrator attribution beta: new sessions credit Orchestrator on commits and PRs. */
 	commitAttribution?: boolean;
+	moreArtifacts?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
 	skillSharing?: boolean;
 	/** Agents can run scripts in the Browser panel. Absent where the switch would do nothing. */
@@ -126,6 +127,7 @@ export function settingsQueryOptions(hostId?: string) {
 				claudeInChrome: data?.claudeInChrome ?? "follow",
 				// A daemon that predates the beta never adds attribution.
 				commitAttribution: data?.commitAttribution ?? false,
+				moreArtifacts: data?.moreArtifacts ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
 				skillSharing: data?.skillSharing,
 				browserScripts: data?.browserScripts ?? undefined,
@@ -341,7 +343,7 @@ export function useUpdateCommitAttribution() {
 	};
 }
 
-function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts") {
+function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts" | "/api/v1/settings/more-artifacts") {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
@@ -367,6 +369,9 @@ export const useUpdateSkillSharing = () => useSettingSwitch("/api/v1/settings/sk
 
 /** Switches agents' browser scripts, from the next browser command. */
 export const useUpdateBrowserScripts = () => useSettingSwitch("/api/v1/settings/browser-scripts");
+
+/** Switches the More Artifacts preview. Sessions started afterwards are told how to write slides. */
+export const useUpdateMoreArtifacts = () => useSettingSwitch("/api/v1/settings/more-artifacts");
 
 /** Switches archiving worker sessions once all their pull requests merge; a
  * saved change is reported with where it was made. */

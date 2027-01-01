@@ -197,7 +197,7 @@ export type MenuLevel = readonly string[];
 
 export type SuggestionIcon =
 	| { kind: "feature"; id: ComposerFeatureId }
-	| { kind: "group"; group: "skills" | "plugin" | "files" | "sessions" | "pullRequests" | "artifacts" | "people" }
+	| { kind: "group"; group: "skills" | "plugin" | "files" | "sessions" | "pullRequests" | "artifacts" | "people" | "orchestrators" }
 	| { kind: "skill" }
 	| { kind: "compact" }
 	| { kind: "agent"; provider: string }
@@ -206,7 +206,7 @@ export type SuggestionIcon =
 /** What a picked session or pull request puts in the message. */
 export type ComposerReference =
 	| { kind: "link"; href: string }
-	| { kind: "session"; href: string; title: string; provider: string };
+	| { kind: "session"; href: string; title: string; provider: string; look?: string };
 
 export interface ComposerSessionCandidate {
 	/** The session's `ao://sessions/...` link. */
@@ -217,6 +217,8 @@ export interface ComposerSessionCandidate {
 	detail?: string;
 	/** Set on an orchestrator: the {@link botKey} of the bot it is where the menu lists bots. */
 	bot?: string;
+	/** Set on a V2 bot's orchestrator: the bot's look, drawn as its mascot. */
+	look?: string;
 }
 
 export interface ComposerPullRequestCandidate {
@@ -498,9 +500,13 @@ export function rankSessions(sessions: readonly ComposerSessionCandidate[], quer
 			value: session.href,
 			label: session.title,
 			detail: session.detail,
-			reference: { kind: "session", href: session.href, title: session.title, provider: session.provider },
+			reference: sessionReference(session),
 		}),
 	);
+}
+
+export function sessionReference(session: ComposerSessionCandidate): ComposerReference {
+	return { kind: "session", href: session.href, title: session.title, provider: session.provider, look: session.look };
 }
 
 /** Rank pull requests for an `@` query by number, by `pr`, then by what the row says of them. */
