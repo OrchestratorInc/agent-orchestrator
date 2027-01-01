@@ -156,6 +156,8 @@ export interface AgentSwitchProps {
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
 	harnessView?: "local" | "cloud";
 	account?: AccountChoice;
+	/** The pending agent's account, which the switch starts it on. */
+	pendingAccount?: AccountChoice;
 }
 
 export interface AccountChoice {
@@ -631,9 +633,11 @@ export function AgentModelPicker({
 	};
 	const pendingCompactKind = autoCompactKind(pending?.harness, pending?.model, terminal);
 	// The bottom row names the account in use, even when it is the only one or is no longer listed.
-	const showAccount = Boolean(agentSwitch.account && !pending && (agentSwitch.account.value || agentSwitch.account.options.length > 1));
+	const account = pending ? agentSwitch.pendingAccount : agentSwitch.account;
+	const showAccount = Boolean(account && (account.value || account.options.length > 1));
 	// With two or more accounts the chip's logo carries a dot in the color of the account in use.
-	const chipAccount = showAccount && !terminal && (agentSwitch.account?.options.length ?? 0) > 1 ? agentSwitch.account?.options.find((option) => option.id === agentSwitch.account?.value) : undefined;
+	const chipAccount = showAccount && !terminal && (account?.options.length ?? 0) > 1 ? account?.options.find((option) => option.id === account.value) : undefined;
+	const chipLogo = chipAccount && <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />;
 	// A setting changed in the menu is a choice too, so closing after it is not an abandon.
 	// It is not a model change.
 	const withPick = (toggle: ((next: boolean) => void) | undefined) => toggle && ((next: boolean) => {
@@ -642,7 +646,7 @@ export function AgentModelPicker({
 	});
 	const pickAccount = (id: string) => {
 		markModelPick();
-		agentSwitch.account?.onPick(id);
+		account?.onPick(id);
 	};
 
 	// The chosen agent's settings, under its models and kept in view while they scroll.
@@ -756,8 +760,8 @@ export function AgentModelPicker({
 	const showToggles = settable && !waiting && (!modelsProblem || source.fast !== undefined || source.thinking !== undefined);
 	const notOffered = t("agentSwitch.notOffered");
 	// The account sits at the start of the bottom row, after fast mode.
-	const accountSwitch = showAccount && !terminal && agentSwitch.account
-		? <AccountSwitcher provider={shownHarness} account={{ ...agentSwitch.account, onPick: pickAccount }} onAdd={() => { management.requestAgentSetup(shownHarness); setOpen(false); }} />
+	const accountSwitch = showAccount && !terminal && account
+		? <AccountSwitcher provider={shownHarness} account={{ ...account, onPick: pickAccount }} onAdd={() => { management.requestAgentSetup(shownHarness); setOpen(false); }} />
 		: null;
 	const settingsGroups = [
 		// As much room under the effort row as over it, so its hover shade sits evenly between the lines.
@@ -850,7 +854,7 @@ export function AgentModelPicker({
 							{activeSummary}
 						</span>
 						<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />
-						{pending ? <ProviderMark provider={shownHarness} className="size-icon-sm shrink-0" /> : null}
+						{pending ? chipLogo ?? <ProviderMark provider={shownHarness} className="size-icon-sm shrink-0" /> : null}
 						<span className={cn("min-w-0 max-w-[16ch] truncate text-foreground", shownUltra ? "ultra-text" : undefined)}>
 							{shownModel}
 						</span>
@@ -859,8 +863,7 @@ export function AgentModelPicker({
 					</>
 				) : (
 					<>
-						{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
-							: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
+						{chipLogo ?? <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
 						{loadingModels && !savedLabel && !pending && !terminal ? (
 							<span className="flex items-center gap-1.5 text-muted-foreground">
 								<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />

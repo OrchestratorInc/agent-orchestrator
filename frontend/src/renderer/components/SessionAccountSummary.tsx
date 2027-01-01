@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslation } from "react-i18next";
 import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
-import { agentAccountChoiceOption, agentAccountLabelById, agentAccountProviderFor, agentAccountUsable, oneRowPerLogin, useAgentAccountActions, useAgentAccounts, useSessionAgentAccounts } from "../hooks/useAgentAccounts";
+import { type AgentAccount, type AgentAccountProvider, agentAccountChoiceOption, agentAccountLabelById, agentAccountProviderFor, agentAccountUsable, oneRowPerLogin, useAgentAccountActions, useAgentAccounts, useSessionAgentAccounts } from "../hooks/useAgentAccounts";
 import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
@@ -45,30 +45,67 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 		canPick: (id) => Boolean(provider && accounts.data?.some((option) => option.provider === provider && option.id === id && agentAccountUsable(option))),
 		start: (id, stopTurn) => actions.switchSession(session.id, id, stopTurn),
 	});
-	const providerAccounts = useMemo(() => provider ? (accounts.data ?? []).filter((account) => account.provider === provider) : [], [accounts.data, provider]);
-	const options = useMemo(() => oneRowPerLogin(providerAccounts, currentId), [currentId, providerAccounts]);
-	const letters = useMemo(() => accountLetters(providerAccounts), [providerAccounts]);
-	const account = options.find((option) => option.id === currentId);
+	const { providerAccounts, rows, options } = useAccountOptions(accounts.data, provider, currentId);
+	const account = rows.find((option) => option.id === currentId);
 	const choice = useMemo<AccountChoice | undefined>(() => {
 		if (!shown || !provider) return undefined;
 		return {
-			options: options.map((option) => ({
-				...agentAccountChoiceOption(option, options, t, letters),
-				disabledReason: agentAccountUsable(option) ? undefined : t(option.loggedIn ? "settings.agentAccounts.noSubscription" : "settings.agentAccounts.signedOut"),
-			})),
+			options,
 			progress,
 			switching,
 			value: currentId,
 			onPick,
 			disabled: moving || options.length < (currentId && !account ? 1 : 2),
 		};
-	}, [account, currentId, letters, moving, onPick, options, progress, provider, shown, switching, t]);
+	}, [account, currentId, moving, onPick, options, progress, provider, shown, switching]);
 
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const device = providerAccounts.length === 1 ? providerAccounts[0] : undefined;
 	const allowDeviceCatalog = !provider || Boolean(shown && !moving && accounts.isSuccess && accounts.fetchStatus === "idle" && current.isSuccess && current.fetchStatus === "idle" &&
 		device?.device && device.default && device.id === current.data[provider] && agentAccountUsable(device));
 	return { shown, loading, choice, account, allowDeviceCatalog, moving, status, dialog, error, clearError };
+}
+
+function useAccountOptions(accounts: AgentAccount[] | undefined, provider: AgentAccountProvider | null, currentId?: string) {
+	const { t } = useTranslation();
+	const providerAccounts = useMemo(() => provider ? (accounts ?? []).filter((account) => account.provider === provider) : [], [accounts, provider]);
+	const rows = useMemo(() => oneRowPerLogin(providerAccounts, currentId), [currentId, providerAccounts]);
+	const options = useMemo<AccountChoice["options"]>(() => {
+		const letters = accountLetters(providerAccounts);
+		return rows.map((row) => ({
+			...agentAccountChoiceOption(row, rows, t, letters),
+			disabledReason: agentAccountUsable(row) ? undefined : t(row.loggedIn ? "settings.agentAccounts.noSubscription" : "settings.agentAccounts.signedOut"),
+		}));
+	}, [providerAccounts, rows, t]);
+	return { providerAccounts, rows, options };
+}
+
+/** The account of the agent picked as the session's next one, chosen before the switch.
+ * Nothing restarts: the daemon saves the choice, and the switch starts that agent on it. */
+export function useNextAgentAccount(session: WorkspaceSession, nextHarness: string | undefined, sessionHostId = session.hostId) {
+	const hostId = sessionHostId === LOCAL_HOST ? undefined : sessionHostId;
+	const provider = agentAccountProviderFor(nextHarness);
+	const shown = Boolean(provider) && provider !== agentAccountProviderFor(session.provider) && !session.cloud && !session.isTerminated;
+	const accounts = useAgentAccounts(shown, hostId);
+	const saved = useSessionAgentAccounts(shown ? session.id : undefined, hostId);
+	const { setNextAccount } = useAgentAccountActions(hostId);
+	const { mutate, reset, variables, isPending, error } = useMutation({
+		retry: false,
+		mutationFn: (pick: { sessionId: string; harness: string; accountId: string }) => setNextAccount(pick.sessionId, pick.harness, pick.accountId),
+	});
+	const mine = shown && variables?.sessionId === session.id && variables.harness === nextHarness;
+	const saving = mine && isPending;
+	const currentId = saving ? variables.accountId
+		: provider ? saved.data?.[provider] ?? accounts.data?.find((account) => account.provider === provider && account.default && agentAccountUsable(account))?.id : undefined;
+	const { options } = useAccountOptions(accounts.data, provider, currentId);
+	const ready = shown && accounts.isSuccess && saved.isSuccess;
+	const choice = useMemo<AccountChoice | undefined>(() => ready && nextHarness ? {
+		options,
+		value: currentId,
+		onPick: (accountId) => mutate({ sessionId: session.id, harness: nextHarness, accountId }),
+		disabled: saving || options.length < (options.some((option) => option.id === currentId) ? 2 : 1),
+	} : undefined, [currentId, mutate, nextHarness, options, ready, saving, session.id]);
+	return { shown, choice, error: mine && error ? error.message : "", clearError: reset };
 }
 
 type MoveRequest = { scope: object } & (

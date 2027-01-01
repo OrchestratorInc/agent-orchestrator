@@ -148,6 +148,7 @@ type Service struct {
 	// does not mark the loop idle when it finishes.
 	autoResumeArms     uint64
 	usageLimitAccounts usageLimitAccountReader
+	accountBinder      AccountBinder
 	handoffMu          sync.Mutex
 	handoff            accountHandoffDeps
 	handoffSince       time.Time
