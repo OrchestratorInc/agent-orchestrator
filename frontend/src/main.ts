@@ -1761,13 +1761,10 @@ async function createWindowInternal(): Promise<void> {
 				const messages = trayCatalogs[cachedUiLocale] ?? trayCatalogs.en;
 				void dialog.showMessageBox({
 					message: messages[startup ? "browser.devToolsFailed" : "browser.devToolsDisconnected"],
+					detail: startup ? messages["browser.devToolsUnavailable"] : undefined,
 					buttons: [messages["comment.reopen"], messages["common.close"]],
 					cancelId: 1,
 				}).then(({ response }) => decide(response === 0), () => decide(false));
-			},
-			onLoadFailed: () => {
-				const messages = trayCatalogs[cachedUiLocale] ?? trayCatalogs.en;
-				dialog.showErrorBox(messages["browser.devToolsFailed"], messages["browser.devToolsUnavailable"]);
 			},
 		}),
 		mainWindow,

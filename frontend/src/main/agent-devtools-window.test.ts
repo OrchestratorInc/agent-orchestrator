@@ -45,12 +45,11 @@ const windowId = (window: { loaded: string[] }) => new URL(`wss://${new URL(wind
 
 function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-preview-"), session?: Session, failLoads = 0) {
 	const windows: ReturnType<typeof fakeWindow>[] = [];
-	const onLoadFailed = vi.fn();
 	const onDisconnected = vi.fn();
 	const connections = new Set<(id: string) => void>();
 	const disconnected = new Set<(window: string | undefined, connected: boolean) => void>();
 	const devtools = createAgentDevTools({
-		onLoadFailed, onDisconnected,
+		onDisconnected,
 		onPageConnected: (listener) => { connections.add(listener); return () => void connections.delete(listener); },
 		onPageDisconnected: (listener) => { disconnected.add(listener); return () => void disconnected.delete(listener); },
 		createWindow: () => {
@@ -62,7 +61,7 @@ function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-
 		session: () => session,
 		isCloudAgentViewer,
 	});
-	return { devtools, windows, onLoadFailed, onDisconnected, connect: (index: number) => {
+	return { devtools, windows, onDisconnected, connect: (index: number) => {
 		for (const listener of connections) listener(windowId(windows[index]!));
 	}, disconnect: (index: number | undefined, connected: boolean) => {
 		const id = index === undefined ? undefined : windowId(windows[index]!);
@@ -173,17 +172,27 @@ describe("agent DevTools window", () => {
 	});
 
 	it.each([true, false])("drops an inspector that lost its page (was connected: %s) and opens its live replacement in one action", (connected) => {
-		const { devtools, windows, disconnect, onLoadFailed } = setup();
+		const { devtools, windows, disconnect, onDisconnected } = setup();
 		devtools.open(VIEWER, PAGE);
 		disconnect(0, connected);
-		// One that never connected says why it went.
-		expect(onLoadFailed).toHaveBeenCalledTimes(connected ? 0 : 1);
+		expect(onDisconnected).toHaveBeenCalledWith(expect.any(Function), !connected);
 		expect(devtools.isOpen(VIEWER, PAGE)).toBe(false);
 		expect(windows[0]?.destroyed).toBe(true);
 		const moved = VIEWER.replace("4567", "9999");
 		expect(devtools.open(moved, PAGE)).toBe(true);
 		expect(windows).toHaveLength(2);
 		expect(windows[1]?.loaded[0]).toContain(":9999/devtools/inspector.html");
+	});
+
+	it("offers one fresh connection after the page handshake fails", () => {
+		const { devtools, windows, disconnect, onDisconnected } = setup();
+		devtools.open(VIEWER, PAGE);
+		disconnect(0, false);
+		disconnect(0, false);
+		expect(onDisconnected).toHaveBeenCalledOnce();
+		onDisconnected.mock.calls[0]![0](true);
+		expect(windows).toHaveLength(2);
+		expect(windowId(windows[1]!)).not.toBe(windowId(windows[0]!));
 	});
 
 	it("offers a fresh window if navigation succeeds but no page socket connects", async () => {
@@ -249,21 +258,19 @@ describe("agent DevTools window", () => {
 	});
 
 	it.each(["connection refused", "HTTP 502"])("drops a window whose front end failed to load (%s), so the next open starts fresh", async (failure) => {
-		const { devtools, windows, onLoadFailed } = setup(undefined, undefined, failure === "HTTP 502" ? 0 : 1);
+		const { devtools, windows, onDisconnected } = setup(undefined, undefined, failure === "HTTP 502" ? 0 : 1);
 		const closed = vi.fn();
 		devtools.onStateChange(closed);
 		devtools.open(VIEWER, PAGE);
 		const navigated = windows[0]!.listeners.get("did-navigate") as unknown as (event: unknown, url: string, status: number) => void;
 		navigated({}, windows[0]!.loaded[0] ?? "", failure === "HTTP 502" ? 502 : 200);
-		await vi.waitFor(() => expect(windows[0]?.close).toHaveBeenCalled());
-		expect(onLoadFailed).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(onDisconnected).toHaveBeenCalledWith(expect.any(Function), true));
+		expect(onDisconnected).toHaveBeenCalledOnce();
 		expect(closed).toHaveBeenCalledTimes(1);
 		expect(devtools.isOpen(VIEWER, PAGE)).toBe(false);
-		const moved = VIEWER.replace("4567", "9999");
-		expect(devtools.open(moved, PAGE)).toBe(true);
+		onDisconnected.mock.calls[0]![0](true);
 		expect(windows).toHaveLength(2);
-		expect(windows[1]?.loaded[0]).toContain("ao-preview-abc.localhost:9999");
-		expect(devtools.isOpen(moved, PAGE)).toBe(true);
+		expect(devtools.isOpen(VIEWER, PAGE)).toBe(true);
 	});
 
 	it("tells its listeners when a window closes, however it closed", () => {

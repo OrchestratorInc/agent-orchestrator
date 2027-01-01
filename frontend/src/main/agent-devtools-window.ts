@@ -35,8 +35,6 @@ export type AgentDevToolsDeps = {
 	session: () => Session | undefined;
 	/** Whether a tab URL is a cloud agent viewer this desktop proxies now. */
 	isCloudAgentViewer: (url: string) => boolean;
-	/** Called when a window closes because its front end could not load. */
-	onLoadFailed: () => void;
 	onDisconnected: (decide: (reopen: boolean) => void, startup?: boolean) => void;
 	onPageConnected: (listener: (id: string) => void) => () => void;
 	/** Calls listener with a window's id once its page connection is lost, or never came up (connected: false); with no id, all are. Returns how to stop. */
@@ -149,12 +147,6 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		const contentsId = window.webContents.id;
 		const frontEnd = urls.frontEnd(windowId);
 		policies.set(contentsId, { host: new URL(frontEnd).host, socket: urls.socket(windowId) });
-		const drop = (explain: boolean) => {
-			if (windows.get(urls.key) !== window || window.isDestroyed()) return;
-			windows.delete(urls.key);
-			window.close();
-			if (explain) deps.onLoadFailed();
-		};
 		const offerReopen = (startup: boolean) => {
 			if (live(urls.key) !== window) return;
 			// A disconnected front end cannot finish an unload reliably. Remove
@@ -162,11 +154,16 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			windows.delete(urls.key);
 			pendingReopen.set(urls.key, windowId);
 			window.destroy();
+			prompt(startup);
+		};
+		const prompt = (startup: boolean) => {
 			deps.onDisconnected((reopen) => {
 				if (pendingReopen.get(urls.key) !== windowId) return;
-				pendingReopen.delete(urls.key);
-				if (!reopen) return;
-				if (!open(viewerUrl, page, title)) return deps.onLoadFailed();
+				if (!reopen) {
+					pendingReopen.delete(urls.key);
+					return;
+				}
+				if (!open(viewerUrl, page, title)) return prompt(true);
 				for (const listener of stateListeners) listener();
 			}, startup);
 		};
@@ -176,9 +173,10 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			if (id === windowId) clearTimeout(startup);
 		});
 		const stopPageDisconnected = deps.onPageDisconnected?.((id, connected) => {
-			if (id !== undefined && id !== windowId) return;
-			if (id === undefined || !connected) return drop(!connected);
-			offerReopen(false);
+			// A proxy shutdown invalidates every viewer URL. Only a page failure is retryable.
+			if (id === undefined) {
+				if (live(urls.key) === window) window.destroy();
+			} else if (id === windowId) offerReopen(!connected);
 		});
 		window.on("closed", () => {
 			clearTimeout(startup);
@@ -199,9 +197,9 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		// The remote front end cannot keep its window open.
 		window.webContents.on("will-prevent-unload", (event) => event.preventDefault());
 		window.webContents.on("did-navigate", (_event, _url, status) => {
-			if (status >= 400) drop(true);
+			if (status >= 400) offerReopen(true);
 		});
-		void window.webContents.loadURL(frontEnd).catch(() => drop(true));
+		void window.webContents.loadURL(frontEnd).catch(() => offerReopen(true));
 		return true;
 	};
 
