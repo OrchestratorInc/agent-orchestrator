@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -455,4 +456,9 @@ func TestRestorePreservesThinkingLevel(t *testing.T) {
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("argv = %q, want %q", cmd, want)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/pi")
 }

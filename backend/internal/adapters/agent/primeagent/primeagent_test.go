@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -352,4 +353,9 @@ func TestGetLaunchCommandLeavesOutExtensionForABuildWithoutIt(t *testing.T) {
 	if len(asked) != 1 || asked[0] != "--help" {
 		t.Fatalf("help probes = %q, want one cached --help", asked)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/primeagent")
 }

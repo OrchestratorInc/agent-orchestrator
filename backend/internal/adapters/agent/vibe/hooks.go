@@ -2,13 +2,13 @@ package vibe
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -34,13 +34,13 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 
 	dir := filepath.Join(cfg.WorkspacePath, vibeDirName)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("vibe.GetAgentHooks: create config dir: %w", err)
+		return errors.Errorf("vibe.GetAgentHooks: create config dir: %w", err)
 	}
 	if err := mergeVibeHooksFile(filepath.Join(dir, vibeHooksFileName)); err != nil {
-		return fmt.Errorf("vibe.GetAgentHooks: %w", err)
+		return errors.Errorf("vibe.GetAgentHooks: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(dir, vibeHooksFileName); err != nil {
-		return fmt.Errorf("vibe.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("vibe.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -59,11 +59,11 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("vibe.UninstallHooks: read %s: %w", path, err)
+		return errors.Errorf("vibe.UninstallHooks: read %s: %w", path, err)
 	}
 	body := replaceVibeManagedBlock(string(data), "")
 	if err := hookutil.AtomicWriteFile(path, []byte(body), 0o600); err != nil {
-		return fmt.Errorf("vibe.UninstallHooks: write %s: %w", path, err)
+		return errors.Errorf("vibe.UninstallHooks: write %s: %w", path, err)
 	}
 	return nil
 }
@@ -82,7 +82,7 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("vibe.AreHooksInstalled: read %s: %w", path, err)
+		return false, errors.Errorf("vibe.AreHooksInstalled: read %s: %w", path, err)
 	}
 	return strings.Contains(string(data), vibeHooksSentinelStart), nil
 }
@@ -90,11 +90,11 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 func mergeVibeHooksFile(path string) error {
 	data, err := os.ReadFile(path) //nolint:gosec // workspace-local adapter config
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", path, err)
+		return errors.Errorf("read %s: %w", path, err)
 	}
 	body := replaceVibeManagedBlock(string(data), vibeHooksBlock())
 	if err := hookutil.AtomicWriteFile(path, []byte(body), 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+		return errors.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }

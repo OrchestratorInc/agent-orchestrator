@@ -3,11 +3,16 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type orchestratorListOptions struct {
@@ -21,10 +26,168 @@ type orchestratorListOutput struct {
 func newOrchestratorCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "orchestrator",
-		Short: "Manage orchestrator sessions",
+		Short: "Manage orchestrators",
+		Long: "Manage orchestrators. ls lists orchestrator sessions; the other commands are the Orchestrator V2\n" +
+			"names for `ao project` config commands and call the same daemon routes. An orchestrator's ID is its\n" +
+			"project ID, so `ao project ...` and `--project` keep working.",
 	}
 	cmd.AddCommand(newOrchestratorListCommand(ctx))
+	cmd.AddCommand(newConfigGetCommand(ctx, "orchestrator", "Fetch one orchestrator's config"))
+	cmd.AddCommand(newConfigSetCommand(ctx, "orchestrator", "Set an orchestrator's config",
+		"Update an orchestrator's config (rules, agents, done reports, silent workers, pause, ...).\n"+
+			"Same flags as `ao project set-config`.\n\n"+setConfigFlagsHelp("orchestrator")))
+	cmd.AddCommand(newOrchestratorPauseCommand(ctx, true), newOrchestratorPauseCommand(ctx, false))
+	cmd.AddCommand(newOrchestratorObjectiveRulesCommand(ctx))
+	cmd.AddCommand(newOrchestratorSuggestObjectiveCommand(ctx))
+	cmd.AddCommand(newRoutineCommandFor(ctx, "ao orchestrator routine", "orchestrator", "Wake an orchestrator on a schedule",
+		"A routine wakes the orchestrator on a 5-field cron schedule in its --timezone (default: this machine's),\n"+
+			"at most once every 15 minutes. Every run happens unless --only-if-changed skips runs when nothing changed."))
 	return cmd
+}
+
+// newOrchestratorPauseCommand builds `pause <id>` / `unpause <id>`: shorthand
+// for `set-config <id> --paused true|false`.
+func newOrchestratorPauseCommand(ctx *commandContext, paused bool) *cobra.Command {
+	var asJSON bool
+	use, short, done := "pause", "Hold every wake except the user's messages until unpaused", "paused"
+	if !paused {
+		use, short, done = "unpause", "Resume wakes and deliver what was held while paused", "unpaused"
+	}
+	cmd := &cobra.Command{
+		Use:   use + " <id>",
+		Short: short,
+		Args:  configIDArg("orchestrator"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(args[0])
+			res, err := ctx.editProjectConfig(cmd.Context(), id, func(cfg *projectConfig) error {
+				cfg.Paused = paused
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s orchestrator %s\n", done, res.Project.ID)
+			return err
+		},
+	}
+	ctx.bindJSON(cmd, &asJSON)
+	return cmd
+}
+
+type setObjectiveRulesRequest struct {
+	ObjectiveRules *string `json:"objectiveRules,omitempty"`
+	MorningBrief   *bool   `json:"morningBrief,omitempty"`
+	PRWatch        *bool   `json:"prWatch,omitempty"`
+}
+
+func newOrchestratorObjectiveRulesCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
+	var rules, prWatch, morningBrief string
+	cmd := &cobra.Command{
+		Use:   "set-objective-rules <id> [--rules <text>] [--pr-watch on|off] [--morning-brief on|off]",
+		Short: "Replace the rules an orchestrator follows for its objective",
+		Long: "Replace the rules an orchestrator follows for its objective. Pass the whole text; an empty one clears\n" +
+			"them, and the orchestrator then writes its own. The user's own rules (--orchestrator-rules) are separate\n" +
+			"and win over these. --pr-watch on attaches the PR watch tool, for PRs the user asks it to follow; PRs its workers\n" +
+			"open are followed without it.",
+		Args: configIDArg("orchestrator"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(args[0])
+			var req setObjectiveRulesRequest
+			if cmd.Flags().Changed("rules") {
+				req.ObjectiveRules = &rules
+			}
+			if cmd.Flags().Changed("pr-watch") {
+				if prWatch != "on" && prWatch != "off" {
+					return usageError{errors.New("usage: --pr-watch must be on or off")}
+				}
+				on := prWatch == "on"
+				req.PRWatch = &on
+			}
+			if cmd.Flags().Changed("morning-brief") {
+				if morningBrief != "on" && morningBrief != "off" {
+					return usageError{errors.New("usage: --morning-brief must be on or off")}
+				}
+				on := morningBrief == "on"
+				req.MorningBrief = &on
+			}
+			if req == (setObjectiveRulesRequest{}) && !cmd.Flags().Changed("pr-watch-limit") {
+				return usageError{errors.New("usage: set --rules, --pr-watch or --morning-brief; an empty --rules clears the rules")}
+			}
+			var res projectResult
+			if err := ctx.patchJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/identity", req, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "saved the objective rules of orchestrator %s\n", id)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&rules, "rules", "", "The whole new rules text; an empty string clears them")
+	cmd.Flags().StringVar(&morningBrief, "morning-brief", "", "on adds a daily 9 am brief, off removes the objective brief")
+	cmd.Flags().StringVar(&prWatch, "pr-watch", "", "on attaches the PR watch tool, off removes it")
+	// Orchestrators started with an earlier prompt still pass it.
+	cmd.Flags().String("pr-watch-limit", "", "Ignored: any number of PRs can be watched")
+	_ = cmd.Flags().MarkHidden("pr-watch-limit")
+	ctx.bindJSON(cmd, &asJSON)
+	return cmd
+}
+
+// suggestObjectiveRequest mirrors the daemon's SuggestObjectiveRequest.
+type suggestObjectiveRequest struct {
+	Objective string `json:"objective"`
+	PRWatch   bool   `json:"prWatch,omitempty"`
+}
+
+func newOrchestratorSuggestObjectiveCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
+	var req suggestObjectiveRequest
+	cmd := &cobra.Command{
+		Use:   "suggest-objective --objective <text> [--pr-watch]",
+		Short: "Ask the user whether to make this your objective",
+		Long: "Ask the user, in a card in your chat, whether to make this your objective. It is saved, with a daily check,\n" +
+			"only if they say yes or write their own there. For an orchestrator whose project moved to V2 without an objective, once.",
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+			if sessionID == "" {
+				return usageError{errors.New("usage: ao orchestrator suggest-objective must run inside the orchestrator's session (AO_SESSION_ID is not set)")}
+			}
+			if req.Objective = strings.TrimSpace(req.Objective); req.Objective == "" {
+				return usageError{errors.New("usage: --objective is required")}
+			}
+			if err := ctx.postJSON(cmd.Context(), "sessions/"+url.PathEscape(sessionID)+"/conversation/objective-suggestion", req, nil); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), map[string]string{"status": "asked", "objective": req.Objective})
+			}
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "The user sees the question in your chat. Carry on with your work; do not ask it again. Their answer comes as their message.")
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&req.Objective, "objective", "", "The objective, one short sentence in the user's terms")
+	cmd.Flags().BoolVar(&req.PRWatch, "pr-watch", false, "Offer to watch pull requests for it")
+	ctx.bindJSON(cmd, &asJSON)
+	return cmd
+}
+
+// aliasOrchestratorFlag makes --orchestrator an alias of a command's --project
+// flag: in Orchestrator V2 an orchestrator's ID is its project ID. It keeps any
+// normalization the flag set already has.
+func aliasOrchestratorFlag(f *pflag.FlagSet) {
+	prev := f.GetNormalizeFunc()
+	f.SetNormalizeFunc(func(fs *pflag.FlagSet, name string) pflag.NormalizedName {
+		if name == "orchestrator" {
+			name = "project"
+		}
+		return prev(fs, name)
+	})
 }
 
 func newOrchestratorListCommand(ctx *commandContext) *cobra.Command {
@@ -38,7 +201,7 @@ func newOrchestratorListCommand(ctx *commandContext) *cobra.Command {
 			return ctx.listOrchestrators(cmd.Context(), cmd, opts)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 

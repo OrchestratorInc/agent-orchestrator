@@ -6,6 +6,7 @@ import (
 
 	workspacerouter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/router"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -207,4 +208,9 @@ func TestRouterPreservesWorkspaceProjectDelegation(t *testing.T) {
 	if scratch.createCalls != 0 {
 		t.Fatalf("scratch create calls = %d, want 0", scratch.createCalls)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := workspacerouter.New(workspacerouter.Deps{}).RenameTaskBranch(context.Background(), ports.WorkspaceProjectInfo{}, "task")
+	errorstest.RequireOriginStack(t, err, "adapters/workspace/router")
 }

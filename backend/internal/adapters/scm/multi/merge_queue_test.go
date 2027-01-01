@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -54,4 +55,9 @@ func TestMergeQueueRoutesByProviderAndReportsUnsupported(t *testing.T) {
 	if _, err := nilProvider.EnqueuePullRequest(context.Background(), ports.SCMEnqueueRequest{PR: ghRef}); !errors.Is(err, ports.ErrSCMUnsupported) {
 		t.Fatalf("nil provider error = %v, want unsupported", err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New().resolve("unknown-origin-stack-provider")
+	errorstest.RequireOriginStack(t, err, "adapters/scm/multi")
 }

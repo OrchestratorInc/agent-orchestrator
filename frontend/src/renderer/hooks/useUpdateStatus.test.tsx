@@ -136,3 +136,22 @@ it("uses one status subscription and reconciles every mounted surface", async ()
 		vi.useRealTimers();
 	}
 });
+
+it("schedules no polling timer while update status is idle", async () => {
+	vi.useFakeTimers();
+	let emit!: (s: UpdateStatus) => void;
+	onStatus.mockImplementation((cb) => { emit = cb; return vi.fn(); });
+	getStatus.mockResolvedValue({ state: "idle" });
+	const view = render(<Probe />);
+	try {
+		await act(async () => {});
+		expect(vi.getTimerCount()).toBe(0);
+		act(() => emit({ state: "downloading", percent: 5 }));
+		expect(vi.getTimerCount()).toBe(1);
+		act(() => emit({ state: "idle" }));
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		view.unmount();
+		vi.useRealTimers();
+	}
+});

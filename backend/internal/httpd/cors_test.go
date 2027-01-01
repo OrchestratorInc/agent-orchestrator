@@ -229,6 +229,8 @@ func TestComputerUseOriginBoundaryBlocksPreviewAndAllowsRenderers(t *testing.T) 
 		wantStatus int
 		wantACAO   string
 	}{
+		{name: "preview cannot manage dictation models", method: http.MethodPost, path: "/api/v1/dictation", origin: preview, wantStatus: http.StatusForbidden},
+		{name: "preview cannot stream dictation audio", method: http.MethodGet, path: "/api/v1/dictation/stream", origin: preview, wantStatus: http.StatusForbidden},
 		{
 			name:       "preview cannot call a tool",
 			method:     http.MethodPost,
@@ -259,9 +261,9 @@ func TestComputerUseOriginBoundaryBlocksPreviewAndAllowsRenderers(t *testing.T) 
 			wantStatus: http.StatusForbidden,
 		},
 		{
-			name:       "preview cannot choose where computer use runs",
+			name:       "preview cannot let another computer use this one",
 			method:     http.MethodPut,
-			path:       "/api/v1/computer-use/remote/target",
+			path:       "/api/v1/computer-use/remote/devices/dev-1",
 			origin:     preview,
 			wantStatus: http.StatusForbidden,
 		},
@@ -360,7 +362,7 @@ func TestCORSPreflightHeaders(t *testing.T) {
 	}
 	for header, want := range map[string]string{
 		"Access-Control-Allow-Origin":          "app://renderer",
-		"Access-Control-Allow-Methods":         "GET, POST, PATCH, PUT, DELETE, OPTIONS",
+		"Access-Control-Allow-Methods":         "GET, HEAD, POST, PATCH, PUT, DELETE, OPTIONS",
 		"Access-Control-Allow-Headers":         "content-type",
 		"Access-Control-Max-Age":               "600",
 		"Access-Control-Allow-Private-Network": "true",
@@ -501,8 +503,14 @@ func TestSessionMoveRoutesAreRendererOnly(t *testing.T) {
 		{http.MethodPost, "/api/v1/sessions/app-1/move/complete", "http://localhost", true, http.StatusForbidden},
 		{http.MethodPost, "/api/v1/sessions/app-1/move/abandon", "http://localhost", true, http.StatusForbidden},
 		{http.MethodPost, "/api/v1/sessions/app-1/move/abandon", "app://renderer", false, http.StatusNoContent},
+		{http.MethodPost, "/api/v1/sessions/move/clone", "http://localhost", true, http.StatusForbidden},
+		{http.MethodPost, "/api/v1/sessions/move/clone", "app://renderer", false, http.StatusNoContent},
+		{http.MethodGet, "/api/v1/sessions/move/progress", "http://localhost", true, http.StatusForbidden},
 		{http.MethodPost, "/api/v1/sessions/move/import", "http://localhost", true, http.StatusForbidden},
 		{http.MethodPost, "/api/v1/sessions/move/import", "app://renderer", false, http.StatusNoContent},
+		{http.MethodPost, "/api/v1/sessions/app-1/move/cancel", "http://localhost", true, http.StatusForbidden},
+		{http.MethodPost, "/api/v1/sessions/app-1/move/cancel", "app://renderer", false, http.StatusNoContent},
+		{http.MethodPost, "/api/v1/sessions/move/cancel", "http://localhost", true, http.StatusForbidden},
 		{http.MethodGet, "/api/v1/sessions/app-1/move/preview", "http://localhost", true, http.StatusNoContent},
 		{http.MethodGet, "/api/v1/sessions/move/targets", "http://localhost", true, http.StatusNoContent},
 		{http.MethodGet, "/api/v1/sessions/app-1/messages", "http://localhost", true, http.StatusNoContent},

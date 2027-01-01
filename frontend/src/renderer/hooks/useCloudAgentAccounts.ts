@@ -6,25 +6,30 @@
  * /me/providers connection, so every change here refreshes that list too.
  */
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { useEffect, useRef } from "react";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
-import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
+import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import { useCloudCp } from "./useCloudCp";
-import { providerConnectionsQueryKey } from "./useProviderConnections";
-import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
+import { providerConnectionsKey } from "./useProviderConnections";
 
 export const cloudAgentAccountsQueryKey = ["cloud-agent-accounts"] as const;
-const sessionAccountKey = (sessionId: string) => [...cloudAgentAccountsQueryKey, "session", sessionId] as const;
+export const cloudAgentAccountsListKey = (baseUrl: string, userId: string) =>
+	[...cloudAgentAccountsQueryKey, "list", baseUrl, userId] as const;
+export const cloudSessionAccountKey = (baseUrl: string, userId: string, orgId: string, sessionId: string, agent?: string) =>
+	[...cloudAgentAccountsQueryKey, "session", baseUrl, userId, orgId, sessionId, agent] as const;
 
 export function useCloudAgentAccounts(enabled = true) {
-	const { client, ready } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
 	return useQuery({
-		queryKey: cloudAgentAccountsQueryKey,
+		queryKey: cloudAgentAccountsListKey(baseUrl, userId),
 		enabled: ready && enabled,
 		staleTime: 30_000,
-		queryFn: async (): Promise<CloudCpAgentAccount[]> => (await client.listAgentAccounts()).agentAccounts,
+		refetchOnReconnect: "always",
+		queryFn: async ({ signal }): Promise<CloudCpAgentAccount[]> => (await client.listAgentAccounts({ signal })).agentAccounts,
 	});
 }
 
@@ -37,8 +42,13 @@ export const cloudAgentAccountLimitsQueryKey = (baseUrl: string, userId: string)
 	[...cloudAgentAccountsQueryKey, "limits", baseUrl, userId] as const;
 
 /** A control plane that keeps accounts but predates their limits answers without the route. */
-function limitsUnsupported(error: unknown): boolean {
-	return error instanceof CloudCpError && (error.status === 404 || error.status === 405 || error.status === 501);
+async function fetchLimits(client: CloudCpClient, signal: AbortSignal, refresh = false): Promise<CloudCpAgentAccountLimits[] | null> {
+	try {
+		return (await client.listAgentAccountLimits(refresh ? { refresh: true } : undefined, { signal })).agentAccountLimits;
+	} catch (error) {
+		if (error instanceof CloudCpError && (error.status === 404 || error.status === 405 || error.status === 501)) return null;
+		throw error;
+	}
 }
 
 /**
@@ -48,28 +58,22 @@ function limitsUnsupported(error: unknown): boolean {
  * useCloudAgentAccountActions().refreshLimits does.
  */
 export function useCloudAgentAccountLimits(enabled = true) {
-	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
 	return useQuery({
 		queryKey: cloudAgentAccountLimitsQueryKey(baseUrl, userId),
 		enabled: ready && enabled,
 		staleTime: 30_000,
 		refetchInterval: 60_000,
-		queryFn: async ({ signal }): Promise<CloudCpAgentAccountLimits[] | null> => {
-			try {
-				return (await client.listAgentAccountLimits(undefined, { signal })).agentAccountLimits;
-			} catch (error) {
-				if (limitsUnsupported(error)) return null;
-				throw error;
-			}
-		},
+		queryFn: ({ signal }) => fetchLimits(client, signal),
 	});
 }
 
 /** The account a Cloud session's agent runs on. */
-export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined) {
-	const { client, ready } = useCloudCp(Boolean(orgId && sessionId));
+export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent?: string) {
+	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId && sessionId), { bindAccount: true });
 	return useQuery({
-		queryKey: sessionAccountKey(sessionId ?? ""),
+		queryKey: cloudSessionAccountKey(baseUrl, userId, orgId ?? "", sessionId ?? "", agent),
+		refetchOnReconnect: "always",
 		enabled: ready && Boolean(orgId && sessionId),
 		queryFn: ({ signal }) => client.getSessionAgentAccount(orgId ?? "", sessionId ?? "", { signal }),
 	});
@@ -89,48 +93,67 @@ export function cloudAgentAccountName(account: Pick<CloudCpAgentAccount, "agent"
 		: t("cloudCredential.method.apiKey", { provider });
 }
 
-/** A subscription login, as opposed to an API key: the plan's limits apply. */
+/** A subscription login, as opposed to an API key: the plan's limits apply. agy's Google sign-in (google_oauth) is one. */
 export function isCloudSubscriptionAccount(account: Pick<CloudCpAgentAccount, "credentialType">): boolean {
-	return account.credentialType === "oauth_token" || account.credentialType === "auth_json" || account.credentialType === "access_token";
+	return account.credentialType === "oauth_token" || account.credentialType === "auth_json" || account.credentialType === "access_token" ||
+		account.credentialType === "google_oauth";
+}
+
+/** A login whose plan limits Cloud can show: a subscription, or one made inside a session (vm_login), which Settings cannot sign in again. */
+export function hasCloudPlanLimits(account: Pick<CloudCpAgentAccount, "credentialType">): boolean {
+	return isCloudSubscriptionAccount(account) || (account.credentialType as string) === "vm_login";
+}
+
+/** How long Refresh waits for fresh readings before giving up. */
+const CLOUD_LIMITS_REFRESH_TIMEOUT_MS = 30_000;
+
+export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUrl: string, userId: string, includeLimits = true) {
+	if (includeLimits) cancelAccountLimitsRefresh(queryClient, cloudAgentAccountLimitsQueryKey(baseUrl, userId));
+	const connections = { queryKey: providerConnectionsKey(baseUrl, userId), exact: true };
+	const accounts = {
+		queryKey: cloudAgentAccountsQueryKey,
+		predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+			queryKey[2] === baseUrl && queryKey[3] === userId && (includeLimits || queryKey[1] !== "limits"),
+	};
+	if (!includeLimits) {
+		await Promise.all([
+			queryClient.invalidateQueries(accounts),
+			queryClient.invalidateQueries(connections),
+		]);
+		return;
+	}
+	await Promise.all([
+		queryClient.resetQueries(connections),
+		queryClient.cancelQueries(accounts).then(() => queryClient.invalidateQueries(accounts, { cancelRefetch: false })),
+	]);
 }
 
 export function useCloudAgentAccountActions() {
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
-	const refreshIdentity = useRef<{ baseUrl: string; userId: string } | null>(null);
-	useEffect(() => {
-		refreshIdentity.current = ready ? { baseUrl, userId } : null;
-		return () => { refreshIdentity.current = null; };
-	}, [baseUrl, userId, ready]);
-	const refresh = () => Promise.all([
-		queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey }),
-		queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
-	]);
+	const refresh = () => refreshCloudAgentAccounts(queryClient, baseUrl, userId);
+	const refreshLimits = useAccountLimitsRefresh(
+		ready ? cloudAgentAccountLimitsQueryKey(baseUrl, userId) : null,
+		async (signal) => {
+			const deadline = new AbortController();
+			const timer = setTimeout(() => deadline.abort(new AoError("CLOUD_LIMITS_REFRESH_TIMEOUT", appI18n.t("settings.agentAccounts.problem.refreshSlow", { provider: "AO Cloud" }))), CLOUD_LIMITS_REFRESH_TIMEOUT_MS);
+			try {
+				return await fetchLimits(client, AbortSignal.any([signal, deadline.signal]), true);
+			} finally {
+				clearTimeout(timer);
+			}
+		},
+		() => refreshCloudAgentAccounts(queryClient, baseUrl, userId, false),
+	);
 	return {
 		refresh,
-		/** Asks for fresh readings where the vendor answers (Codex), then reloads the accounts. */
-		refreshLimits: async () => {
-			const identity = refreshIdentity.current;
-			if (!identity || identity.baseUrl !== baseUrl || identity.userId !== userId) return;
-			const key = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
-			let readings: CloudCpAgentAccountLimits[] | null;
-			try {
-				readings = (await client.listAgentAccountLimits({ refresh: true })).agentAccountLimits;
-			} catch (error) {
-				if (!limitsUnsupported(error)) throw error;
-				readings = null;
-			}
-			// Sign-out clears these caches; an old request must not recreate them.
-			if (refreshIdentity.current !== identity) return;
-			queryClient.setQueryData(key, readings);
-			await queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true });
-		},
+		refreshLimits: async () => { await refreshLimits(); },
 		makeDefault: async (accountId: string) => {
 			await client.makeAgentAccountDefault(accountId);
 			await refresh();
 		},
-		rename: async (accountId: string, name: string) => {
-			await client.renameAgentAccount(accountId, name);
+		update: async (accountId: string, change: CloudCpUpdateAgentAccountRequest) => {
+			await client.updateAgentAccount(accountId, change);
 			await refresh();
 		},
 		remove: async (accountId: string) => {
@@ -143,10 +166,11 @@ export function useCloudAgentAccountActions() {
 		 * its window and fail: as an agent switch does, a terminal whose agent's
 		 * latest activity is idle is stopped directly, and a working one drains.
 		 */
-		switchSession: async (orgId: string, sessionId: string, accountId: string, stopTurn = false, terminal = false) => {
+		switchSession: async (orgId: string, sessionId: string, accountId: string, stopTurn = false, terminal = false, signal?: AbortSignal) => {
 			let interrupt = stopTurn;
 			if (!interrupt && terminal) {
-				const { session: latest } = await client.getSession(orgId, sessionId);
+				const { session: latest } = await client.getSession(orgId, sessionId, { signal });
+				if (signal?.aborted) return;
 				interrupt = !["active", "waiting_input", "blocked"].includes(latest.activityState) &&
 					latest.status !== "working" && latest.status !== "needs_input";
 			}
@@ -154,9 +178,8 @@ export function useCloudAgentAccountActions() {
 				accountId,
 				...(interrupt ? { policy: "interrupt" as const } : {}),
 			});
-			await queryClient.invalidateQueries({ queryKey: sessionInterfaceTransitionQueryKey(sessionId, { orgId }) });
 			return transition;
 		},
-		refreshSession: (sessionId: string) => queryClient.invalidateQueries({ queryKey: sessionAccountKey(sessionId) }),
+		sessionKey: (sessionId: string, orgId: string, agent?: string) => cloudSessionAccountKey(baseUrl, userId, orgId, sessionId, agent),
 	};
 }

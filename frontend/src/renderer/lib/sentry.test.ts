@@ -53,6 +53,21 @@ it("sends only safe renderer stack frames and a standard exception type through 
 	expect(JSON.stringify(capture.mock.calls[0]?.[0].exception)).not.toMatch(/private-repo|\/Users\/alice|app:\/\/|localhost/);
 });
 
+it("sends the caller's stack with an API error and an onboarding failure", () => {
+	const loadSessions = new Function("captureApi", "captureOnboarding", [
+		"return function loadSessions() {",
+		"captureApi(\"GET /api/v1/sessions/:id\", \"http_5xx\", 500, \"INTERNAL_ERROR\");",
+		"captureOnboarding(\"agent_install\", \"install_failed\", \"opencode\");",
+		"};",
+		"//# sourceURL=app://renderer/assets/sessions-A1B2C3D4.js",
+	].join("\n"))(captureApiErrorToSentry, captureOnboardingFailureToSentry) as () => void;
+	loadSessions();
+	const [api, onboarding] = capture.mock.calls.map((call) => call[0]);
+	const caller = (lineno: number) => ({ type: "Error", frames: [{ function: "renderer_frame", filename: "assets/sessions-A1B2C3D4.js", lineno, colno: 1 }] });
+	expect(api).toMatchObject({ kind: "message", exception: caller(4) });
+	expect(onboarding).toMatchObject({ kind: "message", exception: caller(5) });
+});
+
 it("keeps anonymous minified frames and their chunk debug IDs", () => {
 	const debugId = "8a1f4c2e-1b3d-4e5f-9a6b-7c8d9e0f1a2b";
 	(globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds = {
@@ -99,6 +114,7 @@ it("reports a broken onboarding action as an error titled by action and reason",
 		message: "Onboarding action failed",
 		level: "error",
 		tags: { platform: "desktop", category: "onboarding", code: "gh_install:install_failed", severity: "P1", owner: "ours", flow: "onboarding", target: "gh" },
+		exception: { type: "Error", frames: [] },
 	});
 	captureOnboardingFailureToSentry("cloud_sign_in", "request_failed");
 	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("target");
@@ -131,6 +147,13 @@ it("sends the failing route and status as tags, since main only keeps short oper
 	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ route: "GET /api/v1/sessions/:id", http_status: "500" });
 	captureApiErrorToSentry(`GET /api/v1/${"x".repeat(200)}`, "http_5xx", 500);
 	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("route");
+});
+
+it("tags an API error with the daemon request id's suffix so Sentry can link it to the daemon's event", () => {
+	captureApiErrorToSentry("GET /api/v1/sessions/:id", "http_5xx", 500, undefined, "my-laptop.local/AbCdEf1234-000042");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ request_id: "AbCdEf1234-000042" });
+	captureApiErrorToSentry("GET /api/v1/sessions/:id", "http_5xx", 500, undefined, "../etc/passwd");
+	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("request_id");
 });
 
 it("labels an uncaught window error or rejection with a closed-list class, and nothing else", () => {
@@ -195,4 +218,11 @@ it.each(["no_error_object", "no_stack", "no_app_frames"])("records frame loss: %
  if (error instanceof Error) error.stack = reason === "no_stack" ? "" : "Error\n at chrome-extension://private/x.js:1:1";
  captureExceptionToSentry(error, { unhandled: true });
  expect(capture.mock.calls.at(-1)?.[0].tags.frame_loss).toBe(reason);
+});
+
+it("tags a query failure with its key root hash and drops anything else", () => {
+ captureExceptionToSentry(new Error("Missing queryFn"), { operation: "query", queryKeyHash: "7259d8aa" });
+ expect(capture.mock.calls.at(-1)?.[0].tags.query_key_hash).toBe("7259d8aa");
+ captureExceptionToSentry(new Error("Missing queryFn"), { operation: "query", queryKeyHash: "private-project-id" });
+ expect(capture.mock.calls.at(-1)?.[0].tags.query_key_hash).toBeUndefined();
 });

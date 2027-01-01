@@ -22,10 +22,10 @@ it("opens device links in a Settings-owned AO Browser without a session", () => 
 		{createPortal(<SettingsBrowserOverlay request={{ id, url }} onClose={vi.fn()} />, document.body)}
 	</>;
 	const view = render(renderOverlay(1, "https://app.cline.bot/auth/device"));
-	expect(useBrowserView).toHaveBeenCalledWith({ sessionId: "settings-login-browser:1", active: true, poppedOut: true, terminated: false, transient: true });
+	expect(useBrowserView).toHaveBeenCalledWith({ sessionId: "settings-login-browser:1", active: true, poppedOut: true, transient: true });
 	expect(openLink).toHaveBeenCalledExactlyOnceWith("https://app.cline.bot/auth/device");
 	view.rerender(renderOverlay(2, "https://example.com/next"));
-	expect(useBrowserView).toHaveBeenLastCalledWith({ sessionId: "settings-login-browser:2", active: true, poppedOut: true, terminated: false, transient: true });
+	expect(useBrowserView).toHaveBeenLastCalledWith({ sessionId: "settings-login-browser:2", active: true, poppedOut: true, transient: true });
 	expect(openLink).toHaveBeenLastCalledWith("https://example.com/next");
 });
 

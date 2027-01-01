@@ -3,14 +3,13 @@ package muse
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -74,17 +73,17 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 	path, err := museManagedHooksPath(cfg.DataDir, cfg.SessionID)
 	if err != nil {
-		return fmt.Errorf("muse.GetAgentHooks: %w", err)
+		return errors.Errorf("muse.GetAgentHooks: %w", err)
 	}
 	data, err := json.MarshalIndent(museHooksFile{Hooks: museManagedHooks(cfg)}, "", "  ")
 	if err != nil {
-		return fmt.Errorf("muse.GetAgentHooks: marshal hooks: %w", err)
+		return errors.Errorf("muse.GetAgentHooks: marshal hooks: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("muse.GetAgentHooks: create hooks directory: %w", err)
+		return errors.Errorf("muse.GetAgentHooks: create hooks directory: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(path, append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("muse.GetAgentHooks: write hooks: %w", err)
+		return errors.Errorf("muse.GetAgentHooks: write hooks: %w", err)
 	}
 	return nil
 }
@@ -97,10 +96,10 @@ func (p *Plugin) CleanupWorkspace(ctx context.Context, cfg ports.WorkspaceHookCo
 	}
 	path, err := museManagedHooksPath(cfg.DataDir, cfg.SessionID)
 	if err != nil {
-		return fmt.Errorf("muse.CleanupWorkspace: %w", err)
+		return errors.Errorf("muse.CleanupWorkspace: %w", err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("muse.CleanupWorkspace: remove hooks: %w", err)
+		return errors.Errorf("muse.CleanupWorkspace: remove hooks: %w", err)
 	}
 	return nil
 }
@@ -129,7 +128,7 @@ func museSystemPromptText(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
 	if err != nil {
-		return "", fmt.Errorf("read system prompt file: %w", err)
+		return "", errors.Errorf("read system prompt file: %w", err)
 	}
 	return strings.TrimRight(string(data), "\n"), nil
 }

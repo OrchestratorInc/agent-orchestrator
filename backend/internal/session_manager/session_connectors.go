@@ -38,11 +38,12 @@ func (m *Manager) sessionConnectors(ctx context.Context, in SessionConnectorsInp
 	return servers(ctx, in)
 }
 
-func (m *Manager) sessionMCPServers(ctx context.Context, harness domain.AgentHarness, projectID domain.ProjectID, workspace string, env map[string]string) []ports.ChatMCPServerConfig {
+func (m *Manager) sessionMCPServers(ctx context.Context, harness domain.AgentHarness, kind domain.SessionKind, projectID domain.ProjectID, workspace string, env map[string]string) []ports.ChatMCPServerConfig {
+	servers := m.aoMCPServers(ctx, harness, kind, env)
 	if harness == domain.HarnessUnreal {
 		return nil
 	}
-	return append(m.aoMCPServers(ctx, harness, env), m.connectorServers(ctx, harness, projectID, workspace, env)...)
+	return append(servers, m.connectorServers(ctx, harness, projectID, workspace, env)...)
 }
 
 func (m *Manager) connectorServers(ctx context.Context, harness domain.AgentHarness, projectID domain.ProjectID, workspace string, env map[string]string) []ports.ChatMCPServerConfig {

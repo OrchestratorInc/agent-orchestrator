@@ -2,9 +2,10 @@ package github
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // TokenSource yields a GitHub bearer token on demand. It is intentionally

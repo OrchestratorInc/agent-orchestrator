@@ -3,13 +3,13 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sync/singleflight"
 
@@ -108,7 +108,7 @@ func (r *RepoResolver) fetch(ctx context.Context, owner, name string) (ports.Git
 		} `json:"owner"`
 	}
 	if err := json.Unmarshal(resp.Body, &body); err != nil {
-		return ports.GitHubRepository{}, fmt.Errorf("github scm: decode repository: %w", err)
+		return ports.GitHubRepository{}, errors.Errorf("github scm: decode repository: %w", err)
 	}
 	fullName := strings.TrimSpace(body.FullName)
 	if body.ID == 0 || strings.Count(fullName, "/") != 1 || strings.HasPrefix(fullName, "/") || strings.HasSuffix(fullName, "/") {

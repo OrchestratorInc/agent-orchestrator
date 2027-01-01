@@ -184,7 +184,7 @@ func (c *SessionsController) putCanvasFrames(w http.ResponseWriter, r *http.Requ
 	}
 	inputs := make([]canvas.FrameInput, 0, len(in.Frames))
 	for _, f := range in.Frames {
-		inputs = append(inputs, canvas.FrameInput{ID: f.ID, Title: f.Title, X: f.X, Y: f.Y, Width: f.Width, Height: f.Height, HTML: f.HTML, BaseRevision: f.BaseRevision})
+		inputs = append(inputs, canvas.FrameInput{ID: f.ID, Title: f.Title, X: f.X, Y: f.Y, Width: f.Width, Height: f.Height, HTML: f.HTML, BaseRevision: f.BaseRevision, PlaceIfNew: in.PlaceNew})
 	}
 	doc, ids, err := c.Canvas.Put(sessionID(r), inputs)
 	if err != nil {

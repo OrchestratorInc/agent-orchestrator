@@ -3,8 +3,9 @@
 package ptyregistry
 
 import (
-	"errors"
 	"syscall"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // defaultPidAlive probes PID liveness via signal 0. nil and EPERM both mean

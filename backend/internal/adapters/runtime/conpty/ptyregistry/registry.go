@@ -6,11 +6,11 @@ package ptyregistry
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Entry is one registered pty-host process.
@@ -111,7 +111,7 @@ func readRaw(ctx context.Context) ([]Entry, bool, error) {
 	}
 	var parsed []json.RawMessage
 	if err := json.Unmarshal(data, &parsed); err != nil {
-		return nil, false, fmt.Errorf("%w: %w", ErrRegistryMalformed, err)
+		return nil, false, errors.Errorf("%w: %w", ErrRegistryMalformed, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -123,10 +123,10 @@ func readRaw(ctx context.Context) ([]Entry, bool, error) {
 		}
 		var e Entry
 		if err := json.Unmarshal(raw, &e); err != nil {
-			return out, false, fmt.Errorf("%w: %w", ErrRegistryMalformed, err)
+			return out, false, errors.Errorf("%w: %w", ErrRegistryMalformed, err)
 		}
 		if e.SessionID == "" || e.PtyHostPID < 0 || e.PipePath == "" || (e.PtyHostPID == 0 && e.PipePath != UnresolvedPipePath) {
-			return out, false, fmt.Errorf("%w: entry has invalid sessionId, ptyHostPid, or pipePath", ErrRegistryMalformed)
+			return out, false, errors.Errorf("%w: entry has invalid sessionId, ptyHostPid, or pipePath", ErrRegistryMalformed)
 		}
 		out = append(out, e)
 	}

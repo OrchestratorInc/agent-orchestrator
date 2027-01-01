@@ -1,10 +1,12 @@
 package memcode
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -46,4 +48,9 @@ func TestReadMemcodeAuthEnvLoadsOnlyNativeAuthSettings(t *testing.T) {
 	if _, ok := settings["UNRELATED_SECRET"]; ok {
 		t.Fatal("unrelated secret was read into probe environment")
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/memcode")
 }

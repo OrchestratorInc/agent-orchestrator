@@ -105,7 +105,7 @@ func ResolveBinary(ctx context.Context, spec BinarySpec) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if path, err := exec.LookPath(name); err == nil && path != "" {
+		if path := lookPath(name); path != "" {
 			if spec.ValidateIdentity == nil {
 				return path, nil
 			}
@@ -119,9 +119,13 @@ func ResolveBinary(ctx context.Context, spec BinarySpec) (string, error) {
 		}
 	}
 
-	candidates, err := resolveBinaryCandidates(ctx, spec)
+	fallbacks, err := binaryFallbackCandidates(ctx, spec)
 	if err != nil {
 		return "", err
+	}
+	var candidates []string
+	for _, candidate := range fallbacks {
+		candidates = appendUniqueCandidate(candidates, candidate)
 	}
 
 	for _, candidate := range candidates {
@@ -145,34 +149,28 @@ func ResolveBinary(ctx context.Context, spec BinarySpec) (string, error) {
 	return "", errors.Errorf("%s: %w", spec.Label, ports.ErrAgentBinaryNotFound)
 }
 
-// resolveBinaryCandidates returns every binary location in the resolver's
-// existing order: PATH hits first, followed by all configured platform and
-// package-manager candidates. Results are deduplicated but are not required to
-// exist; callers decide whether and how to validate each path. ctx cancellation
-// is honored while discovering candidates.
-func resolveBinaryCandidates(ctx context.Context, spec BinarySpec) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+var lookPath = searchPath
 
-	var candidates []string
-	for _, name := range namesForPlatform(spec) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+// searchPath returns name's location on PATH, or "". On Windows exec.LookPath
+// also tries every PATHEXT suffix after a name that already has an extension
+// ("amp.cmd.exe"), which multiplies the file lookups for a missing binary.
+func searchPath(name string) string {
+	if runtime.GOOS != "windows" || filepath.Ext(name) == "" || filepath.Base(name) != name {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			return ""
 		}
-		if path, err := exec.LookPath(name); err == nil && path != "" {
-			candidates = appendUniqueCandidate(candidates, path)
+		return path
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if path := filepath.Join(dir, name); hookutil.IsExecutableFile(path) {
+			return path
 		}
 	}
-
-	fallbacks, err := binaryFallbackCandidates(ctx, spec)
-	if err != nil {
-		return nil, err
-	}
-	for _, candidate := range fallbacks {
-		candidates = appendUniqueCandidate(candidates, candidate)
-	}
-	return candidates, nil
+	return ""
 }
 
 func binaryFallbackCandidates(ctx context.Context, spec BinarySpec) ([]string, error) {
@@ -525,7 +523,8 @@ func preferVersion(paths []string, version string) []string {
 		return paths
 	}
 	for i, path := range paths {
-		if normalizeNodeVersion(versionDirName(path)) != version {
+		installed := normalizeNodeVersion(versionDirName(path))
+		if installed != version && !strings.HasPrefix(installed, version+".") {
 			continue
 		}
 		out := make([]string, 0, len(paths))
@@ -584,4 +583,29 @@ func normalizeNodeVersion(version string) string {
 	version = strings.TrimSpace(version)
 	version = strings.TrimPrefix(version, "v")
 	return version
+}
+
+// SiblingBinary returns spec's executable if it sits next to reference.
+// Adapters shipped as a second executable (an ACP server beside its CLI) are
+// installed by the same package manager into the same directory, so the sibling
+// of an already-resolved binary is a better answer than a fresh PATH search: it
+// cannot pick up a different installation of the same tool. It returns "" when
+// no executable candidate is present, leaving the caller to fall back to
+// ResolveBinary. A reference without an absolute directory (a bare name, or a
+// path resolved through a relative PATH entry) has no trustworthy neighbour,
+// since its directory would be the daemon's working directory.
+func SiblingBinary(reference string, spec BinarySpec) string {
+	if !filepath.IsAbs(reference) {
+		return ""
+	}
+	dir := filepath.Dir(reference)
+	for _, name := range namesForPlatform(spec) {
+		path := filepath.Join(dir, name)
+		// IsExecutableFile rejects only directories, so a FIFO or other special
+		// file with an execute bit would otherwise shadow the fallback.
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && hookutil.IsExecutableFile(path) {
+			return path
+		}
+	}
+	return ""
 }

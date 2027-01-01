@@ -1,7 +1,8 @@
 package conpty
 
 import (
-	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"strings"
 	"unicode/utf16"
 
@@ -15,7 +16,7 @@ func validateWindowsCommandLine(args []string) error {
 	if length <= maxWindowsCommandLineUTF16 {
 		return nil
 	}
-	return fmt.Errorf("%w: escaped command line is %d UTF-16 code units; maximum is %d",
+	return errors.Errorf("%w: escaped command line is %d UTF-16 code units; maximum is %d",
 		ports.ErrRuntimeCommandLineTooLong, length, maxWindowsCommandLineUTF16)
 }
 

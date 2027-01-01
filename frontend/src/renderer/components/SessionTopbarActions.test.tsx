@@ -14,6 +14,8 @@ import {
 import { SessionArchiveShortcut, SessionTopbarActions } from "./SessionTopbarActions";
 import { TooltipProvider } from "./ui/tooltip";
 import { appShortcutBus } from "../test/app-shortcut-bus";
+import { notifySessionPaneFocus, registerSessionPaneTarget } from "../lib/session-pane-target";
+import { aoBridge } from "../lib/bridge";
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { editorHandoffQueryKey } from "../hooks/useEditorHandoff";
@@ -21,11 +23,14 @@ import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterface
 import { sessionInterfaceTransitionStatus } from "../test/interface-transition-fixtures";
 import { OrchestratorSpawnError } from "../lib/spawn-orchestrator";
 
-const { locationMock, navigateMock, onKilledMock, paramsMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
+const { locationMock, modeMock, navigateMock, onKilledMock, paramsMock, guestMock, parentMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
 	locationMock: { pathname: "/" },
+	modeMock: { current: "v1" as "v1" | "v2" },
 	navigateMock: vi.fn(),
 	onKilledMock: vi.fn(),
 	paramsMock: { hostId: undefined as string | undefined, projectId: undefined as string | undefined, sessionId: undefined as string | undefined },
+	guestMock: { current: undefined as unknown },
+	parentMock: { current: undefined as unknown },
 	postMock: vi.fn(),
 	spawnMock: vi.fn(),
 	useWorkspaceQueryMock: vi.fn(),
@@ -56,6 +61,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 				hasWorkerSessions: project?.sessions.some((candidate: WorkspaceSession) => candidate.kind !== "orchestrator") ?? false,
 				session,
 				orchestrator: project?.sessions.find((candidate: WorkspaceSession) => candidate.kind === "orchestrator"),
+				parent: parentMock.current,
+				guestProject: guestMock.current,
 			},
 		};
 	},
@@ -90,6 +97,10 @@ vi.mock("../hooks/useHostConnection", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useHostConnection")>(),
 	useConnectedHosts: () => ["box-a"],
 }));
+vi.mock("../hooks/useOrchestratorMode", async (importOriginal) => ({
+	...await importOriginal<typeof import("../hooks/useOrchestratorMode")>(),
+	useOrchestratorMode: () => modeMock.current,
+}));
 vi.mock("../lib/telemetry", () => ({
 	addRendererExceptionStep: vi.fn(),
 	captureRendererEvent: vi.fn(),
@@ -98,6 +109,8 @@ vi.mock("../lib/telemetry", () => ({
 vi.mock("./NotificationCenter", () => ({
 	NotificationCenter: () => <button aria-label="Notifications" type="button" />,
 }));
+// The move buttons decide for themselves whether a session can move; here they
+// only mark where the top bar mounts them.
 
 const worker: WorkspaceSession = {
 	id: "sess-1",
@@ -188,7 +201,7 @@ function BoardActionsHarness({ workspace }: { workspace: WorkspaceSummary }) {
 	return <ProjectBoardActions actions={actions} placement="header" />;
 }
 
-function renderBoardActions(sessions: WorkspaceSession[]) {
+function renderBoardActions(sessions: WorkspaceSession[], overrides: Partial<WorkspaceSummary> = {}) {
 	const workspace: WorkspaceSummary = {
 		id: sessions[0].workspaceId,
 		name: sessions[0].workspaceName,
@@ -196,6 +209,7 @@ function renderBoardActions(sessions: WorkspaceSession[]) {
 		orchestratorAgent: "claude-code",
 		kind: "single_repo",
 		sessions,
+		...overrides,
 	};
 	useWorkspaceQueryMock.mockReturnValue({ data: [workspace], isError: false, isLoading: false, isSuccess: true });
 	const queryClient = new QueryClient();
@@ -248,6 +262,9 @@ async function clickKillDialogConfirm() {
 
 beforeEach(() => {
 	locationMock.pathname = "/";
+	modeMock.current = "v1";
+	guestMock.current = undefined;
+	parentMock.current = undefined;
 	navigateMock.mockReset();
 	onKilledMock.mockReset();
 	paramsMock.projectId = undefined;
@@ -349,6 +366,38 @@ describe("SessionTopbarActions embedded actions", () => {
 		// The Cloud archive goes to the control plane, not the local daemon.
 		expect(postMock).not.toHaveBeenCalled();
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
+	});
+
+	it("leaves ⌘⇧A inert while another session's split pane has focus", async () => {
+		const setMenuAvailability = vi.spyOn(aoBridge.app, "setMenuAvailability");
+		const archiveAvailable = () => setMenuAvailability.mock.lastCall?.[0]["archive-session"];
+		let paneFocus: string | undefined = "other-worker";
+		const unregister = registerSessionPaneTarget({
+			sessionId: worker.id,
+			canOpen: () => true,
+			open: () => undefined,
+			showing: () => true,
+			focusedPaneSessionId: () => paneFocus,
+			dropAt: () => null,
+		});
+		renderKill();
+		openArchiveConfirm();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		// The native menu item follows pane focus too.
+		act(() => {
+			paneFocus = undefined;
+			notifySessionPaneFocus();
+		});
+		await waitFor(() => expect(archiveAvailable()).toBe(true));
+		act(() => {
+			paneFocus = "other-worker";
+			notifySessionPaneFocus();
+		});
+		await waitFor(() => expect(archiveAvailable()).toBe(false));
+		setMenuAvailability.mockRestore();
+		unregister();
+		openArchiveConfirm();
+		expect(await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" })).toBeInTheDocument();
 	});
 
 	it("leaves ⌘⇧A inert on a Cloud session shared from another organization", () => {
@@ -469,6 +518,48 @@ describe("SessionTopbarActions orchestrator actions", () => {
 
 		expect(await screen.findByRole("alert")).toHaveTextContent("resume request failed");
 		expect(navigateMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("opens a V2 orchestrator's page at once and leaves its resume to that page", async () => {
+		modeMock.current = "v2";
+		const exitedOrchestrator = {
+			...orchestrator,
+			activity: { state: "exited", lastActivityAt: "2026-06-10T00:00:00Z" },
+			status: "exited",
+		} satisfies WorkspaceSession;
+		renderBoardActions([worker, exitedOrchestrator], { identity: { name: "Nova", color: "blue", nameSet: true, setUp: true } });
+
+		await userEvent.click(screen.getByRole("button", { name: "Orchestrator, Exited" }));
+
+		expect(navigateMock).toHaveBeenCalledExactlyOnceWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: {} });
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("leaves the way back to the crumb while it shows, and the shortcut opens the same parent", () => {
+		parentMock.current = { project: { id: "home", identity: { name: "Nova", color: "blue", nameSet: true, setUp: true } } };
+		const { rerenderTopbar } = renderTopbarSessions([worker, orchestrator], worker.id);
+		expect(screen.getByRole("button", { name: "Open orchestrator" })).toBeInTheDocument();
+
+		modeMock.current = "v2";
+		rerenderTopbar();
+		expect(screen.queryByRole("button", { name: "Open orchestrator" })).not.toBeInTheDocument();
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(navigateMock).toHaveBeenCalledExactlyOnceWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "home" }, search: {} });
+	});
+
+	it("keeps the Orchestrator button in V2 for a worker with no known parent", () => {
+		modeMock.current = "v2";
+		renderTopbarSessions([worker, orchestrator], worker.id);
+		expect(screen.getByRole("button", { name: "Open orchestrator" })).toBeInTheDocument();
+	});
+
+	it("opens the shared project's orchestrator for a guest whose worker names no parent", async () => {
+		modeMock.current = "v2";
+		guestMock.current = { id: "shared-1" };
+		renderTopbarSessions([worker], "shared-worker");
+		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+		expect(navigateMock).toHaveBeenCalledExactlyOnceWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "shared-1" }, search: {} });
+		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
 	it("opens the board from a labeled Board button on orchestrator sessions", async () => {
@@ -758,7 +849,7 @@ describe("SessionArchiveShortcut", () => {
 		openArchiveConfirm();
 		expect(postMock).not.toHaveBeenCalled();
 		const confirmation = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
-		expect(confirmation).toHaveClass("left-[50%]", "top-[50%]", "bg-overlay", "p-0");
+		expect(confirmation).toHaveClass("left-[50%]", "top-[50%]", "bg-popover", "p-0");
 		expect(confirmation).toHaveTextContent("You can always restore it from the Archive section later.");
 		expect(within(confirmation).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
 		expect(within(confirmation).getByRole("button", { name: "Confirm, archive session" })).toHaveTextContent("Confirm");

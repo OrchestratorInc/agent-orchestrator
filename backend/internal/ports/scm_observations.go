@@ -83,6 +83,9 @@ type SCMObservation struct {
 	Review SCMReviewObservation
 	// Mergeability contains AO's mergeability verdict and blockers.
 	Mergeability SCMMergeabilityObservation
+	// Viewer is the login AO's SCM credentials act as on this provider and
+	// host, the account the agent posts with; empty when unknown.
+	Viewer string
 
 	// Error classifies a Fetched=false result, including a permanent not-found
 	// miss or a transient per-observation failure from a composite provider. It
@@ -93,7 +96,23 @@ type SCMObservation struct {
 
 	// Changed marks which semantic buckets changed compared with the DB snapshot.
 	Changed SCMChanged
+
+	// Trigger names what made the observer read this PR (SCMTrigger*), for
+	// latency telemetry. Empty when the observation came from elsewhere.
+	Trigger string `json:"-"`
 }
+
+// What made the SCM observer read a PR, reported as trigger on
+// ao.pr_feedback.delivered.
+const (
+	// SCMTriggerTick is the regular poll cadence.
+	SCMTriggerTick = "tick"
+	// SCMTriggerForcedReview is a poll asked for by an AO review submission.
+	SCMTriggerForcedReview = "forced_review"
+	// SCMTriggerSessionRefresh is an early refresh after a local command that
+	// probably changed the PR (gh pr merge, git push).
+	SCMTriggerSessionRefresh = "session_refresh"
+)
 
 // SCMChanged marks which semantic state buckets changed in the successful poll.
 type SCMChanged struct {
@@ -229,6 +248,10 @@ type SCMPRObservation struct {
 type SCMCIObservation struct {
 	// Summary is AO's normalized aggregate CI state: unknown, pending, passing, or failing.
 	Summary string
+	// Finished is Summary once every check has ended; empty when the provider leaves it to Checks.
+	Finished string
+	// NoChecks means the provider confirmed HeadSHA has no checks.
+	NoChecks bool
 	// HeadSHA is the commit SHA that the check data applies to.
 	HeadSHA string
 	// FailedFingerprint is a stable semantic signature of current failing checks.
@@ -301,6 +324,11 @@ type SCMCheckObservation struct {
 	LogTail string
 	// ProviderID is an opaque provider id used for follow-up provider calls.
 	ProviderID string
+	// CompletedAt is when the provider finished the check (a status context's
+	// createdAt); zero while running or when unknown. It feeds latency
+	// telemetry only, so it stays out of the CI hash (json:"-"): a re-run must
+	// not read as a CI change, and adding it left stored hashes unchanged.
+	CompletedAt time.Time `json:"-"`
 }
 
 // SCMReviewObservation carries normalized review-decision and review-thread facts.

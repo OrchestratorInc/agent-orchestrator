@@ -1,4 +1,4 @@
-import { Host, Menu, Section, Toggle } from "@expo/ui/swift-ui";
+import { Menu, Section, Toggle } from "@expo/ui/swift-ui";
 import { buttonStyle, controlSize, tint } from "@expo/ui/swift-ui/modifiers";
 import { startTransition } from "react";
 import type { EnvironmentPickerProps } from "./environment-picker.types";
@@ -8,6 +8,7 @@ import { machineMenuImage } from "./machine-menu-image";
 import { symbols } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { ALL_WORKER_ENVIRONMENTS, workerEnvironmentOptions } from "./worker-controls";
+import { InlineHost } from "./native-host";
 
 export type { EnvironmentPickerProps } from "./environment-picker.types";
 
@@ -27,7 +28,7 @@ export function EnvironmentPicker({ environments, selectedEnvironmentId, onSelec
 		startTransition(() => onSelectEnvironment(environmentId));
 	};
 	return (
-		<Host matchContents colorScheme={scheme}>
+		<InlineHost matchContents colorScheme={scheme}>
 			<Menu label="Switch machine" systemImage={symbols.devices.ios} modifiers={[buttonStyle("bordered"), controlSize("large"), tint(t.accent)]} testID="environment-picker">
 				<Section title="Machine">
 					{workerEnvironmentOptions(environments).map((option) => (
@@ -41,6 +42,6 @@ export function EnvironmentPicker({ environments, selectedEnvironmentId, onSelec
 					))}
 				</Section>
 			</Menu>
-		</Host>
+		</InlineHost>
 	);
 }

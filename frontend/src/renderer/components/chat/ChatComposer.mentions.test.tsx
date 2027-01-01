@@ -1,8 +1,11 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { $getRoot, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { chatDraftScopeKey } from "../../lib/chat-drafts";
+import { sendTextToChat } from "../../lib/chat-context-bus";
+import { chatDraftScopeKey, writeChatComposerText } from "../../lib/chat-drafts";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { readDraftMentions, writeDraftMentions } from "../../lib/chat-draft-mentions";
 import type { CloudCpMentionCandidates } from "../../lib/cloud-cp/types";
 import { useUiStore } from "../../stores/ui-store";
@@ -47,11 +50,16 @@ function renderComposer(props: Partial<Parameters<typeof ChatComposer>[0]> = {})
 	return { onSend, view, field: screen.getByLabelText("Message the agent") as HTMLElement };
 }
 
-/** Section headings and row labels, top to bottom, as the menu reads. */
+/** Row labels, top to bottom, as the menu reads. */
 function menuOutline(): string[] {
 	const listbox = screen.getByRole("listbox");
-	return [...listbox.querySelectorAll("[data-suggest-section], [role=option]")].map((node) =>
-		node.hasAttribute("data-suggest-section") ? `# ${node.textContent}` : (node.textContent ?? "").replace(/\s+/g, " ").trim());
+	return [...listbox.querySelectorAll("[role=option]")].map((node) => (node.textContent ?? "").replace(/\s+/g, " ").trim());
+}
+
+/** A bare @ opens the tree; → goes into People, its first entry highlighted. */
+async function openPeople(field: HTMLElement) {
+	await typeInLexicalEditor(field, "check with @");
+	await userEvent.keyboard("{ArrowRight}");
 }
 
 beforeEach(() => {
@@ -85,72 +93,61 @@ describe("the @ menu", () => {
 		const outline = menuOutline();
 		expect(outline.join("\n")).toContain("cart.ts");
 		expect(outline.join("\n")).not.toMatch(/Chen Wei|Checkout|Cara Diaz/);
-		expect(outline.filter((line) => line.startsWith("# "))).not.toContain("# In this session");
 		// Nor does it ask the control plane for people.
 		expect(source.onQuery).not.toHaveBeenCalledWith("c");
 	});
 
-	it("lists the session's people, teams, the workspace's people, then files, in that order", async () => {
+	it("puts People first on a bare @, ahead of Files", async () => {
 		const { field } = renderComposer({ mentions: mentions() });
 		await typeInLexicalEditor(field, "check with @");
 		const outline = menuOutline();
-		expect(outline.filter((line) => line.startsWith("# "))).toEqual([
-			"# In this session",
-			"# Teams",
-			"# People in Northwind",
-			"# Files",
-		]);
-		// Those here now come first and say so; the signed-in person is never offered.
-		expect(outline[1]).toContain("Chen Wei");
-		expect(outline[1]).toContain("Here now");
-		expect(outline[2]).toContain("Ben Ortiz");
-		expect(outline[2]).not.toContain("Here now");
-		expect(outline.join("\n")).not.toContain("Asha Rao");
-		// No team sizes and no "can't open" labels: everyone listed can open the session.
-		expect(outline.filter((line) => !line.startsWith("# ")).join("\n")).not.toMatch(/\d+ (people|person)|can't open/i);
+		expect(outline[0]).toMatch(/^People/);
+		expect(outline[1]).toMatch(/^Files/);
+		expect(screen.getAllByRole("option")[0]).toHaveAttribute("aria-expanded", "false");
 	});
 
-	it("names each section for screen readers as a group of its options", async () => {
+	it("lists the session's people, teams, then the workspace's people inside People", async () => {
 		const { field } = renderComposer({ mentions: mentions() });
-		await typeInLexicalEditor(field, "check with @");
-		const listbox = screen.getByRole("listbox");
-		const groups = within(listbox).getAllByRole("group");
-		expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["In this session", "Teams", "People in Northwind", "Files"]);
-		expect(within(within(listbox).getByRole("group", { name: "Teams" })).getAllByRole("option").map((option) => option.textContent)).toEqual([
+		await openPeople(field);
+		const outline = menuOutline();
+		// A back row, then those here now first; the signed-in person is never offered.
+		expect(outline.slice(1)).toEqual([
+			expect.stringContaining("Chen Wei"),
+			expect.stringContaining("Ben Ortiz"),
 			expect.stringContaining("Checkout"),
 			expect.stringContaining("Platform"),
+			expect.stringContaining("Cara Diaz"),
 		]);
+		expect(outline.join("\n")).not.toContain("Asha Rao");
+	});
+
+	it("labels no row: no section headings, no Here now, no team sizes", async () => {
+		const { field } = renderComposer({ mentions: mentions() });
+		await openPeople(field);
+		const listbox = screen.getByRole("listbox");
+		expect(within(listbox).queryAllByRole("group")).toEqual([]);
+		expect(listbox.textContent).not.toMatch(/Here now|In this session|\d+ (people|person)|can't open/i);
 	});
 
 	it("gives a guest only the people in the session, as the control plane answers for one", async () => {
 		const guest = { people: [{ userId: "u-chen", name: "Chen Wei", present: true, inSession: true }], teams: [] };
 		const { field } = renderComposer({ mentions: mentions({ candidates: guest, workspaceName: undefined }) });
-		await typeInLexicalEditor(field, "@");
-		const outline = menuOutline();
-		expect(outline.filter((line) => line.startsWith("# "))).toEqual(["# In this session", "# Files"]);
-		expect(outline.filter((line) => !line.startsWith("# ") && !line.includes("."))).toEqual([expect.stringContaining("Chen Wei")]);
+		await openPeople(field);
+		expect(menuOutline().slice(1)).toEqual([expect.stringContaining("Chen Wei")]);
 	});
 
-	it("offers only the people and teams the control plane returned", async () => {
+	it("leaves People out when the control plane returned no one", async () => {
 		const { field } = renderComposer({ mentions: mentions({ candidates: { people: [], teams: [] } }) });
 		await typeInLexicalEditor(field, "@");
-		expect(menuOutline().filter((line) => line.startsWith("# "))).toEqual(["# Files"]);
+		expect(menuOutline()[0]).toMatch(/^Files/);
+		expect(menuOutline().some((line) => line.startsWith("People"))).toBe(false);
 	});
 
-	it("shows at most five people under In this session", async () => {
+	it("shows at most five of the session's people", async () => {
 		const people = Array.from({ length: 8 }, (_, index) => ({ userId: `u-${index}`, name: `Person ${index}`, present: false, inSession: true }));
 		const { field } = renderComposer({ mentions: mentions({ candidates: { people, teams: [] } }) });
-		await typeInLexicalEditor(field, "@");
-		const outline = menuOutline();
-		const start = outline.indexOf("# In this session");
-		const next = outline.findIndex((line, index) => index > start && line.startsWith("# "));
-		expect(next - start - 1).toBe(5);
-	});
-
-	it("names the workspace generically when its name is unknown", async () => {
-		const { field } = renderComposer({ mentions: mentions({ workspaceName: undefined }) });
-		await typeInLexicalEditor(field, "@");
-		expect(menuOutline()).toContain("# People in this workspace");
+		await openPeople(field);
+		expect(menuOutline().slice(1)).toHaveLength(5);
 	});
 
 	it("narrows people and teams by what follows @, and reports the query", async () => {
@@ -168,7 +165,7 @@ describe("the @ menu", () => {
 		const { field } = renderComposer({ mentions: source });
 		await typeInLexicalEditor(field, "@src/auth/");
 		const outline = menuOutline();
-		expect(outline.some((line) => line.startsWith("# In this session") || line.startsWith("# Teams"))).toBe(false);
+		expect(outline.join("\n")).not.toMatch(/Chen Wei|Ben Ortiz|Checkout|Platform/);
 		await waitFor(() => expect(source.onQuery).toHaveBeenLastCalledWith(undefined));
 	});
 
@@ -183,7 +180,7 @@ describe("the @ menu", () => {
 	it("keeps files only, as before, without a mention source", async () => {
 		const { field } = renderComposer();
 		await typeInLexicalEditor(field, "@");
-		expect(menuOutline().some((line) => line.startsWith("# "))).toBe(false);
+		expect(menuOutline()).toEqual([expect.stringMatching(/^Files/)]);
 	});
 });
 
@@ -205,7 +202,7 @@ describe("mention chips", () => {
 
 	it.each(["{Enter}", "{Tab}"])("inserts the highlighted person's chip with %s", async (key) => {
 		const { field } = renderComposer({ mentions: mentions() });
-		await typeInLexicalEditor(field, "@");
+		await openPeople(field);
 		await userEvent.keyboard("{ArrowDown}");
 		await userEvent.keyboard(key);
 		expect(field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Ben Ortiz");
@@ -214,6 +211,7 @@ describe("mention chips", () => {
 	it("inserts a team chip by click; a team is mentioned like a person, with nothing asked", async () => {
 		const { field, onSend } = renderComposer({ mentions: mentions() });
 		await typeInLexicalEditor(field, "@");
+		fireEvent.click(within(screen.getByRole("listbox")).getByText("People"));
 		fireEvent.click(within(screen.getByRole("listbox")).getByText("Platform"));
 		expect(field.querySelector('[data-composer-token="team"]')).toHaveTextContent("Platform");
 		await typeInLexicalEditor(field, "heads up");
@@ -221,6 +219,50 @@ describe("mention chips", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
 		expect(onSend.mock.calls[0]![0]).toBe("@Platform heads up");
 		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "team", id: "t-platform", name: "Platform" }]);
+	});
+
+	it("replaces the live trigger range on pointer pick before the deferred snapshot runs", async () => {
+		const { field, onSend } = renderComposer({ mentions: mentions() });
+		await typeInLexicalEditor(field, "@");
+		fireEvent.click(within(screen.getByRole("listbox")).getByText("People"));
+		const benRow = within(screen.getByRole("listbox")).getByText("Ben Ortiz");
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, "B");
+		});
+		fireEvent.mouseDown(benRow);
+		fireEvent.click(benRow);
+		expect(field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Ben Ortiz");
+		expect(lexicalEditorText(field)).toBe("@Ben Ortiz ");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe("@Ben Ortiz");
+		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "person", id: "u-ben", name: "Ben Ortiz" }]);
+	});
+
+	it("rejects a stale pointer pick when the live trigger moved to a different key", async () => {
+		const candidates = {
+			people: [
+				{ userId: "u-alice", name: "Alice", present: true, inSession: true },
+				{ userId: "u-bob", name: "Bob", present: true, inSession: true },
+			],
+			teams: [],
+		};
+		const { field } = renderComposer({ mentions: mentions({ candidates }) });
+		await typeInLexicalEditor(field, "@A");
+		const aliceRow = within(screen.getByRole("listbox")).getByText("Alice");
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, " @B");
+		});
+		fireEvent.mouseDown(aliceRow);
+		fireEvent.click(aliceRow);
+		expect(field.querySelector("[data-composer-token]")).toBeNull();
+		expect(lexicalEditorText(field)).toBe("@A @B");
 	});
 
 	it("sends a message without chips as before, with no tokens", async () => {
@@ -274,9 +316,9 @@ describe("mention chips", () => {
 		await typeInLexicalEditor(first.field, "@che");
 		await userEvent.keyboard("{Enter}");
 		await typeInLexicalEditor(first.field, "hi");
-		expect(readDraftMentions(chatDraftScopeKey({ sessionId: "session-1", incarnation: "session-1" }))).toEqual([
+		await waitFor(() => expect(readDraftMentions(chatDraftScopeKey({ sessionId: "session-1", incarnation: "session-1" }))).toEqual([
 			{ kind: "person", id: "u-chen", name: "Chen Wei" },
-		]);
+		]));
 		first.view.unmount();
 		const second = renderComposer({ mentions: mentions(), draftSessionId: "session-1" });
 		await waitFor(() => expect(second.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei"));
@@ -289,7 +331,7 @@ describe("mention chips", () => {
 		await typeInLexicalEditor(first.field, "@che");
 		await userEvent.keyboard("{Enter}");
 		await typeInLexicalEditor(first.field, "hi");
-		expect(readDraftMentions(scope)).toHaveLength(1);
+		await waitFor(() => expect(readDraftMentions(scope)).toHaveLength(1));
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(first.onSend).toHaveBeenCalled());
 		await waitFor(() => expect(localStorage.getItem(`ao.chatDraftMentions:${scope}`)).toBeNull());
@@ -375,5 +417,168 @@ describe("a refused send with chips", () => {
 		first.unmount();
 		const second = renderComposer({ mentions: mentions(), draftSessionId: "session-refused" });
 		await waitFor(() => expect(second.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei"));
+	});
+
+	it("skips redundant localStorage writes for repeated empty mention lists", () => {
+		const scope = "mentions-empty-cache";
+		const removeSpy = vi.spyOn(window.localStorage, "removeItem");
+		const setSpy = vi.spyOn(window.localStorage, "setItem");
+		try {
+			writeDraftMentions(scope, []);
+			expect(removeSpy).toHaveBeenCalledTimes(1);
+			expect(setSpy).not.toHaveBeenCalled();
+			removeSpy.mockClear();
+			setSpy.mockClear();
+			writeDraftMentions(scope, []);
+			writeDraftMentions(scope, []);
+			expect(removeSpy).not.toHaveBeenCalled();
+			expect(setSpy).not.toHaveBeenCalled();
+		} finally {
+			removeSpy.mockRestore();
+			setSpy.mockRestore();
+		}
+	});
+
+	it("preserves pending debounced mentions when external text is added to the chat", async () => {
+		const sessionId = "session-add-to-chat-mentions";
+		const scope = chatDraftScopeKey({ sessionId, incarnation: sessionId });
+		const first = renderComposer({ mentions: mentions(), draftSessionId: sessionId });
+		await typeInLexicalEditor(first.field, "@che");
+		await userEvent.keyboard("{Enter}");
+		await typeInLexicalEditor(first.field, "check this");
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+		const cancelSpy = vi.spyOn(window, "cancelAnimationFrame");
+		try {
+			act(() => {
+				expect(sendTextToChat(sessionId, "quoted line")).toBe(true);
+			});
+			expect(readDraftMentions(scope)).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
+			expect(first.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei");
+			first.view.unmount();
+			expect(rafSpy).toHaveBeenCalled();
+			for (const result of rafSpy.mock.results) {
+				expect(cancelSpy).toHaveBeenCalledWith(result.value);
+			}
+		} finally {
+			rafSpy.mockRestore();
+			cancelSpy.mockRestore();
+		}
+	});
+});
+
+describe("mentioning another orchestrator", () => {
+	const BOTS = [{ id: "web", name: "Bo", look: "blue" }, { id: "docs", name: "Dee", look: "green" }];
+
+	it("lists the other orchestrators on a bare @ and narrows them as the name is typed", async () => {
+		const { field } = renderComposer({ bots: BOTS });
+		await typeInLexicalEditor(field, "ask @");
+		expect(menuOutline().slice(0, 2)).toEqual(["Bo", "Dee"]);
+		await typeInLexicalEditor(field, "de");
+		expect(menuOutline().join("\n")).toContain("Dee");
+		expect(menuOutline().join("\n")).not.toContain("Bo");
+	});
+
+	it("offers a bot whose name has a dot beside the files that match", async () => {
+		const { field } = renderComposer({ bots: [{ id: "api", name: "api.v2", look: "blue" }], filePaths: ["docs/api.v2.md"] });
+		await typeInLexicalEditor(field, "ask @api.v2");
+		await waitFor(() => expect(menuOutline().join("\n")).toContain("api.v2.md"));
+		expect(menuOutline()[0]).toBe("api.v2");
+	});
+
+	it("sends a picked bot beside the text, and nothing for a name that was only typed or pasted", async () => {
+		const { field, onSend } = renderComposer({ bots: BOTS });
+		await typeInLexicalEditor(field, "ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		await typeInLexicalEditor(field, "and quote \"@Dee\" too ");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue", at: 0 }]);
+	});
+
+	it("saves a picked bot when picking it leaves the text as it was", async () => {
+		const scope = chatDraftScopeKey({ sessionId: "session-bot-pick", incarnation: "session-bot-pick" });
+		const { field, view } = renderComposer({ bots: BOTS, draftSessionId: "session-bot-pick" });
+		await typeInLexicalEditor(field, "@Bo ");
+		await waitFor(() => expect(lexicalEditorText(field)).toBe("@Bo "));
+		await placeLexicalCaret(field, 3);
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		expect(lexicalEditorText(field)).toBe("@Bo ");
+		view.unmount();
+		expect(readDraftMentions(scope)).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue", at: 0 }]);
+	});
+
+	it("never turns a typed name into a second bot chip when a draft is restored", () => {
+		const scope = chatDraftScopeKey({ sessionId: "session-bot-restore", incarnation: "session-bot-restore" });
+		writeChatComposerText({ sessionId: "session-bot-restore", incarnation: "session-bot-restore" }, "quote @Bo and ask @Bo ");
+		writeDraftMentions(scope, [{ kind: "bot", id: "web", name: "Bo" }]);
+		const { field } = renderComposer({ bots: BOTS, draftSessionId: "session-bot-restore" });
+		expect(field.querySelectorAll('[data-composer-token="bot"]')).toHaveLength(1);
+		expect(lexicalEditorText(field)).toBe("quote @Bo and ask @Bo ");
+	});
+
+	it("restores a picked bot onto the name it was picked at, not a typed one before it", async () => {
+		const scope = chatDraftScopeKey({ sessionId: "session-bot-position", incarnation: "session-bot-position" });
+		const first = renderComposer({ bots: BOTS, draftSessionId: "session-bot-position" });
+		await typeInLexicalEditor(first.field, "quote @Bo and ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(first.field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		first.view.unmount();
+		expect(readDraftMentions(scope)).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue", at: 1 }]);
+		const { field } = renderComposer({ bots: BOTS, draftSessionId: "session-bot-position" });
+		const chip = field.querySelector('[data-composer-token="bot"]')!;
+		const before = document.createRange();
+		before.setStart(field, 0);
+		before.setEndBefore(chip);
+		expect(before.toString()).toContain("ask");
+	});
+
+	it("returns a message a bot refused to the box instead of holding it for retry", async () => {
+		const onSend = vi.fn().mockRejectedValue(new AoError("BOT_PAUSED", "Bo is paused."));
+		const { field } = renderComposer({ bots: BOTS, onSend, draftSessionId: "session-bot-refused" });
+		await typeInLexicalEditor(field, "ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		await userEvent.keyboard("{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Bo is paused.");
+		expect(lexicalEditorText(field)).toContain("ask @Bo");
+		expect(field).toHaveAttribute("contenteditable", "true");
+		expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+	});
+
+	it("refuses a staged file beside a bot before anything is sent", async () => {
+		const onSend = vi.fn();
+		const { field } = renderComposer({ onSend, bots: BOTS, onStageAttachments: vi.fn().mockResolvedValue([".ao/attachments/notes.txt"]) });
+		await typeInLexicalEditor(field, "ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] } });
+		await screen.findByRole("button", { name: "Remove notes.txt" });
+		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+		expect(await screen.findByText(/Files cannot be shared with another orchestrator/)).toBeTruthy();
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("stops offering to steer once a bot is picked", async () => {
+		useUiStore.setState({ chatFollowUpMode: "steer" });
+		const { field } = renderComposer({ bots: BOTS, onSteer: vi.fn(), willQueue: true, canSteer: true });
+		await typeInLexicalEditor(field, "ask ");
+		expect(screen.getByRole("button", { name: "Steer message" })).toBeInTheDocument();
+		await typeInLexicalEditor(field, "@Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument());
+		expect(screen.queryByRole("button", { name: /steer/i })).toBeNull();
+	});
+
+	it("queues rather than steers a message that mentions a bot", async () => {
+		const onSteer = vi.fn();
+		const { field, onSend } = renderComposer({ bots: BOTS, onSteer, willQueue: true, canSteer: true });
+		await typeInLexicalEditor(field, "ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSteer).not.toHaveBeenCalled();
 	});
 });

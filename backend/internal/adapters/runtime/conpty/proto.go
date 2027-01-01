@@ -5,14 +5,17 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"encoding/binary"
-	"fmt"
 	"math"
+	"slices"
 )
 
 const (
 	// Version 5 adds MsgControlReq; older hosts ignore it and replay as before.
-	conPTYHostProtocolVersion         = 5
+	// Version 6 adds MsgReplayEnd after every viewer's snapshot.
+	conPTYHostProtocolVersion         = 6
 	conPTYStyledOutputProtocolVersion = 2
 	// Older hosts ignore MsgWatchForegroundReq and would stream raw output.
 	conPTYForegroundProtocolVersion = 3
@@ -37,6 +40,7 @@ const (
 	MsgWatchTitleReq      byte = 0x0d // client -> host: empty; turns the connection into a title watcher
 	MsgTitleState         byte = 0x0e // host -> watcher: JSON TitlePayload, sent on change
 	MsgControlReq         byte = 0x0f // client -> host: empty; sent first, the connection gets no replay and no terminal output
+	MsgReplayEnd          byte = 0x10 // host -> viewer: empty; follows every snapshot, even an empty one
 )
 
 // JSON payload structs shared with later tasks (kept minimal).
@@ -53,6 +57,9 @@ type StatusPayload struct {
 	PID             int  `json:"pid"`
 	ExitCode        *int `json:"exitCode,omitempty"`
 	ProtocolVersion int  `json:"protocolVersion,omitempty"`
+	// Cols and Rows are the grid a viewer last gave the terminal. Hosts from before these fields never set them.
+	Cols int `json:"cols,omitempty"`
+	Rows int `json:"rows,omitempty"`
 }
 
 // ForegroundPayload is the MsgForegroundState body: the foreground process
@@ -81,16 +88,17 @@ type GetOutputReq struct {
 // It allocates a fresh slice of exactly 5+len(payload) bytes.
 // Returns an error if the payload exceeds the 4-byte length field capacity.
 func EncodeMessage(msgType byte, payload []byte) ([]byte, error) {
+	// The payload must fit both the wire field and the slice with its header.
+	const headerSize = 5
+	const maxPayload = min(math.MaxUint32, math.MaxInt-headerSize)
 	n := len(payload)
-	if n > math.MaxUint32 {
-		return nil, fmt.Errorf("conpty: payload too large (%d bytes, max %d)", n, math.MaxUint32)
+	if n > maxPayload {
+		return nil, errors.Errorf("conpty: payload too large (%d bytes, max %d)", n, maxPayload)
 	}
-	payloadLen := uint32(n) // safe: n <= math.MaxUint32 checked above
-	frame := make([]byte, 5+n)
-	frame[0] = msgType
-	binary.BigEndian.PutUint32(frame[1:5], payloadLen)
-	copy(frame[5:], payload)
-	return frame, nil
+	var header [headerSize]byte
+	header[0] = msgType
+	binary.BigEndian.PutUint32(header[1:], uint32(n))
+	return slices.Concat(header[:], payload), nil
 }
 
 // MessageParser is a streaming parser for the binary framing protocol.

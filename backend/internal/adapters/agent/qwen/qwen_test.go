@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1012,4 +1013,9 @@ cp "$input" ` + qwenShellQuote(out) + `
 			t.Fatalf("argv[%d] is %d bytes; Linux exec rejects arguments of %d bytes or more", i, len(arg), linuxMaxArgLen)
 		}
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, _, err := (&Plugin{}).LocateTranscript(context.Background(), ports.NativeSessionRef{NativeSessionID: "../escape", ConfigDir: t.TempDir()})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/qwen")
 }

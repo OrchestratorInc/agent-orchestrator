@@ -2,12 +2,9 @@ import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _props?: unknown) => undefined));
-const experiment = vi.hoisted(() => ({ cohort: 73 as number | undefined, killSwitchOff: false }));
 vi.mock("../../lib/telemetry", () => ({
 	captureRendererEvent: capture,
 	captureRendererEventOnUnload: vi.fn(() => true),
-	experimentCohort: () => experiment.cohort,
-	onboardingChatKillSwitchOff: () => experiment.killSwitchOff,
 }));
 vi.mock("../../lib/sentry", () => ({ captureOnboardingFailureToSentry: vi.fn() }));
 const route = vi.hoisted(() => ({ pathname: "/" }));
@@ -21,8 +18,6 @@ import { setAnalyticsOptedOut } from "../../lib/analytics-opt-out";
 import { notifyComposerSent } from "../../lib/guided-tour-signals";
 import { onboardingInProgress } from "../../lib/onboarding-flow";
 import { beginOnboardingRun, completeOnboardingRun, reportOnboardingProjectAdded, resetOnboardingTelemetryForTests } from "../../lib/onboarding-telemetry";
-import { closeIntroChat, getIntroChat } from "../../lib/intro-chat";
-import { resetOnboardingExperimentMemory } from "../../lib/onboarding-experiment";
 import { useUiStore } from "../../stores/ui-store";
 import { FirstTaskFunnel, landAfterSetup, noteAddProjectClosed, startFirstTaskFunnel } from "./FirstTaskFunnel";
 
@@ -237,69 +232,46 @@ describe("FirstTaskFunnel", () => {
 });
 
 describe("landAfterSetup", () => {
-	const exposures = () => capture.mock.calls.filter(([event]) => event === "ao.onboarding.experiment_exposed").map(([, props]) => props);
 	beforeEach(() => {
 		window.localStorage.clear();
-		resetOnboardingExperimentMemory();
-		closeIntroChat();
 		capture.mockClear();
-		experiment.cohort = 23;
-		experiment.killSwitchOff = false;
 		useUiStore.setState({ createProjectNonce: 0, projectCreationPending: false });
 	});
 
-	it("lands an install in the chat half of the split in the chat, and exposes it once", async () => {
-		const navigateHome = vi.fn(async () => undefined);
-		await landAfterSetup(navigateHome, { skipped: false, replay: false });
-		expect(navigateHome).toHaveBeenCalledOnce();
-		expect(getIntroChat().open).toBe(true);
+	it("lands a new install on New session, with the funnel waiting for a project", async () => {
+		const navigate = vi.fn(async (_to: "/" | "/new") => undefined);
+		await landAfterSetup(navigate, { skipped: false, replay: false });
+		expect(navigate).toHaveBeenCalledExactlyOnceWith("/new");
 		expect(useUiStore.getState().createProjectNonce).toBe(0);
-		expect(exposures()).toEqual([{ experiment: "chat_first", variant: "chat", assigned_by: "cohort" }]);
-		expect(JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null")).toMatchObject({ step: "project" });
-
-		// The chat is once per install: a second landing gets Add Project and no new exposure.
-		closeIntroChat();
-		await landAfterSetup(navigateHome, { skipped: false, replay: false });
-		expect(getIntroChat().open).toBe(false);
-		expect(useUiStore.getState().createProjectNonce).toBe(1);
-		expect(exposures()).toHaveLength(1);
+		const stored = JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null");
+		expect(stored).toMatchObject({ step: "project" });
+		expect(stored.addProjectOpen).toBeUndefined();
 	});
 
-	it("opens Add Project for control when the kill switch is off", async () => {
-		experiment.killSwitchOff = true;
-		await landAfterSetup(vi.fn(async () => undefined), { skipped: false, replay: false });
-		expect(getIntroChat().open).toBe(false);
-		expect(useUiStore.getState().createProjectNonce).toBe(1);
-		expect(exposures()).toEqual([{ experiment: "chat_first", variant: "control", assigned_by: "kill_switch" }]);
+	it("gives replays and installs with a project Home with Add Project", async () => {
+		const navigate = vi.fn(async (_to: "/" | "/new") => undefined);
+		await landAfterSetup(navigate, { skipped: false, replay: true });
+		await landAfterSetup(navigate, { skipped: false, replay: false, hasProject: true });
+		expect(navigate.mock.calls).toEqual([["/"], ["/"]]);
+		expect(useUiStore.getState().createProjectNonce).toBe(2);
 		expect(JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null")).toMatchObject({ step: "project", addProjectOpen: true, entry: "dialog" });
 	});
 
-	it("leaves replays and installs with a project out of the test", async () => {
-		await landAfterSetup(vi.fn(async () => undefined), { skipped: false, replay: true });
-		await landAfterSetup(vi.fn(async () => undefined), { skipped: false, replay: false, hasProject: true });
-		expect(getIntroChat().open).toBe(false);
-		expect(useUiStore.getState().createProjectNonce).toBe(2);
-		expect(exposures()).toEqual([]);
+	it("lands on Home without Add Project after an import added projects", async () => {
+		const navigate = vi.fn(async (_to: "/" | "/new") => undefined);
+		await landAfterSetup(navigate, { skipped: false, replay: false, hasProject: true, imported: true });
+		expect(navigate).toHaveBeenCalledExactlyOnceWith("/");
+		expect(useUiStore.getState().createProjectNonce).toBe(0);
+		const stored = JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null");
+		expect(stored).toMatchObject({ step: "project" });
+		expect(stored.addProjectOpen).toBeUndefined();
 	});
 
 	it("only goes Home after Skip setup", async () => {
-		const navigateHome = vi.fn(async () => undefined);
-		await landAfterSetup(navigateHome, { skipped: true, replay: false });
-		expect(navigateHome).toHaveBeenCalledOnce();
+		const navigate = vi.fn(async (_to: "/" | "/new") => undefined);
+		await landAfterSetup(navigate, { skipped: true, replay: false });
+		expect(navigate).toHaveBeenCalledExactlyOnceWith("/");
 		expect(useUiStore.getState().createProjectNonce).toBe(0);
 		expect(window.localStorage.getItem("ao.guidedTour")).toBeNull();
-		expect(exposures()).toEqual([]);
-	});
-
-	it("records a project added while the chat is open, not through Add Project, as the chat agent's", async () => {
-		workspaces.data = [];
-		await landAfterSetup(vi.fn(async () => undefined), { skipped: false, replay: false });
-		const view = render(<FirstTaskFunnel />);
-		workspaces.data = [project("app")];
-		view.rerender(<FirstTaskFunnel />);
-		const completed = capture.mock.calls.find(([event, props]) => event === "ao.onboarding.step_completed" && (props as { step: string }).step === "tour_project");
-		expect(completed?.[1]).toMatchObject({ entry: "chat_agent" });
-		// The chat was not on screen to see it, so the funnel ended it.
-		expect(getIntroChat().open).toBe(false);
 	});
 });

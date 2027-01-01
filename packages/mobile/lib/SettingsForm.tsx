@@ -1,4 +1,4 @@
-import { FieldGroup, Host, ListItem } from "@expo/ui";
+import { FieldGroup, ListItem } from "@expo/ui";
 import { Button, HStack, Image, Label, LabeledContent, Picker, ProgressView, RNHostView, Spacer, Text, Toggle, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityAddTraits,
@@ -20,6 +20,7 @@ import {
 	monospacedDigit,
 	pickerStyle,
 	scrollContentBackground,
+	scrollIndicators,
 	tag,
 	tint,
 	type ModifierConfig,
@@ -48,7 +49,9 @@ import {
 import { SYSTEM_GLASS_HEADER } from "./stackScreenOptions";
 import { appFont } from "./swiftUIFont";
 import { useTheme, useThemeState } from "./ThemeProvider";
+import { keyboardClearance } from "./keyboardClearance";
 import { rowIconWidth, space } from "./tokens";
+import { ScreenHost } from "./native-host";
 
 export { settingsIcons, type SettingsIconName, type SettingsOption, type SettingsTone } from "./SettingsForm.types";
 
@@ -66,11 +69,12 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 	const { scheme } = useThemeState();
 	const headerHeight = useHeaderHeight();
 	return (
-		<Host style={[styles.fill, { backgroundColor: t.bgBase }]} colorScheme={scheme}>
+		<ScreenHost style={[styles.fill, { backgroundColor: t.bgBase }]} colorScheme={scheme}>
 			<FieldGroup
 				testID={testID}
 				modifiers={[
 					scrollContentBackground("hidden"),
+					scrollIndicators("hidden"),
 					// Under iOS 26's clear bar the Form keeps clear of the bar itself,
 					// as the app's other pages under it do (useGlassBarInset), rather
 					// than waiting on the system's inset: measured on an iPhone, a page
@@ -87,6 +91,7 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 					// sat under the title and scrolling back up was undone by the next.
 					defaultScrollAnchorForRole("top", "initialOffset"),
 					background(t.bgBase),
+					keyboardClearance(),
 					// Every row's text in the app's family, scaled with Dynamic Type.
 					appFont("body"),
 					foregroundStyle(t.textPrimary),
@@ -95,7 +100,7 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 				{SYSTEM_GLASS_HEADER ? <BarSpace height={headerHeight + (leadsWithTitle(children) ? TITLED_BAR_SPACE_OFFSET : UNTITLED_BAR_SPACE_OFFSET)} /> : null}
 				{children}
 			</FieldGroup>
-		</Host>
+		</ScreenHost>
 	);
 }
 

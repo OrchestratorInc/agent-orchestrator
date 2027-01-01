@@ -1,13 +1,14 @@
 package opencode
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strconv"
 )
@@ -32,13 +33,13 @@ func NativeSessionFingerprint(ctx context.Context, db *sql.DB, sessionID string)
 	parts := map[string][]string{}
 	partRows, err := db.QueryContext(ctx, `SELECT message_id, data FROM part WHERE session_id = ?`, sessionID)
 	if err != nil {
-		return "", fmt.Errorf("opencode: read session parts: %w", err)
+		return "", errors.Errorf("opencode: read session parts: %w", err)
 	}
 	defer func() { _ = partRows.Close() }()
 	for partRows.Next() {
 		var message, data string
 		if err := partRows.Scan(&message, &data); err != nil {
-			return "", fmt.Errorf("opencode: read session parts: %w", err)
+			return "", errors.Errorf("opencode: read session parts: %w", err)
 		}
 		canonical, err := canonicalOpenCodeData(data, openCodeCopiedPartKeys)
 		if err != nil {
@@ -49,11 +50,11 @@ func NativeSessionFingerprint(ctx context.Context, db *sql.DB, sessionID string)
 	err = partRows.Err()
 	_ = partRows.Close()
 	if err != nil {
-		return "", fmt.Errorf("opencode: read session parts: %w", err)
+		return "", errors.Errorf("opencode: read session parts: %w", err)
 	}
 	messageRows, err := db.QueryContext(ctx, `SELECT id, time_created, data FROM message WHERE session_id = ?`, sessionID)
 	if err != nil {
-		return "", fmt.Errorf("opencode: read session messages: %w", err)
+		return "", errors.Errorf("opencode: read session messages: %w", err)
 	}
 	defer func() { _ = messageRows.Close() }()
 	var messages []string
@@ -64,7 +65,7 @@ func NativeSessionFingerprint(ctx context.Context, db *sql.DB, sessionID string)
 		var id, data string
 		var created int64
 		if err := messageRows.Scan(&id, &created, &data); err != nil {
-			return "", fmt.Errorf("opencode: read session messages: %w", err)
+			return "", errors.Errorf("opencode: read session messages: %w", err)
 		}
 		canonical, err := canonicalOpenCodeData(data, openCodeCopiedMessageKeys)
 		if err != nil {
@@ -84,7 +85,7 @@ func NativeSessionFingerprint(ctx context.Context, db *sql.DB, sessionID string)
 		messages = append(messages, hex.EncodeToString(sum[:]))
 	}
 	if err := messageRows.Err(); err != nil {
-		return "", fmt.Errorf("opencode: read session messages: %w", err)
+		return "", errors.Errorf("opencode: read session messages: %w", err)
 	}
 	if len(messages) == 0 {
 		return "", nil
@@ -105,7 +106,7 @@ func canonicalOpenCodeData(data string, drop []string) (string, error) {
 	dec.UseNumber()
 	var value any
 	if err := dec.Decode(&value); err != nil {
-		return "", fmt.Errorf("opencode: read stored session data: %w", err)
+		return "", errors.Errorf("opencode: read stored session data: %w", err)
 	}
 	if object, ok := value.(map[string]any); ok {
 		for _, key := range drop {

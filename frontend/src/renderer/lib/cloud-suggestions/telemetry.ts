@@ -11,8 +11,6 @@ export const CLOUD_SUGGESTION_EVENTS = {
 	snoozed: "ao.renderer.cloud_suggestion_snoozed",
 } as const;
 
-export type CloudSuggestionEvent = (typeof CLOUD_SUGGESTION_EVENTS)[keyof typeof CLOUD_SUGGESTION_EVENTS];
-
 const EVENT_NAMES = new Set<string>(Object.values(CLOUD_SUGGESTION_EVENTS));
 
 export function isCloudSuggestionEvent(event: string): boolean {

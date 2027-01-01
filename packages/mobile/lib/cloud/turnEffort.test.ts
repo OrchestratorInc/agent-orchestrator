@@ -44,6 +44,14 @@ describe("the cloud chat's effort", () => {
 });
 
 describe("a cloud chat turn's model and effort", () => {
+	it("stays on Grok's Auto, without another model's level", () => {
+		const grok: CloudChatModel[] = [
+			{ id: "default", displayName: "Auto", default: false },
+			{ id: "grok-4.7", displayName: "Grok 4.7", default: true, efforts: LEVELS, defaultEffort: "high" },
+		];
+		expect(cloudTurnSettings(grok, { harness: "grok", model: "default", currentModel: "default" }, {})).toEqual({ model: "default" });
+	});
+
 	it("carries the session's model and level when nothing is picked", () => {
 		expect(cloudTurnSettings(withSessionEffort(woken, launchedHigh, {}), launchedHigh, {})).toEqual({ model: "opus", reasoningEffort: "high" });
 	});
@@ -73,5 +81,18 @@ describe("a cloud chat turn's model and effort", () => {
 
 	it("carries neither for a session on the agent's defaults before its models are listed", () => {
 		expect(cloudTurnSettings([], { model: "", currentModel: "" }, {})).toEqual({});
+	});
+});
+
+describe("a cloud chat turn's Fast mode", () => {
+	const fast: CloudChatModel[] = [
+		{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
+		{ id: "haiku", displayName: "Haiku", default: false },
+	];
+	const session = { model: "opus", currentModel: "opus" };
+
+	it("is carried only on a model that has it", () => {
+		expect(cloudTurnSettings(fast, session, { fastMode: true })).toEqual({ model: "opus", fastMode: true });
+		expect(cloudTurnSettings(fast, session, { model: "haiku", fastMode: true })).toEqual({ model: "haiku" });
 	});
 });

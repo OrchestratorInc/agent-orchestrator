@@ -6,13 +6,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	_ "modernc.org/sqlite" // Register the driver for read-only native session validation.
 )
@@ -116,7 +116,7 @@ func validateNativeHistory(ctx context.Context, profile, id, workspace string) e
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("native history cannot be validated: %w", err)
+		return errors.Errorf("native history cannot be validated: %w", err)
 	}
 	return nil
 }

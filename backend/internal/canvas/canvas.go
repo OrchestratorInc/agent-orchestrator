@@ -136,8 +136,8 @@ const (
 )
 
 // FrameInput creates or updates a frame. A nil field keeps the frame's value;
-// a new frame needs Title, Width, Height and HTML, and without X and Y it is
-// placed to the right of the frames already on the canvas.
+// a new frame needs Title, Width, Height and HTML, and without X or Y the
+// canvas places it (nextPlace).
 type FrameInput struct {
 	ID     string
 	Title  *string
@@ -150,6 +150,10 @@ type FrameInput struct {
 	// from: the write is refused with ErrFrameChanged if the frame is gone
 	// or has moved past it.
 	BaseRevision *int
+	// PlaceIfNew ignores X and Y when this input creates the frame, so the
+	// canvas places it. Whether it does is decided here, under the store's
+	// lock, so a frame deleted just before the write is still placed.
+	PlaceIfNew bool
 }
 
 // Store reads and writes canvases under a data directory.
@@ -298,6 +302,10 @@ func (s *Store) Put(id domain.SessionID, inputs []FrameInput) (Doc, []string, er
 		if err != nil {
 			return Doc{}, nil, errors.Errorf("frames[%d]: %w", i, err)
 		}
+		// Stop a batch at the limit before placing more frames past it.
+		if len(doc.Frames) > MaxFrames {
+			return Doc{}, nil, errors.Errorf("%w: a canvas holds at most %d frames; delete some first", ErrInvalid, MaxFrames)
+		}
 		if html != nil {
 			pages[frame.ID] = *html
 		}
@@ -364,6 +372,9 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 	if in.BaseRevision != nil && (index < 0 || doc.Frames[index].Revision != *in.BaseRevision) {
 		return Frame{}, nil, errors.Errorf("%w: %q was written again since revision %d; reread it and redo the change", ErrFrameChanged, in.ID, *in.BaseRevision)
 	}
+	if index < 0 && in.PlaceIfNew {
+		in.X, in.Y = nil, nil
+	}
 	var frame Frame
 	if index >= 0 {
 		frame = doc.Frames[index]
@@ -414,7 +425,9 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 		if frame.ID == "" {
 			frame.ID = uniqueID(doc.Frames, slug(frame.Title))
 		}
-		frame.X, frame.Y = nextPlace(doc.Frames)
+		if in.X == nil || in.Y == nil {
+			frame.X, frame.Y = nextPlace(doc.Frames, frame.Width, frame.Height, in.X, in.Y)
+		}
 		// The canvas's count only grows, so a frame made again under a
 		// deleted one's id never reuses a revision a save was based on.
 		frame.Revision = doc.Revision
@@ -439,18 +452,117 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 	return frame, in.HTML, nil
 }
 
-// nextPlace is where a new frame without coordinates goes: on the top row of
-// the canvas, to the right of everything already there.
-func nextPlace(frames []Frame) (int, int) {
+// placementAspect is the shape of the view auto-placement keeps the board
+// fitting: the canvas follows the agent by fitting every frame in view, so the
+// best spot is the one that keeps the board most zoomed in at this aspect.
+const placementAspect = 1.6
+
+// placementTie is how close two spots' fit or area must be to count as equal.
+const placementTie = 0.995
+
+// placeSpot is one place a new frame could go, with what the board becomes.
+type placeSpot struct {
+	x, y      int
+	fit, area float64
+}
+
+// nextPlace chooses where a new frame without both coordinates goes. It tries the
+// spot to the right of each frame (tops aligned), below each frame (lefts
+// aligned), a new row under each frame and a new column after each, and drops
+// any that would overlap a frame or come within FrameGap of one. Of the rest it
+// takes the one that leaves the board needing the least zoom-out to fit a
+// placementAspect view; on a tie the smaller board wins, so holes fill first,
+// then the topmost, then the leftmost. Spots past MaxCoordinate are never
+// chosen. A coordinate the caller gave (fixedX or fixedY) holds every spot on
+// that line. The renderer's nextCanvasFramePlace mirrors this for a frame with
+// neither, so the skeleton shown while a frame is drawn sits where it lands.
+func nextPlace(frames []Frame, width, height int, fixedX, fixedY *int) (int, int) {
+	pin := func(x, y int) (int, int) {
+		if fixedX != nil {
+			x = *fixedX
+		}
+		if fixedY != nil {
+			y = *fixedY
+		}
+		return x, y
+	}
 	if len(frames) == 0 {
-		return 0, 0
+		return pin(0, 0)
 	}
-	right, top := frames[0].X+frames[0].Width, frames[0].Y
+	minX, minY := frames[0].X, frames[0].Y
+	maxRight, maxBottom := frames[0].X+frames[0].Width, frames[0].Y+frames[0].Height
 	for _, f := range frames[1:] {
-		right = max(right, f.X+f.Width)
-		top = min(top, f.Y)
+		minX = min(minX, f.X)
+		minY = min(minY, f.Y)
+		maxRight = max(maxRight, f.X+f.Width)
+		maxBottom = max(maxBottom, f.Y+f.Height)
 	}
-	return right + FrameGap, top
+	type point struct{ x, y int }
+	candidates := make([]point, 0, 2+4*len(frames))
+	seen := make(map[point]bool, cap(candidates))
+	add := func(x, y int) {
+		x, y = pin(x, y)
+		if x < -MaxCoordinate || x > MaxCoordinate || y < -MaxCoordinate || y > MaxCoordinate {
+			return
+		}
+		p := point{x, y}
+		if !seen[p] {
+			seen[p] = true
+			candidates = append(candidates, p)
+		}
+	}
+	add(maxRight+FrameGap, minY)
+	add(minX, maxBottom+FrameGap)
+	for _, f := range frames {
+		add(f.X+f.Width+FrameGap, f.Y)
+		add(f.X, f.Y+f.Height+FrameGap)
+		add(minX, f.Y+f.Height+FrameGap)
+		add(f.X+f.Width+FrameGap, minY)
+	}
+	var best *placeSpot
+	for _, c := range candidates {
+		if crowds(frames, c.x, c.y, width, height) {
+			continue
+		}
+		w := max(maxRight, c.x+width) - min(minX, c.x)
+		h := max(maxBottom, c.y+height) - min(minY, c.y)
+		spot := placeSpot{x: c.x, y: c.y, fit: max(float64(w)/placementAspect, float64(h)), area: float64(w) * float64(h)}
+		if best == nil || betterSpot(spot, *best) {
+			best = &spot
+		}
+	}
+	if best == nil {
+		// Every clear spot is past MaxCoordinate; apply refuses this one.
+		return pin(maxRight+FrameGap, minY)
+	}
+	return best.x, best.y
+}
+
+func betterSpot(a, b placeSpot) bool {
+	switch {
+	case a.fit < b.fit*placementTie:
+		return true
+	case b.fit < a.fit*placementTie:
+		return false
+	case a.area < b.area*placementTie:
+		return true
+	case b.area < a.area*placementTie:
+		return false
+	case a.y != b.y:
+		return a.y < b.y
+	}
+	return a.x < b.x
+}
+
+// crowds reports whether a w x h frame at x, y would overlap a frame or sit
+// closer than FrameGap to one.
+func crowds(frames []Frame, x, y, w, h int) bool {
+	for _, f := range frames {
+		if x < f.X+f.Width+FrameGap && x+w+FrameGap > f.X && y < f.Y+f.Height+FrameGap && y+h+FrameGap > f.Y {
+			return true
+		}
+	}
+	return false
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)

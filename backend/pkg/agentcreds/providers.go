@@ -180,15 +180,19 @@ var effortOrder = []string{"low", "medium", "high", "xhigh", "max"}
 //
 // The shape is {"supported": true, "low": {"supported": true}, ...}. A model
 // with "supported": false takes no effort setting, and callers must render no
-// control at all rather than a disabled or empty one.
+// control at all rather than a disabled or empty one. It gives an empty list,
+// and nil when the provider did not say.
 func supportedEfforts(raw map[string]json.RawMessage) []string {
 	if len(raw) == 0 {
 		return nil
 	}
 	var supported bool
 	if value, ok := raw["supported"]; ok {
-		if json.Unmarshal(value, &supported) != nil || !supported {
+		if json.Unmarshal(value, &supported) != nil {
 			return nil
+		}
+		if !supported {
+			return []string{}
 		}
 	}
 	efforts := make([]string, 0, len(effortOrder))

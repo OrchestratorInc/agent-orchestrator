@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -13,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -58,7 +58,7 @@ func Start(ctx context.Context, dataDir string, sink activitySink, logger *slog.
 	path := SocketPath(dataDir)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create fx Herdr directory: %w", err)
+		return nil, errors.Errorf("create fx Herdr directory: %w", err)
 	}
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -110,7 +110,7 @@ func removeStaleSocket(path string) error {
 		return err
 	}
 	if info.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf("fx Herdr path is not a Unix socket: %s", path)
+		return errors.Errorf("fx Herdr path is not a Unix socket: %s", path)
 	}
 	conn, dialErr := net.DialTimeout("unix", path, 150*time.Millisecond)
 	if dialErr == nil {
@@ -120,7 +120,7 @@ func removeStaleSocket(path string) error {
 	// Only connection refused proves a dead listener. Permission failures and
 	// timeouts must never authorize unlinking another process's live endpoint.
 	if !errors.Is(dialErr, syscall.ECONNREFUSED) {
-		return fmt.Errorf("probe fx Herdr socket: %w", dialErr)
+		return errors.Errorf("probe fx Herdr socket: %w", dialErr)
 	}
 	current, err := os.Lstat(path)
 	if err != nil {

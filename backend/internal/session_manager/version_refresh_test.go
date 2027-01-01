@@ -2,7 +2,9 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -179,5 +181,117 @@ func TestRetryVersionMoveHoldsPermitThroughStartup(t *testing.T) {
 	close(finish)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+type recordingRelauncher struct {
+	*recordingLauncher
+	stops bool
+	calls []domain.SessionID
+}
+
+func (r *recordingRelauncher) RestartForLaunchChange(_ context.Context, id domain.SessionID) (bool, error) {
+	r.calls = append(r.calls, id)
+	return r.stops, nil
+}
+
+func TestRefreshClaudeInChromeRestartsOpenClaudeChatsOnChange(t *testing.T) {
+	relauncher := &recordingRelauncher{recordingLauncher: &recordingLauncher{live: true}}
+	mgr, store, _ := newChatManager(t, relauncher)
+	seedChatResumeSession(store, domain.ActivityIdle)
+	// mer-1's project points Claude at a config with Claude in Chrome on; the
+	// daemon's own config has it off.
+	project := store.projects[string(chatTestProject)]
+	project.Config.Env = map[string]string{"CLAUDE_CONFIG_DIR": "/chrome-on"}
+	store.projects[string(chatTestProject)] = project
+	claude := store.sessions["mer-1"]
+	claude.Harness = domain.HarnessClaudeCode
+	store.sessions[claude.ID] = claude
+	plain := claude
+	plain.ID, plain.ProjectID = "plain", "other"
+	store.sessions[plain.ID] = plain
+	codex := claude
+	codex.ID, codex.Harness = "codex", domain.HarnessCodex
+	store.sessions[codex.ID] = codex
+	ended := claude
+	ended.ID, ended.IsTerminated = "ended", true
+	store.sessions[ended.ID] = ended
+
+	mode := domain.ClaudeInChromeFollow
+	mgr.SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode { return mode },
+		func(mode domain.ClaudeInChromeMode, env map[string]string, _ string) bool {
+			if mode != domain.ClaudeInChromeFollow {
+				return mode == domain.ClaudeInChromeOn
+			}
+			return env["CLAUDE_CONFIG_DIR"] == "/chrome-on"
+		})
+	ctx := context.Background()
+	mgr.RefreshClaudeInChrome(ctx)
+	mgr.RefreshClaudeInChrome(ctx)
+	if len(relauncher.calls) != 0 {
+		t.Fatalf("restarted %v before any change", relauncher.calls)
+	}
+
+	// Off changes only mer-1, which its project had on.
+	mode = domain.ClaudeInChromeOff
+	mgr.RefreshClaudeInChrome(ctx)
+	mgr.RefreshClaudeInChrome(ctx)
+	if !slices.Equal(relauncher.calls, []domain.SessionID{"mer-1", "mer-1"}) {
+		t.Fatalf("restarts = %v, want mer-1 tried again while it could not stop", relauncher.calls)
+	}
+	relauncher.stops = true
+	mgr.RefreshClaudeInChrome(ctx)
+	mgr.RefreshClaudeInChrome(ctx)
+	if len(relauncher.calls) != 3 {
+		t.Fatalf("restarts = %v, want none after mer-1 restarted", relauncher.calls)
+	}
+
+	// A chat first seen just after a change may have started under the old
+	// choice, so it restarts with the chats whose value changed.
+	late := plain
+	late.ID = "late"
+	store.sessions[late.ID] = late
+	relauncher.calls = nil
+	mode = domain.ClaudeInChromeOn
+	mgr.RefreshClaudeInChrome(ctx)
+	slices.Sort(relauncher.calls)
+	if !slices.Equal(relauncher.calls, []domain.SessionID{"late", "mer-1", "plain"}) {
+		t.Fatalf("restarts after On = %v, want late, mer-1 and plain", relauncher.calls)
+	}
+	if got := mgr.ClaudeInChromeProgress(); got.Restarted != 3 || got.Restarting != 0 || got.Open < 3 {
+		t.Fatalf("progress after On = %+v, want 3 restarted and none waiting", got)
+	}
+
+	// A chat that launched again is judged by that launch: mer-1 woke after
+	// its project stopped turning Claude in Chrome on.
+	mode = domain.ClaudeInChromeFollow
+	mgr.RefreshClaudeInChrome(ctx)
+	project.Config.Env = nil
+	store.projects[string(chatTestProject)] = project
+	mgr.forgetClaudeChatLaunch("mer-1")
+	relauncher.calls = nil
+	mgr.RefreshClaudeInChrome(ctx)
+	if len(relauncher.calls) != 0 {
+		t.Fatalf("restarted %v after mer-1 launched with the current choice", relauncher.calls)
+	}
+	mode = domain.ClaudeInChromeOn
+	mgr.RefreshClaudeInChrome(ctx)
+	slices.Sort(relauncher.calls)
+	if !slices.Equal(relauncher.calls, []domain.SessionID{"late", "mer-1", "plain"}) {
+		t.Fatalf("restarts after a relaunch = %v, want late, mer-1 and plain", relauncher.calls)
+	}
+
+	// A chat whose launch cannot be read when the choice changes restarts,
+	// since the change is recorded without it.
+	fresh := plain
+	fresh.ID = "fresh"
+	store.sessions[fresh.ID] = fresh
+	store.getProjectErr = errors.New("database is locked")
+	relauncher.calls = nil
+	mode = domain.ClaudeInChromeOff
+	mgr.RefreshClaudeInChrome(ctx)
+	slices.Sort(relauncher.calls)
+	if !slices.Equal(relauncher.calls, []domain.SessionID{"fresh", "late", "mer-1", "plain"}) {
+		t.Fatalf("restarts with an unreadable project = %v, want fresh, late, mer-1 and plain", relauncher.calls)
 	}
 }

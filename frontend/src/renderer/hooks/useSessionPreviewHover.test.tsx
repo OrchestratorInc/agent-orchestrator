@@ -21,6 +21,9 @@ function rect({ left, right, top, bottom }: typeof CARD) {
 
 const move = (x: number, y: number) => fireEvent.pointerMove(window, { clientX: x, clientY: y });
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+const pointAt = (element: Element) => {
+	document.elementFromPoint = () => element;
+};
 
 function openFirstRow() {
 	render(
@@ -81,6 +84,7 @@ describe("useSessionPreviewHover safe triangle", () => {
 	});
 
 	afterEach(() => {
+		Reflect.deleteProperty(document, "elementFromPoint");
 		resetSessionPreviewWarmth();
 		vi.restoreAllMocks();
 		vi.useRealTimers();
@@ -171,6 +175,114 @@ describe("useSessionPreviewHover safe triangle", () => {
 		fireEvent.pointerLeave(row, { clientX: -10, clientY: 40 });
 		fireEvent.pointerEnter(row, { clientX: 100, clientY: 40 });
 		wait(200);
+		expect(screen.getByTestId("card-a")).toBeInTheDocument();
+	});
+
+	it("keeps an open card on the row under the pointer while its list scrolls", () => {
+		render(
+			<div data-testid="list">
+				<Row id="a" />
+				<Row id="b" />
+			</div>,
+		);
+		const list = screen.getByTestId("list");
+		const rowA = screen.getByTestId("row-a");
+		const rowB = screen.getByTestId("row-b");
+		fireEvent.pointerEnter(rowA, { clientX: 100, clientY: 40 });
+		fireEvent.pointerMove(rowA, { clientX: 100, clientY: 40 });
+		wait(200);
+		expect(screen.getByTestId("card-a")).toBeInTheDocument();
+
+		// Row b slides under the still pointer: the card moves to it at once.
+		pointAt(rowB);
+		fireEvent.scroll(list);
+		expect(screen.getByTestId("card-b")).toBeInTheDocument();
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+
+		// The browser's hover update after the scroll is not a pointer move.
+		fireEvent.pointerLeave(rowA, { clientX: 100, clientY: 40, relatedTarget: rowB });
+		fireEvent.pointerEnter(rowB, { clientX: 100, clientY: 40 });
+		wait(1000);
+		expect(screen.getByTestId("card-b")).toBeInTheDocument();
+
+		// Between rows no card shows, and the next row under the pointer gets one.
+		pointAt(list);
+		fireEvent.scroll(list);
+		expect(screen.queryByTestId("card-b")).not.toBeInTheDocument();
+		pointAt(rowA);
+		fireEvent.scroll(list);
+		expect(screen.getByTestId("card-a")).toBeInTheDocument();
+
+		// Leaving the window straight after the scroll closes it, even while the list keeps scrolling.
+		fireEvent.pointerLeave(rowA, { clientX: -1, clientY: 40 });
+		fireEvent.pointerOut(document.documentElement);
+		fireEvent.scroll(list);
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+	});
+
+	it("opens nothing from cold while a list scrolls under a still pointer", () => {
+		render(
+			<div data-testid="list">
+				<Row id="a" />
+				<Row id="b" />
+			</div>,
+		);
+		const list = screen.getByTestId("list");
+		const rowB = screen.getByTestId("row-b");
+		fireEvent.pointerMove(list, { clientX: 100, clientY: 40 });
+		fireEvent.scroll(list);
+		fireEvent.pointerEnter(rowB, { clientX: 100, clientY: 40 });
+		wait(1000);
+		fireEvent.pointerMove(rowB, { clientX: 100, clientY: 40 });
+		wait(1000);
+		expect(screen.queryByTestId("card-b")).not.toBeInTheDocument();
+
+		fireEvent.pointerMove(rowB, { clientX: 102, clientY: 41 });
+		wait(200);
+		expect(screen.getByTestId("card-b")).toBeInTheDocument();
+	});
+
+	it("closes the card once its row scrolls out of the list under a pointer resting on the card", () => {
+		render(
+			<div data-testid="list">
+				<Row id="a" />
+			</div>,
+		);
+		const list = screen.getByTestId("list");
+		const rowA = screen.getByTestId("row-a");
+		fireEvent.pointerEnter(rowA, { clientX: 100, clientY: 40 });
+		fireEvent.pointerMove(rowA, { clientX: 100, clientY: 40 });
+		wait(200);
+		const card = screen.getByTestId("card-a");
+		let rowTop = 20;
+		vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+			if (this.dataset.testid === "list") return rect({ left: 0, right: 180, top: 0, bottom: 200 });
+			if (this.dataset.testid === "row-a") return rect({ left: 0, right: 180, top: rowTop, bottom: rowTop + 30 });
+			return rect(CARD);
+		});
+		pointAt(card);
+		fireEvent.scroll(list);
+		expect(screen.getByTestId("card-a")).toBeInTheDocument();
+		rowTop = -60;
+		fireEvent.scroll(list);
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+	});
+
+	it("keeps the card when an unrelated pane scrolls", () => {
+		render(
+			<>
+				<div data-testid="list">
+					<Row id="a" />
+				</div>
+				<div data-testid="chat" />
+			</>,
+		);
+		const rowA = screen.getByTestId("row-a");
+		fireEvent.pointerEnter(rowA, { clientX: 100, clientY: 40 });
+		fireEvent.pointerMove(rowA, { clientX: 100, clientY: 40 });
+		wait(200);
+		fireEvent.scroll(screen.getByTestId("chat"));
+		wait(1000);
 		expect(screen.getByTestId("card-a")).toBeInTheDocument();
 	});
 });

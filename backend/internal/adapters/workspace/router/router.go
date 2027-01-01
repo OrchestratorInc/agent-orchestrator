@@ -2,10 +2,9 @@ package router
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -237,7 +236,7 @@ func (w *Workspace) adapterForProject(ctx context.Context, projectID domain.Proj
 	if w.projects != nil && projectID != "" {
 		project, ok, err := w.projects.GetProject(ctx, string(projectID))
 		if err != nil {
-			return nil, fmt.Errorf("workspace router: project %q: %w", projectID, err)
+			return nil, errors.Errorf("workspace router: project %q: %w", projectID, err)
 		}
 		if ok && project.Kind.WithDefault() == domain.ProjectKindScratch {
 			if w.scratch == nil {

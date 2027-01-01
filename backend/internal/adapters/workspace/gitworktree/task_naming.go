@@ -2,11 +2,11 @@ package gitworktree
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -33,7 +33,7 @@ func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspacePr
 		for _, ref := range strings.Fields(string(out)) {
 			if remote, pushed := strings.CutPrefix(ref, "refs/remotes/"); pushed {
 				if _, ref, _ = strings.Cut(remote, "/"); ref == repo.Branch {
-					return info, fmt.Errorf("gitworktree: temporary task branch %s is already pushed", ref)
+					return info, errors.Errorf("gitworktree: temporary task branch %s is already pushed", ref)
 				}
 			} else {
 				ref = strings.TrimPrefix(ref, "refs/heads/")
@@ -67,7 +67,7 @@ candidates:
 		}
 		return renamed, err
 	}
-	return info, fmt.Errorf("gitworktree: no unused task branch for %q", branch)
+	return info, errors.Errorf("gitworktree: no unused task branch for %q", branch)
 }
 
 // RevertTaskBranch puts back the branches original held before a rename the

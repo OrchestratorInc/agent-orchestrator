@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudError } from "./errors";
 import { forgetCloudAccountCaches } from "./accountCaches";
-import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, MAX_STARTING_WAIT_MS, modelsRetryDelay, readSessionCatalog, releaseCatalogRefreshMs, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
+import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, MAX_STARTING_WAIT_MS, modelsRetryDelay, readSessionCatalog, releaseCatalogRefreshMs, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 
 const error = (code: string) => new CloudError("failed", { status: 503, code });
 
@@ -112,6 +112,21 @@ describe("a release catalog", () => {
 
 	it("is read again on desktop's schedule: 15s, doubling, at most five minutes", () => {
 		expect([1, 2, 3, 4, 5, 6, 9].map(releaseCatalogRefreshMs)).toEqual([15_000, 30_000, 60_000, 120_000, 240_000, 300_000, 300_000]);
+	});
+
+	it("fences an in-flight read when invalidated so an older answer never overwrites the cache", async () => {
+		let answerStale!: (value: unknown) => void;
+		const listAgentModels = vi.fn()
+			.mockImplementationOnce(() => new Promise((resolve) => { answerStale = resolve; }))
+			.mockResolvedValueOnce(account);
+		const client = { listAgentModels } as never;
+		const stale = agentModelCatalog(client, "i1", "agy");
+		invalidateAgentCatalog("i1", "agy");
+		await expect(agentModelCatalog(client, "i1", "agy")).resolves.toBe(account);
+		expect(listAgentModels).toHaveBeenCalledTimes(2);
+		answerStale(release);
+		await stale;
+		expect(cachedAgentCatalog("i1", "agy")).toBe(account);
 	});
 });
 
