@@ -7270,6 +7270,38 @@ func TestSpawn_FetchesRequestedBranchBeforeCreatingWorktree(t *testing.T) {
 	}
 }
 
+func TestSpawn_RequestedBranchLookupFailure(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fetchErr   error
+		requireNew bool
+		wantErr    error
+	}{
+		"unanswered lookup refuses the start":  {fetchErr: ports.ErrWorkspaceBranchNotFetched, wantErr: ports.ErrWorkspaceBranchNotFetched},
+		"a branch named as new still starts":   {fetchErr: ports.ErrWorkspaceBranchNotFetched, requireNew: true},
+		"any other fetch failure still starts": {fetchErr: errors.New("couldn't find remote ref")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _, ws := newManager()
+			cfg := testRoleAgents()
+			cfg.DefaultBranch = "main"
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Config: cfg}
+			ws.fetchFunc = func(_ context.Context, _ string, target ports.WorkspaceDefaultBranch) error {
+				if target.Branch == "feat/x" {
+					return tc.fetchErr
+				}
+				return nil
+			}
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "feat/x", RequireNewBranch: tc.requireNew})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Spawn = %v, want %v", err, tc.wantErr)
+			}
+			if created := ws.createCount > 0; created != (tc.wantErr == nil) {
+				t.Fatalf("worktree created = %v with err %v", created, err)
+			}
+		})
+	}
+}
+
 func TestSpawn_FetchesWorkspaceChildDefaultBranchesBeforeCreatingProject(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}

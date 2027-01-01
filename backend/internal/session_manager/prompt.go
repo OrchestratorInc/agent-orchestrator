@@ -58,11 +58,10 @@ type systemPromptConfig struct {
 	// Objective is an orchestrator's objective; ObjectiveFile is where its current text lives.
 	Objective     string
 	ObjectiveFile string
-	// ObjectiveRules is how a V2 orchestrator works toward it; stale ones were written for an earlier objective.
-	ObjectiveRules string
-	PRWatch        bool
-	// PRWatchLimit is how many different PRs it may watch at once.
-	PRWatchLimit int
+	// ObjectiveRules is how a V2 orchestrator works toward it. ObjectiveRulesFor names the earlier objective stale ones were written for.
+	ObjectiveRules    string
+	ObjectiveRulesFor string
+	PRWatch           bool
 	// BackgroundCI says PR event watches are on for this machine.
 	BackgroundCI bool
 	// TimeZone is the user's IANA zone name; empty omits the section.
