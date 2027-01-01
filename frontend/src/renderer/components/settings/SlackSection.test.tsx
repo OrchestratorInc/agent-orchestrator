@@ -28,7 +28,7 @@ vi.mock("../../lib/cloud-session", async (original) => ({ ...(await original<obj
 
 const state = "s".repeat(43);
 const authorization = { authorizeUrl: `https://slack.com/oauth/v2/authorize?state=${state}`, expiresAt: new Date(Date.now() + 600_000).toISOString() };
-const connection = { teamId: "T1", teamName: "Acme", reconnect: false, connectedAt: "2026-12-01T00:00:00Z" };
+const connection = { teamId: "T1", teamName: "Acme", slackUserId: "U1", reconnect: false, connectedAt: "2026-12-01T00:00:00Z" };
 const aria = { projectId: "p1", name: "Aria", state: "active", createdAt: "2026-12-01T00:00:00Z" };
 const showGlobalToast = vi.fn();
 

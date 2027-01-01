@@ -529,8 +529,9 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, "/slack"), options);
   }
 
-  authorizeSlack(orgId: string, options: RequestOptions = {}): Promise<SlackAuthorization> {
-    return this.request(this.orgPath(orgId, "/slack/authorize"), { method: "POST", signal: options.signal });
+  /** teamId is the workspace Slack's page should open for. */
+  authorizeSlack(orgId: string, options: RequestOptions & { teamId?: string } = {}): Promise<SlackAuthorization> {
+    return this.request(this.withQuery(this.orgPath(orgId, "/slack/authorize"), { teamId: options.teamId }), { method: "POST", signal: options.signal });
   }
 
   connectSlack(orgId: string, input: ConnectSlackInput, options: RequestOptions = {}): Promise<SlackConnectionResponse> {

@@ -13285,7 +13285,7 @@ export interface components {
         };
     };
     parameters: {
-        /** @description The Slack workspace meant. Needed to add a bot once the caller connected several; a disconnect without it is about the first connection. */
+        /** @description The Slack workspace meant. Needed to add a bot once the caller connected several; a disconnect without it is about the first connection, and an authorization without it lets them pick one on Slack's page. */
         SlackTeamId: string;
         /** @description The skill's folder name, one path segment. */
         SkillFolder: string;
@@ -16997,7 +16997,7 @@ export interface operations {
     disconnectSlack: {
         parameters: {
             query?: {
-                /** @description The Slack workspace meant. Needed to add a bot once the caller connected several; a disconnect without it is about the first connection. */
+                /** @description The Slack workspace meant. Needed to add a bot once the caller connected several; a disconnect without it is about the first connection, and an authorization without it lets them pick one on Slack's page. */
                 teamId?: components["parameters"]["SlackTeamId"];
             };
             header?: never;
@@ -17020,7 +17020,10 @@ export interface operations {
     };
     authorizeSlack: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The Slack workspace meant. Needed to add a bot once the caller connected several; a disconnect without it is about the first connection, and an authorization without it lets them pick one on Slack's page. */
+                teamId?: components["parameters"]["SlackTeamId"];
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -17118,7 +17121,7 @@ export interface operations {
     createSlackBot: {
         parameters: {
             query?: {
-                /** @description The Slack workspace meant. Needed to add a bot once the caller connected several; a disconnect without it is about the first connection. */
+                /** @description The Slack workspace meant. Needed to add a bot once the caller connected several; a disconnect without it is about the first connection, and an authorization without it lets them pick one on Slack's page. */
                 teamId?: components["parameters"]["SlackTeamId"];
             };
             header?: never;
@@ -17277,7 +17280,7 @@ export interface operations {
     createComputerSlackBot: {
         parameters: {
             query?: {
-                /** @description The Slack workspace meant. Needed to add a bot once the caller connected several; a disconnect without it is about the first connection. */
+                /** @description The Slack workspace meant. Needed to add a bot once the caller connected several; a disconnect without it is about the first connection, and an authorization without it lets them pick one on Slack's page. */
                 teamId?: components["parameters"]["SlackTeamId"];
             };
             header?: never;

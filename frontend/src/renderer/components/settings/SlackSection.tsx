@@ -31,7 +31,7 @@ function SlackWorkspaceRow({ orgId, connection, label }: { orgId: string; connec
 	const { client, ready, connectionKey, errorOf } = useSlack(orgId);
 	const queryClient = useQueryClient();
 	const [confirming, setConfirming] = useState(false);
-	const connect = useConnectSlack(orgId);
+	const connect = useConnectSlack(orgId, connection?.teamId);
 	const disconnect = useMutation({
 		mutationFn: (teamId: string) => client.disconnectSlack(orgId, teamId),
 		onMutate: () => connectionKey,
@@ -41,6 +41,7 @@ function SlackWorkspaceRow({ orgId, connection, label }: { orgId: string; connec
 			void queryClient.invalidateQueries({ queryKey: startedKey });
 			setConfirming(false);
 		},
+		onError: (_error, _teamId, startedKey) => queryClient.invalidateQueries({ queryKey: startedKey }),
 	});
 	const note = (): ReactNode => {
 		if (connect.error) return <span className="text-error" role="alert">{errorOf(connect.error)}</span>;
@@ -84,9 +85,9 @@ function SlackWorkspaceSection({ orgId, title, titleHidden }: { orgId: string; t
 		<SettingsSection title={title} titleHidden={titleHidden} sectionId="slack-workspace" grouped>
 			{!connectionQuery.data ? <LoadState ready={ready} error={errorOf(connectionQuery.error)} /> : (
 				<>
-					{connections.map((connection) => <SlackWorkspaceRow connection={connection} key={connection.teamId} label={connection.teamName} orgId={orgId} />)}
+					{connections.map((connection) => <SlackWorkspaceRow connection={connection} key={`${orgId}/${connection.teamId}`} label={connection.teamName} orgId={orgId} />)}
 					{connections.length === 0 || connectionQuery.data.canConnectMore ? (
-						<SlackWorkspaceRow key={JSON.stringify(connections)} label={t(connections.length === 0 ? "settings.slack.noWorkspace" : "settings.slack.anotherWorkspace")} orgId={orgId} />
+						<SlackWorkspaceRow key={JSON.stringify([orgId, connections])} label={t(connections.length === 0 ? "settings.slack.noWorkspace" : "settings.slack.anotherWorkspace")} orgId={orgId} />
 					) : null}
 				</>
 			)}
@@ -226,7 +227,7 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 	showRules?: boolean;
 }) {
 	const { t } = useTranslation();
-	const { client, scope, connections, errorOf } = useSlack(orgId);
+	const { client, scope, connectionQuery, connections, errorOf } = useSlack(orgId);
 	const queryClient = useQueryClient();
 	const [removing, setRemoving] = useState(false);
 	const { computer, place } = orchestrator;
@@ -251,6 +252,7 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 			await setBot(started, at, null);
 			add.reset();
 			change.reset();
+			reinstall.reset();
 			setRemoving(false);
 		},
 		onError: reread,
@@ -287,6 +289,7 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 		if (bot) return t(rules.channels ? "settings.slack.active" : "settings.slack.activeDirect", { team });
 		if (add.error) return <span className="text-error" role="alert">{errorOf(add.error)}</span>;
 		if (linkFirst) return linkFirst;
+		if (!connectionQuery.data) return connectionQuery.error ? <span className="text-error" role="alert">{errorOf(connectionQuery.error)}</span> : t("common.loading");
 		if (usable.length > 1) return t("settings.slack.addChoose", { name });
 		return connection ? t("settings.slack.addDescription", { name, team }) : t("settings.slack.connectFirst");
 	};
@@ -372,7 +375,7 @@ export function SlackSection({ orgId, orchestrator }: { orgId: string; orchestra
 			<SlackWorkspaceSection orgId={orgId} title={t("settings.slack.workspace")} />
 			<SettingsSection title={t("settings.slack.bot")} description={computer ? t("settings.slack.computerOff") : undefined} sectionId="slack-bot" grouped>
 				{botsQuery.data
-					? <SlackBotRow orgId={orgId} orchestrator={orchestrator} bot={place && botsQuery.data.bots.find((bot) => samePlace(bot, place))} showRules />
+					? <SlackBotRow key={orgId} orgId={orgId} orchestrator={orchestrator} bot={place && botsQuery.data.bots.find((bot) => samePlace(bot, place))} showRules />
 					: <LoadState ready={ready} error={errorOf(botsQuery.error)} />}
 			</SettingsSection>
 		</div>
@@ -412,7 +415,7 @@ export function SlackSettings({ titleHidden }: { titleHidden?: boolean }) {
 			{ready && (!bots || loading || discovering || computersError || rows.length > 0) ? (
 				<SettingsSection title={t("shell.orchestrators")} description={rows.some((row) => row.orchestrator.computer) ? t("settings.slack.computerOff") : undefined} sectionId="slack-orchestrators" grouped>
 					{!bots || loading ? <LoadState ready={ready} error={errorOf(botsQuery.error) ?? computersError} /> : rows.map(({ orchestrator, bot }) => (
-						<SlackBotRow key={`${orchestrator.place?.hostId ?? orchestrator.computer?.label ?? ""}/${orchestrator.place?.projectId ?? orchestrator.name}`} orgId={orgId} orchestrator={orchestrator} bot={bot} showWhere />
+						<SlackBotRow key={`${orgId}/${orchestrator.place?.hostId ?? orchestrator.computer?.label ?? ""}/${orchestrator.place?.projectId ?? orchestrator.name}`} orgId={orgId} orchestrator={orchestrator} bot={bot} showWhere />
 					))}
 					{bots && !loading && computersError ? <LoadState ready error={computersError} /> : null}
 					{bots && !loading && discovering ? <LoadState ready error={undefined} /> : null}

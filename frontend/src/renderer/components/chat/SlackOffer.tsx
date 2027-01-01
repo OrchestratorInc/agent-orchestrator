@@ -61,7 +61,7 @@ function SlackOfferCard({ here, title, body, onAdd, onDismiss }: { here: SlackHe
 	const { t } = useTranslation();
 	const { orgId, orchestrator, connections, bot, errorOf } = here;
 	const { computer, place } = orchestrator;
-	const connect = useConnectSlack(orgId);
+	const connect = useConnectSlack(orgId, connections[0]?.teamId);
 	const add = useAddSlackBot(orgId);
 	const linkFirst = computer && slackLinkFirst(t, computer);
 	const usable = connections.filter((one) => !one.reconnect);

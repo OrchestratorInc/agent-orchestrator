@@ -3696,6 +3696,8 @@ paths:
         answer then returns to the desktop app as
         ao-app://slack?code=...&state=... (or error=...&state=...), and
         connectSlack finishes it.
+      parameters:
+        - $ref: "#/components/parameters/SlackTeamId"
       responses:
         "201":
           description: The Slack page to open.
@@ -12276,7 +12278,8 @@ components:
       in: query
       description: >-
         The Slack workspace meant. Needed to add a bot once the caller connected
-        several; a disconnect without it is about the first connection.
+        several; a disconnect without it is about the first connection, and an
+        authorization without it lets them pick one on Slack's page.
       schema:
         type: string
     SkillFolder:

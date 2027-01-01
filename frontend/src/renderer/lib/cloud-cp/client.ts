@@ -352,8 +352,8 @@ export interface CloudCpClient {
 	revokeServiceKey(orgId: string, keyId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** The caller's own Slack connections in the organization, one per workspace. */
 	getSlackConnection(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackConnectionResponse>;
-	/** Starts connecting Slack: the page to open in a browser. */
-	authorizeSlack(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackAuthorization>;
+	/** Starts connecting Slack: the page to open in a browser, asking for the workspace teamId when given. */
+	authorizeSlack(orgId: string, teamId?: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackAuthorization>;
 	/** Finishes connecting Slack with what its page returned. */
 	connectSlack(orgId: string, body: CloudCpConnectSlackRequest, options?: CloudCpRequestOptions): Promise<CloudCpSlackConnectionResponse>;
 	disconnectSlack(orgId: string, teamId: string, options?: CloudCpRequestOptions): Promise<void>;
@@ -1356,7 +1356,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		revokeServiceKey: (orgId, keyId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}`, { signal: o?.signal }),
 		getSlackConnection: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/slack`, { signal: o?.signal }),
-		authorizeSlack: (orgId, o) => requestJson("POST", `/orgs/${seg(orgId)}/slack/authorize`, { signal: o?.signal }),
+		authorizeSlack: (orgId, teamId, o) => requestJson("POST", `/orgs/${seg(orgId)}/slack/authorize`, { query: { teamId }, signal: o?.signal }),
 		connectSlack: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/slack/connection`, { body, signal: o?.signal }),
 		disconnectSlack: (orgId, teamId, o) => requestVoid("DELETE", `/orgs/${seg(orgId)}/slack`, { query: { teamId }, signal: o?.signal }),
 		listSlackBots: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/slack/bots`, { signal: o?.signal }),

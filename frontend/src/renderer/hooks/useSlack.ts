@@ -44,12 +44,12 @@ export function samePlace(a: CloudCpSlackBotPlace, b: CloudCpSlackBotPlace) {
 	return a.projectId === b.projectId && a.hostId === b.hostId;
 }
 
-/** Opens Slack's page to connect a workspace. Slack answers SlackConnectHost. */
-export function useConnectSlack(orgId: string) {
+/** Opens Slack's page to connect a workspace, teamId when it is one to renew. Slack answers SlackConnectHost. */
+export function useConnectSlack(orgId: string, teamId?: string) {
 	const { client, scope } = useSlackScope(orgId);
 	return useMutation({
 		mutationFn: async () => {
-			const page = startSlackAttempt(await client.authorizeSlack(orgId), scope);
+			const page = startSlackAttempt(await client.authorizeSlack(orgId, teamId), scope);
 			await aoBridge.app.openExternal(page);
 		},
 	});
