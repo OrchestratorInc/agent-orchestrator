@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import type { CloudMe, CloudOrganization, CloudProject, CloudSession } from "./types";
 import { clearSessionPeople, useSessionPeople } from "./peopleStore";
 
+const forgetPages = vi.hoisted(() => vi.fn());
+vi.mock("./savedChats", () => ({ forgetCloudPages: forgetPages }));
+
 type Fn = Mock<(...args: any[]) => any>;
 const fixtures = vi.hoisted(() => ({
 	retrying: [] as Array<{ cancelled: () => boolean }>,
@@ -743,6 +746,7 @@ describe("CloudProvider", () => {
 		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
 		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
 		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(1);
+		expect(forgetPages).toHaveBeenCalledWith();
 		// With what the app kept across being closed while that account was signed in.
 		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u1");
 		await act(async () => { fixtures.accountChanged?.(null); await flush(); });
@@ -780,8 +784,10 @@ describe("CloudProvider", () => {
 	// for them to sign in again, and go only if someone else signs in instead.
 	it("keeps Cloud drafts through an expired session, for the same person only", async () => {
 		await mount();
+		forgetPages.mockClear();
 		await act(async () => { fixtures.accountChanged?.(null, { expired: true }); await flush(); });
 		expect(latest?.status).toBe("signed-out");
+		expect(forgetPages).toHaveBeenCalledWith();
 		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
 		await act(async () => { fixtures.accountChanged?.({ id: "u1", email: "u@example.com" }); await flush(); });
 		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();

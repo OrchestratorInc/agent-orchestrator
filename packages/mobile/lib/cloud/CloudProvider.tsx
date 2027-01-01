@@ -7,6 +7,8 @@ import { clearAccountHosts, syncAccountHosts } from "../accountHosts";
 import { shouldPoll } from "../appStatePoll";
 import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
+import { missingChats, missingShares } from "../../../shared/cloud/saved-chat";
+import { forgetCloudPages } from "./savedChats";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import { cloudAgentOffered } from "./agents";
 import { cloudBoardSaver, loadCloudBoard } from "./cloudBoard";
@@ -15,7 +17,7 @@ import { forgetAccountState } from "../forgetLocalState";
 import { collectPages, createCloudClient, requestOrgId, type CloudClient } from "./client";
 import { CLOUD_API_BASE_URL } from "./config";
 import { CloudAuthError, cloudErrorMessage } from "./errors";
-import { resolveOrganization } from "./org";
+import { resolveOrganization, selectActiveOrganization } from "./org";
 import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, registerCloudPushUntilTaken, unregisterCloudPush } from "./push";
@@ -357,6 +359,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (controller.signal.aborted || own !== generation.current) return;
 			sessionPages.current = pages;
 			const items = updates.reduce(withSession, listedSessions);
+			if ([...pages.values()].at(-1)?.page?.hasMore === false) forgetCloudPages(missingChats(current.id, items));
 			sessionsRef.current = live.current.sessions ? keepUnchanged(sessionsRef.current, items) : items;
 			live.current.sessions = true;
 			setSessions(sessionsRef.current);
@@ -444,6 +447,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const reading = loadSharedProjects(client, { activeOrgId: current.id, userId: meRef.current?.user.id, previous: sharedRef.current ?? undefined })
 			.then((read) => {
 				if (own !== generation.current) return;
+				forgetCloudPages(missingShares(read.projects.flatMap(project => project.sessions.map(s => ({ orgId: project.orgId, id: s.id })))));
 				sharedRef.current = keepUnchanged(sharedRef.current, read);
 				setShared(sharedRef.current);
 				setSharedError(null);
@@ -483,6 +487,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		try {
 			const nextMe = await client.getMe();
 			if (own !== generation.current) return;
+			const active = selectActiveOrganization(nextMe);
+			forgetCloudPages(([, , org, , shared]) => !shared && org !== active?.id);
 			const nextOrg = await resolveOrganization(client, nextMe);
 			if (own !== generation.current) return;
 			await draftsCleared.current;
@@ -572,6 +578,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const previous = adopted.current;
 		const person = next ?? expired ?? null;
 		adopted.current = person;
+		if (!next || (previous && previous.id !== next.id)) forgetCloudPages();
+		else if (!previous) forgetCloudPages(([, user]) => user !== next.id);
 		// So does what the app kept across being closed while it was signed in
 		// (the New task draft, Cloud review comments, the last screen).
 		if (previous && previous.id !== person?.id) draftsCleared.current = Promise.all([forgetCloudDrafts(), forgetAccountState(previous.id)]).then(() => {}, () => {});
@@ -695,6 +703,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (now === "signed-in" || now === "refreshing") syncCloudPush();
 			throw new CloudPushRemovalError({ expired: expired || now === "expired" });
 		}
+		await forgetCloudPages();
 		await signOutOfAccount();
 		await clearAccountHosts().catch(() => {});
 	}, [client, syncCloudPush]);

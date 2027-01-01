@@ -125,3 +125,19 @@ describe("a Cloud chat kept for a reopen", () => {
 		}
 	});
 });
+
+it("keeps only safe message fields and rejects damaged, mismatched and oversized saved history", async () => {
+	const { savedChatPage, readSavedChat } = await import("../../../shared/cloud/saved-chat");
+	const message = { kind: "message", id: "m", sequence: 1, revision: 1, turnId: "t", role: "user", origin: "human",
+		text: "The prompt", createdAt: at(1), streaming: true, files: [{ url: "private" }] } as const;
+	const request = { kind: "activity", activityKind: "user_input", status: "pending", answer: "private" } as const;
+	const input = { sessionId: "s", harness: "codex", items: [message, request, { ...message, text: "password=private" }] };
+	const saved = savedChatPage(input);
+	expect(JSON.stringify(saved)).not.toContain("private");
+	expect(saved.items).toMatchObject([{ id: "m", streaming: false }]);
+	expect(readSavedChat(saved, "s")).toEqual(saved);
+	expect(readSavedChat(saved, "other")).toBeUndefined();
+	expect(readSavedChat({ ...saved, items: [null] }, "s")).toBeUndefined();
+	expect(readSavedChat({ ...saved, items: [...saved.items, ...saved.items] }, "s")).toBeUndefined();
+	expect(savedChatPage({ ...input, items: [{ ...message, text: "word ".repeat(80_000) }] }).items).toEqual([]);
+});

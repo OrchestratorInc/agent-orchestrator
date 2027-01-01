@@ -155,7 +155,7 @@ async function readSavedFile(file: File, key: string, encryptionKey: AESEncrypti
 		const plain = await aesDecryptAsync(AESSealedData.fromCombined(await file.bytes()), encryptionKey, boundTo(key));
 		const saved = JSON.parse(new TextDecoder().decode(plain)) as Partial<Saved>;
 		const page = saved.page;
-		return saved.v === 2 && typeof saved.savedAt === "number" && now - saved.savedAt < SAVED_PAGE_KEEP_MS
+		return saved.v === 2 && typeof saved.savedAt === "number" && saved.savedAt <= now && now - saved.savedAt < SAVED_PAGE_KEEP_MS
 			&& page && Array.isArray(page.items) && Array.isArray(page.turns) ? page : null;
 	} catch {
 		return null;
@@ -407,6 +407,9 @@ export function createConversationSaver(
 		forget(machines: readonly string[] | null): Promise<void> {
 			forgetSavedChatMachines(machines);
 			const matches = (key: string) => machines === null || machines.some((machine) => key.startsWith(`${machine}/`));
+			return this.removeWhere(matches, machines === null);
+		},
+		removeWhere(matches: (key: string) => boolean, all = false): Promise<void> {
 			for (const [key, timer] of [...timers]) {
 				if (!matches(key)) continue;
 				clearTimeout(timer);
@@ -414,7 +417,7 @@ export function createConversationSaver(
 			}
 			for (const key of [...pending.keys()]) if (matches(key)) pending.delete(key);
 			for (const key of [...lastWrite.keys()]) if (matches(key)) lastWrite.delete(key);
-			const removal = chain.then(() => remove(matches, machines === null));
+			const removal = chain.then(() => remove(matches, all));
 			chain = removal.catch(() => {});
 			return removal;
 		},

@@ -189,7 +189,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const ownPlan = useCloudPlan(client, ownOrgId);
 	const orgRole = isShared ? undefined : (orgId === org?.id ? org : cloud.me?.organizations.find((item) => item.id === orgId))?.role;
 	const conversation = useCloudConversation({
-		client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id,
+		client, orgId, sessionId, initial: listed, accountId: cloud.account?.id, shared: isShared, active: focused && status === "ready", viewerUserId: cloud.me?.user.id,
 		managesOrg: orgRole === "owner" || orgRole === "admin",
 		entitled: ownPlan?.summary?.entitled === true,
 	});
@@ -260,7 +260,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	useWakeOnCredits(runsOnCredits(ownPlan?.summary), limitRefused, conversation.retryWake);
 	useCloudPlanWatch(client, ownOrgId, watchPlan);
 	const snapshot = conversation.snapshot;
-	const startup = useCloudStartup(session, snapshot);
+	const startup = useCloudStartup(conversation.saved ? null : session, snapshot);
 	// Which message runs (the only one Stop acts on) and which the worker takes next, from the control plane's record.
 	const turnLifecycle = useMemo(() => session && snapshot ? cloudTurnLifecycle(session, snapshot.turns) : undefined, [session, snapshot]);
 	const [view, setView] = useState<SessionView | null>(null);
@@ -991,6 +991,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}, [sessions, sharedProject]);
 
 	if (status === "signed-out") return <CloudSignIn />;
+	if (!session && conversation.saved && snapshot) {
+		return <CloudChatScope value><ChatTimeline snapshot={snapshot} underHeader={headerOverlap}
+			loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false}
+			onDecide={decide} onResolveInput={resolveInput} /></CloudChatScope>;
+	}
 	// Cloud failed before it chose an organization: no session can load, so its
 	// own error, with Retry, rather than a session that never arrives.
 	if (status === "error" && !org) {
@@ -1022,7 +1027,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const startingAgentName = timelineStartup?.visible && !startup?.failed ? startup?.agentName : undefined;
 	// One notice, in the order the desktop shows them (the shared model): Paused
 	// or Waking up is never hidden by a failure, which the chat's checklist shows.
-	const sessionNotice = cloudSessionNotice(session, { wake: wake.phase, checklistShowsWorkspaceFailure: checklist });
+	const sessionNotice = conversation.saved ? undefined : cloudSessionNotice(session, { wake: wake.phase, checklistShowsWorkspaceFailure: checklist });
 	// The agent is on its way (waking, being created, starting, or retrying its
 	// start): as on the desktop, the composer shimmers and says a message waits
 	// for it, rather than a banner over the conversation.

@@ -462,3 +462,18 @@ describe("pages older builds kept in AsyncStorage", () => {
 		expect([...stored.keys()]).toEqual(["ao.chat.draft.host.a/s"]);
 	});
 });
+
+it("removes Cloud pages after an in-flight write and cancels pending pages without touching paired chats", async () => {
+	const { chatPageKey, matchesChat } = await import("../../../shared/cloud/saved-chat");
+	const key = chatPageKey("https://example.test", "viewer", "org", "first", false);
+	const pending = chatPageKey("https://example.test", "viewer", "org", "second", true);
+	const saver = createConversationSaver();
+	await save("host.a/chat", page("paired"));
+	saver.schedule(key, page("first"));
+	const writing = saver.flush();
+	saver.schedule(pending, page("second"));
+	await saver.removeWhere(candidate => matchesChat(candidate, () => true));
+	await writing;
+	await saver.flush();
+	expect(savedKeys()).toEqual(["host.a/chat"]);
+});
