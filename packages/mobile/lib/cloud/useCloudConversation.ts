@@ -8,6 +8,7 @@ import { shouldPoll } from "../appStatePoll";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "../chat/turnRetry";
 import type { BotMention } from "../chat/botMentions";
 import type { ChatExcerpt, ConversationSnapshot, InputResponse } from "../chat/types";
+import { keepUnchanged, useKeepUnchanged } from "../keepUnchanged";
 import { isCloudAgent } from "./agents";
 import { useShownCloudChat } from "./chatBranches";
 import type { CloudClient } from "./client";
@@ -321,7 +322,7 @@ export function useCloudConversation(input: {
 	// them read-only and their turns run with them, as on the desktop.
 	const viewerUserId = live?.you || input.viewerUserId;
 	const settingsLocked = live ? !live.canConfigure : Boolean(session?.createdByUserId) && session?.createdByUserId !== viewerUserId && !input.managesOrg;
-	const lockedSettings = useMemo(() => settingsLocked ? fromSessionChatSettings(live?.chatSettings) : undefined, [live, settingsLocked]);
+	const lockedSettings = useKeepUnchanged(settingsLocked ? fromSessionChatSettings(live?.chatSettings) : undefined);
 	// The settings Cloud took from this phone, until the live state is read again.
 	const [taken, setTaken] = useState<{ live: CloudSessionLive; settings: CloudSessionChatSettings }>();
 	const canConfigure = live?.canConfigure === true;
@@ -482,7 +483,7 @@ export function useCloudConversation(input: {
 			const { session: next } = await client.getSession(orgId, sessionId);
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
 			sessionApplied.current = ticket;
-			setSession(next);
+			setSession((current) => keepUnchanged(current, next));
 			setError(null);
 		} catch (cause) {
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
@@ -570,12 +571,11 @@ export function useCloudConversation(input: {
 			if (streamingRef.current && Date.now() - lastPoll.current < EVENT_SAFETY_POLL_MS) return;
 			void loadEvents();
 		}, EVENT_POLL_MS);
-		const rows = setInterval(() => { if (shouldPoll(AppState.currentState)) void loadSession(); }, SESSION_POLL_MS);
 		const presence = setInterval(() => {
 			if (shouldPoll(AppState.currentState)) void client.touchPresence(orgId, sessionId).catch(() => {});
 		}, PRESENCE_MS);
 		void client.touchPresence(orgId, sessionId).catch(() => {});
-		return () => { clearInterval(events); clearInterval(rows); clearInterval(presence); };
+		return () => { clearInterval(events); clearInterval(presence); };
 	}, [active, client, loadEvents, loadSession, orgId, sessionId]);
 
 	useEffect(() => {
@@ -660,8 +660,8 @@ export function useCloudConversation(input: {
 	// is read more often, so the chat takes messages as soon as it connects.
 	const startingNow = Boolean(session && !session.isTerminated && !session.runtimeConnected && cloudWakeOnOpen(session) === "nudge");
 	useEffect(() => {
-		if (!active || !orgId || !startingNow) return;
-		const rows = setInterval(() => { if (shouldPoll(AppState.currentState)) void loadSession(); }, SESSION_STARTING_POLL_MS);
+		if (!active || !orgId) return;
+		const rows = setInterval(() => { if (shouldPoll(AppState.currentState)) void loadSession(); }, startingNow ? SESSION_STARTING_POLL_MS : SESSION_POLL_MS);
 		return () => clearInterval(rows);
 	}, [active, loadSession, orgId, startingNow]);
 
