@@ -195,8 +195,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const sharedRole = liveRole === "viewer" || liveRole === "editor" ? liveRole : where.access?.role;
 	// Only an editor writes to the agent. Until the role is read, the composer
 	// stays locked, as the desktop's waits for the session's live role.
-	const readOnly = isShared && sharedRole !== "editor";
-	const accessLabel = isShared ? sharedAccessLabel({ ...where.access, ...(sharedRole ? { role: sharedRole } : {}) }) : undefined;
+	const readOnly = conversation.accessDenied || (isShared && sharedRole !== "editor");
+	const accessLabel = isShared && !conversation.accessDenied ? sharedAccessLabel({ ...where.access, ...(sharedRole ? { role: sharedRole } : {}) }) : undefined;
 	// The lock on talking to the agent while someone else has the session open
 	// (the desktop's composer lease); nothing at all while this person is alone.
 	const lease = useComposerLease({ client, orgId, sessionId, userId: me, live, canWrite: !readOnly && conversation.session?.isTerminated !== true });
@@ -212,7 +212,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const listedWriter = live ? undefined : listedWriterPlaceholder(present, me);
 	// Fresh on every visit, and there for a session opened from a link before
 	// any list read it; only a shared session has people to read.
-	const peopleShared = isShared || listedPeople !== undefined;
+	const peopleShared = !conversation.accessDenied && (isShared || listedPeople !== undefined);
 	useEffect(() => {
 		if (!focused || status !== "ready" || !orgId || !peopleShared) return;
 		void readSessionPeople(client, new Map([[orgId, [sessionId]]]));
