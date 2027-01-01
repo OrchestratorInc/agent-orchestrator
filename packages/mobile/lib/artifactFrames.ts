@@ -32,6 +32,15 @@ const frames = new Map<string, Cached>();
 const displays = new Map<string, Display>();
 const runtime = Date.now();
 const fallbackImages = new Map<string, File & { id: string }>();
+type GalleryImage = File & {
+	id: string;
+	listedVersion: string | undefined;
+	revoked: boolean;
+	ratio?: number;
+	views: Map<symbol, () => void>;
+};
+const MAX_GALLERY_IMAGES = 256;
+const galleryImages = new Map<string, GalleryImage>();
 let pressure = 0;
 const listeners = new Set<() => void>();
 const scopes = new WeakMap<ArtifactsBackend, number>();
@@ -97,6 +106,58 @@ export function fallbackImageKey(key: string, file: File) {
 	return entry.id;
 }
 
+function trimGallery(keep?: GalleryImage) {
+	if (galleryImages.size <= MAX_GALLERY_IMAGES) return;
+	for (const [key, image] of galleryImages) {
+		if (image !== keep && !image.views.size) galleryImages.delete(key);
+		if (galleryImages.size <= MAX_GALLERY_IMAGES) return;
+	}
+}
+
+export function galleryImage(backend: ArtifactsBackend, sessionId: string, file: SessionArtifact, request: string, cachedOnly: boolean) {
+	const key = JSON.stringify([backend.key, sessionId, file.path, request]) + "\n" + version(file);
+	const previous = galleryImages.get(key);
+	if (cachedOnly && !previous?.ratio) return;
+	const image: GalleryImage = previous ?? {
+		backend, sessionId, path: file.path, id: `gallery-${runtime}-${++nextScope}`,
+		listedVersion: file.size > 0 ? version(file) : undefined, revoked: false, views: new Map(),
+	};
+	galleryImages.delete(key);
+	galleryImages.set(key, image);
+	trimGallery(image);
+	return image;
+}
+
+export function galleryImageState(image: GalleryImage | undefined, view: symbol) {
+	if (!image || image.revoked) return "unavailable";
+	const paths = lists.get(listKey(image.backend, image.sessionId))?.paths;
+	const listed = paths?.get(image.path);
+	if (listed === null || (paths && image.listedVersion && listed !== image.listedVersion)) return "unavailable";
+	if (image.ratio) return "loaded";
+	return image.views.keys().next().value === view ? "ready" : "waiting";
+}
+
+export function watchGalleryImage(image: GalleryImage, view: symbol, notify: () => void) {
+	image.views.set(view, notify);
+	return () => {
+		image.views.delete(view);
+		if (!image.ratio) image.views.values().next().value?.();
+		trimGallery();
+	};
+}
+
+export function galleryImageLoaded(image: GalleryImage, width: number, height: number) {
+	if (image.revoked || image.ratio) return;
+	image.ratio = width > 0 && height > 0 ? width / height : 1;
+	image.views.forEach((notify) => notify());
+}
+
+function revokeGalleryImage(key: string, image: GalleryImage) {
+	galleryImages.delete(key);
+	image.revoked = true;
+	image.views.forEach((notify) => notify());
+}
+
 export function trimFrames() {
 	pressure++;
 	fallbackImages.clear();
@@ -137,6 +198,11 @@ function dropLive(display: Display, start: Start) {
 
 function invalidate(matches: (file: File, dependencies: Dependencies | undefined, key: string) => boolean, mode: "remove" | "clear" | ((path: string) => boolean)) {
 	let changed = false;
+	for (const [key, file] of galleryImages) {
+		if (!matches(file, undefined, key)) continue;
+		if (mode === "remove" && lists.has(listKey(file.backend, file.sessionId))) continue;
+		revokeGalleryImage(key, file);
+	}
 	for (const [key, file] of fallbackImages) if (matches(file, undefined, key)) fallbackImages.delete(key);
 	for (const [key, file] of frames) {
 		if (!matches(file, file.dependencies, key)) continue;
@@ -194,7 +260,12 @@ export function retainFrameList(backend: ArtifactsBackend, sessionId: string) {
 	lists.set(key, list);
 	return () => {
 		list.users--;
-		if (!list.users && lists.get(key) === list) lists.delete(key);
+		if (!list.users && lists.get(key) === list) {
+			lists.delete(key);
+			for (const [id, image] of galleryImages) {
+				if (image.backend.key === backend.key && image.sessionId === sessionId) revokeGalleryImage(id, image);
+			}
+		}
 	};
 }
 
@@ -256,7 +327,11 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 			const list = lists.get(key);
 			if (list) list.paths = paths;
 			const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
-			invalidate((file) => scoped(file) && !paths.has(file.path), "clear");
+			invalidate((file) => {
+				if (!scoped(file)) return false;
+				if ("listedVersion" in file) return !!file.listedVersion && paths.get(file.path) !== file.listedVersion;
+				return !paths.has(file.path);
+			}, "clear");
 			invalidate((file, dependencies) => scoped(file) && !!dependencies && [...dependencies].some((path) => !paths.has(path)), (path) => !paths.has(path));
 		},
 	};

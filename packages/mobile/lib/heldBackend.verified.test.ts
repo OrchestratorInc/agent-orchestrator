@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, Fragment, useLayoutEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -14,9 +14,11 @@ vi.mock("react-native", () => ({
 	useWindowDimensions: () => ({ width: 390, height: 844 }),
 }));
 vi.mock("./ArtifactThumbnail", () => ({ ArtifactThumbnail: () => null, hasContentThumbnail: () => false }));
-vi.mock("./ThemeProvider", () => ({ useThemeState: () => ({ theme: {} }), useThemedStyles: () => ({}) }));
+vi.mock("./ThemeProvider", () => ({ useTheme: () => ({}), useThemeState: () => ({ theme: {} }), useThemedStyles: () => ({}) }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 
+import { ArtifactGalleryImage } from "./ArtifactGalleryImage";
+import { beginFrameList, clearAccess, forgetFrames, retainFrameList } from "./artifactFrames";
 import { ArtifactPoster } from "./ArtifactPoster";
 import type { ArtifactsBackend, ArtifactSource } from "./artifactsBackend";
 import type { FilesBackend } from "./files/backend";
@@ -158,6 +160,86 @@ describe("useVerifiedFor", () => {
 		return source ? createElement("Image", { source }) : createElement("Placeholder");
 	}
 	const images = (root: ReactTestRenderer) => root.root.findAll((node) => (node.type as unknown) === "Image");
+
+	it("hands a cancelled gallery load to the waiting page only after verifying the new route", async () => {
+		const slot = createLiveSlot<ArtifactsBackend>();
+		slot.set(daemon("lan"));
+		const backend = holdArtifactsBackend(slot, slot.get()!, "machine-a");
+		const artifact = { path: "frame.png", name: "frame.png", updatedAt: "1", kind: "file" as const, size: 900 };
+		const picture = (key: string) => createElement(ArtifactGalleryImage, { key, backend, sessionId: "session", artifact, priority: "high" });
+		await act(async () => { renderer = create(createElement(Fragment, null, picture("card"), picture("page"))); });
+		expect(images(renderer!)).toHaveLength(1);
+		const first = images(renderer!)[0]!.props;
+		expect(first.source.uri).toContain("http://lan/");
+		slot.set(null);
+		await act(async () => { renderer!.update(createElement(Fragment, null, picture("page"))); });
+		expect(images(renderer!)).toHaveLength(0);
+		await act(async () => { slot.set(daemon("tunnel")); });
+		const next = images(renderer!)[0]!.props;
+		expect(next.source.uri).toContain("http://tunnel/");
+		expect(next.source.cacheKey).not.toBe(first.source.cacheKey);
+		expect(next.source.cacheKey).not.toContain("machine-password");
+		await act(async () => { forgetFrames(); });
+		expect(images(renderer!)).toHaveLength(0);
+	});
+
+	it("clears a revoked image across gallery views and gets a fresh cache key after access returns", async () => {
+		const backend = daemon("paired");
+		const artifact = { path: "private.png", name: "private.png", updatedAt: "2", kind: "file" as const, size: 450 };
+		const view = (retries: number) => createElement(Fragment, null, ["card", "strip"].map((key) => createElement(ArtifactGalleryImage, {
+			key, backend, sessionId: "session", artifact, priority: "high", retries,
+		})));
+		await act(async () => { renderer = create(view(0)); });
+		const first = images(renderer!)[0]!.props;
+		await act(async () => { first.onLoad({ source: { width: 64, height: 32 } }); });
+		expect(images(renderer!).map((node) => node.props.source.cacheKey)).toEqual([first.source.cacheKey, first.source.cacheKey]);
+		await act(async () => { clearAccess(backend, "session", artifact.path); });
+		await act(async () => { first.onLoad({ source: { width: 64, height: 32 } }); });
+		expect(images(renderer!)).toHaveLength(0);
+		await act(async () => { renderer!.update(view(1)); });
+		expect(images(renderer!)).toHaveLength(1);
+		expect(images(renderer!)[0]!.props.source.cacheKey).not.toBe(first.source.cacheKey);
+		await act(async () => { forgetFrames(); });
+	});
+
+	it("does not treat the newly listed version as missing while committing an updated gallery", async () => {
+		const backend = daemon("paired");
+		const release = retainFrameList(backend, "session");
+		const unavailable = vi.fn();
+		function Gallery({ size }: { size: number }) {
+			const artifact = { path: "new.png", name: "new.png", updatedAt: "2", kind: "file" as const, size };
+			useLayoutEffect(() => { beginFrameList(backend, "session").accept([artifact]); });
+			return createElement(ArtifactGalleryImage, { key: size, backend, sessionId: "session", priority: "high", artifact, onFailed: unavailable });
+		}
+		try {
+			await act(async () => { renderer = create(createElement(Gallery, { size: 100 })); });
+			const old = images(renderer!)[0]!.props;
+			await act(async () => { renderer!.update(createElement(Gallery, { size: 200 })); });
+			expect(images(renderer!)[0]!.props.source.cacheKey).not.toBe(old.source.cacheKey);
+			expect(unavailable).not.toHaveBeenCalled();
+		} finally {
+			await act(async () => { release(); });
+		}
+	});
+
+	it("ignores a late missing-file response when a replacement has already painted", async () => {
+		let finish!: (status: number) => void;
+		const backend = { ...daemon("paired"), imageStatus: () => new Promise<number>((resolve) => { finish = resolve; }) };
+		const card = (size: number) => createElement(ArtifactGalleryImage, {
+			backend, sessionId: "session", priority: "high",
+			artifact: { path: "change.png", name: "change.png", updatedAt: "1", kind: "file", size },
+		});
+		await act(async () => { renderer = create(card(100)); });
+		const old = images(renderer!)[0]!.props;
+		await act(async () => { old.onError(); });
+		await act(async () => { renderer!.update(card(200)); });
+		const next = images(renderer!)[0]!.props;
+		expect(next.source.cacheKey).not.toBe(old.source.cacheKey);
+		await act(async () => { next.onLoad({ source: { width: 80, height: 40 } }); });
+		await act(async () => { finish(404); });
+		expect(images(renderer!)[0]!.props.source.cacheKey).toBe(next.source.cacheKey);
+		await act(async () => { forgetFrames(); });
+	});
 
 	it("keeps a legacy poster memory-only and verifies again on retry before handing out a credential", async () => {
 		const slot = createLiveSlot<ArtifactsBackend>();

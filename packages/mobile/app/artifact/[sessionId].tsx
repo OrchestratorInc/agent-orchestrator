@@ -1,22 +1,23 @@
 import { InlineBanner } from "../../lib/InlineBanner";
 import { LoadingState } from "../../lib/LoadingState";
-import { Image as ExpoImage } from "expo-image";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, FlatList, Image, Keyboard, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { AccessibilityInfo, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import Animated, { scrollTo, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { ArtifactTextTooLargeError } from "../../lib/api";
-import { cachedArtifactUri, discardArtifact, downloadArtifact } from "../../lib/artifactDownload";
+import { ArtifactGalleryImage, galleryPriority, type GalleryPriority } from "../../lib/ArtifactGalleryImage";
 import { ArtifactMedia } from "../../lib/ArtifactMedia";
 import { ArtifactPdf } from "../../lib/ArtifactPdf";
 import { ArtifactTable } from "../../lib/ArtifactTable";
-import { ArtifactThumbnail, hasContentThumbnail } from "../../lib/ArtifactThumbnail";
+import { ArtifactPoster } from "../../lib/ArtifactPoster";
+import { hasContentThumbnail } from "../../lib/ArtifactThumbnail";
 import { artifactVisual } from "../../lib/artifactVisual";
 import { headerTitleWidth } from "../../lib/pagerTitle";
 import { useArtifactActions } from "../../lib/artifact-menu";
-import { ARTIFACT_PROBE_BYTES, artifactCacheEntry, artifactTitle, artifactCommentTarget, artifactFormatLabel, OPEN_CLOUD_FILE_HINT, openOnMachineHint, artifactLanguage, artifactPageAt, artifactViewerPages, artifactViewKind, canShowArtifactHistory, looksBinary, MAX_ARTIFACT_TEXT_BYTES, shownText, type SessionArtifact } from "../../lib/artifacts";
+import { ARTIFACT_PROBE_BYTES, artifactTitle, artifactCommentTarget, artifactFormatLabel, OPEN_CLOUD_FILE_HINT, openOnMachineHint, artifactLanguage, artifactPageAt, artifactViewerPages, artifactViewKind, canShowArtifactHistory, looksBinary, MAX_ARTIFACT_TEXT_BYTES, shownText, type SessionArtifact } from "../../lib/artifacts";
 import { backOr } from "../../lib/backNavigation";
 import { HighlightedCodeText } from "../../lib/chat/HighlightedCodeText";
 import { useRenderTheme } from "../../lib/chat/RenderFrame";
@@ -35,8 +36,6 @@ import { sourceKey, useRetryAfterVerified, useVerifiedFor, useVerifiedOnMount } 
 import { findHost } from "../../lib/hosts";
 import { hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { Feather } from "../../lib/icons";
-import { imageDecodeMultiplier, previewDecodesAtViewSize } from "../../lib/imageDecode";
-import { imageSourceForPlatform } from "../../lib/imageSource";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { MermaidDiagram } from "../../lib/MermaidDiagram";
@@ -157,10 +156,10 @@ function ArtifactViewerContent() {
 		setCurrentPath(next.path);
 	}, [closeAsk]);
 	const pagerRef = useRef<PagerHandle>(null);
+	const pageProgress = useSharedValue(pageIndex);
 	// Read at tap time, so the strip's tiles keep one handler across swipes.
 	const pagesRef = useRef(pages);
 	pagesRef.current = pages;
-	// A tap on the strip moves the pager there with an animation, then shows that page.
 	const pageTo = useCallback((target: number) => {
 		const next = pagesRef.current?.[target];
 		if (!next) return;
@@ -282,6 +281,7 @@ function ArtifactViewerContent() {
 			{headerItems}
 			<ArtifactPager
 				ref={pagerRef}
+				progress={pageProgress}
 				pages={pages}
 				index={pageIndex}
 				currentPath={currentPath}
@@ -290,7 +290,7 @@ function ArtifactViewerContent() {
 				onPage={showPage}
 				renderPage={renderPage}
 			/>
-			{filmstrip ? <ArtifactFilmstrip backend={backend} sessionId={sessionId} artifacts={pages} index={pageIndex} versionOf={versionOf} onSelect={pageTo} /> : null}
+			{filmstrip ? <ArtifactFilmstrip backend={backend} sessionId={sessionId} artifacts={pages} index={pageIndex} progress={pageProgress} versionOf={versionOf} onSelect={pageTo} /> : null}
 			{notice ? <View pointerEvents="none" style={[styles.notice, { top: glassInset + space.md }]}><Text style={styles.noticeText}>{notice}</Text></View> : null}
 			{ask ? (
 				<SelectionComposer
@@ -321,12 +321,13 @@ type PagerHandle = { scrollToPage(index: number): void };
 const ArtifactPager = forwardRef<PagerHandle, {
 	pages: readonly SessionArtifact[];
 	index: number;
+	progress: SharedValue<number>;
 	/** The page on screen, told to each page as `active`. */
 	currentPath: string;
 	scrollEnabled: boolean;
 	onPage(artifact: SessionArtifact): void;
 	renderPage(artifact: SessionArtifact, active: boolean): ReactNode;
-}>(function ArtifactPager({ pages, index, currentPath, scrollEnabled, onPage, renderPage }, handle) {
+}>(function ArtifactPager({ pages, index, progress, currentPath, scrollEnabled, onPage, renderPage }, handle) {
 	const styles = useThemedStyles(makeStyles);
 	const list = useRef<FlatList<SessionArtifact>>(null);
 	// The page the list is on. A move the list made itself (a swipe, a tap on the
@@ -339,23 +340,32 @@ const ArtifactPager = forwardRef<PagerHandle, {
 		setSize((current) => current?.width === width && current.height === height ? current : { width, height });
 	}, []);
 	const width = size?.width ?? 0;
+	const lastPage = pages.length - 1;
+	const onScroll = useAnimatedScrollHandler((event) => {
+		const pageWidth = event.layoutMeasurement.width;
+		if (pageWidth > 0) progress.value = Math.max(0, Math.min(lastPage, event.contentOffset.x / pageWidth));
+	});
 	useImperativeHandle(handle, () => ({
 		scrollToPage(target) {
+			const adjacent = Math.abs(target - shownIndex.current) === 1;
+			if (!adjacent) progress.value = target;
 			shownIndex.current = target;
-			list.current?.scrollToIndex({ index: target, animated: true });
+			list.current?.scrollToIndex({ index: target, animated: adjacent });
 		},
-	}), []);
+	}), [progress]);
 	// Pages keep their order, so the index only moves when an earlier page is
 	// removed. The list follows before paint, so the page on screen stays put.
 	useLayoutEffect(() => {
 		if (width <= 0 || index < 0 || index === shownIndex.current) return;
 		shownIndex.current = index;
+		progress.value = index;
 		list.current?.scrollToOffset({ offset: index * width, animated: false });
-	}, [index, width]);
+	}, [index, progress, width]);
 	// A resize changes the page width, so the page on screen is put back at its width.
-	useEffect(() => {
+	useLayoutEffect(() => {
+		progress.value = shownIndex.current;
 		if (width > 0) list.current?.scrollToOffset({ offset: shownIndex.current * width, animated: false });
-	}, [width]);
+	}, [progress, width]);
 	const onSettled = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
 		const next = artifactPageAt(pages, event.nativeEvent.contentOffset.x, width);
 		if (!next || next === pages[index]) return;
@@ -370,7 +380,7 @@ const ArtifactPager = forwardRef<PagerHandle, {
 	return (
 		<View style={styles.screen} onLayout={onLayout}>
 			{size ? (
-				<FlatList
+				<Animated.FlatList
 					ref={list}
 					data={pages}
 					horizontal
@@ -383,6 +393,8 @@ const ArtifactPager = forwardRef<PagerHandle, {
 					initialNumToRender={1}
 					maxToRenderPerBatch={1}
 					windowSize={3}
+					onScroll={onScroll}
+					scrollEventThrottle={16}
 					onMomentumScrollEnd={onSettled}
 					renderItem={renderItem}
 				/>
@@ -393,7 +405,10 @@ const ArtifactPager = forwardRef<PagerHandle, {
 
 const STRIP_TILE = 56;
 const STRIP_GAP = space.xs;
+const STRIP_STEP = STRIP_TILE + STRIP_GAP;
 const STRIP_PAD = space.sm;
+const STRIP_LOOKAHEAD = 9;
+const STRIP_EDGE_BUFFER = 4;
 /** The strip's height without the home indicator's inset. */
 const STRIP_HEIGHT = STRIP_TILE + STRIP_PAD * 2;
 
@@ -402,60 +417,58 @@ const STRIP_HEIGHT = STRIP_TILE + STRIP_PAD * 2;
  * strip: the page on screen is outlined and kept in the middle of the row as
  * the pages change. Tapping a tile goes to that page.
  */
-function ArtifactFilmstrip({ backend, sessionId, artifacts, index, versionOf, onSelect }: {
+function ArtifactFilmstrip({ backend, sessionId, artifacts, index, progress, versionOf, onSelect }: {
 	backend: ArtifactsBackend;
 	sessionId: string;
 	artifacts: readonly SessionArtifact[];
 	index: number;
+	progress: SharedValue<number>;
 	versionOf(path: string): string | undefined;
 	onSelect(index: number): void;
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const insets = useSafeAreaInsets();
-	const list = useRef<FlatList<SessionArtifact>>(null);
-	// Tiles that are on screen may load their preview; the others let theirs go.
-	const [visiblePaths, setVisiblePaths] = useState<ReadonlySet<string>>(() => new Set());
-	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: SessionArtifact | null }> }) => {
-		setVisiblePaths(new Set(viewableItems.flatMap((token) => token.item ? [token.item.path] : [])));
+	const list = useAnimatedRef<FlatList<SessionArtifact>>();
+	const [range, setRange] = useState<{ first: number; last: number }>();
+	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ index?: number }> }) => {
+		const first = viewableItems[0]?.index;
+		const last = viewableItems.at(-1)?.index;
+		if (first != null && last != null) setRange({ first, last });
 	}).current;
 	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50, minimumViewTime: 120 }).current;
-	// A picture or preview that cannot load falls back to the kind's glyph, until the file changes.
-	const [previewFailed, setPreviewFailed] = useState<Readonly<Record<string, string>>>({});
-	// Returns the same object when nothing changed, so a preview reporting failure again does not re-render.
-	const markPreviewFailed = useCallback((path: string, updatedAt: string) => {
-		setPreviewFailed((previous) => previous[path] === updatedAt ? previous : { ...previous, [path]: updatedAt });
-	}, []);
-	// The first placement happens at once; later ones glide.
-	const placed = useRef<number | null>(null);
-	const [scrubbing, setScrubbing] = useState(false);
 	const [width, setWidth] = useState(0);
-	useEffect(() => {
-		if (index < 0 || width <= 0) return;
-		if (placed.current !== null && Math.abs(index - placed.current) > 1) setScrubbing(true);
-		const center = space.md + index * (STRIP_TILE + STRIP_GAP) + STRIP_TILE / 2;
-		list.current?.scrollToOffset({ offset: Math.max(0, center - width / 2), animated: placed.current !== null && placed.current !== index });
-		placed.current = index;
-	}, [index, width]);
+	const edgeDistance = range ? Math.min(range.first, artifacts.length - 1 - range.last) : 0;
+	const lookahead = STRIP_LOOKAHEAD + Math.max(0, STRIP_EDGE_BUFFER - edgeDistance);
+	const selectedPage = useDerivedValue(() => Math.round(progress.value));
+	const maxOffset = Math.max(0, 2 * space.md + artifacts.length * STRIP_STEP - STRIP_GAP - width);
+	useAnimatedReaction(
+		() => progress.value,
+		(page) => {
+			if (page < 0 || width <= 0 || maxOffset === 0) return;
+			const offset = space.md + page * STRIP_STEP + (STRIP_TILE - width) / 2;
+			scrollTo(list, Math.max(0, Math.min(offset, maxOffset)), 0, false);
+		},
+	);
 	return (
 		<View style={[styles.strip, { paddingBottom: insets.bottom }]}>
-			<FlatList
+			<Animated.FlatList
 				ref={list}
 				style={styles.stripList}
 				contentContainerStyle={styles.stripContent}
 				data={artifacts}
 				horizontal
-				windowSize={scrubbing ? undefined : 7}
-				onScrollBeginDrag={() => setScrubbing(true)}
+				windowSize={7}
+				decelerationRate={Platform.OS === "android" ? 0.72 : 0.98}
 				onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
 				showsHorizontalScrollIndicator={false}
 				onViewableItemsChanged={onViewableItemsChanged}
 				viewabilityConfig={viewabilityConfig}
 				keyExtractor={(artifact) => artifact.path}
 				// Fixed-size tiles let the list jump to any of them without measuring.
-				getItemLayout={(_, item) => ({ length: STRIP_TILE + STRIP_GAP, offset: (STRIP_TILE + STRIP_GAP) * item, index: item })}
+				getItemLayout={(_, item) => ({ length: STRIP_STEP, offset: STRIP_STEP * item, index: item })}
 				// No initialScrollIndex: when the tiles fit without scrolling, the list
 				// would render from that tile on and never draw (or preview) the ones before
-				// it. The effect above places the strip instead.
+				// it. The reaction above places the strip instead.
 				renderItem={({ item, index: position }) => (
 					<StripTile
 						backend={backend}
@@ -464,11 +477,11 @@ function ArtifactFilmstrip({ backend, sessionId, artifacts, index, versionOf, on
 						position={position}
 						count={artifacts.length}
 						selected={position === index}
-						failed={previewFailed[item.path] === item.updatedAt}
-						visible={visiblePaths.has(item.path)}
+						selectedPage={selectedPage}
+						visible={!!range && position >= range.first && position <= range.last}
+						priority={range ? galleryPriority(item, Math.max(range.first - position, position - range.last, 0), lookahead) : "cached"}
 						versionOf={versionOf}
 						onSelect={onSelect}
-						onFailed={markPreviewFailed}
 					/>
 				)}
 			/>
@@ -476,35 +489,39 @@ function ArtifactFilmstrip({ backend, sessionId, artifacts, index, versionOf, on
 	);
 }
 
-/** One tile of the strip. A swipe re-draws only the two tiles whose selection changed. */
-const StripTile = memo(function StripTile({ backend, sessionId, artifact, position, count, selected, failed, visible, versionOf, onSelect, onFailed }: {
+const StripTile = memo(function StripTile({ backend, sessionId, artifact, position, count, selected, selectedPage, visible, priority, versionOf, onSelect }: {
 	backend: ArtifactsBackend;
 	sessionId: string;
 	artifact: SessionArtifact;
 	position: number;
 	count: number;
 	selected: boolean;
-	failed: boolean;
+	selectedPage: Readonly<SharedValue<number>>;
 	visible: boolean;
+	priority: GalleryPriority;
 	versionOf(path: string): string | undefined;
 	onSelect(index: number): void;
-	onFailed(path: string, updatedAt: string): void;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const visual = artifactVisual(artifact, t);
+	const accent = t.accent;
+	const selection = useAnimatedStyle(() => ({
+		opacity: selectedPage.value === position ? 1 : 0.6,
+		borderColor: selectedPage.value === position ? accent : "transparent",
+	}));
 	return (
-		<View style={{ marginLeft: position > 0 ? STRIP_GAP : 0 }}>
+		<Animated.View style={[styles.tile, { marginLeft: position > 0 ? STRIP_GAP : 0, backgroundColor: visual.tint }, selection]}>
 			<Pressable
 				accessibilityRole="button"
 				accessibilityLabel={`${artifactTitle(artifact.name)}, ${position + 1} of ${count}`}
 				accessibilityState={{ selected }}
 				onPress={() => { haptics.tap(); onSelect(position); }}
-				style={[styles.tile, { backgroundColor: visual.tint }, selected ? styles.tileSelected : { opacity: 0.6 }]}
+				style={styles.tilePress}
 			>
-				<StripPreview backend={backend} sessionId={sessionId} artifact={artifact} failed={failed} visible={visible} versionOf={versionOf} onFailed={onFailed} />
+				<StripPreview backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} priority={priority} versionOf={versionOf} />
 			</Pressable>
-		</View>
+		</Animated.View>
 	);
 });
 
@@ -514,25 +531,24 @@ const StripTile = memo(function StripTile({ backend, sessionId, artifact, positi
  * strip mounts tiles as it scrolls, so each checks for a verified connection
  * when its picture would first load (see heldBackend), not when the strip did.
  */
-function StripPreview({ backend, sessionId, artifact, failed, visible, versionOf, onFailed }: {
+function StripPreview({ backend, sessionId, artifact, visible, priority, versionOf }: {
 	backend: ArtifactsBackend;
 	sessionId: string;
 	artifact: SessionArtifact;
-	failed: boolean;
 	visible: boolean;
+	priority: GalleryPriority;
 	versionOf(path: string): string | undefined;
-	onFailed(path: string, updatedAt: string): void;
 }) {
 	const t = useTheme();
 	const visual = artifactVisual(artifact, t);
-	// An image that cannot load (a format the phone can't decode, a 404) shows the glyph instead.
-	const wanted = artifactViewKind(artifact) === "image" && !failed ? backend.imageSource(sessionId, artifact.path, artifact.updatedAt) : undefined;
-	const picture = useVerifiedFor(backend, sourceKey(wanted)) ? wanted : undefined;
-	const verified = useVerifiedOnMount(backend);
-	const previewing = verified && !wanted && hasContentThumbnail(artifact) && !failed;
-	if (picture) return <ExpoImage accessibilityIgnoresInvertColors source={picture} contentFit="cover" cachePolicy="memory-disk" enforceEarlyResizing={previewDecodesAtViewSize(artifact.size)} recyclingKey={picture.uri} onError={() => onFailed(artifact.path, artifact.updatedAt)} style={StyleSheet.absoluteFill} />;
-	if (previewing) return <ArtifactThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} versionOf={versionOf} onFailed={() => onFailed(artifact.path, artifact.updatedAt)} />;
-	return <Feather name={visual.icon} size={18} color={visual.color} />;
+	if (hasContentThumbnail(artifact)) {
+		return <ArtifactPoster backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} versionOf={versionOf} iconSize={16} style={StyleSheet.absoluteFill} />;
+	}
+	return <>
+		<Feather name={visual.icon} size={18} color={visual.color} />
+		{artifactViewKind(artifact) === "image" ?
+			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority={priority} /> : null}
+	</>;
 }
 
 /** The header of a gallery page: the file's name over where it sits in the list. */
@@ -844,98 +860,25 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 	);
 }
 
-/**
- * Each image's shape, by its address (which carries the file's version). A page
- * the pager mounts again, swiped back to, is laid out at its shape at once,
- * without measuring the image again.
- */
-const imageRatios = new Map<string, number>();
-const MAX_IMAGE_RATIOS = 200;
+type ArtifactImageProps = { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; source: ArtifactSource };
 
-/** Larger images are drawn from the machine each time rather than kept on the phone. */
-const MAX_CACHED_IMAGE_BYTES = 25 * 1024 * 1024;
+function ArtifactImage(props: ArtifactImageProps) {
+	const { artifact } = props;
+	return <GalleryPage key={JSON.stringify([props.backend.key, props.sessionId, artifact.path, artifact.updatedAt, artifact.size])} {...props} />;
+}
 
-/**
- * A full-size artifact image. The machine marks artifact files no-cache, and
- * React Native keeps no image that is, so without a copy on the phone every
- * page swiped back to downloaded and decoded its image again: megabytes per
- * swipe for screenshots, queuing behind each other on a slow connection. The
- * image is downloaded once per version into the artifact cache (the one PDFs
- * use) and drawn from there; if that fails it loads from the machine as before.
- */
-function ArtifactImage({ backend, sessionId, artifact, source }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; source: ArtifactSource }) {
+function GalleryPage({ backend, sessionId, artifact, source }: ArtifactImageProps) {
 	const styles = useThemedStyles(makeStyles);
-	const [failed, setFailed] = useState(false);
-	const entry = useMemo(() => artifactCacheEntry(backend.key, sessionId, artifact.path, artifact.updatedAt), [artifact.path, artifact.updatedAt, backend.key, sessionId]);
-	// Only a listed size is trusted: an unlisted file says 0 (unknown), and could be
-	// any size, so it loads from the machine instead of being downloaded to check.
-	const cacheable = artifact.size > 0 && artifact.size <= MAX_CACHED_IMAGE_BYTES;
-	// The copy on the phone, or `network` once it cannot be had.
-	const [local, setLocal] = useState<{ name: string; uri?: string; network?: boolean }>(() => ({ name: entry.name, uri: cacheable ? cachedArtifactUri(entry) : undefined, network: !cacheable }));
-	const current = local.name === entry.name ? local : { name: entry.name, uri: cacheable ? cachedArtifactUri(entry) : undefined, network: !cacheable };
-	const settled = Boolean(current.uri || current.network);
-	useEffect(() => {
-		if (settled) return;
-		let live = true;
-		downloadArtifact(source, entry, { maxBytes: MAX_CACHED_IMAGE_BYTES }).then(
-			(uri) => { if (live) setLocal({ name: entry.name, uri }); },
-			() => { if (live) setLocal({ name: entry.name, network: true }); },
-		);
-		return () => { live = false; };
-		// The source is rebuilt on each render; the entry (the file's version) is what changes.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [entry, settled]);
-	const [ratio, setRatio] = useState(() => imageRatios.get(source.uri) ?? 1);
-	// The size the image is drawn at: Android decodes it near that size (see imageDecode.ts).
-	const [drawn, setDrawn] = useState<{ width: number; height: number }>();
-	const shownUri = current.uri ?? (current.network ? source.uri : undefined);
-	useEffect(() => {
-		if (!shownUri) return;
-		const known = imageRatios.get(source.uri);
-		if (known !== undefined) {
-			setRatio(known);
-			return;
-		}
-		let live = true;
-		// A copy on the phone is measured there; otherwise the machine is asked.
-		(current.uri ? Image.getSize(current.uri) : Image.getSizeWithHeaders(source.uri, source.headers ?? {})).then(({ width, height }) => {
-			if (width <= 0 || height <= 0) return;
-			if (imageRatios.size >= MAX_IMAGE_RATIOS) imageRatios.delete(imageRatios.keys().next().value!);
-			imageRatios.set(source.uri, width / height);
-			if (live) setRatio(width / height);
-		}).catch(() => {});
-		return () => { live = false; };
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [shownUri, source.uri]);
-	if (failed) return <Unavailable title="This image didn't load" message="The phone may not support its format. Open it on the machine instead." />;
-	if (!shownUri) return <View style={styles.center}><LoadingState label="Loading artifact" /></View>;
+	const [failed, setFailed] = useState<string | null>(null);
+	const [retries, setRetries] = useState(0);
+	const request = sourceKey(source);
+	const fail = useCallback(() => setFailed(request), [request]);
+	if (failed && failed === request) {
+		return <Unavailable title="This image didn't load" action={<Button title="Try again" onPress={() => { setFailed(null); setRetries((n) => n + 1); }} />} />;
+	}
 	return (
 		<ScrollView style={styles.screen} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.imageContent} maximumZoomScale={4} minimumZoomScale={1} centerContent>
-			<Image
-				source={current.uri ? { uri: current.uri } : imageSourceForPlatform(source)}
-				accessibilityLabel={artifactTitle(artifact.name)}
-				accessibilityIgnoresInvertColors
-				resizeMode="contain"
-				// Android: decoded near the size it is drawn, whether it comes from the
-				// phone or the machine, never whole: a large screenshot decoded whole
-				// is more than Android will draw, and the app closed. iOS already does.
-				resizeMethod="resize"
-				resizeMultiplier={drawn ? imageDecodeMultiplier(drawn.width, drawn.height, PixelRatio.get()) : 1}
-				onLayout={(event: LayoutChangeEvent) => {
-					const { width, height } = event.nativeEvent.layout;
-					setDrawn((previous) => previous?.width === width && previous.height === height ? previous : { width, height });
-				}}
-				onError={() => {
-					// A copy that cannot be drawn (cut or corrupt) goes, and the machine's is tried.
-					if (current.uri) {
-						discardArtifact(entry);
-						setLocal({ name: entry.name, network: true });
-						return;
-					}
-					setFailed(true);
-				}}
-				style={[styles.image, { aspectRatio: ratio }]}
-			/>
+			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority="high" page retries={retries} onFailed={fail} />
 		</ScrollView>
 	);
 }
@@ -1034,7 +977,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	stripList: { flexGrow: 0, height: STRIP_HEIGHT },
 	stripContent: { paddingHorizontal: space.md, paddingVertical: STRIP_PAD },
 	tile: { width: STRIP_TILE, height: STRIP_TILE, borderRadius: radius.sm, borderCurve: "continuous", borderWidth: 2, borderColor: "transparent", overflow: "hidden", alignItems: "center", justifyContent: "center" },
-	tileSelected: { borderColor: t.accent },
+	tilePress: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
 	pagerTitle: { alignItems: "center", justifyContent: "center" },
 	pagerTitleText: { fontFamily: font.semibold, maxWidth: "100%", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
 	pagerPosition: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
@@ -1044,7 +987,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	webLoading: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgBase },
 	webError: { position: "absolute", left: space.xs, right: space.xs, bottom: space.lg },
 	imageContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: space.lg },
-	image: { width: "100%" },
 	document: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xxxl },
 	code: { padding: space.lg, paddingBottom: space.xxxl },
 	codeText: { fontFamily: t.fontMono, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

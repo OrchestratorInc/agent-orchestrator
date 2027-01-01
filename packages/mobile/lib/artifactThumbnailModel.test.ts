@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { beginFrameList, lastFrameKey, removeArtifact, retainFrameList, retryFrame, fallbackImageKey, forgetFrames, frameKey, readFrame, refreshFrame, trimFrames, type Attempt } from "./artifactFrames";
+import { beginFrameList, lastFrameKey, removeArtifact, retainFrameList, retryFrame, fallbackImageKey, forgetFrames, frameKey, galleryImage, galleryImageLoaded, galleryImageState, watchGalleryImage, readFrame, refreshFrame, trimFrames, type Attempt } from "./artifactFrames";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { forgetCloudAccountCaches } from "./cloud/accountCaches";
 import { cachedThumbnailText, THUMBNAIL_PAGE_WIDTH, thumbnailPageHtml, thumbnailScale } from "./artifactThumbnailModel";
@@ -428,6 +428,54 @@ describe("painted posters", () => {
 		expect(replacement).not.toBe(id);
 		forgetCloudAccountCaches();
 		expect(fallbackImageKey(key, file)).not.toBe(replacement);
+	});
+
+	it("isolates gallery photos across credentials and evicts idle keys without losing a mounted picture", () => {
+		const open = (path: string, request = "address", cachedOnly = false) =>
+			galleryImage(backend, file.sessionId, { ...artifact, path }, request, cachedOnly);
+		const current = open("photo.png")!;
+		const view = Symbol();
+		const leave = watchGalleryImage(current, view, () => {});
+		galleryImageLoaded(current, 64, 32);
+		expect(open("photo.png", "address", true)).toBe(current);
+		expect(open("photo.png", "renewed", true)).toBeUndefined();
+		expect(open("photo.png", "renewed")!.id).not.toBe(current.id);
+		expect(galleryImage(backend, "other", { ...artifact, path: "photo.png" }, "address", true)).toBeUndefined();
+		const old = open("old.png")!;
+		galleryImageLoaded(old, 100, 100);
+		for (let i = 0; i < 300; i++) open(i + ".png");
+		expect(open("old.png", "address", true)).toBeUndefined();
+		expect(open("photo.png", "address", true)).toBe(current);
+		forgetCloudAccountCaches();
+		expect(galleryImageState(current, view)).toBe("unavailable");
+		expect(open("photo.png")!.id).not.toBe(current.id);
+		leave();
+	});
+
+	it("rejects a removed or superseded gallery photo even on a late remount, and leaves direct links alone", () => {
+		const leave = retainFrameList(backend, file.sessionId);
+		const photo = { ...artifact, path: "photo.png" };
+		const link = { ...photo, path: "link.png", size: 0 };
+		const replacement = { ...photo, size: photo.size + 1 };
+		const open = (entry: typeof photo) => galleryImage(backend, file.sessionId, entry, "address", false)!;
+		const view = Symbol();
+		beginFrameList(backend, file.sessionId).accept([photo]);
+		const old = open(photo);
+		const direct = open(link);
+		galleryImageLoaded(direct, 20, 10);
+		beginFrameList(backend, file.sessionId).accept([replacement]);
+		galleryImageLoaded(old, 20, 10);
+		expect(galleryImageState(old, view)).toBe("unavailable");
+		expect(galleryImageState(open(photo), view)).toBe("unavailable");
+		const next = open(replacement);
+		galleryImageLoaded(next, 20, 10);
+		expect(galleryImageState(next, view)).toBe("loaded");
+		beginFrameList(backend, file.sessionId).accept([]);
+		expect(galleryImageState(next, view)).toBe("unavailable");
+		expect(galleryImageState(open(replacement), view)).toBe("unavailable");
+		expect(galleryImageState(direct, view)).toBe("loaded");
+		leave();
+		expect(galleryImageState(direct, view)).toBe("unavailable");
 	});
 
 	it("limits concurrent work and evicts by decoded bytes and recency", () => {

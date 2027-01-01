@@ -6,6 +6,7 @@ import { fallbackImageKey, frameKey, lastFrameKey, readFrame, refreshFrame, retr
 import { forgetOnCloudAccountChange } from "./cloud/accountCaches";
 import { previewDecodesAtViewSize } from "./imageDecode";
 import { ArtifactThumbnail, hasContentThumbnail } from "./ArtifactThumbnail";
+import { ArtifactGalleryImage, type GalleryPriority } from "./ArtifactGalleryImage";
 import { artifactExtensionLabel, artifactViewKind, type SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { artifactVisual } from "./artifactVisual";
@@ -38,6 +39,7 @@ type Props = {
 	sessionId: string;
 	/** On screen: the preview of its contents may load. */
 	visible: boolean;
+	gallery?: GalleryPriority;
 	/** A listed file's modified time, for the images a markdown card shows. */
 	versionOf(path: string): string | undefined;
 	/** Bumped to let a preview that failed try again (a pull to refresh). */
@@ -51,7 +53,8 @@ export function ArtifactPoster(props: Props) {
 	const { theme: t, scheme, style: themeStyle } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
 	const { width, height, scale, fontScale } = useWindowDimensions();
-	const key = backend && frameKey(backend, sessionId, artifact, JSON.stringify([scheme, themeStyle, width, height, scale, fontScale, StyleSheet.flatten(style)]));
+	const gallery = props.gallery && artifactViewKind(artifact) === "image" ? props.gallery : undefined;
+	const key = !gallery && backend ? frameKey(backend, sessionId, artifact, JSON.stringify([scheme, themeStyle, width, height, scale, fontScale, StyleSheet.flatten(style)])) : null;
 	const [versions, setVersions] = useState<{ current: typeof key; previous?: string }>({ current: key });
 	if (versions.current !== key || (!props.visible && versions.previous)) {
 		setVersions({ current: key, previous: props.visible ? lastFrameKey(versions.current, versions.previous) : undefined });
@@ -61,6 +64,7 @@ export function ArtifactPoster(props: Props) {
 		<View style={[styles.poster, { backgroundColor: visual.tint }, style]}>
 			<Feather name={visual.icon} size={iconSize} color={visual.color} />
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.extension, { color: visual.color }]}>{artifactExtensionLabel(artifact.path)}</Text>
+			{backend && gallery ? <ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority={gallery} retries={props.retries} /> : null}
 			{backend && key && (hasContentThumbnail(artifact) || artifactViewKind(artifact) === "image") ?
 				<Preview key={key} {...props} backend={backend} cacheKey={key} previousKey={versions.previous} /> : null}
 		</View>

@@ -2,6 +2,7 @@ import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { galleryPriority, type GalleryPriority } from "../../lib/ArtifactGalleryImage";
 import { ArtifactPoster } from "../../lib/ArtifactPoster";
 import { useArtifactActions } from "../../lib/artifact-menu";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
@@ -78,16 +79,14 @@ function SessionArtifactsContent() {
 		router.push({ pathname: "/artifact-share/[sessionId]", params: { sessionId, path: artifact.path, hostId: routeHostId } });
 	}, [routeHostId, router, sessionId]);
 
-	// Previews load only for cards on screen; FlatList wants these callbacks stable.
-	const [visiblePaths, setVisiblePaths] = useState<ReadonlySet<string>>(() => new Set());
-	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: SessionArtifact | null }> }) => {
-		const nextPaths = viewableItems.flatMap((token) => (token.item ? [token.item.path] : []));
-		setVisiblePaths((prev) => {
-			if (prev.size === nextPaths.length && nextPaths.every((path) => prev.has(path))) return prev;
-			return new Set(nextPaths);
-		});
+	const [range, setRange] = useState<{ first: number; last: number }>();
+	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ index?: number }> }) => {
+		const first = viewableItems[0]?.index;
+		const last = viewableItems.at(-1)?.index;
+		if (first != null && last != null) setRange({ first, last });
 	}).current;
 	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 120 }).current;
+	const { first, last } = range ?? { first: 0, last: columns * 3 - 1 };
 	const openCardMenu = useCallback((artifact: SessionArtifact) => {
 		openMenu(artifact, {
 			onOpen: () => open(artifact),
@@ -97,13 +96,14 @@ function SessionArtifactsContent() {
 		});
 	}, [ask, open, openHistory, openMenu, openPublish]);
 	const now = useNow(MINUTE_MS);
-	const renderArtifactCard = useCallback(({ item }: { item: (typeof listedArtifacts)[number] }) => (
+	const renderArtifactCard = useCallback(({ item, index }: { item: (typeof listedArtifacts)[number]; index: number }) => (
 		<View style={{ width: `${100 / columns}%`, paddingHorizontal: space.xs }}>
 			<ArtifactCard
 				artifact={item}
 				backend={backend}
 				sessionId={sessionId}
-				visible={visiblePaths.has(item.path)}
+				visible={!!range && index >= range.first && index <= range.last}
+				priority={galleryPriority(item, Math.max(first - index, index - last, 0), columns * 2)}
 				refreshes={refreshes}
 				now={now}
 				versionOf={versionOf}
@@ -111,7 +111,7 @@ function SessionArtifactsContent() {
 				onMenu={item.bundle ? undefined : openCardMenu}
 			/>
 		</View>
-	), [backend, columns, now, open, openCardMenu, refreshes, sessionId, versionOf, visiblePaths]);
+	), [backend, columns, first, last, now, open, openCardMenu, range, refreshes, sessionId, versionOf]);
 
 	const onRefresh = useCallback(async () => {
 		haptics.tap();
@@ -142,6 +142,8 @@ function SessionArtifactsContent() {
 				contentContainerStyle={[styles.content, listedArtifacts.length === 0 && styles.emptyContent]}
 				data={listedArtifacts}
 				numColumns={columns}
+				initialNumToRender={5}
+				windowSize={5}
 				columnWrapperStyle={listedArtifacts.length ? styles.row : undefined}
 				keyExtractor={(artifact) => artifact.path}
 				onViewableItemsChanged={onViewableItemsChanged}
@@ -157,12 +159,13 @@ function SessionArtifactsContent() {
 	);
 }
 
-const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, now, versionOf, onOpen, onMenu }: {
+const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, visible, priority, refreshes, now, versionOf, onOpen, onMenu }: {
 	artifact: SessionArtifact;
 	backend: ArtifactsBackend | null;
 	sessionId: string;
 	/** On screen: the card's preview of its contents may load. */
 	visible: boolean;
+	priority: GalleryPriority;
 	/** Pulls to refresh so far; a failed preview is tried again after one. */
 	refreshes: number;
 	now: number;
@@ -189,7 +192,7 @@ const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, 
 			style={styles.card}
 		>
 			{({ pressed }) => (<>
-				<ArtifactPoster artifact={artifact} backend={backend} sessionId={sessionId} visible={visible} versionOf={versionOf} retries={refreshes} style={styles.poster} />
+				<ArtifactPoster artifact={artifact} backend={backend} sessionId={sessionId} visible={visible} gallery={priority} versionOf={versionOf} retries={refreshes} style={styles.poster} />
 				<View style={styles.label}>
 					<Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.name}>{artifactTitle(artifact.name)}</Text>
 					{meta ? <Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.meta}>{meta}</Text> : null}
