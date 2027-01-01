@@ -1390,7 +1390,9 @@ export function cloudConversationSnapshot(
 			// A queued message reads as it did in the queue, not as the agent's text.
 			const quoted = queuedTurnID ? humanMessages.get(queuedTurnID) : undefined;
 			const quotedContent = quoted?.content?.length ? quoted.content : undefined;
-			const steerText = quotedContent || (quoted?.text && text?.includes(quoted.text)) ? quoted!.text : attachments.length > 0 && payload.displayText === "" ? "" : (text ?? "");
+			let steerText = text ?? "";
+			if (quoted) steerText = quoted.text;
+			else if (attachments.length > 0 && payload.displayText === "") steerText = "";
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
 			items.push({
 				kind: "activity",
