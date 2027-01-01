@@ -23,6 +23,7 @@ import {
 	clearConversationProviderCatalogs,
 	conversationConfigOptionsQueryKey,
 	conversationQueryKey,
+	conversationQueryOptions,
 	conversationSkillsQueryKey,
 	isLocalConversationRefreshing,
 	refreshLocalConversationOnce,
@@ -1678,6 +1679,78 @@ describe("steering refusals", () => {
 		});
 
 		await waitFor(() => expect(result.current.steerPending).toBe(false));
+		refresh.resolve();
+	});
+
+	it("tracks concurrent cancellations by session and turn and shares duplicate requests", async () => {
+		const first = deferred<{ error: Error }>();
+		const second = deferred<{ error: undefined }>();
+		postMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		const client = new QueryClient();
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const { result, rerender } = renderHook((id: string) => useConversationCommands(id), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+			initialProps: "ao-1",
+		});
+		const cancel = result.current.cancelQueuedTurn;
+		const one = cancel("a");
+		const duplicate = cancel("a");
+		const two = cancel("b");
+		await waitFor(() => expect(result.current.cancelQueuedTurnPendingTurnIds).toEqual(new Set(["a", "b"])));
+		expect(postMock).toHaveBeenCalledTimes(2);
+		rerender("ao-2");
+		expect(result.current.cancelQueuedTurnPendingTurnIds.size).toBe(0);
+		second.resolve({ error: undefined });
+		await two;
+		rerender("ao-1");
+		expect(result.current.cancelQueuedTurnPendingTurnIds).toEqual(new Set(["a"]));
+		const refusal = new Error("Already running");
+		first.resolve({ error: refusal });
+		await expect(one).rejects.toBe(refusal);
+		await expect(duplicate).rejects.toBe(refusal);
+		await waitFor(() => expect(result.current.cancelQueuedTurnPendingTurnIds.size).toBe(0));
+		expect(invalidate).toHaveBeenCalledTimes(2);
+		expect(invalidate).toHaveBeenLastCalledWith({ queryKey: conversationQueryKey("ao-1") });
+		postMock.mockResolvedValueOnce({ error: undefined });
+		await act(async () => { await cancel("a"); });
+		expect(postMock).toHaveBeenCalledTimes(3);
+		expect(postMock).toHaveBeenLastCalledWith(
+			"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/cancel",
+			expect.objectContaining({ params: { path: { sessionId: "ao-1", turnId: "a" } } }),
+		);
+	});
+
+	it("removes confirmed queue cancellations before refresh and rejects stale queued copies", async () => {
+		const client = new QueryClient();
+		const key = conversationQueryKey("ao-1");
+		const refresh = deferred<void>();
+		vi.spyOn(client, "invalidateQueries").mockReturnValue(refresh.promise);
+		const page = toSnapshot({
+			...WIRE,
+			turns: [...WIRE.turns, { ...WIRE.turns[0], id: "q", state: "queued" }],
+			messages: [{ id: "msg", turnId: "q", role: "user", origin: "human", text: "cancel me", sequence: 2 }],
+		} as never);
+		const stale = { pages: [page], pageParams: [undefined] };
+		client.setQueryDefaults(key, { structuralSharing: conversationQueryOptions("ao-1").structuralSharing });
+		client.setQueryData(key, stale);
+		const { result } = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		postMock.mockResolvedValue({ error: undefined });
+		await act(async () => { await result.current.cancelQueuedTurn("q"); });
+		const current = () => client.getQueryData<typeof stale>(key)!.pages[0]!;
+		expect(current().turns.find((turn) => turn.id === "q")?.state).toBe("cancelled");
+		expect(current().items.some((item) => item.turnId === "q")).toBe(false);
+		expect(current().turns[0]).toBe(page.turns[0]);
+		client.setQueryData(key, { ...stale, pages: [{ ...page, latestSequence: 42 }] });
+		expect(current().latestSequence).toBe(42);
+		expect(current().turns.find((turn) => turn.id === "q")?.state).toBe("cancelled");
+		expect(current().items.some((item) => item.turnId === "q")).toBe(false);
+		client.setQueryData(key, { pages: [current(), { ...page, turns: [] }], pageParams: [undefined, 2] });
+		expect(client.getQueryData<typeof stale>(key)!.pages[1]!.items).toHaveLength(0);
+		const running = page.turns.map((turn) => ({ ...turn, state: "running" as const }));
+		client.setQueryData(key, { ...stale, pages: [{ ...page, turns: running }] });
+		expect(current().items.some((item) => item.turnId === "q")).toBe(true);
 		refresh.resolve();
 	});
 

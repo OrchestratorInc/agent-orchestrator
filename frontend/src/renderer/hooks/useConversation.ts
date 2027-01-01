@@ -25,6 +25,7 @@ import {
 	useInfiniteQuery,
 	useIsMutating,
 	useMutation,
+	useMutationState,
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
@@ -2685,6 +2686,44 @@ function recoverOlderPageLiveDeltas(queryClient: QueryClient, sessionId: string)
 	})();
 }
 
+const queueCancellationRequests = new WeakMap<QueryClient, Map<string, Promise<void>>>();
+
+// A refresh or reorder rollback can still contain the queued copy after a 204.
+// Carry confirmations with this cache entry only, including across page eviction.
+const confirmedCancellations = new WeakMap<InfiniteData<ConversationSnapshot>, ReadonlySet<string>>();
+
+function applyQueueCancellations(
+	data: InfiniteData<ConversationSnapshot>,
+	ids: ReadonlySet<string>,
+	previous?: InfiniteData<ConversationSnapshot>,
+): InfiniteData<ConversationSnapshot> {
+	let changed = false;
+	const pages = data.pages.map((page, index) => {
+		if (page === previous?.pages[index]) return page;
+		const queued = (turn: ConversationSnapshot["turns"][number]) => turn.state === "queued" && ids.has(turn.id);
+		const turns = page.turns.some(queued)
+			? page.turns.map((turn) => queued(turn) ? { ...turn, state: "cancelled" as const } : turn)
+			: page.turns;
+		// Older pages and partial writes can carry the prompt without the turn.
+		// Preserve a newer authoritative running or completed turn.
+		const cancelledPrompt = (item: ConversationItem) => {
+			if (item.kind !== "message" || item.role !== "user" || !item.turnId || !ids.has(item.turnId)) return false;
+			const turn = turns.find((entry) => entry.id === item.turnId);
+			return !turn || turn.state === "cancelled";
+		};
+		const items = page.items !== previous?.pages[index]?.items && page.items.some(cancelledPrompt)
+			? page.items.filter((item) => !cancelledPrompt(item))
+			: page.items;
+		if (turns === page.turns && items === page.items) return page;
+		changed = true;
+		const next = { ...page, turns, items };
+		const origin = liveDeltaOrigin.get(page);
+		if (origin) liveDeltaOrigin.set(next, origin);
+		return next;
+	});
+	return changed ? { ...data, pages } : data;
+}
+
 function shareConversationPages(oldData: unknown, newData: unknown): unknown {
 	let candidateData = newData;
 	let commitOrigin: ConversationSnapshot | undefined;
@@ -2764,8 +2803,14 @@ function shareConversationPages(oldData: unknown, newData: unknown): unknown {
 		}
 	}
 
+	const previous = isConversationInfiniteData(oldData) ? oldData : undefined;
+	const cancelled = previous && confirmedCancellations.get(previous);
+	if (cancelled && isConversationInfiniteData(candidateData)) {
+		candidateData = applyQueueCancellations(candidateData, cancelled, previous);
+	}
 	const shared = replaceEqualDeep(oldData, candidateData);
 	if (!isConversationInfiniteData(candidateData) || !isConversationInfiniteData(shared)) return shared;
+	if (cancelled) confirmedCancellations.set(shared, cancelled);
 	const sharedPage = shared.pages[0];
 	if (sharedPage) {
 		const origin = hasCommitOrigin ? commitOrigin : (candidateData.pages[0] ? liveDeltaOrigin.get(candidateData.pages[0]) : undefined);
@@ -3550,19 +3595,39 @@ export function useConversationCommands(
 		onSuccess: invalidate,
 	});
 
+	const cancellationKey = ["cancel-queued-turn", stateSessionId] as const;
+	const pendingCancellations = useMutationState({
+		filters: { mutationKey: cancellationKey, exact: true, status: "pending" },
+		select: (mutation) => mutation.state.variables as string,
+	});
+	const cancelQueuedTurnPendingTurnIds = useMemo(() => new Set(pendingCancellations), [pendingCancellations]);
 	const cancelQueuedTurn = useMutation({
+		mutationKey: cancellationKey,
+		networkMode: "always",
 		mutationFn: async (turnId: string) => {
-			const { error } = await clientForSessionHost(hostId).POST(
-				"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/cancel",
-				{
-					params: {
-						path: { sessionId: sessionId as string, turnId },
-					},
-				},
-			);
-			if (error) throw error;
+			if (!sessionId || !stateSessionId) throw new Error("No conversation session is selected.");
+			try {
+				const { error } = await clientForSessionHost(hostId).POST(
+					"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/cancel",
+					{ params: { path: { sessionId, turnId } }, signal: AbortSignal.timeout(60_000) },
+				);
+				if (error) throw error;
+				if (!hostId) bumpConversationNonDeltaEpoch(queryClient, sessionId);
+				const key = conversationQueryKey(sessionId, hostId);
+				// An initial read has no cached pages to patch. Discard its pre-cancel result.
+				if (!queryClient.getQueryData(key)) void queryClient.cancelQueries({ queryKey: key, exact: true });
+				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => {
+					if (!current) return current;
+					const ids = new Set(confirmedCancellations.get(current)).add(turnId);
+					confirmedCancellations.set(current, ids);
+					return applyQueueCancellations(current, ids);
+				});
+				releaseConversationLocalEcho(queryClient, stateSessionId, undefined, turnId);
+			} finally {
+				// A conflict or lost response may also mean the queue has changed.
+				refreshSessionInBackground(sessionId);
+			}
 		},
-		onSuccess: invalidate,
 	});
 
 	const editQueuedTurn = useMutation({
@@ -3972,7 +4037,17 @@ export function useConversationCommands(
 		}
 	});
 	const promoteQueuedTurnCommand = useLatestCallback((turnId: string) => promoteQueuedTurn.mutateAsync(turnId));
-	const cancelQueuedTurnCommand = useLatestCallback((turnId: string) => cancelQueuedTurn.mutateAsync(turnId));
+	const cancelQueuedTurnCommand = useLatestCallback((turnId: string) => {
+		// Coalesce clicks before React has painted the disabled button.
+		const key = JSON.stringify([stateSessionId, turnId]);
+		const active = queueCancellationRequests.get(queryClient) ?? new Map<string, Promise<void>>();
+		const existing = active.get(key);
+		if (existing) return existing;
+		const request = cancelQueuedTurn.mutateAsync(turnId).finally(() => active.delete(key));
+		active.set(key, request);
+		queueCancellationRequests.set(queryClient, active);
+		return request;
+	});
 	const editQueuedTurnCommand = useLatestCallback((turnId: string, text: string, options?: QueuedMessageEditOptions) => {
 		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
 		return editQueuedTurn.mutateAsync({ turnId, text, ...options });
@@ -4089,7 +4164,7 @@ export function useConversationCommands(
 		promoteQueuedTurnPendingTurnId: promoteQueuedTurn.isPending
 			? promoteQueuedTurn.variables
 			: undefined,
-		cancelQueuedTurnPendingTurnId: cancelQueuedTurn.isPending ? cancelQueuedTurn.variables : undefined,
+		cancelQueuedTurnPendingTurnIds,
 		editQueuedTurnPendingTurnId: editQueuedTurn.isPending ? editQueuedTurn.variables?.turnId : undefined,
 		sendPending: send.isPending && sendTargetsCurrentSession,
 		steerPending: steer.isPending,
