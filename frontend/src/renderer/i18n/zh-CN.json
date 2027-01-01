@@ -6828,6 +6828,7 @@
 	"settings.cloudProject.agentStartsInParent": "包含所有仓库的文件夹",
 	"settings.cloudProject.instructionsTooLong": "指令最多 16 KB。",
 	"settings.cloudProject.instructionsAdminOnly": "只有组织所有者和管理员可以更改项目的指令。",
+	"settings.cloudProject.objectiveAdminOnly": "只有组织所有者和管理员可以更改编排器的目标。",
 	"settings.cloudProject.workerInstructions": "工作者指令",
 	"settings.cloudProject.workerInstructionsHint": "添加到每个工作者的提示词中。",
 	"settings.cloudProject.orchestratorInstructions": "编排器指令",

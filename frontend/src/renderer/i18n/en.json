@@ -6907,6 +6907,7 @@
 	"settings.cloudProject.agentStartsInParent": "Folder with all repositories",
 	"settings.cloudProject.instructionsTooLong": "Instructions must be at most 16 KB.",
 	"settings.cloudProject.instructionsAdminOnly": "Only organization owners and admins can change a project's instructions.",
+	"settings.cloudProject.objectiveAdminOnly": "Only organization owners and admins can change an orchestrator's objective.",
 	"settings.cloudProject.workerInstructions": "Worker instructions",
 	"settings.cloudProject.workerInstructionsHint": "Added to every worker's prompt.",
 	"settings.cloudProject.orchestratorInstructions": "Orchestrator instructions",

@@ -7067,6 +7067,7 @@
 	"settings.cloudProject.agentStartsInParent": "Dossier contenant tous les dépôts",
 	"settings.cloudProject.instructionsTooLong": "Les instructions ne peuvent pas dépasser 16 Ko.",
 	"settings.cloudProject.instructionsAdminOnly": "Seuls les propriétaires et les administrateurs de l’organisation peuvent modifier les instructions d’un projet.",
+	"settings.cloudProject.objectiveAdminOnly": "Seuls les propriétaires et les administrateurs de l’organisation peuvent modifier l’objectif d’un orchestrateur.",
 	"settings.cloudProject.workerInstructions": "Instructions des workers",
 	"settings.cloudProject.workerInstructionsHint": "Ajoutées au prompt de chaque worker.",
 	"settings.cloudProject.orchestratorInstructions": "Instructions de l’orchestrateur",

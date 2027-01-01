@@ -6846,6 +6846,7 @@
 	"settings.cloudProject.agentStartsInParent": "모든 저장소가 있는 폴더",
 	"settings.cloudProject.instructionsTooLong": "지침은 최대 16KB까지 입력할 수 있습니다.",
 	"settings.cloudProject.instructionsAdminOnly": "조직 소유자와 관리자만 프로젝트 지침을 변경할 수 있습니다.",
+	"settings.cloudProject.objectiveAdminOnly": "조직 소유자와 관리자만 오케스트레이터의 목표를 변경할 수 있습니다.",
 	"settings.cloudProject.workerInstructions": "워커 지침",
 	"settings.cloudProject.workerInstructionsHint": "모든 워커의 프롬프트에 추가됩니다.",
 	"settings.cloudProject.orchestratorInstructions": "오케스트레이터 지침",

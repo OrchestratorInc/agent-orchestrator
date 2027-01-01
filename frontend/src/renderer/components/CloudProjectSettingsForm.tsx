@@ -95,6 +95,10 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), updated);
 		void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 	};
+	const publishLatest = async (updated: CloudCpProject) => {
+		await queryClient.cancelQueries({ queryKey: cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), exact: true });
+		publish(updated);
+	};
 	const save = async (values: ProjectSettingsDraft) => {
 		const patch = cloudProjectSettingsPatch(saved.current, { ...toCloudDraft(values), ...(asOrchestrator ? { displayName: saved.current.displayName } : {}) });
 		let updated: CloudCpProject | undefined;
@@ -141,8 +145,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		validate={(text) => utf8Bytes(text) > MAX_PROJECT_RULES_BYTES ? t("settings.cloudProject.instructionsTooLong") : undefined}
 		save={async (config) => {
 			const { project: updated } = await client.updateProjectSettings(project.orgId, project.id, { config });
-			await queryClient.cancelQueries({ queryKey: cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), exact: true });
-			publish(updated);
+			await publishLatest(updated);
 			return projectConfigText(updated.config, field);
 		}}
 	/> : undefined;
@@ -166,7 +169,8 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} look={project.identity?.color}
 			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
 		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={project.id} target={{ cloudOrgId: project.orgId }} identity={project.identity}
-			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
+			readOnlyMessage={instructionsReadOnly ? t("settings.cloudProject.objectiveAdminOnly") : undefined}
+			onSaved={async (updated) => { if (updated) await publishLatest(updated as CloudCpProject); }} /> : undefined}
 		instructions={instructionsField("orchestratorRules")}
 		workerInstructions={instructionsField("agentRules")}
 		repositories={!asOrchestrator ? undefined : row

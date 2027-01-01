@@ -7067,6 +7067,7 @@
 	"settings.cloudProject.agentStartsInParent": "Carpeta con todos los repositorios",
 	"settings.cloudProject.instructionsTooLong": "Las instrucciones no pueden superar los 16 KB.",
 	"settings.cloudProject.instructionsAdminOnly": "Solo los propietarios y administradores de la organización pueden cambiar las instrucciones de un proyecto.",
+	"settings.cloudProject.objectiveAdminOnly": "Solo los propietarios y administradores de la organización pueden cambiar el objetivo de un orquestador.",
 	"settings.cloudProject.workerInstructions": "Instrucciones para workers",
 	"settings.cloudProject.workerInstructionsHint": "Se añaden al prompt de cada worker.",
 	"settings.cloudProject.orchestratorInstructions": "Instrucciones para el orquestador",

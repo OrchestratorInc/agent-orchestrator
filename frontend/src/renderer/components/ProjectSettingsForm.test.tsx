@@ -495,9 +495,27 @@ describe("ProjectSettingsForm", () => {
 
 			patchMock.mockImplementation(saved);
 			renderSettings("shop", undefined, undefined, true);
-			expect(await screen.findByRole("textbox", { name: "Objective" })).toHaveValue("Keep CI green. Always.");
+			const reopened = await screen.findByRole("textbox", { name: "Objective" });
+			expect(reopened).toHaveValue("Keep CI green. Always.");
+			const sent = objectiveSaves().length;
+			await userEvent.click(reopened);
+			await userEvent.click(document.body);
+			submitSettings();
+			expect(objectiveSaves()).toHaveLength(sent);
 			await userEvent.click(screen.getByRole("button", { name: "Try again" }));
 			await waitFor(() => expect(stored.identity.objective).toBe("Keep CI green. Always."));
+		});
+
+		it("undoes to a change someone else made while the text was being edited", async () => {
+			const queryClient = renderSettings("shop", undefined, undefined, true);
+			const objective = await screen.findByRole("textbox", { name: "Objective" });
+			await userEvent.type(objective, " Always.");
+			stored = { ...stored, identity: { ...stored.identity, objective: "Ship weekly." } };
+			await act(async () => { await queryClient.invalidateQueries(); });
+			expect(objective).toHaveValue("Keep CI green. Always.");
+			await userEvent.click(document.body);
+			await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+			await waitFor(() => expect(stored.identity.objective).toBe("Ship weekly."));
 		});
 
 		it("clears the objective only once that is confirmed", async () => {

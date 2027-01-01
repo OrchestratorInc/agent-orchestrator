@@ -6846,6 +6846,7 @@
 	"settings.cloudProject.agentStartsInParent": "すべてのリポジトリを含むフォルダー",
 	"settings.cloudProject.instructionsTooLong": "指示は 16 KB 以内にしてください。",
 	"settings.cloudProject.instructionsAdminOnly": "プロジェクトの指示を変更できるのは組織のオーナーと管理者だけです。",
+	"settings.cloudProject.objectiveAdminOnly": "オーケストレーターの目標を変更できるのは組織のオーナーと管理者だけです。",
 	"settings.cloudProject.workerInstructions": "ワーカーへの指示",
 	"settings.cloudProject.workerInstructionsHint": "すべてのワーカーのプロンプトに追加されます。",
 	"settings.cloudProject.orchestratorInstructions": "オーケストレーターへの指示",

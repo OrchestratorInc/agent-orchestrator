@@ -7067,6 +7067,7 @@
 	"settings.cloudProject.agentStartsInParent": "Pasta com todos os repositórios",
 	"settings.cloudProject.instructionsTooLong": "As instruções devem ter no máximo 16 KB.",
 	"settings.cloudProject.instructionsAdminOnly": "Somente proprietários e administradores da organização podem alterar as instruções de um projeto.",
+	"settings.cloudProject.objectiveAdminOnly": "Somente proprietários e administradores da organização podem alterar o objetivo de um orquestrador.",
 	"settings.cloudProject.workerInstructions": "Instruções dos workers",
 	"settings.cloudProject.workerInstructionsHint": "Adicionadas ao prompt de cada worker.",
 	"settings.cloudProject.orchestratorInstructions": "Instruções do orquestrador",

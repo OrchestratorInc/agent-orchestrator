@@ -7196,6 +7196,7 @@
 	"settings.cloudProject.agentStartsInParent": "Папка со всеми репозиториями",
 	"settings.cloudProject.instructionsTooLong": "Инструкции не должны превышать 16 КБ.",
 	"settings.cloudProject.instructionsAdminOnly": "Менять инструкции проекта могут только владельцы и администраторы организации.",
+	"settings.cloudProject.objectiveAdminOnly": "Менять цель оркестратора могут только владельцы и администраторы организации.",
 	"settings.cloudProject.workerInstructions": "Инструкции для воркеров",
 	"settings.cloudProject.workerInstructionsHint": "Добавляются в промпт каждого воркера.",
 	"settings.cloudProject.orchestratorInstructions": "Инструкции для оркестратора",

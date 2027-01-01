@@ -623,6 +623,10 @@ describe("Cloud project settings", () => {
 		await screen.findByText("forbidden");
 		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
 		await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+		expect(screen.getByRole("textbox", { name: "Objective" })).toBeDisabled();
+		mocks.me.mockResolvedValue(signedInAs("owner"));
+		await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-org"] }); });
+		await waitFor(() => expect(instructions).toBeEnabled());
 		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "!");
 		await userEvent.click(screen.getByText("Orchestrator settings"));
 		await waitFor(() => expect(project.identity!.objective).toBe("Keep CI green.!!"));

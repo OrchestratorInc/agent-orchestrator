@@ -135,10 +135,14 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 			if (runningSaves.get(draftKey) === running) runningSaves.delete(draftKey);
 		}
 	};
-	const persist = (target: string, undoTo?: string) => {
+	const persist = (target: string, offerUndo = false) => {
+		// Someone else may have changed the setting while this text was being edited.
+		const replaced = seenValue.current === value ? saved : value;
+		seenValue.current = value;
+		setSaved(replaced);
 		const running = { target, stored: run(() => save(target)) };
 		runningSaves.set(draftKey, running);
-		return follow(running, undoTo);
+		return follow(running, offerUndo ? replaced : undefined);
 	};
 	const followLatest = useRef(follow);
 	followLatest.current = follow;
@@ -162,7 +166,7 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 			setConfirmOpen(true);
 			return;
 		}
-		void persist(next, saved);
+		void persist(next, true);
 	};
 	const revert = () => {
 		setText(saved);
@@ -178,12 +182,13 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 		submitLatest.current();
 	}, [phase]);
 	const unsaveable = Boolean(readOnlyMessage);
+	// Text kept from an earlier visit is sent only when asked: the setting may have changed since.
 	const reopenedDraft = phase === "failed" && error === undefined;
 	useEffect(() => report(id, {
 		// Leaving waits for a running save, whose result may differ from the text by now.
-		dirty: phase === "saving" || (dirty && !unsaveable),
-		phase: unsaveable && reopenedDraft ? "idle" : phase,
-		blocked: blocked && !unsaveable,
+		dirty: phase === "saving" || (dirty && !unsaveable && !reopenedDraft),
+		phase: reopenedDraft ? "idle" : phase,
+		blocked: blocked && !unsaveable && !reopenedDraft,
 	}, () => submitLatest.current()), [blocked, dirty, id, phase, reopenedDraft, report, unsaveable]);
 	useEffect(() => () => report(id), [id, report]);
 
@@ -227,7 +232,7 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 			setError(undefined);
 			if (!saving.current) setPhase("idle");
 		}}
-		onBlur={(event) => { if (document.activeElement !== event.target && !invalid) submit(); }}
+		onBlur={(event) => { if (document.activeElement !== event.target && !invalid && !reopenedDraft) submit(); }}
 		onKeyDown={(event) => {
 			if (event.key !== "Escape" || event.nativeEvent.isComposing || !dirty || saving.current) return;
 			event.preventDefault();

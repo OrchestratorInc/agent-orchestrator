@@ -6846,6 +6846,7 @@
 	"settings.cloudProject.agentStartsInParent": "Ordner mit allen Repositorys",
 	"settings.cloudProject.instructionsTooLong": "Anweisungen dürfen höchstens 16 KB groß sein.",
 	"settings.cloudProject.instructionsAdminOnly": "Nur Inhaber und Admins der Organisation können die Anweisungen eines Projekts ändern.",
+	"settings.cloudProject.objectiveAdminOnly": "Nur Inhaber und Admins der Organisation können das Ziel eines Orchestrators ändern.",
 	"settings.cloudProject.workerInstructions": "Worker-Anweisungen",
 	"settings.cloudProject.workerInstructionsHint": "Wird dem Prompt jedes Workers hinzugefügt.",
 	"settings.cloudProject.orchestratorInstructions": "Orchestrator-Anweisungen",

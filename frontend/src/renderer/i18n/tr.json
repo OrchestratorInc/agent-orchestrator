@@ -6690,6 +6690,7 @@
 	"settings.cloudProject.agentStartsInParent": "Tüm depoları içeren klasör",
 	"settings.cloudProject.instructionsTooLong": "Talimatlar en fazla 16 KB olabilir.",
 	"settings.cloudProject.instructionsAdminOnly": "Bir projenin talimatlarını yalnızca kuruluş sahipleri ve yöneticileri değiştirebilir.",
+	"settings.cloudProject.objectiveAdminOnly": "Bir orkestratörün hedefini yalnızca kuruluş sahipleri ve yöneticileri değiştirebilir.",
 	"settings.cloudProject.workerInstructions": "Çalışan talimatları",
 	"settings.cloudProject.workerInstructionsHint": "Her çalışanın istemine eklenir.",
 	"settings.cloudProject.orchestratorInstructions": "Orchestrator talimatları",
