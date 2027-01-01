@@ -610,3 +610,21 @@ func TestSweepRetiresWaitingAndSilentReportsBeforeTheyWake(t *testing.T) {
 		t.Fatalf("a waiting report woke the orchestrator: %+v", f.delivery.sent)
 	}
 }
+
+func TestCrashedWorkerReportedOnceAfterGrace(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	f.setActivity(worker, domain.ActivityExited)
+	f.turn(worker, f.now.Add(-time.Minute), f.now)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.tick(h)
+	if len(f.silentReports(worker)) != 0 {
+		t.Fatal("reported before grace")
+	}
+	f.now = f.now.Add(SilentStopAfter)
+	f.tick(h)
+	f.tick(h)
+	if len(f.silentReports(worker)) != 1 {
+		t.Fatal("expected one crash report")
+	}
+}

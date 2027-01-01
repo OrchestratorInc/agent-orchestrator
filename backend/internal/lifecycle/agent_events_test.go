@@ -384,3 +384,19 @@ func TestTurnRecorderHearsTurnsButNotAPermissionPause(t *testing.T) {
 		t.Fatalf("%d turn events were recorded outside the activity commit lock", turns.unlocked)
 	}
 }
+
+func TestOnlyCrashesEndAnExitedWorkerTurn(t *testing.T) {
+	for _, event := range []string{"process-failed", "process-exited", "chat.controller.failed", "chat.controller.stopped"} {
+		st := newFakeStore()
+		turns := &fakeTurnRecorder{}
+		m := New(st, nil, WithTurnRecorder(turns))
+		turns.m = m
+		st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", Kind: domain.KindWorker, Activity: domain.Activity{State: domain.ActivityActive}}
+		if err := m.ApplyActivitySignal(ctx, "s-1", ports.ActivitySignal{Valid: true, State: domain.ActivityExited, Event: event}); err != nil {
+			t.Fatal(err)
+		}
+		if (len(turns.events) == 1) != strings.HasSuffix(event, "failed") {
+			t.Errorf("%s: %v", event, turns.events)
+		}
+	}
+}

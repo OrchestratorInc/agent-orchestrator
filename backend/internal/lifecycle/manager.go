@@ -1282,8 +1282,9 @@ retryProjection:
 	// that pinged them has nothing left to resolve.
 	resolutions := staleSessionResolutions(rec, next, now)
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
-	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
-		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
+	crashed := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
+		next.Activity.State == domain.ActivityExited
+	died := crashed && m.agentEvents != nil && !m.sessionMutationInProgress(id)
 	finishedIdle := prevState == domain.ActivityIdle && !prevAt.IsZero() &&
 		next.Metadata.ConversationCheckpointState == domain.ConversationCheckpointComplete &&
 		!next.Metadata.ConversationCheckpointUnsettled && next.Metadata.LatestAssistantUpdateAt.Equal(prevAt)
@@ -1296,8 +1297,12 @@ retryProjection:
 	if m.turnRecorder != nil && prevState != domain.ActivityActive && !prevState.NeedsInput() && next.Activity.State == domain.ActivityActive {
 		m.turnRecorder.TurnStarted(next, now)
 	}
-	if m.turnRecorder != nil && prevState != domain.ActivityIdle && next.Activity.State == domain.ActivityIdle {
-		m.turnRecorder.TurnEnded(next, now)
+	if m.turnRecorder != nil && prevState != domain.ActivityIdle {
+		if next.Activity.State == domain.ActivityIdle {
+			m.turnRecorder.TurnEnded(next, now)
+		} else if crashed && next.Kind == domain.KindWorker && !m.sessionMutationInProgress(id) {
+			m.turnRecorder.TurnEnded(next, next.Activity.LastActivityAt)
+		}
 	}
 	m.mu.Unlock()
 	if nativeSessionChanged {
