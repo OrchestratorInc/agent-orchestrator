@@ -130,7 +130,8 @@ export type BrowserViewModel = {
 	openLink: (url: string) => Promise<void>;
 	reorderTabs: (orderedIds: string[]) => void;
 	closedTabs: ClosedBrowserTab[];
-	reopenClosedTab: (tabId?: string) => Promise<void>;
+	/** False when no tab reopened. */
+	reopenClosedTab: (tabId?: string) => Promise<boolean>;
 	devtoolsState: BrowserDevToolsState;
 	profileState: BrowserProfileViewState;
 	openDevTools: () => Promise<void>;
@@ -1368,10 +1369,9 @@ export function useBrowserView({
 				return Boolean(opened);
 			}
 			const state = await window.ao!.browser.openTab({ viewId, url, ...(preview ? { preview } : {}) });
-			if (viewIdRef.current === state.viewId) {
-				tabsStateRef.current = state;
-				setTabsState(state);
-			}
+			if (viewIdRef.current !== state.viewId) return false;
+			tabsStateRef.current = state;
+			setTabsState(state);
 			return true;
 		},
 		[cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, cloudSession, hasNativeBrowser, sessionId, showGlobalToast],
@@ -1425,17 +1425,19 @@ export function useBrowserView({
 	);
 
 	const reopenClosedTab = useCallback(
-		async (tabId?: string) => {
+		async (tabId?: string): Promise<boolean> => {
 			const current = closedTabsBySession.get(sessionId) ?? [];
 			const entry = tabId ? current.find((tab) => tab.id === tabId) : current[0];
-			if (!entry) return;
+			if (!entry) return false;
 			updateClosedTabs((tabs) => tabs.filter((tab) => tab.id !== entry.id));
 			const opened = await openTab(entry.url).catch(() => false);
 			if (!opened) {
 				// A session switch can cancel creation without throwing.
 				updateClosedTabs((tabs) => [entry, ...tabs.filter((tab) => tab.id !== entry.id)].slice(0, MAX_CLOSED_TABS));
 				showTabNotice("Couldn't reopen that tab");
+				return false;
 			}
+			return true;
 		},
 		[openTab, sessionId, showTabNotice, updateClosedTabs],
 	);

@@ -1057,7 +1057,7 @@ describe("useBrowserView", () => {
 		}));
 		let fail!: (error: Error) => void;
 		bridge.openTab.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
-		let opening!: Promise<void>;
+		let opening!: Promise<boolean>;
 		act(() => { opening = result.current.reopenClosedTab(tab.id); });
 		rerender("sess-2");
 		await waitFor(() => expect(result.current.viewId).toBe("42:sess-2"));
