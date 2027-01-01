@@ -518,7 +518,15 @@ export function useCloudConversation(input: {
 		}
 	}, [chatKey, client, hold, orgId, sessionId]);
 
-	const loadOlder = useCallback(async (recent = false) => {
+	const [readBack, setReadBack] = useState<{ key: string; generation: number; running: boolean }>();
+	const retriedHistory = useRef<number | undefined>(undefined);
+	const historyActive = useRef(false);
+	useEffect(() => {
+		historyActive.current = active;
+		return () => { historyActive.current = false; };
+	}, [active]);
+	const loadOlder = useCallback(async (source: "recent" | "search" | "manual" = "manual") => {
+		const recent = source === "recent";
 		const held = historyRef.current;
 		if (!orgId || !held || loadingOlderRef.current) return;
 		if (!held.hasOlder) {
@@ -531,7 +539,14 @@ export function useCloudConversation(input: {
 		setOlderFailure(undefined);
 		if (recent) hold(chatKey, eventsRef.current, { ...held, recentPending: false });
 		try {
-			const read = await readOlderCloudChatEvents(client, orgId, sessionId, eventsRef.current, held, { recent });
+			const page = () => readOlderCloudChatEvents(client, orgId, sessionId, eventsRef.current, held, { recent });
+			const read = await page().catch((cause) => {
+				if (source === "manual" || own !== generation.current || retriedHistory.current === own) throw cause;
+				if (!historyActive.current || !shouldPoll(AppState.currentState)) throw cause;
+				if (!(cause instanceof CloudError) || cause.retryAfterMs !== undefined || ![0, 408, 500, 502, 503, 504].includes(cause.status)) throw cause;
+				retriedHistory.current = own;
+				return page();
+			});
 			if (own !== generation.current) return;
 			if (read.restart) {
 				// The control plane stopped reading back (a rollback): the whole history, forward.
@@ -544,7 +559,10 @@ export function useCloudConversation(input: {
 			hold(chatKey, prependOlderCloudEvents(eventsRef.current, read.older), read.history);
 		} catch (cause) {
 			// The control stays: another press reads the page again.
-			if (own === generation.current) setOlderFailure({ chatKey, message: userFacingError(cause) });
+			if (own === generation.current) {
+				if (recent && chatKey) setReadBack({ key: chatKey, generation: own, running: false });
+				setOlderFailure({ chatKey, message: userFacingError(cause) });
+			}
 		} finally {
 			loadingOlderRef.current = false;
 			setLoadingOlder(false);
@@ -557,7 +575,7 @@ export function useCloudConversation(input: {
 	// turns it away, so it is asked again once that read lands.
 	const recentPending = Boolean(eventsLoaded && history?.recentPending);
 	useEffect(() => {
-		if (active && recentPending && !loadingOlder) void loadOlder(true);
+		if (active && recentPending && !loadingOlder) void loadOlder("recent");
 	}, [active, loadOlder, loadingOlder, recentPending]);
 
 	// Live polling while the screen is in front.
@@ -785,7 +803,6 @@ export function useCloudConversation(input: {
 		const shown = sessionRef.current;
 		return !shown || showsConversation(cloudConversationSnapshot(shown, list, { partial: true, hiddenTurnIds: hiddenRef.current }).items);
 	}, []);
-	const [readBack, setReadBack] = useState<{ key: string; generation: number; running: boolean }>();
 	const readBackStarted = Boolean(chatKey) && readBack !== undefined && readBack.key === chatKey && readBack.generation === generation.current;
 	const quietPage = Boolean(conversation && history?.hasOlder && !showsConversation(conversation.items));
 	const readingBack = readBackStarted ? readBack!.running : quietPage;
@@ -810,8 +827,10 @@ export function useCloudConversation(input: {
 					waited += 50;
 					continue;
 				}
+				const before = historyRef.current.nextBefore;
 				read++;
-				await loadOlder();
+				await loadOlder("search");
+				if (!historyRef.current || historyRef.current.nextBefore >= before) return;
 			}
 		})().finally(() => setReadBack((current) => current === started ? { ...started, running: false } : current));
 	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
