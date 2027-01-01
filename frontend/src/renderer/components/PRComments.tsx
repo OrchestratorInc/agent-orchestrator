@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, MoreHorizontal, Reply } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { replyQuote } from "../../../../packages/shared/review/review-messages";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { usePRCommentWrites } from "../hooks/usePRCommentWrites";
@@ -81,21 +82,6 @@ function ownWords(body: string, author: string): string {
 	const words = lines.slice(start).join("\n").trim();
 	const mention = `@${author.toLowerCase()}`;
 	return words.toLowerCase().startsWith(mention) ? words.slice(mention.length).trimStart() : words;
-}
-
-/**
- * What a reply to a top-level comment opens with: its first paragraph quoted
- * (cut at a word past 240 characters) and an @mention, so the reply nests
- * under it and the author is told, without pasting a whole bot summary back.
- */
-function replyQuote(author: string, body: string): string {
-	let excerpt = body.trim().split(/\n\s*\n/)[0] ?? "";
-	if (excerpt.length > 240) {
-		const space = excerpt.lastIndexOf(" ", 240);
-		excerpt = excerpt.slice(0, space > 0 ? space : 240);
-	}
-	const quoted = excerpt.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n");
-	return `${quoted}\n\n@${author} `;
 }
 
 const githubAppIds = new Map([
