@@ -67,7 +67,7 @@ import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, type ScriptRun } from "../../lib/cloud-script-runs";
 import { chatAccount, useSavedCloudChat } from "../../lib/cloud-chat-cache";
-import { chatPageKey } from "../../../../../packages/shared/cloud/saved-chat";
+import { chatAccessGeneration, chatPageKey } from "../../../../../packages/shared/cloud/saved-chat";
 import { cloudChatEventsKey, CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
@@ -1845,6 +1845,7 @@ export function CloudSessionChatSurface({
 	const refetchSkills = skillsQuery.refetch;
 	const retrySkills = useCallback(() => { void refetchSkills(); }, [refetchSkills]);
 	const streaming = useCloudChatEventStream(cloud?.orgId, session.id, Boolean(cloud && ready));
+	const [confirmed, setConfirmed] = useState(0);
 	const eventsQuery = useQuery({
 		queryKey: cloudChatEventsKey(cloud?.orgId ?? "", session.id),
 		enabled: Boolean(cloud && ready),
@@ -1858,7 +1859,13 @@ export function CloudSessionChatSurface({
 		// counts from the moment it opens, so an idle chat slows down at once.
 		refetchInterval: streaming ? CHAT_EVENTS_SAFETY_POLL_MS : CHAT_EVENTS_FALLBACK_POLL_MS,
 		// The newest page first, then only what came after the newest event held.
-		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
+		queryFn: async () => {
+			if (!cloud) return [] as CloudCpClientEvent[];
+			const access = chatAccessGeneration();
+			const events = await loadCloudChatHistory(queryClient, client, cloud.orgId, session.id);
+			setConfirmed(access);
+			return events;
+		},
 	});
 	// An orchestrator still starting in place for the first time (no worker has
 	// ever connected, so it is not waking) has no history: it starts with no
@@ -2604,7 +2611,7 @@ export function CloudSessionChatSurface({
 	}, [arrival, queuedSteerOffered, shownItems, snapshot]);
 	const pageKey = userId && cloud && !session.isTerminated && !arrival && !mentionFocus ? chatPageKey(baseUrl, userId, cloud.orgId, session.id, Boolean(cloud.shared)) : undefined;
 	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
-	const saved = useSavedCloudChat(pageKey, session.id,
+	const saved = useSavedCloudChat(pageKey, session.id, confirmed,
 		!quietPage && eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && !chatControls.branchesUnknown && !sends.length ? shownSnapshot : undefined,
 		quietPage || eventsQuery.data === undefined || chatControls.branchesUnknown);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;

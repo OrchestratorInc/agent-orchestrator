@@ -19,7 +19,7 @@ import { CloudError, cloudErrorMessage, isPlanRefusal, planRefusalMessage, planR
 import { FREE_HOUR_USED_CODE } from "./plan";
 import { userFacingError } from "../connectionError";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, isReleaseCatalog, namedCloudModels, chatCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
-import { chatPageKey, lostChatAccess } from "../../../shared/cloud/saved-chat";
+import { chatAccessGeneration, chatPageKey, lostChatAccess } from "../../../shared/cloud/saved-chat";
 import { forgetCloudPages, useSavedCloudChat } from "./savedChats";
 import { cloudMessageReference } from "./messageReference";
 import { legacySettingsKey, settingsKey } from "./turnSettings";
@@ -288,7 +288,7 @@ export function useCloudConversation(input: {
 	const [session, setSession] = useState<CloudSession | null>(initial ?? null);
 	const chatKey = orgId ? cloudChatKey(client.baseUrl, orgId, sessionId, input.accountId) : undefined;
 	const pageKey = orgId && input.accountId && !session?.isTerminated ? chatPageKey(client.baseUrl, input.accountId, orgId, sessionId, Boolean(input.shared)) : undefined;
-	const [confirmed, setConfirmed] = useState(false);
+	const [confirmed, setConfirmed] = useState<number>();
 	const [loadedKey, setLoadedKey] = useState(chatKey);
 	const deny = useCallback((error: unknown) => {
 		if (lostChatAccess(error)) forgetCloudPages(([, , org, id]) => org === orgId && id === sessionId);
@@ -425,7 +425,7 @@ export function useCloudConversation(input: {
 	}, []);
 
 	useEffect(() => {
-		setConfirmed(false);
+		setConfirmed(undefined);
 		setLoadedKey(chatKey);
 		const held = chatKey ? retainedCloudChat(chatKey) : undefined;
 		generation.current++;
@@ -511,6 +511,7 @@ export function useCloudConversation(input: {
 		lastPoll.current = Date.now();
 		const own = generation.current;
 		try {
+			const access = chatAccessGeneration();
 			const read = await readCloudChatEvents(client, orgId, sessionId, eventsRef.current);
 			if (own !== generation.current) return;
 			if (read.startOver) {
@@ -524,7 +525,7 @@ export function useCloudConversation(input: {
 				if (merged !== eventsRef.current) hold(chatKey, merged, historyRef.current);
 			}
 			setEventsLoaded(true);
-			setConfirmed(true);
+			setConfirmed(access);
 			setHistoryRead(true);
 		} catch (cause) {
 			if (own !== generation.current) return;
@@ -835,7 +836,7 @@ export function useCloudConversation(input: {
 		})().finally(() => setReadBack((current) => current === started ? { ...started, running: false } : current));
 	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
 	const snapshot = readingBack || loadedKey !== chatKey ? null : conversation;
-	const saved = useSavedCloudChat(pageKey, sessionId, confirmed && !quietPage ? snapshot : null);
+	const saved = useSavedCloudChat(pageKey, sessionId, confirmed ?? 0, confirmed !== undefined && !quietPage ? snapshot : null);
 
 	// What a message sent now goes with, read again once a wait for the live settings ends.
 	const latest = useRef({ key: "", ready: false, kept, models, session, settings, sentApproval });

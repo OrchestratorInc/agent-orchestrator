@@ -1035,9 +1035,13 @@ describe("CloudSessionChatSurface", () => {
 		vi.stubGlobal("IDBKeyRange", { upperBound: (limit: number) => limit });
 		vi.stubGlobal("indexedDB", { open: () => request({ transaction: () => ({ objectStore: () => store }) }) });
 		onTestFinished(() => { vi.unstubAllGlobals(); });
-		const open = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} />
-		</QueryClientProvider>);
+		let client: QueryClient;
+		const open = () => {
+			client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			return render(<QueryClientProvider client={client}>
+				<CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} />
+			</QueryClientProvider>);
+		};
 		const events = [
 			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Old prompt", turnId: "turn-1" }, createdAt: session.updatedAt },
 			{ sessionId: session.id, sequence: 2, type: "chat.assistant_delta", payload: { text: "Old answer", turnId: "turn-1", itemId: "reply" }, createdAt: session.updatedAt },
@@ -1048,6 +1052,12 @@ describe("CloudSessionChatSurface", () => {
 		const first = open();
 		const snapshot = () => cloudMocks.chatProps.mock.lastCall?.[0].snapshot;
 		await waitFor(() => expect(snapshot().items).toHaveLength(2));
+		await waitFor(() => expect(disk.size).toBe(1), { timeout: 2500 });
+		const refresh = () => client.refetchQueries({ queryKey: ["cloud-chat-events", "org-1", session.id] });
+		cloudMocks.listChatEvents.mockRejectedValueOnce(Object.assign(new Error("Denied"), { status: 403 }));
+		await act(refresh);
+		await waitFor(() => expect(disk.size).toBe(0));
+		await act(refresh);
 		await waitFor(() => expect(disk.size).toBe(1), { timeout: 2500 });
 		first.unmount();
 		cloudMocks.listChatEvents.mockReset().mockResolvedValueOnce({
@@ -1071,7 +1081,7 @@ describe("CloudSessionChatSurface", () => {
 		await act(async () => switchChatAccount("other"));
 		await waitFor(() => expect(disk.size).toBe(0));
 		await act(async () => switchChatAccount(""));
-	});
+	}, 12_000);
 
 	it("holds a chat it hasn't read yet as one with history, and reopens a closed chat from its cache", async () => {
 		const events = [

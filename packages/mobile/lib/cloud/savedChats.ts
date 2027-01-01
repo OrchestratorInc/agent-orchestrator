@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { matchesChat, readSavedChat, savedChatPage, type ChatFilter } from "../../../shared/cloud/saved-chat";
+import { invalidateChatAccess, matchesChat, readSavedChat, savedChatPage, type ChatFilter } from "../../../shared/cloud/saved-chat";
 import type { ConversationSnapshot } from "../chat/types";
 
 let removal = Promise.resolve();
@@ -12,9 +12,10 @@ export function forgetCloudPages(filter: ChatFilter = () => true) {
 	return removal;
 }
 
-export function useSavedCloudChat(key: string | undefined, sessionId: string, live: ConversationSnapshot | null) {
+export function useSavedCloudChat(key: string | undefined, sessionId: string, confirmed: number, live: ConversationSnapshot | null) {
 	const [saved, setSaved] = useState<{ key: string; page: ConversationSnapshot }>();
-	const [blocked, setBlocked] = useState<string>();
+	const [revoked, setRevoked] = useState<{ key: string; generation: number }>();
+	const blocked = revoked?.key === key && revoked !== undefined && confirmed < revoked.generation;
 	const loading = !live;
 	useEffect(() => {
 		if (!key) return;
@@ -23,7 +24,7 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, li
 			if (!matchesChat(key, filter)) return;
 			current = false;
 			setSaved(undefined);
-			setBlocked(key);
+			setRevoked({ key, generation: invalidateChatAccess() });
 		};
 		listeners.add(forget);
 		if (loading) void import("../chat/savedConversations").then(async ({ loadSavedConversation }) => {
@@ -34,7 +35,7 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, li
 		return () => { current = false; listeners.delete(forget); };
 	}, [key, sessionId, loading]);
 	useEffect(() => {
-		if (!key || !live || key === blocked) return;
+		if (!key || !live || blocked) return;
 		let current = true;
 		void import("../chat/savedConversations").then(({ conversationSaver }) => {
 			if (!current) return;
@@ -44,5 +45,5 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, li
 		}).catch(() => {});
 		return () => { current = false; };
 	}, [key, live, blocked]);
-	return loading && saved?.key === key && key !== blocked ? saved?.page : undefined;
+	return loading && saved?.key === key && !blocked ? saved?.page : undefined;
 }

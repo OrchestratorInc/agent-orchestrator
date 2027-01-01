@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { done } from "./remote-chat-cache";
-import { matchesChat, readSavedChat, savedChatPage, type ChatFilter } from "../../../../packages/shared/cloud/saved-chat";
+import { invalidateChatAccess, matchesChat, readSavedChat, savedChatPage, type ChatFilter } from "../../../../packages/shared/cloud/saved-chat";
 import type { ConversationSnapshot } from "../types/conversation";
 
 let account = "";
@@ -58,9 +58,10 @@ async function write(key: string, page: ConversationSnapshot) {
 	for (const oldest of keys.slice(0, -50)) store.delete(oldest);
 }
 
-export function useSavedCloudChat(key: string | undefined, sessionId: string, live: ConversationSnapshot | undefined, loading: boolean) {
+export function useSavedCloudChat(key: string | undefined, sessionId: string, confirmed: number, live: ConversationSnapshot | undefined, loading: boolean) {
 	const [saved, setSaved] = useState<{ key: string; page: ConversationSnapshot }>();
-	const [blocked, setBlocked] = useState<string>();
+	const [revoked, setRevoked] = useState<{ key: string; generation: number }>();
+	const blocked = revoked?.key === key && revoked !== undefined && confirmed < revoked.generation;
 	useEffect(() => {
 		if (!key || typeof indexedDB === "undefined") return;
 		let current = true;
@@ -68,7 +69,7 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, li
 			if (!matchesChat(key, filter)) return;
 			current = false;
 			setSaved(undefined);
-			setBlocked(key);
+			setRevoked({ key, generation: invalidateChatAccess() });
 		};
 		listeners.add(forget);
 		if (loading) void pages().then(async store => {
@@ -80,7 +81,7 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, li
 		return () => { current = false; listeners.delete(forget); };
 	}, [key, sessionId, loading]);
 	useEffect(() => {
-		if (!key || !live || key === blocked || typeof indexedDB === "undefined") return;
+		if (!key || !live || blocked || typeof indexedDB === "undefined") return;
 		const previous = pending.get(key);
 		if (previous) {
 			previous.page = live;
@@ -93,5 +94,5 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, li
 		}, 1000);
 		pending.set(key, { timer, page: live });
 	}, [key, live, blocked]);
-	return loading && saved && saved.key === key && key !== blocked ? saved.page : undefined;
+	return loading && saved && saved.key === key && !blocked ? saved.page : undefined;
 }

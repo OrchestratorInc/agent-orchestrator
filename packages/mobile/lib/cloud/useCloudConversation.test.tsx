@@ -1902,6 +1902,14 @@ it("reads the encrypted page offline after losing memory and replaces it on refr
 	act(() => { renderer = create(<Screen viewer="viewer" />); });
 	await settle();
 	expect(chat.snapshot?.items).toHaveLength(2);
+	await conversationSaver.flush();
+	expect(disk.size).toBe(1);
+	client.listChatEvents.mockRejectedValueOnce(new CloudError("Denied", { status: 403 }));
+	await act(async () => { await chat.refresh(); });
+	await settle();
+	expect(disk.size).toBe(0);
+	await act(async () => { await chat.refresh(); });
+	await settle();
 	close();
 	await conversationSaver.flush();
 	expect(disk.size).toBe(1);
