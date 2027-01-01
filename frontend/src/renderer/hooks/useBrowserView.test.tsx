@@ -739,6 +739,31 @@ describe("useBrowserView", () => {
 		expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://example.com/" });
 	});
 
+	it("waits for the session's active tab when opening Browser during the initial tab read", async () => {
+		const bridge = setupBridge();
+		let finish!: (state: Awaited<ReturnType<typeof bridge.getTabs>>) => void;
+		bridge.getTabs.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		await act(async () => {
+			const opening = result.current.openTab(undefined, { ifEmpty: true });
+			finish({
+				viewId: "42:sess-1",
+				activeTabId: "t2",
+				tabs: [
+					{ id: "t1", url: "https://example.com/one", title: "One", active: false },
+					{ id: "t2", url: "https://example.com/two", title: "Two", active: true },
+				],
+			});
+			await opening;
+		});
+
+		expect(result.current.activeTabId).toBe("t2");
+		expect(result.current.tabs.map((tab) => tab.title)).toEqual(["One", "Two"]);
+		expect(bridge.openTab).not.toHaveBeenCalled();
+	});
+
 	it("reuses the active blank tab when opening a chat link", async () => {
 		const bridge = setupBridge();
 		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));

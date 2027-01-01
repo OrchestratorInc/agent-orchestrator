@@ -126,7 +126,7 @@ export type BrowserViewModel = {
 	closeTab: (tabId: string) => Promise<void>;
 	muteTab: (tabId: string, muted: boolean) => Promise<void>;
 	/** False when no tab opened. */
-	openTab: (url?: string) => Promise<boolean>;
+	openTab: (url?: string, options?: { ifEmpty?: boolean }) => Promise<boolean>;
 	openLink: (url: string) => Promise<void>;
 	reorderTabs: (orderedIds: string[]) => void;
 	closedTabs: ClosedBrowserTab[];
@@ -377,6 +377,7 @@ export function useBrowserView({
 	const lifecycleRef = useRef({ sessionId, sessionEnded: Boolean(sessionEnded) });
 	lifecycleRef.current = { sessionId, sessionEnded: Boolean(sessionEnded) };
 	const ensureViewRef = useRef<(() => Promise<string | undefined>) | null>(null);
+	const initialTabsRef = useRef<Promise<void> | undefined>(undefined);
 	const [lifecycleSync, setLifecycleSync] = useState(() => ({
 		sessionId,
 		sessionEnded: Boolean(sessionEnded),
@@ -724,10 +725,14 @@ export function useBrowserView({
 					})
 					.catch(() => undefined);
 			}
-			void window.ao?.browser
+			const tabsAtStart = tabsStateRef.current;
+			initialTabsRef.current = window.ao?.browser
 				.getTabs(activeState.viewId)
 				.then((tabs) => {
-					if (!disposed && viewIdRef.current === tabs.viewId) setTabsState(tabs);
+					if (disposed || viewIdRef.current !== tabs.viewId) return;
+					if (tabsStateRef.current !== tabsAtStart && tabsStateRef.current.viewId === tabs.viewId) return;
+					tabsStateRef.current = tabs;
+					setTabsState(tabs);
 				})
 				.catch(() => undefined);
 			void window.ao?.browser
@@ -753,6 +758,7 @@ export function useBrowserView({
 		return () => {
 			disposed = true;
 			ensureViewRef.current = null;
+			initialTabsRef.current = undefined;
 			if (transient) {
 				consumedPreviewTriggers.delete(sessionId);
 				closedTabsBySession.delete(sessionId);
@@ -1329,10 +1335,16 @@ export function useBrowserView({
 		if (hasNativeBrowser && viewId) window.ao!.browser.setNewTabsInCloud?.(viewId, cloudSession);
 	}, [cloudSession, hasNativeBrowser, viewId]);
 	const openTab = useCallback(
-		async (url?: string, preview?: boolean, address?: string) => {
+		async (url?: string, { ifEmpty, preview, address }: { ifEmpty?: boolean; preview?: boolean; address?: string } = {}) => {
 			if (!hasNativeBrowser || lifecycleRef.current.sessionId !== sessionId) return false;
 			const viewId = viewIdRef.current || (await ensureViewRef.current?.());
 			if (!viewId || viewIdRef.current !== viewId) return false;
+			if (ifEmpty) {
+				const initialTabs = initialTabsRef.current;
+				await initialTabs;
+				if (viewIdRef.current !== viewId || initialTabsRef.current !== initialTabs) return false;
+				if (tabsStateRef.current.viewId === viewId && tabsStateRef.current.tabs.length > 0) return false;
+			}
 			if (cloudSession && !url) {
 				const agentUrl = cloudAgentBrowser
 					? await aoBridge.cloudCp
@@ -1518,7 +1530,7 @@ export function useBrowserView({
 			}
 			if (!cloudSession) return navigate(url);
 			if (!id) {
-				await openTab(undefined, undefined, url);
+				await openTab(undefined, { address: url });
 				return;
 			}
 			const expectedActiveTabId = tabsStateRef.current.activeTabId;
@@ -1536,7 +1548,7 @@ export function useBrowserView({
 				if (viewIdRef.current !== id) return;
 				return navigate(url);
 			}
-			await openTab(undefined, undefined, url);
+			await openTab(undefined, { address: url });
 		},
 		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded],
 	);
@@ -1682,7 +1694,7 @@ export function useBrowserView({
 				const own = tabs.find((tab) => !tab.remote && (sameBrowserOrigin(tab.url, url) || tab.preview));
 				if (!own) {
 					consume();
-					await openTab(url, true);
+					await openTab(url, { preview: true });
 					return;
 				}
 				await selectTab(own.id);
