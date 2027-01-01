@@ -135,7 +135,7 @@ export function useCloudPRDetails(pr: SessionPRSummary | undefined, session: Wor
 	const read = options.enabled ? query.data : undefined;
 	const merged = useMemo(() => pr && read?.details ? mergeCloudPRDetails(pr, read.details) : pr, [pr, read]);
 	const failed = Boolean(read && merged === pr);
-	const unverified = session?.cloud && merged === pr && (options.enabled || pr?.mergeability.state === "mergeable");
+	const unverified = options.enabled && merged === pr;
 	const retry = () => {
 		if (options.enabled && (!read?.retryAt || Date.now() >= read.retryAt)) void query.refetch({ cancelRefetch: false });
 	};
