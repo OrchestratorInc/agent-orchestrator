@@ -54,6 +54,8 @@ const fixtures = vi.hoisted(() => {
 		conversation: conversation(),
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
+		config: { host: "dev.local" },
+		getSession: vi.fn(),
 		boardRows: [] as unknown[],
 		presentation: undefined as Record<string, unknown> | undefined,
 		orchestratorMode: "v1",
@@ -92,7 +94,7 @@ vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
 vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), useAnimatedReaction: () => {}, runOnJS: <F,>(fn: F) => fn }));
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
-vi.mock("../api", () => ({ ensureOrchestratorChat: fixtures.ensureChat, ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
+vi.mock("../api", () => ({ getSession: fixtures.getSession, ensureOrchestratorChat: fixtures.ensureChat, ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
 vi.mock("../agentAccounts", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../agentAccounts")>()),
 	useAgentAccounts: () => fixtures.agentAccounts,
@@ -108,7 +110,7 @@ const machineState = vi.hoisted(() => ({ current: null as null | { kind: string;
 vi.mock("./useComposerMachineState", () => ({ useComposerMachineState: (hostId: string | undefined) => { machineState.hostIds.push(hostId); return machineState.current; } }));
 vi.mock("../store", () => {
 	const snapshot = () => ({
-		config: { host: "dev.local" },
+		config: fixtures.config,
 		machine: "machine-1",
 		currentHostId: "host-1",
 		connection: "open",
@@ -225,7 +227,6 @@ vi.mock("./TurnArtifacts", async () => {
 // A named host for the recovery context, so tests read the Resume the notice calls.
 vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: await host("TurnRecoveryProvider") } }));
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
-vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
 import { Alert } from "react-native";
 import { UnreachableError } from "../connectionError";
@@ -243,6 +244,8 @@ beforeEach(() => {
 	fixtures.conversation = fixtures.freshConversation();
 	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
+	fixtures.config = { host: "dev.local" };
+	fixtures.getSession.mockReset();
 	fixtures.boardRows = [];
 	fixtures.presentation = undefined;
 	fixtures.orchestratorMode = "v1";
@@ -279,6 +282,25 @@ const find = (type: string) => renderer!.root.findAllByType(type as never);
 const card = () => find("InterfaceSwitchCard")[0];
 const bannerTitles = () => find("InlineBanner").map((banner) => banner.props.title);
 const composer = () => find("ChatComposer")[0];
+
+it("keeps resolved and late link names with their original connection", async () => {
+	const late = Promise.withResolvers<object>();
+	fixtures.getSession.mockResolvedValueOnce({ displayName: "Old name" }).mockReturnValueOnce(late.promise);
+	await mount();
+	const links = () => find("ChatLinkProvider")[0]!.props;
+	await act(async () => {
+		links().onSessionNameNeeded("first");
+		links().onSessionNameNeeded("second");
+	});
+	expect(links().sessionName("first")).toBe("Old name");
+	fixtures.config = { host: "other.local" };
+	await rerender();
+	expect(links().sessionName("first")).toBeUndefined();
+	fixtures.getSession.mockResolvedValueOnce({ displayName: "New name" });
+	await act(async () => links().onSessionNameNeeded("second"));
+	await act(async () => late.resolve({ displayName: "Late name" }));
+	expect(links().sessionName("second")).toBe("New name");
+});
 
 it("replaces Retry and Discard with progress while Send checks the same failed message", async () => {
 	fixtures.conversation.pendingSends = [{ id: "uncertain", state: "failed", restored: true, hasAttachments: true }];

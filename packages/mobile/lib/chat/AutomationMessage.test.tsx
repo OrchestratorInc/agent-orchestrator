@@ -43,6 +43,7 @@ beforeEach(() => {
 	fixtures.push.mockReset();
 	fixtures.openGitHub.mockReset();
 	fixtures.app.sessions = [];
+	fixtures.app.config = { host: "127.0.0.1", hostId: "h1" };
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
 		if (String(args[0]).startsWith("react-test-renderer is deprecated")) return;
@@ -146,6 +147,22 @@ it("asks again for a worker whose read failed, instead of caching the failure", 
 	await draw([update("b", "w-retry")]);
 	expect(logos()).toEqual(["goose"]);
 	expect(fixtures.getSession).toHaveBeenCalledTimes(2);
+});
+
+it("drops a worker's previous identity while a replacement pairing reads the same session", async () => {
+	const row = { id: "w-repaired", projectId: "p" };
+	const next = Promise.withResolvers<object>();
+	fixtures.getSession.mockResolvedValueOnce({ ...row, harness: "codex", displayName: "Old task" }).mockReturnValueOnce(next.promise);
+	const tree = () => <WorkerSessionsProvider><WorkerUpdateRows updates={[update("a", row.id)]} /></WorkerSessionsProvider>;
+	await act(async () => { renderer = create(tree()); });
+	expect(textOf(renderer!.root)).toContain("Old task");
+	fixtures.app.config = { ...fixtures.app.config, password: "replacement" };
+	await act(async () => renderer!.update(tree()));
+	expect(textOf(renderer!.root)).not.toContain("Old task");
+	expect(logos()).not.toContain("codex");
+	await act(async () => next.resolve({ ...row, harness: "goose", displayName: "New task" }));
+	expect(textOf(renderer!.root)).toContain("New task");
+	expect(logos()).toEqual(["goose"]);
 });
 
 it("leaves settled rows alone when the store changes nothing they show", async () => {

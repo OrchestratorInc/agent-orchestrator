@@ -115,7 +115,7 @@ import { TurnRecoveryContext, type TurnRecovery } from "./UsageLimitNotice";
 import { usageLimitedTurn } from "./usageLimit";
 import { useChangeSummary } from "../files/useChangeSummary";
 import { artifactLink, sessionLink } from "./automationMessages";
-import { readSession } from "./sessionLookup";
+import { readSession, sessionReadKey } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import type { MessageSource } from "./messageFinder";
@@ -889,19 +889,29 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		void openGitHub(mobileReachablePreviewURL(url, config?.host ?? "")?.href ?? url);
 	}, [config?.host, currentHostId, router]);
 	// A session the board leaves out (archived, say) is read once for its name.
-	const [readSessionNames, setReadSessionNames] = useState<Readonly<Record<string, string>>>({});
+	const [readSessionNames, setReadSessionNames] = useState<Readonly<Record<string, { key: string; name: string }>>>({});
 	const nameOfSession = useCallback(
-		(sessionId: string) => getAppState().sessions.find((candidate) => candidate.id === sessionId)?.displayName || readSessionNames[sessionId] || undefined,
+		(sessionId: string) => {
+			const listed = getAppState().sessions.find((candidate) => candidate.id === sessionId)?.displayName;
+			if (listed) return listed;
+			const read = readSessionNames[sessionId];
+			return read && config && read.key === sessionReadKey(config, sessionId) ? read.name : undefined;
+		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- sessionNamesKey changes whenever any session's displayName changes
-		[getAppState, readSessionNames, sessionNamesKey],
+		[config, getAppState, readSessionNames, sessionNamesKey],
 	);
 	const wantSessionName = useCallback((sessionId: string) => {
 		if (!config) return;
+		const key = sessionReadKey(config, sessionId);
 		void readSession(config, sessionId).then((read) => {
 			const name = read?.displayName;
-			if (name) setReadSessionNames((current) => current[sessionId] === name ? current : { ...current, [sessionId]: name });
+			if (!name || getAppState().config !== config || sessionReadKey(config, sessionId) !== key) return;
+			setReadSessionNames((current) => {
+				const saved = current[sessionId];
+				return saved?.key === key && saved.name === name ? current : { ...current, [sessionId]: { key, name } };
+			});
 		});
-	}, [config]);
+	}, [config, getAppState]);
 
 	const resume = useCallback(async (quiet = false) => {
 		if (resuming) return;

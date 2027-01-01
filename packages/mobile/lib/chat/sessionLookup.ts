@@ -1,5 +1,6 @@
 import { getSession, type DashboardSession } from "../api";
 import type { ServerConfig } from "../config";
+import { sameServerConfig } from "../sameConfig";
 
 // One request per session however many rows and links name it. A failed read
 // leaves the cache so the next one to need it asks again, and the oldest read
@@ -7,7 +8,17 @@ import type { ServerConfig } from "../config";
 const reads = new Map<string, Promise<DashboardSession | null>>();
 const READS_LIMIT = 200;
 
-export const sessionReadKey = (config: ServerConfig, sessionId: string) => `${config.hostId ?? config.host}:${sessionId}`;
+const pairings = new WeakMap<ServerConfig, { id: number; config: ServerConfig }>();
+let nextPairingId = 0;
+
+export function sessionReadKey(config: ServerConfig, sessionId: string): string {
+	let pairing = pairings.get(config);
+	if (!pairing || !sameServerConfig(pairing.config, config)) {
+		pairing = { id: ++nextPairingId, config: { ...config } };
+		pairings.set(config, pairing);
+	}
+	return `${pairing.id}:${sessionId}`;
+}
 
 /**
  * A session the board leaves out (a daemon that pages its archive omits finished
