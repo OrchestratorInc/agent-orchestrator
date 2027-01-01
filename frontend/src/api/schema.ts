@@ -11907,6 +11907,9 @@ export interface components {
             /** Format: date-time */
             at: string;
             from?: string;
+            /** Format: date-time */
+            sentAt?: string;
+            sentFrom?: string;
             told?: boolean;
         };
         DomainObjectiveSetup: {

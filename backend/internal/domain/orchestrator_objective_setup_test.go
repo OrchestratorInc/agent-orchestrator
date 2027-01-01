@@ -191,18 +191,25 @@ func TestAnUndoWhileTheChangeIsToldIsToldToo(t *testing.T) {
 	}
 }
 
-func TestANoteStaysOnRecordUnderTheChangeItWasSentFor(t *testing.T) {
+func TestASentNoteIsFollowedWhenTheObjectiveChangesAwayAndBack(t *testing.T) {
 	sentAt := time.Unix(1_700_000_000, 0).UTC()
-	cfg := ProjectConfig{Identity: &OrchestratorIdentity{Objective: "A"}}
-	for i, objective := range []string{"B", "C", "B"} {
-		cfg.EditIdentity(OrchestratorIdentityEdit{Objective: &objective}, sentAt.Add(time.Duration(i)*time.Second))
-	}
-	cfg.Identity.ObjectiveReviewTold("B", sentAt, sentAt.Add(time.Minute))
-	if review := cfg.Identity.ObjectiveReview; review == nil || !review.Told || !review.At.Equal(sentAt) {
-		t.Fatalf("after the note = %+v, want it on record as sent at %s", review, sentAt)
-	}
-	cfg.Identity.ObjectiveReviewSettled(sentAt, true)
-	if review := cfg.Identity.PendingObjectiveReview(); review == nil || review.From != "A" {
-		t.Fatalf("after its turn failed = %+v, want it told again", review)
+	for told := 1; told <= 3; told++ { // after which edit the note about B is recorded as sent
+		cfg := ProjectConfig{Identity: &OrchestratorIdentity{Objective: "A"}}
+		for i, objective := range []string{"B", "C", "B"} {
+			cfg.EditIdentity(OrchestratorIdentityEdit{Objective: &objective}, sentAt.Add(time.Duration(i)*time.Second))
+			if i+1 == told {
+				cfg.Identity.ObjectiveReviewTold("B", sentAt, sentAt.Add(time.Minute))
+			}
+			if pending := cfg.Identity.PendingObjectiveReview(); objective == "C" && (pending == nil || told <= 2 && pending.From != "B") {
+				t.Fatalf("told after edit %d: C is not told: %+v", told, pending)
+			}
+		}
+		if review := cfg.Identity.ObjectiveReview; review == nil || !review.Told || !review.At.Equal(sentAt) {
+			t.Fatalf("told after edit %d: review = %+v, want it on record as sent at %s", told, review, sentAt)
+		}
+		cfg.Identity.ObjectiveReviewSettled(sentAt, true)
+		if review := cfg.Identity.PendingObjectiveReview(); review == nil || review.From != "A" {
+			t.Fatalf("told after edit %d: after its turn failed = %+v, want it told again", told, review)
+		}
 	}
 }

@@ -34752,6 +34752,11 @@ components:
           type: string
         from:
           type: string
+        sentAt:
+          format: date-time
+          type: string
+        sentFrom:
+          type: string
         told:
           type: boolean
       required:

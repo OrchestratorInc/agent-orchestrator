@@ -34,7 +34,7 @@ func ObjectiveReview(in ObjectiveReviewInput) string {
 	}
 	b.WriteString("3. Tell the user, in one to four short plain lines, what you will do for this objective and how often they will hear from you, and that they can tell you if they want it different. " +
 		"For example: \"I'll check your open PRs every morning, have the changed ones tested and tell you which are ready to merge. Three are open now, so I'm starting with those. Tell me if you'd like it different.\" " +
-		"If nothing you can work on exists yet, such as an open PR, say so and that you look again every day. Never explain how you work: no routines, schedules, checks, watches, rules, tools or commands.\n")
+		"If nothing you can work on exists yet, such as an open PR, say so. Add that you look again every day only if one of your saved routines does that and is not paused. Never explain how you work: no routines, schedules, checks, watches, rules, tools or commands.\n")
 	b.WriteString("4. Start on it at once, within your rules and what they say to ask first. Do not wait for an answer.\n")
 	if strings.TrimSpace(in.Was) != "" {
 		b.WriteString("\nIf only the wording changed and what you do stays the same, do step 2 and then end without a message to the user.")

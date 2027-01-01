@@ -30,6 +30,9 @@ type ObjectiveReview struct {
 	At time.Time `json:"at"`
 	// Told means the note was sent. It is kept until its turn is over, in case that fails.
 	Told bool `json:"told,omitempty"`
+	// SentFrom and SentAt are the told change this one replaced before the turn of its note was over.
+	SentFrom string    `json:"sentFrom,omitempty"`
+	SentAt   time.Time `json:"sentAt,omitzero"`
 }
 
 // PendingObjectiveReview is the change of objective to tell the orchestrator of, if any. A cleared objective leaves nothing to look at.
@@ -62,6 +65,9 @@ func (i *OrchestratorIdentity) ObjectiveReviewTold(objective string, at, now tim
 		changed = untold.At
 	}
 	i.ObjectiveReview = &ObjectiveReview{From: objective, At: changed}
+	if untold != nil {
+		i.ObjectiveReview.SentFrom, i.ObjectiveReview.SentAt = untold.From, at
+	}
 }
 
 // ObjectiveReviewSettled records how the turn of the note about the change made at a time ended. After a failed one the
@@ -203,15 +209,21 @@ func (cfg *ProjectConfig) changeObjective(objective, template string, now time.T
 }
 
 func (i *OrchestratorIdentity) noteObjectiveChange(before string, now time.Time) {
-	from := before
-	if untold := i.untoldReview(); untold != nil {
-		from = untold.From
+	review := &ObjectiveReview{From: before, At: now.UTC()}
+	if last := i.ObjectiveReview; last != nil && last.Told {
+		review.SentFrom, review.SentAt = last.From, last.At
+	} else if last != nil {
+		review.From, review.SentFrom, review.SentAt = last.From, last.SentFrom, last.SentAt
 	}
-	if from == i.Objective {
-		i.ObjectiveReview = nil
-		return
+	if review.From == i.Objective {
+		// Nothing new to tell, but the note it was told in may still fail.
+		told := ObjectiveReview{From: review.SentFrom, At: review.SentAt, Told: true}
+		review = nil
+		if !told.At.IsZero() {
+			review = &told
+		}
 	}
-	i.ObjectiveReview = &ObjectiveReview{From: from, At: now.UTC()}
+	i.ObjectiveReview = review
 }
 
 // saveObjectiveRules replaces the rules. Ones the orchestrator wrote before it heard of the latest change are for the

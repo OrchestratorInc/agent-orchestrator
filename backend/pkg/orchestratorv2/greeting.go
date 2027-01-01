@@ -56,7 +56,7 @@ func Greeting(in GreetingInput) string {
 		b.WriteString("4. If you cannot tell what the user wants from your objective, ask them one question with your ask-the-user question tool, or in plain text if you have none, and go on once they answer. " +
 			"Otherwise do not ask what to do first or offer options: start on it at once, within your rules and what they say to ask first. " +
 			"Tell the user only what you found and what you started, in plain words, and that they can tell you if they want it different. " +
-			"If nothing you can work on exists yet, such as an open PR, say so and that you look again every day.\n\n")
+			"If nothing you can work on exists yet, such as an open PR, say so. Add that you look again every day only if one of your saved routines does that and is not paused.\n\n")
 		b.WriteString("Keep it brief and friendly.")
 		return b.String()
 	}

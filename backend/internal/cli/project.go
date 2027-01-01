@@ -231,6 +231,9 @@ type objectiveReview struct {
 	From string    `json:"from,omitempty"`
 	At   time.Time `json:"at"`
 	Told bool      `json:"told,omitempty"`
+
+	SentFrom string    `json:"sentFrom,omitempty"`
+	SentAt   time.Time `json:"sentAt,omitzero"`
 }
 
 // stoppedOrchestratorWork mirrors domain.StoppedOrchestratorWork.
