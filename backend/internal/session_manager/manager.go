@@ -8783,6 +8783,9 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 // agent runs as a chat session, the only mode with the html tools and ao render.
 // requestedOutput is the deliverable requested at spawn.
 func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, chat bool) (string, error) {
+	if kind != domain.KindOrchestrator && kind != domain.KindWorker && kind != domain.KindSubagent {
+		return "", nil
+	}
 	project, err := m.promptProject(ctx, projectID, sessionID)
 	if err != nil {
 		return "", err
