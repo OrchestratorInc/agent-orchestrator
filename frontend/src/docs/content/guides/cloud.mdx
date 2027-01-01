@@ -63,10 +63,12 @@ Cloud also has a configurable concurrent-sandbox limit. A provider can have a lo
 
 ## If access stops working
 
-**Cloud option or sign-in missing?** Check your version in **Settings → Updates**, then open **Settings → General → Privacy**. Leave the switches as they are.
+**Cloud option or sign-in missing?** Check your version in **Settings → Updates**, then open **Settings → General → Privacy**. No changes are needed to check.
 
 - **v0.16.3** has **Share usage analytics** and **Share error events**. Neither hides Cloud. There’s no Local only switch in this release.
 - **On newer builds**, look for [Local only](/configuration/remote-access#local-only). When it’s on, Orchestrator hides Cloud and blocks Cloud sign-in, including `ao login`. Local projects still work. Agents and tools can still reach AI providers, Git hosts and other services.
+
+**If Local only is on**, Cloud won’t be available until it’s off and the app restarts. The app asks for confirmation before making that change. If `AO_LOCAL_ONLY` locks the switch, ask whoever manages this computer about Cloud access.
 
 If Local only is off or absent, check that the service is reachable and ask your team to confirm Cloud access for your build and account. Signing in to GitHub locally doesn’t grant Cloud access.
 
