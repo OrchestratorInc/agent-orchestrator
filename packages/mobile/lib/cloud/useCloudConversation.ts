@@ -11,7 +11,7 @@ import type { ChatExcerpt, ConversationSnapshot, InputResponse } from "../chat/t
 import { isCloudAgent } from "./agents";
 import { useShownCloudChat } from "./chatBranches";
 import type { CloudClient } from "./client";
-import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
+import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, forgetCloudChat, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planRefusalMessage, planResetCopy } from "./errors";
@@ -210,6 +210,7 @@ export type CloudConversation = {
 	snapshot: ConversationSnapshot | null;
 	loading: boolean;
 	error: string | null;
+	accessDenied: boolean;
 	wake: CloudWake;
 	/** Ask to wake the sandbox again (after a limit lifted, or a failed wake). */
 	retryWake(): void;
@@ -260,6 +261,8 @@ export type CloudConversation = {
 	loadOlder(): Promise<void>;
 };
 
+const chatRefusals = new Set<(key: string, message: string) => void>();
+
 /**
  * One cloud session's conversation, live while its screen is open: the session
  * row every few seconds, chat events as the session's stream delivers them
@@ -289,6 +292,8 @@ export function useCloudConversation(input: {
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ chatKey?: string; message: string } | undefined>(undefined);
 	const [error, setError] = useState<string | null>(null);
+	const [denied, setDenied] = useState<string | null>(null);
+	const needsSession = useRef(false);
 	const harness = session?.harness;
 	const terminated = Boolean(session?.isTerminated);
 	const catalogKey = orgId && session && listsModels(harness) ? sessionCatalogKey(orgId, sessionId, session.workerEpoch, harness) : undefined;
@@ -417,6 +422,8 @@ export function useCloudConversation(input: {
 		generation.current++;
 		eventsRef.current = held?.events ?? [];
 		historyRef.current = held?.history;
+		needsSession.current = false;
+		setDenied(null);
 		setSession(initial ?? null);
 		setEvents(held?.events ?? []);
 		setHistory(held?.history);
@@ -431,6 +438,10 @@ export function useCloudConversation(input: {
 		setTaken(undefined);
 		setUnshared(undefined);
 		setSettingsShareError(undefined);
+		return () => {
+			generation.current++;
+			sessionApplied.current = ++sessionRead.current;
+		};
 		// Only the identity of the session resets the view.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [orgId, sessionId]);
@@ -471,6 +482,32 @@ export function useCloudConversation(input: {
 	// reads slower than the poll still land.
 	const sessionRead = useRef(0);
 	const sessionApplied = useRef(0);
+	useEffect(() => {
+		const discard = (key: string, message: string) => {
+			if (key !== chatKey) return;
+			sessionApplied.current = ++sessionRead.current;
+			if (needsSession.current) return;
+			needsSession.current = true;
+			generation.current++;
+			eventsRef.current = [];
+			historyRef.current = undefined;
+			setEvents(eventsRef.current);
+			setHistory(undefined);
+			setEventsLoaded(false);
+			setSession(null);
+			setLive(undefined);
+			setDenied(message);
+		};
+		chatRefusals.add(discard);
+		return () => { chatRefusals.delete(discard); };
+	}, [chatKey]);
+	const refused = useCallback((cause: unknown) => {
+		if (!chatKey || !(cause instanceof CloudError) || (cause.status !== 403 && cause.status !== 404)) return false;
+		forgetCloudChat(chatKey);
+		const message = cloudErrorMessage(cause);
+		for (const discard of chatRefusals) discard(chatKey, message);
+		return true;
+	}, [chatKey]);
 	const loadSession = useCallback(async () => {
 		if (!orgId) return;
 		const requested = `${orgId}/${sessionId}`;
@@ -482,16 +519,17 @@ export function useCloudConversation(input: {
 			const { session: next } = await client.getSession(orgId, sessionId);
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
 			sessionApplied.current = ticket;
+			needsSession.current = false;
 			setSession(next);
 			setError(null);
 		} catch (cause) {
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
-			setError(cloudErrorMessage(cause));
+			if (!refused(cause)) setError(cloudErrorMessage(cause));
 		}
-	}, [client, orgId, sessionId]);
+	}, [client, orgId, refused, sessionId]);
 
 	const loadEvents = useCallback(async () => {
-		if (!orgId || loadingEvents.current) return;
+		if (!orgId || loadingEvents.current || needsSession.current) return;
 		loadingEvents.current = true;
 		lastPoll.current = Date.now();
 		const own = generation.current;
@@ -508,15 +546,17 @@ export function useCloudConversation(input: {
 				const merged = mergeCloudEvents(eventsRef.current, read.events);
 				if (merged !== eventsRef.current) hold(chatKey, merged, historyRef.current);
 			}
+			setDenied(null);
 			setEventsLoaded(true);
 			setHistoryRead(true);
 		} catch (cause) {
-			if (own === generation.current) setHistoryRead(true);
+			if (own !== generation.current || refused(cause)) return;
+			setHistoryRead(true);
 			setError(cloudErrorMessage(cause));
 		} finally {
 			loadingEvents.current = false;
 		}
-	}, [chatKey, client, hold, orgId, sessionId]);
+	}, [chatKey, client, hold, orgId, refused, sessionId]);
 
 	const loadOlder = useCallback(async (recent = false) => {
 		const held = historyRef.current;
@@ -544,12 +584,12 @@ export function useCloudConversation(input: {
 			hold(chatKey, prependOlderCloudEvents(eventsRef.current, read.older), read.history);
 		} catch (cause) {
 			// The control stays: another press reads the page again.
-			if (own === generation.current) setOlderFailure({ chatKey, message: userFacingError(cause) });
+			if (own === generation.current && !refused(cause)) setOlderFailure({ chatKey, message: userFacingError(cause) });
 		} finally {
 			loadingOlderRef.current = false;
 			setLoadingOlder(false);
 		}
-	}, [chatKey, client, hold, orgId, sessionId]);
+	}, [chatKey, client, hold, orgId, refused, sessionId]);
 
 	// The half hour before the newest page, read right after it, so the chat
 	// opens on the recent exchange without reading the whole history. A read
@@ -591,6 +631,7 @@ export function useCloudConversation(input: {
 			client, orgId, sessionId,
 			resumeAfter: () => eventsRef.current.at(-1)?.sequence ?? 0,
 			onEvents: (incoming) => {
+				if (needsSession.current) return;
 				// None below a list that lacks older history: the hole they would leave is never read.
 				const merged = mergeCloudEvents(eventsRef.current, streamedCloudChatEvents(eventsRef.current, historyRef.current, incoming));
 				if (merged === eventsRef.current) return;
@@ -1163,6 +1204,11 @@ export function useCloudConversation(input: {
 	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
 
 	const refresh = useCallback(async () => {
+		if (needsSession.current) {
+			await loadSession();
+			await loadEvents();
+			return;
+		}
 		await Promise.all([loadSession(), loadEvents()]);
 	}, [loadEvents, loadSession]);
 
@@ -1175,10 +1221,11 @@ export function useCloudConversation(input: {
 	}, [client, loadSession, orgId, session]);
 
 	return {
-		session,
+		session: denied ? null : session,
 		snapshot,
-		loading: !snapshot && !error && !branchesError,
-		error: error ?? (snapshot ? null : branchesError ?? null),
+		loading: !snapshot && !error && !branchesError && !denied,
+		error: denied ?? error ?? (snapshot ? null : branchesError ?? null),
+		accessDenied: Boolean(denied),
 		wake,
 		retryWake,
 		models,

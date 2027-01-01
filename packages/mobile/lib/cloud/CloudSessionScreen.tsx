@@ -225,7 +225,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		// Ringed in the page's colour, as on a Workers row, so overlapping circles part.
 		content: <SessionPeopleStack people={others} list={present} me={me} size={CHIP_PERSON_SIZE} interactive={false} />,
 	} : undefined, [me, others, present]);
-	const session = conversation.session ?? listed ?? null;
+	const session = conversation.accessDenied ? null : conversation.session ?? listed ?? null;
 	// The minutes left in the bar while the hour runs, on a sandbox the plan
 	// bills (not the organization's own Coder), and why the session is paused
 	// once the hour is used.

@@ -36,6 +36,10 @@ export function retainCloudChat(key: string, events: CloudClientEvent[], history
 	if (retained.size > MAX_RETAINED) retained.delete(retained.keys().next().value!);
 }
 
+export function forgetCloudChat(key: string): void {
+	retained.delete(key);
+}
+
 /** Forgets every held chat: on sign-out and an account switch, so the next account never reads the last one's. */
 export function clearCloudChats(): void {
 	retained.clear();
