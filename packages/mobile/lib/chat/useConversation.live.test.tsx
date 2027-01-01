@@ -24,17 +24,19 @@ vi.mock("./conversationEvents", () => ({
 		fixture.listener = listener;
 		return () => { fixture.listener = undefined; };
 	},
+	conversationRowsPushed: () => false,
 }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 // Saving the transcript for after a restart is not under test here.
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
-import { useMobileConversation } from "./useConversation";
+import { useMobileConversation, type MobileConversation } from "./useConversation";
 
 const lan = { hostId: "a", host: "192.168.1.20" } as ServerConfig;
 const tailnet = { hostId: "a", host: "100.64.0.20" } as ServerConfig;
 let renderer: ReactTestRenderer | undefined;
+let conversation!: MobileConversation;
 function Harness({ cfg = lan }: { cfg?: ServerConfig }) {
-	useMobileConversation(cfg, "host.a", "live");
+	conversation = useMobileConversation(cfg, "host.a", "live");
 	return null;
 }
 const conversationRequests = () => fixture.request.mock.calls.filter(([, path]) => /\/conversation(\?|$)/.test(String(path))).length;
@@ -127,4 +129,17 @@ it("reads for the new connection while a read on the old one is still out", asyn
 	await act(async () => { vi.advanceTimersByTime(200); });
 	await settle();
 	expect(requestsTo(tailnet.host)).toBe(reconnected + 1);
+});
+
+it("answers a review question with the pull requests it showed", async () => {
+	const url = "https://github.com/acme/app/pull/7";
+	fixture.request.mockImplementation(async () => ({ json: async () => ({
+		conversationId: "c", sessionId: "live", controller: "ready", capabilities: [], messages: [],
+		activities: [{ id: "q", sequence: 1, revision: 1, kind: "user_input", status: "pending", summary: "Want it reviewed?", requestId: "ao-ask-1", createdAt: "", detail: { inputMode: "form", schema: { type: "object", properties: {}, _meta: { "ao/review": { prs: [{ url }] } } } } }],
+	}) }));
+	await act(async () => { renderer = create(<Harness />); });
+	await settle();
+	await act(async () => { await conversation.resolveInput("ao-ask-1", "accept", { question_0: "Yes, Codex" }); });
+	const [, , init] = fixture.request.mock.calls.find(([, path]) => String(path).includes("/inputs/ao-ask-1/resolve"))!;
+	expect(JSON.parse(init.body)).toEqual({ action: "accept", content: { question_0: "Yes, Codex", offered: [url] } });
 });

@@ -3,11 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer, request } from "node:http";
-import { closeSync, copyFileSync, fstatSync, openSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, openSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { writeBlockmap } from "./blockmap.mjs";
+import { VerifiedNsisUpdater } from "../src/main/verified-nsis-updater";
 
 const require = createRequire(import.meta.url);
 const { MacUpdater } = require("electron-updater/out/MacUpdater.js");
@@ -249,4 +250,93 @@ describe("MacUpdater reconstruction and full fallback", () => {
 		expect(result.handedOff[0].equals(result.target)).toBe(true);
 	});
 
+});
+
+describe("NsisUpdater full fallback", () => {
+	async function runNsisDownload({ damageOnDisk = false } = {}) {
+		const dir = mkdtempSync(join(tmpdir(), "ao-nsis-blockmap-"));
+		temporaryDirectories.push(dir);
+		const oldFile = join(dir, "installer.exe");
+		const newFile = join(dir, "AO-Setup-2.0.0.exe");
+		const target = fixtureBytes("nsis");
+		fixtureBytes("nsis:patch", 48_000).copy(target, 180_000);
+		writeFileSync(oldFile, fixtureBytes("nsis"));
+		writeFileSync(newFile, target);
+		await writeBlockmap(oldFile);
+		const targetInfo = await writeBlockmap(newFile);
+		let rejectedRange;
+		let fullDownloads = 0;
+		const server = createServer((req, res) => {
+			if (req.url === "/old.blockmap") { res.end(readFileSync(`${oldFile}.blockmap`)); return; }
+			if (req.url === "/new.blockmap") { res.end(readFileSync(`${newFile}.blockmap`)); return; }
+			if (req.headers.range) {
+				rejectedRange = res;
+				res.writeHead(503);
+				res.flushHeaders();
+				return;
+			}
+			fullDownloads++;
+			res.writeHead(200, { "Content-Length": target.length });
+			res.write(target.subarray(0, 100_000));
+			setTimeout(() => rejectedRange.end(Buffer.alloc(2048, "E")), 50);
+			setTimeout(() => res.end(target.subarray(100_000)), 150);
+		});
+		await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+		const executor = new LoopbackExecutor();
+		executor.sentinelPath = join(dir, "sentinel");
+		if (damageOnDisk) {
+			const download = executor.download.bind(executor);
+			executor.download = async (url, destination, options) => {
+				await download(url, destination, options);
+				appendFileSync(destination, "E");
+			};
+		}
+		try {
+			const base = `http://127.0.0.1:${server.address().port}`;
+			const url = new URL(`${base}/AO-Setup-2.0.0.exe`);
+			const file = { url, info: { url: url.href, ...targetInfo } };
+			const provider = {
+				resolveFiles: () => [file],
+				getBlockMapFiles: async () => [new URL(`${base}/old.blockmap`), new URL(`${base}/new.blockmap`)],
+				isUseMultipleRangeRequest: false,
+			};
+			const updater = new EventEmitter();
+			Object.setPrototypeOf(updater, VerifiedNsisUpdater.prototype);
+			updater.app = { version: "1.0.0" };
+			updater.logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+			updater.downloadedUpdateHelper = new DownloadedUpdateHelper(dir);
+			updater.configOnDisk = { value: Promise.resolve({}) };
+			updater.httpExecutor = executor;
+			const downloaded = vi.fn();
+			updater.on("update-downloaded", downloaded);
+			let error;
+			try {
+				await updater.doDownloadUpdate({
+					updateInfoAndProvider: { info: { version: "2.0.0", files: [file.info] }, provider },
+					cancellationToken: new CancellationToken(), requestHeaders: {},
+					disableDifferentialDownload: false, disableWebInstaller: true,
+				});
+			} catch (err) { error = err; }
+			const installer = join(dir, "pending", "AO-Setup-2.0.0.exe");
+			return { error, fullDownloads, downloaded, target, installer: existsSync(installer) ? readFileSync(installer) : undefined };
+		} finally {
+			if (executor.sentinel !== undefined) closeSync(executor.sentinel);
+			await new Promise(resolve => server.close(resolve));
+		}
+	}
+
+	it("keeps a late error body from a rejected range out of the installer", async () => {
+		const result = await runNsisDownload();
+		expect(result.error).toBeUndefined();
+		expect(result.fullDownloads).toBe(1);
+		expect(result.installer.equals(result.target)).toBe(true);
+		expect(result.downloaded).toHaveBeenCalledTimes(1);
+	});
+
+	it("rejects an installer that differs on disk from the manifest", async () => {
+		const result = await runNsisDownload({ damageOnDisk: true });
+		expect(result.error).toMatchObject({ code: "ERR_CHECKSUM_MISMATCH" });
+		expect(result.installer).toBeUndefined();
+		expect(result.downloaded).not.toHaveBeenCalled();
+	});
 });

@@ -1,10 +1,10 @@
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
-import { IS_DEV } from "../lib/is-dev";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
+import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -42,6 +42,7 @@ import {
 	Smartphone,
 	Trash2,
 	TriangleAlert,
+	User,
 	ArrowLeft,
 	Monitor,
 	MessagesSquare,
@@ -103,8 +104,9 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useMoveProject, useMoveTargets } from "../hooks/useMoveSession";
 import type { MoveTarget } from "../lib/move-runner";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
-import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce, remoteConversationKeptCurrent } from "../hooks/useConversation";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
+import { useReadOrchestratorChatAhead } from "../hooks/useReadOrchestratorChatAhead";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import { resumeOrchestrator, spawnOrchestrator } from "../lib/spawn-orchestrator";
@@ -115,10 +117,12 @@ import { useLatestCallback, useStableArray } from "../hooks/useStable";
 import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
 import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
 import { useShellMaybe } from "../lib/shell-context";
+import { showsSavedProject } from "../lib/sidebar-snapshot";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { setSessionPreviewDragSuppressed, useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
 import { effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
+import { wrappedInSeason } from "../../shared/wrapped";
 import {
 	ContextMenu,
 	ContextMenuContent,
@@ -181,7 +185,7 @@ import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { applyOrder, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { AccountAvatar, CloudAccountMenuHeader, useCloudAccountUser } from "./CloudAccount";
+import { useConfirmedCloudSignOut } from "./useConfirmedCloudSignOut";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
@@ -191,8 +195,9 @@ import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
+import { SidebarListsSkeleton } from "./SidebarListsSkeleton";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
@@ -210,10 +215,9 @@ import { hideDropLine, showDropLine } from "@aoagents/product-ui";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
-// sidebar toggle + history arrows above this surface. Windows hangs the sidebar
-// under its custom titlebar.
+// sidebar toggle + history arrows above this surface. Windows and Linux hang the
+// sidebar under WindowTitlebar.
 const isMac = isMacPlatform();
-const brandInTitlebar = isMac || isLinuxPlatform();
 const noDragStyle = isMac ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties) : undefined;
 
 // One row-action layout shared by project rows, session rows, and the section
@@ -410,20 +414,17 @@ function measureSidebarMinWidth(
 	const brand = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-brand]")).find(
 		(el) => el.getBoundingClientRect().width > 0,
 	);
-	if (!brand) {
+	const label = brand?.querySelector<HTMLElement>("[data-brand-label]");
+	if (!brand || !label) {
 		cacheRef.current = null;
 		return SIDEBAR_MIN_WIDTH;
 	}
 	// Measure the label's natural width (its scrollWidth), not its painted width:
 	// the titlebar clips the label to the sidebar, so the painted width would
-	// shrink the floor to whatever the sidebar already is. Without a separate
-	// label (the Windows header), the whole brand element is the label.
-	const label = brand.querySelector<HTMLElement>("[data-brand-label]");
+	// shrink the floor to whatever the sidebar already is.
 	// +1px of slack: scrollWidth is rounded, and a fractional label width would
 	// otherwise clip the last letter at exactly the floor.
-	const fit = label
-		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
-		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
+	const fit = Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1);
 	const value = Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
 	cacheRef.current = { key: sidebarMinWidthKey(brand), brand, value, viewportWidth, viewportHeight };
 	return value;
@@ -565,6 +566,8 @@ type SidebarProps = {
 	/** Chrome height to clear when underTopbar is set. Defaults to --size-toolbar. */
 	topbarOffset?: "toolbar" | "titlebar" | "trafficLights" | "session";
 	workspaceError?: string;
+	/** Nothing is known of the lists yet. */
+	loading?: boolean;
 	workspaces: WorkspaceSummary[];
 	remoteHosts?: RemoteHost[];
 	onCreateRemoteProject: (hostId: string, input: CreateProjectInput) => Promise<void>;
@@ -738,6 +741,7 @@ export const Sidebar = memo(function Sidebar({
 	underTopbar = true,
 	topbarOffset = "toolbar",
 	workspaceError,
+	loading = false,
 	workspaces,
 	remoteHosts = [],
 	onCreateRemoteProject,
@@ -755,6 +759,7 @@ export const Sidebar = memo(function Sidebar({
 	onRemoveProject,
 	resizeAuxiliaryTargetRef,
 }: SidebarProps) {
+	const rowsHidden = Boolean(workspaceError) && workspaces.length === 0;
 	const { t } = useTranslation();
 	const remoteNavigate = useNavigate();
 	const selection = useSelection();
@@ -1289,8 +1294,8 @@ export const Sidebar = memo(function Sidebar({
 					aria-label={t("shell.goHome")}
 					className={cn(
 						"group/brand flex w-full shrink-0 items-center gap-1.5 rounded-md px-0.5 text-left",
-						// macOS/Linux show the brand in TitlebarNav instead.
-						(brandInTitlebar || (isCollapsed && collapsible === "rail")) && "hidden",
+						// macOS shows the brand in TitlebarNav instead.
+						(isMac || (isCollapsed && collapsible === "rail")) && "hidden",
 						"group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pb-2",
 						"pb-2",
 					)}
@@ -1299,7 +1304,8 @@ export const Sidebar = memo(function Sidebar({
 					type="button"
 				>
 					<span
-						className="sidebar-expanded-chrome min-w-0 flex-1 truncate text-base font-semibold leading-tight tracking-tight-lg text-foreground group-data-[collapsible=icon]:hidden"
+						data-brand-label=""
+						className="sidebar-expanded-chrome min-w-0 truncate text-base font-semibold leading-tight tracking-tight-lg text-foreground group-data-[collapsible=icon]:hidden"
 					>
 						<BuildInfoTooltip>Orchestrator</BuildInfoTooltip>
 					</span>
@@ -1357,7 +1363,7 @@ export const Sidebar = memo(function Sidebar({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
-					{IS_DEV ? (
+					{wrappedInSeason() ? (
 						<SidebarMenuItem onFocus={prefetchWrapped} onPointerDown={prefetchWrapped} onPointerEnter={prefetchWrapped}>
 							<SidebarTopNavRow
 								active={selection.isWrapped}
@@ -1415,9 +1421,10 @@ export const Sidebar = memo(function Sidebar({
 					<SidebarGroupContent
 						className="sidebar-sections-container grid min-h-0 flex-1 auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
+						{loading && !workspaceError ? <SidebarListsSkeleton /> : <>
 						{/* Sessions (projectless agents) sit above Projects so standalone
 						    agents are easy to find and start. */}
-						{!workspaceError ? (
+						{!rowsHidden ? (
 							<ScratchpadSection
 								workspace={standaloneWorkspace}
 								selection={selection}
@@ -1461,7 +1468,7 @@ export const Sidebar = memo(function Sidebar({
 									wrapperClassName="flex flex-col flex-1"
 								>
 									<SidebarMenu ref={projectMenuRef} className="relative gap-0.5 rounded-lg group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:rounded-none">
-										{!workspaceError && visibleWorkspaces.map((workspace) => (
+										{!rowsHidden && visibleWorkspaces.map((workspace) => (
 											<ProjectItem
 												key={workspace.id}
 												workspace={workspace}
@@ -1501,6 +1508,7 @@ export const Sidebar = memo(function Sidebar({
 								) : null}
 							</SectionBody>
 						) : null}
+						</>}
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
@@ -1943,6 +1951,7 @@ const ProjectItem = memo(function ProjectItem({
 	// button: navigate to it when present, otherwise spawn one first.
 	const orchestrator = newestActiveOrchestrator(workspace.sessions);
 	const canResumeOrchestrator = useCanResumeAgent(orchestrator, workspace.hostId);
+	const orchestratorChat = useReadOrchestratorChatAhead(orchestrator, workspace.hostId, orchestratorActive);
 	const orchestratorReply = useOrchestratorReplyState({
 		projectId: workspace.id,
 		hostId: workspace.hostId,
@@ -1967,6 +1976,11 @@ const ProjectItem = memo(function ProjectItem({
 		if (isSpawning || isProjectProvisioning || isProjectRestarting) return;
 		if (onOpenOrchestrator) {
 			onOpenOrchestrator();
+			return;
+		}
+		if (showsSavedProject(workspace.id, workspace.hostId)) {
+			if (orchestrator) goOrchestrator(orchestrator.id);
+			else selection.goProject(workspace.id);
 			return;
 		}
 		if (orchestrator) {
@@ -2316,6 +2330,11 @@ const ProjectItem = memo(function ProjectItem({
 									isActive={projectActive}
 									tooltip={nameWithHost}
 									onClick={onProjectClick}
+									onPointerDown={clickOpensOrchestrator ? orchestratorChat.read : undefined}
+									onMouseEnter={clickOpensOrchestrator ? orchestratorChat.readWhenResting : undefined}
+									onMouseMove={clickOpensOrchestrator ? orchestratorChat.readWhenResting : undefined}
+									onMouseLeave={orchestratorChat.cancel}
+									onFocus={clickOpensOrchestrator ? orchestratorChat.read : undefined}
 									className={cn(
 										NAV_ROW_CLASS,
 										NAV_ROW_HIGHLIGHT_HOST_CLASS,
@@ -3323,8 +3342,10 @@ const SessionRow = memo(function SessionRow({
 		if (!canPrefetch) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
 		if (cached?.data !== undefined) {
-			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
-			else if (cached.isInvalidated) refreshLocalConversationOnce(queryClient, session.id);
+			if (session.hostId) {
+				// A chat its followed stream keeps current has nothing to read.
+				if (!remoteConversationKeptCurrent(queryClient, session.id, session.hostId)) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
+			} else if (cached.isInvalidated) refreshLocalConversationOnce(queryClient, session.id);
 			return;
 		}
 		void queryClient.prefetchInfiniteQuery(conversationQueryOptions(session.id, session.hostId));
@@ -3995,13 +4016,35 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 
 /**
  * The signed-in account's menu; shared by the footer row and the icon rail.
- * The header (picture, first name, plan) opens the Profile page.
+ * The header carries the full name, email and plan, which the one-line footer
+ * row leaves out so nothing there has to truncate.
  */
 function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; onSignOut: () => void }) {
 	const { t } = useTranslation();
+	const { session } = useCloudSession();
+	// The plan badge is self-serve billing only; a contract org has no plan to show.
+	const billing = useCloudBilling();
+	const plan = billing.offering.selfServeBilling ? paidPlanBadge(billing.data) : null;
+	const name = accountName(session?.user);
+	const email = session?.user.email;
 	return (
 		<DropdownMenuContent side={side} align={side === "top" ? "start" : "end"} sideOffset={8} collisionPadding={8} className="w-56">
-			<CloudAccountMenuHeader />
+			<div className="flex items-center gap-2.5 px-2 py-1.5">
+				<AccountAvatar size="lg" user={session?.user} />
+				<div className="flex min-w-0 flex-1 flex-col leading-tight">
+					<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+						<span className="break-words">{name}</span>
+						{plan ? (
+							<span className="shrink-0 rounded-full bg-status-working px-1.5 text-caption font-medium leading-4 text-white">
+								{plan}
+							</span>
+						) : null}
+					</span>
+					{email && email !== name ? (
+						<span className="break-all text-caption text-muted-foreground">{email}</span>
+					) : null}
+				</div>
+			</div>
 			<DropdownMenuSeparator />
 			<DropdownMenuItem onSelect={onSignOut} variant="destructive">
 				<LogOut aria-hidden="true" />
@@ -4009,43 +4052,6 @@ function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; o
 			</DropdownMenuItem>
 		</DropdownMenuContent>
 	);
-}
-
-/**
- * Sign out of Orchestrator Cloud after a confirmation, as logging out of an
- * agent asks first. The dialog sits in the account menu's root, not its
- * content: the content unmounts as soon as the menu closes.
- */
-function useConfirmedCloudSignOut() {
-	const { t } = useTranslation();
-	const { signOut } = useCloudSession();
-	const [open, setOpen] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const confirm = () => {
-		setBusy(true);
-		setError(null);
-		void signOut()
-			.then(() => setOpen(false), (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
-			.finally(() => setBusy(false));
-	};
-	const dialog = (
-		<ConfirmDialog
-			open={open}
-			title={t("shell.signOutConfirmTitle")}
-			description={t("shell.signOutConfirmDescription")}
-			confirmLabel={t("shell.signOut")}
-			destructive
-			busy={busy}
-			error={error}
-			onConfirm={confirm}
-			onOpenChange={(next) => {
-				setOpen(next);
-				if (!next) setError(null);
-			}}
-		/>
-	);
-	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
 }
 
 // CloudAccountRow: the avatar alone for an existing cloud session (the
@@ -4056,7 +4062,6 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
-	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const email = session?.user.email;
 
@@ -4073,7 +4078,7 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 					tabIndex={tabIndex}
 					variant="quiet"
 				>
-					<AccountAvatar size="sm" user={user} />
+					<AccountAvatar size="sm" user={session?.user} />
 				</Button>
 			</DropdownMenuTrigger>
 			<CloudAccountMenuContent side="top" onSignOut={requestSignOut} />
@@ -4082,12 +4087,101 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	);
 }
 
+/** The signed-in person's name, falling back to their email. */
+function accountName(user: { displayName?: string; email?: string } | undefined): string {
+	const display = user?.displayName?.trim();
+	if (display && display !== user?.email) return display;
+	return user?.email ?? "Orchestrator Cloud";
+}
+
+// Every account avatar shows the same picture, so one that loads tells the
+// others to retry a load that failed: the footer's avatar lives as long as the
+// window, and opening the account menu draws the picture again.
+const accountAvatarLoads = new EventTarget();
+
+/**
+ * The profile picture from the sign-in provider, over the person's initials,
+ * which stay while the picture loads and when it cannot. A failed load is
+ * retried when the network comes back or another copy of the picture loads.
+ */
+function AccountAvatar({
+	size = "md",
+	user,
+}: {
+	size?: "md" | "sm" | "lg";
+	user: { displayName?: string; email?: string; avatarUrl?: string } | undefined;
+}) {
+	const url = user?.avatarUrl;
+	const [loadedUrl, setLoadedUrl] = useState<string>();
+	const [failedUrl, setFailedUrl] = useState<string>();
+	useEffect(() => {
+		if (!failedUrl) return;
+		const retry = () => setFailedUrl(undefined);
+		window.addEventListener("online", retry);
+		accountAvatarLoads.addEventListener(failedUrl, retry);
+		return () => {
+			window.removeEventListener("online", retry);
+			accountAvatarLoads.removeEventListener(failedUrl, retry);
+		};
+	}, [failedUrl]);
+	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-sm";
+	const showImage = Boolean(url) && failedUrl !== url;
+	const loaded = showImage && loadedUrl === url;
+	const markLoaded = (loadedSrc: string) => {
+		setLoadedUrl(loadedSrc);
+		accountAvatarLoads.dispatchEvent(new Event(loadedSrc));
+	};
+	const image = showImage && url ? (
+		<img
+			key={url}
+			src={url}
+			alt=""
+			aria-hidden="true"
+			referrerPolicy="no-referrer"
+			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
+			onLoad={() => markLoaded(url)}
+			onError={() => {
+				setLoadedUrl(undefined);
+				setFailedUrl(url);
+			}}
+			// A cached picture can finish before React attaches onLoad.
+			ref={(node) => {
+				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
+			}}
+		/>
+	) : null;
+	return (
+		<span className="relative inline-grid shrink-0 place-items-center">
+			{loaded ? null : <AccountInitials sizeClass={sizeClass} size={size} user={user} />}
+			{image}
+		</span>
+	);
+}
+
+function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; sizeClass: string; user: { displayName?: string; email?: string } | undefined }) {
+	const source = accountName(user);
+	const initials = source.includes("@")
+		? source.charAt(0).toUpperCase()
+		: source.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
+	if (!initials) {
+		return size === "lg" ? (
+			<span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-raised text-settings-label [&_svg]:size-icon-sm">
+				<User />
+			</span>
+		) : <User aria-hidden="true" />;
+	}
+	return (
+		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-raised text-caption font-medium leading-none text-settings-label")}>
+			{initials}
+		</span>
+	);
+}
+
 // Icon-rail variant for collapsed sidebar.
 function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
-	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const label = t("shell.signedInAs", {
 		email: session?.user.email ?? "Orchestrator Cloud",
@@ -4106,7 +4200,7 @@ function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 						>
 							<NavRowHighlight />
 							<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-								<AccountAvatar user={user} />
+								<AccountAvatar user={session?.user} />
 							</span>
 						</Pressable>
 					</DropdownMenuTrigger>
@@ -4349,7 +4443,7 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 	}, [listId, selectedIndex, query]);
 	return (
 		<>
-			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
+			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5" data-sidebar-settings-nav="">
 				{state === "collapsed" ? (
 					<SidebarMenu>
 						<SidebarMenuItem>

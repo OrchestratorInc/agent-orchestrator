@@ -145,7 +145,7 @@ function pendingEntry(recipient: Recipient, request: ShareRequest, projectId: st
 		grantId: `${PENDING}${recipientKey(recipient)}`,
 		subject: recipient.kind === "team"
 			? { kind: "team", teamId: recipient.teamId, teamName: recipient.name, memberCount: recipient.memberCount }
-			: { kind: recipient.name ? "user" : "email", email: recipient.email, ...(recipient.name ? { name: recipient.name } : {}) },
+			: { kind: recipient.name ? "user" : "email", email: recipient.email, ...(recipient.name ? { name: recipient.name, avatarUrl: recipient.avatarUrl } : {}) },
 		scope: request.scope,
 		...(request.sessionId ? { sessionId: request.sessionId } : {}),
 		projectId,
@@ -961,6 +961,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 			loading={access.isLoading || memberCount.isLoading}
 			me={myEmail}
 			myName={me?.displayName}
+			myAvatarUrl={me?.avatarUrl}
 			workspaceName={workspaceName}
 			memberCount={memberCount.data}
 			solo={solo}
@@ -1267,7 +1268,7 @@ function LinkConfirmDialog({ confirm, scope, links, removeJoined, onRemoveJoined
 	);
 }
 
-function AccessList({ orgId, projectId, sessionId, scope, access, entries, loading, me, myName, workspaceName, memberCount, solo, label = true, onChange, onStop, onShowProject }: {
+function AccessList({ orgId, projectId, sessionId, scope, access, entries, loading, me, myName, myAvatarUrl, workspaceName, memberCount, solo, label = true, onChange, onStop, onShowProject }: {
 	orgId: string;
 	projectId: string;
 	sessionId: string | undefined;
@@ -1279,6 +1280,7 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 	me: string | undefined;
 	/** The signed-in person's name, for a project's list with only them on it. */
 	myName?: string;
+	myAvatarUrl?: string;
 	/** The name of the workspace that owns the project, when it reads as one (never an email); its people have full access. */
 	workspaceName?: string;
 	/** How many people are in the workspace, you included; undefined while it loads or when it couldn't be read. */
@@ -1322,7 +1324,7 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 			<ul className="settings-grouped-rows flex flex-col" data-share-access-list="">
 				{owner ? (
 					<li className="settings-row-bar" data-share-owner-row="">
-						<PersonAvatar name={owner.name} email={owner.email} />
+						<PersonAvatar avatarUrl={owner.avatarUrl} name={owner.name} email={owner.email} />
 						<div className="min-w-0 flex-1">
 							<p className="truncate text-sm leading-5 text-settings-label">
 								{owner.name || owner.email}
@@ -1335,7 +1337,7 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 				) : null}
 				{youRow ? (
 					<li className="settings-row-bar" data-share-you-row="">
-						<PersonAvatar name={myShownName} email={me} />
+						<PersonAvatar avatarUrl={myAvatarUrl} name={myShownName} email={me} />
 						<div className="min-w-0 flex-1">
 							<p className="truncate text-sm leading-5 text-settings-label">
 								{myShownName || me}
@@ -1411,7 +1413,7 @@ function AccessRow({ orgId, projectId, sessionId, scope, entry, onChange, onStop
 			data-share-row={entryRowKey(entry)}
 		>
 			<div className="settings-row-bar">
-				{team ? <TeamTile name={name} /> : <PersonAvatar name={entry.subject.name} email={entry.subject.email} invited={!entry.subject.name} />}
+				{team ? <TeamTile name={name} /> : <PersonAvatar avatarUrl={entry.subject.avatarUrl} name={entry.subject.name} email={entry.subject.email} invited={!entry.subject.name} />}
 				<div className="min-w-0 flex-1">
 					<p className="truncate text-sm leading-5 text-settings-label">{name}</p>
 					{/* Only the email shortens: "from the whole project" stays whole, so it can be clicked. */}
@@ -1506,7 +1508,7 @@ function TeamMemberLine({ member, teamId, scope }: { member: CloudCpTeamMemberAc
 		: effectiveAccessText(t, member.access, teamId, scope);
 	return (
 		<div className="flex min-h-8.5 items-center gap-2.5 py-1" data-share-member="">
-			<PersonAvatar name={member.member.name} email={member.member.email} invited={member.member.invited} size="sm" />
+			<PersonAvatar avatarUrl={member.member.avatarUrl} name={member.member.name} email={member.member.email} invited={member.member.invited} size="sm" />
 			<span className="min-w-0 flex-1 truncate text-control text-foreground">{name}</span>
 			<span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
 				{text.source ? <><span className="text-foreground">{text.level}</span> · {text.source}</> : text.level}

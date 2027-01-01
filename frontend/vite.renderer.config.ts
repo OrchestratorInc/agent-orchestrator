@@ -3,18 +3,23 @@
 // (package.json test script) because it only auto-discovers vite.config.*.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { defineConfig } from "vitest/config";
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite";
 import { fileURLToPath, URL } from "node:url";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { resolveBrowserEngineAliases } from "./scripts/resolve-browser-engine.mjs";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
 import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
 import { parseTeamsFlag } from "./src/shared/teams-flag";
 import { devApiProxy } from "./vite.dev-api";
 import { sentrySourceMaps } from "./vite.sentry";
+
+const FRONTEND_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
 // Read once, when the renderer is built or served: a value that is neither
 // "on" nor "off" stops here instead of shipping a build that guessed.
@@ -102,6 +107,9 @@ const CLOUD_CP_ORIGINS = (() => {
 // framed by the Artifacts page's preview of a link shared with this person.
 const SHARE_CONTENT_ORIGINS = ["https://*.orchestratorusercontent-staging.com", "https://*.orchestratorusercontent.com"];
 
+// A video attached to a GitHub PR body redirects from github.com to this S3 host.
+const GITHUB_VIDEO_ORIGINS = ["https://github.com", "https://github-production-user-asset-6210df.s3.amazonaws.com"];
+
 const CLOUD_CP_WS_ORIGINS = CLOUD_CP_ORIGINS.map((origin) => origin.replace(/^http/, "ws"));
 
 // CSP for the renderer. The daemon is loopback-only, so network access is
@@ -116,11 +124,14 @@ const CLOUD_CP_WS_ORIGINS = CLOUD_CP_ORIGINS.map((origin) => origin.replace(/^ht
 export function inlineScriptHashes(html: string): string[] {
 	const hashes: string[] = [];
 	for (const match of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
-		const hash = createHash("sha256").update(match[1]).digest("base64");
+		const hash = createHash("sha256").update(match[1].replace(/\r\n/g, "\n")).digest("base64");
 		hashes.push(`'sha256-${hash}'`);
 	}
 	return hashes;
 }
+
+/** Wrapped is framed with srcdoc, which inherits this policy, so its own script needs a hash here too. */
+const WRAPPED_PAGE = fileURLToPath(new URL("./src/renderer/components/wrapped/template.html", import.meta.url));
 
 export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: readonly string[] = []): string {
 	const scriptSrc = [
@@ -157,7 +168,7 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 		// a shared video plays from its link's file host, which redirects to the
 		// video host (both under the share content origins).
 		// Local outside-workspace media streams from the token-gated ao-local-file: protocol.
-		[`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}:`, ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
+		[`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}:`, ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS, ...GITHUB_VIDEO_ORIGINS].join(" "),
 		"font-src 'self' data:",
 		[
 			"connect-src",
@@ -205,7 +216,7 @@ const injectCspMeta: Plugin = {
 					tag: "meta",
 					attrs: {
 						"http-equiv": "Content-Security-Policy",
-						content: contentSecurityPolicy("build", inlineScriptHashes(html)),
+						content: contentSecurityPolicy("build", [...inlineScriptHashes(html), ...inlineScriptHashes(readFileSync(WRAPPED_PAGE, "utf8"))]),
 					},
 					injectTo: "head-prepend",
 				},
@@ -236,6 +247,17 @@ const productUiReactBoundary: Plugin = {
 			fileURLToPath(new URL("./src/renderer/main.tsx", import.meta.url)),
 			{ skipSelf: true },
 		);
+	},
+};
+
+// The spreadsheet grid is built on a newer lucide-react than the app's, and names
+// two icons this one lacks. Both are in its own toolbar, which the app hides.
+const NEWER_LUCIDE_ICONS = { ArrowsToAxisHorizontal: "MoveHorizontal", ScanSquare: "Scan" };
+const sheetGridIcons: Plugin = {
+	name: "sheet-grid-icons",
+	transform(code, id) {
+		if (!/@ironcalc\/workbook\/dist\/ironcalc\.js/.test(id)) return null;
+		return { code: Object.entries(NEWER_LUCIDE_ICONS).reduce((next, [missing, own]) => next.replace(`${missing} as `, `${own} as `), code), map: null };
 	},
 };
 
@@ -354,6 +376,7 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			"@": fileURLToPath(new URL("./src/renderer", import.meta.url)),
+			...resolveBrowserEngineAliases(FRONTEND_ROOT),
 			"@aoagents/product-ui": fileURLToPath(
 				new URL("../packages/product-ui/src/index.ts", import.meta.url),
 			),
@@ -371,6 +394,8 @@ export default defineConfig({
 			),
 		},
 	},
+	// Pre-bundled, it would go past sheetGridIcons.
+	optimizeDeps: { exclude: ["@ironcalc/workbook"], include: ["@ironcalc/workbook > react-colorful"] },
 	// The app, plus the hidden page main renders cached artifact previews in.
 	build: {
 		sourcemap: sentry.sourcemap,
@@ -401,6 +426,7 @@ export default defineConfig({
 			autoCodeSplitting: true,
 		}),
 		productUiReactBoundary,
+		sheetGridIcons,
 		stripGithubMarkdownHas,
 		pruneUnusedSyntaxThemes,
 		katexWoff2Only,

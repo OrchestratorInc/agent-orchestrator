@@ -1,12 +1,13 @@
+import { LoadingState } from "./LoadingState";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import PdfRendererView from "react-native-pdf-renderer";
 import { ArtifactTooLargeError, discardArtifact, downloadArtifact } from "./artifactDownload";
 import { artifactCacheEntry, MAX_ARTIFACT_DOWNLOAD_BYTES, type SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { userFacingError } from "./connectionError";
 import type { Theme } from "./theme";
-import { useTheme, useThemedStyles } from "./ThemeProvider";
+import { useThemedStyles } from "./ThemeProvider";
 import { Button, EmptyState } from "./ui";
 import { useGlassBarInset } from "./useHeaderOverlap";
 
@@ -46,7 +47,6 @@ export function ArtifactPdf({ backend, sessionId, artifact, active, label, hint 
 	/** Where else it can be opened. */
 	hint: string;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const glassInset = useGlassBarInset();
 	// Session ids are only unique on one machine: the same path on two paired machines is two files.
@@ -104,7 +104,7 @@ export function ArtifactPdf({ backend, sessionId, artifact, active, label, hint 
 	const retry = <Button title="Try again" icon="refresh-cw" onPress={() => { renewed.current = false; setState(undefined); setAttempt((n) => n + 1); }} />;
 	if (settled && state.tooLarge) return <View style={styles.center}><EmptyState icon="file" title="Too large to preview on the phone" message={`${label}\n${hint}`} /></View>;
 	if (settled && state.error) return <View style={styles.center}><EmptyState icon="file" title="Couldn't load this PDF" message={state.error} action={retry} /></View>;
-	if (!settled || !state.uri) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!settled || !state.uri) return <View style={styles.center}><LoadingState label="Opening PDF" /></View>;
 	return (
 		<View style={[styles.screen, { paddingTop: glassInset }]}>
 			<PdfRendererView

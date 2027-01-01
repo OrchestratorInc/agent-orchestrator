@@ -1,23 +1,21 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CloudCpSessionLive } from "../../lib/cloud-cp/types";
-import { sharedComposerNoticeShows } from "./SharedComposerNotice";
+import { hasLiveShare } from "../../lib/person-color";
 
 function live(viewers: string[], waitlist: string[] = []): CloudCpSessionLive {
 	return {
+		you: "me",
 		viewers: viewers.map((userId) => ({ userId, name: userId, role: "editor" })),
 		composer: { waitlist: waitlist.map((userId) => ({ userId, name: userId })) },
 	} as unknown as CloudCpSessionLive;
 }
 
-describe("sharedComposerNoticeShows", () => {
-	it("is false for someone alone in their live session, so the composer's notice slot is free", () => {
-		expect(sharedComposerNoticeShows(live(["me"]), { holder: undefined }, "me")).toBe(false);
-	});
-
-	it("is true when someone else is here, writing or waiting", () => {
-		expect(sharedComposerNoticeShows(live(["me", "ana"]), { holder: undefined }, "me")).toBe(true);
-		expect(sharedComposerNoticeShows(live(["me"]), { holder: { userId: "ana", name: "Ana" } } as never, "me")).toBe(true);
-		expect(sharedComposerNoticeShows(live(["me"], ["ana"]), { holder: undefined }, "me")).toBe(true);
+describe("shared composer notice", () => {
+	it("requires someone else here even when a lease or waitlist remains", () => {
+		const alone = live(["me"], ["ana"]);
+		alone.composer.holder = { userId: "ana", name: "Ana" };
+		expect(hasLiveShare(alone)).toBe(false);
+		expect(hasLiveShare(live(["me", "ana"]))).toBe(true);
 	});
 });

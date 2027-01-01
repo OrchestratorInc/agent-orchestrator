@@ -34,7 +34,16 @@ it("attaches to the native text tag, quotes only its own selection, and removes 
 	} });
 	expect(first).not.toHaveBeenCalled();
 	expect(latest).toHaveBeenCalledExactlyOnceWith("Exact\n• selected 👋");
-	act(() => renderer.unmount());
+	act(() => renderer.root.findByType(NativeText).props.onLayout({ currentTarget: { tag: 57 } }));
 	expect(native.detach).toHaveBeenCalledWith(42);
+	for (const listener of listeners) listener({ tag: 42, text: "Earlier layout" });
+	expect(latest).toHaveBeenCalledTimes(1);
+	act(() => renderer.update(<Response onAdd={null} />));
+	expect(listeners.size).toBe(0);
+	act(() => renderer.update(<Response onAdd={latest} />));
+	for (const listener of listeners) listener({ tag: 57, text: "New layout" });
+	expect(latest).toHaveBeenLastCalledWith("New layout");
+	act(() => renderer.unmount());
+	expect(native.detach).toHaveBeenLastCalledWith(57);
 	expect(listeners.size).toBe(0);
 });

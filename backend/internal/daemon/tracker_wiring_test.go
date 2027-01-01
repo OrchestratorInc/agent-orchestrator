@@ -275,7 +275,7 @@ func TestLazyTracker_ConstructionDeferredAndStickyOnlyOnSuccess(t *testing.T) {
 	lt := &lazyTracker{
 		name:   "github",
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		build: func() (ports.Tracker, error) {
+		build: func(context.Context) (ports.Tracker, error) {
 			builds++
 			if !succeed {
 				return nil, errors.New("no token")
@@ -329,8 +329,6 @@ func TestWiring_NewMultiTracker_DoesNotProbeGHCLIAtBoot(t *testing.T) {
 	t.Setenv("GH_MARKER", marker)
 	binDir := t.TempDir()
 	writeRecordingGHExecutable(t, binDir)
-	// PATH contains only binDir: no real gh/glab can leak in. The GitLab leg
-	// fails to resolve `glab` and is omitted; the GitHub leg stays lazy.
 	t.Setenv("PATH", binDir)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
