@@ -96,6 +96,7 @@ export function SlidePresenter({ index, onClose, onPick, page, revision, second,
 		<>
 			<Dialog onOpenChange={(open) => { if (!open) onClose(); }} open>
 				<DialogContent
+					// oxlint-disable-next-line shadcn/no-restyle -- the presentation fills the screen, with its look in styles.css
 					className="slide-show"
 					onInteractOutside={(event) => event.preventDefault()}
 					onOpenAutoFocus={(event) => {

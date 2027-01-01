@@ -182,6 +182,7 @@ export function LinkTool({ onRun, state }: ToolProps) {
 			<PopoverContent
 				align="start"
 				aria-label={t("artifacts.docs.link")}
+				// oxlint-disable-next-line shadcn/no-restyle -- a compact editor form, its fields 8px from the popover's edge
 				className="w-80 p-2"
 				data-browser-native-overlay="true"
 				onCloseAutoFocus={(event) => {

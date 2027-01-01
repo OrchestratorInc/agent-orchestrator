@@ -172,6 +172,7 @@ function BlockHandle({ editor, onEdit, onRun }: MenuProps & { onEdit: (node: Nod
 			</BlockHandlePositioner>
 			<DropdownMenu onOpenChange={(open) => { if (!open) setMenu(null); }} open={menu !== null}>
 				<DropdownMenuTrigger asChild>
+					{/* oxlint-disable-next-line shadcn/no-inline-styles -- the menu opens at the block's measured place */}
 					<span aria-hidden="true" className="pointer-events-none fixed" style={menu ? { left: menu.rect.left, top: menu.rect.top, width: menu.rect.width, height: menu.rect.height } : undefined} />
 				</DropdownMenuTrigger>
 				{menu ? (
@@ -355,6 +356,7 @@ export function CodeTools({ onRun, part: { at, markdown: info, node } }: { onRun
 				<DropdownMenuTrigger asChild>
 					<Button aria-label={t("artifacts.docs.language")} size="xs" type="button" variant="ghost">{language || t("artifacts.docs.plainText")}</Button>
 				</DropdownMenuTrigger>
+				{/* oxlint-disable-next-line shadcn/no-restyle -- the app's thin scrollbar on a long list of languages */}
 				<DropdownMenuContent align="end" className="board-scrollbar max-h-72 overflow-y-auto" data-browser-native-overlay="true" onCloseAutoFocus={backToText(onRun)}>
 					<DropdownMenuRadioGroup onValueChange={pick} value={language}>
 						<DropdownMenuRadioItem value="">{t("artifacts.docs.plainText")}</DropdownMenuRadioItem>
@@ -379,6 +381,7 @@ export function CalloutTitle({ onRun, part: { at, node } }: { onRun: Run; part: 
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
+				{/* oxlint-disable-next-line shadcn/no-restyle -- the callout's own title, which is pressed to change its kind */}
 				<Button aria-label={`${t("artifacts.docs.calloutKind")}: ${calloutName(t, kind)}`} className="markdown-alert-title -ml-2" size="sm" type="button" variant="ghost">
 					<Icon aria-hidden="true" className="size-icon-md" />
 					{calloutName(t, kind)}
@@ -440,6 +443,7 @@ export function SourceEditor({ draw, edit, onClose, onRun }: { draw: (markdown: 
 	return (
 		<Popover onOpenChange={(open) => { if (!open) onClose(); }} open>
 			<PopoverAnchor virtualRef={anchor} />
+			{/* oxlint-disable-next-line shadcn/no-restyle -- a compact editor form, its fields 8px from the popover's edge */}
 			<PopoverContent align="start" aria-label={label} className="w-96 p-2" data-artifact-comment-ui="" data-browser-native-overlay="true" onCloseAutoFocus={backToText(onRun)} side="bottom">
 				<form className="flex flex-col gap-2" onSubmit={submit}>
 					{picture ? (
@@ -451,6 +455,7 @@ export function SourceEditor({ draw, edit, onClose, onRun }: { draw: (markdown: 
 						<>
 							<Textarea
 								aria-label={label}
+								// oxlint-disable-next-line shadcn/no-restyle -- source is written in the code face and size
 								className="font-mono text-xs"
 								onChange={(event) => setText(event.target.value)}
 								onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) submit(); }}

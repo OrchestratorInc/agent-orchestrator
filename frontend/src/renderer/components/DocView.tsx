@@ -343,6 +343,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 				{shown}
 				<Button
 					aria-label={t("artifacts.docs.edit")}
+					// oxlint-disable-next-line shadcn/no-restyle -- the block's edit button shows on hover or focus, over the block's own content
 					className="absolute right-1.5 bottom-1.5 z-1 bg-background opacity-0 transition-opacity group-hover/kept:opacity-100 focus-visible:opacity-100"
 					onClick={() => {
 						const place = at();
