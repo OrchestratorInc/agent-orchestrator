@@ -217,9 +217,11 @@ func artifactVideoBands(dir, path string, size int64) domain.ArtifactVideoBands 
 		return unread
 	}
 	defer func() { _ = file.Close() }()
-	if stat, err := file.Stat(); err != nil || !stat.Mode().IsRegular() {
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() {
 		return unread
 	}
+	size = stat.Size()
 	width, height, _ := mediadetect.VideoSize(file, size)
 	return domain.NewArtifactVideoBands(size, mediadetect.VideoSeconds(file, size), max(width, height))
 }
