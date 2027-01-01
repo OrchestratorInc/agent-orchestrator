@@ -1237,8 +1237,8 @@ export function SessionArtifactsView({
 		const noFeedback = !selected.registered;
 		// Comment mode is only for files where it picks something; selecting text or lines needs no mode.
 		const fullscreenLabel = t(onClose ? "common.close" : fullscreen ? "common.returnToPanel" : "common.maximize");
-		// A sheet's cells are drawn by the app: there is no page to pick from.
-		const localCommentButton = !showsSheet && commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
+		// A sheet's cells are drawn by the app: there is no page to pick from. A board picks its own items.
+		const localCommentButton = (!showsSheet || isBoardPath(selected.path)) && commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
 		// Its tools are in the bar, which stays for them.
 		const writesDocument = moreArtifacts && !cloud && !remote && isMarkdownFilePath(selected.path) && selected.size <= MAX_ARTIFACT_TEXT_BYTES && owner && !archived && !editingFile && previewVersion === null;
 		return (

@@ -38,15 +38,18 @@ export type BoardItem = {
 export type Board = { items: BoardItem[]; flow: BoardFlow };
 
 /** Attributes to set by name without `data-`; null removes one. */
-export type BoardFields = Readonly<Partial<Record<"x" | "y" | "w" | "h" | "color" | "type" | "from" | "to" | "line" | "heads" | "title", string | number | null>>>;
+export type BoardFields = Readonly<Partial<Record<"x" | "y" | "w" | "h" | "color" | "type" | "from" | "to" | "line" | "heads" | "title" | BoardSide, string | number | null>>>;
 export type BoardEdit =
-	| { kind: "set"; id: string; fields: BoardFields }
+	/** `was`: what the fields held where the edit was made. One that holds something else by now is left alone. */
+	| { kind: "set"; id: string; fields: BoardFields; was?: BoardFields }
 	/** Where an item was drawn, written only while the file leaves the place open. */
 	| { kind: "pin"; id: string; fields: BoardFields }
 	| { kind: "text"; id: string; before: string; after: string }
-	| { kind: "add"; item: BoardItem }
-	| { kind: "remove"; id: string; text: string }
-	| { kind: "reparent"; id: string; parent: string | null; x: number; y: number };
+	/** `markup`: the item as it stood in the file; `before`: the item it stood in front of. */
+	| { kind: "add"; item: BoardItem; markup?: string; before?: string }
+	/** `unused`: only while no arrow holds on to it. */
+	| { kind: "remove"; id: string; text: string; unused?: boolean }
+	| { kind: "reparent"; id: string; parent: string | null; x: number; y: number; was?: BoardFields & { parent: string | null } };
 export type BoardChange = readonly BoardEdit[];
 
 type Tag = { start: number; end: number; name: string; closing: boolean };
@@ -62,10 +65,23 @@ const numberOf = (value: string | undefined) => {
 	const number = value === undefined || !value.trim() ? Number.NaN : Number(value.trim().replace(/px$/, ""));
 	return Number.isFinite(number) ? Math.round(number) : undefined;
 };
+const FARTHEST = 1_000_000;
+const LARGEST = 20_000;
+const placeOf = (value: string | undefined) => {
+	const number = numberOf(value);
+	return number === undefined ? undefined : Math.max(-FARTHEST, Math.min(FARTHEST, number));
+};
+const lengthOf = (value: string | undefined) => {
+	const number = numberOf(value);
+	return number === undefined || number <= 0 ? undefined : Math.min(LARGEST, number);
+};
 
 function pointOf(value: string): Point | null {
 	const match = /^\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*$/.exec(value);
-	return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
+	if (!match) return null;
+	const x = placeOf(match[1]);
+	const y = placeOf(match[2]);
+	return x === undefined || y === undefined ? null : { x, y };
 }
 const endOf = (value: string | undefined): BoardEnd | undefined => value?.trim() ? pointOf(value) ?? value.trim().replace(/^#/, "") : undefined;
 export const writeEnd = (end: BoardEnd) => typeof end === "string" ? end : `${Math.round(end.x)},${Math.round(end.y)}`;
@@ -149,10 +165,10 @@ function parse(source: string): Parsed | null {
 			kind,
 			text,
 			parent: container.id ?? undefined,
-			x: numberOf(data("x")),
-			y: numberOf(data("y")),
-			w: numberOf(data("w")),
-			h: numberOf(data("h")),
+			x: placeOf(data("x")),
+			y: placeOf(data("y")),
+			w: lengthOf(data("w")),
+			h: lengthOf(data("h")),
 			color: oneOf(BOARD_COLORS, data("color")),
 			near: side ? { side, of: data(side)!.trim().replace(/^#/, "") } : undefined,
 			flow: oneOf(["right", "down"], data("flow")),
@@ -221,6 +237,8 @@ function writeItem(item: BoardItem): string {
 		["data-y", item.y],
 		["data-w", item.w],
 		["data-h", item.h],
+		["data-flow", item.kind === "frame" ? item.flow : undefined],
+		[item.near ? `data-${item.near.side}` : "", item.near?.of],
 		["data-color", item.color],
 		["data-line", item.dashed ? "dashed" : undefined],
 		["data-heads", item.heads],
@@ -234,7 +252,13 @@ function writeItem(item: BoardItem): string {
 	return `<div ${attributes}>${writeText(item.text)}</div>`;
 }
 
-function insert(source: string, parsed: Parsed, parent: string | null, text: string): string {
+function insert(source: string, parsed: Parsed, parent: string | null, text: string, before?: string): string {
+	const next = before === undefined ? undefined : parsed.places.get(before);
+	if (next && (next.item.parent ?? null) === parent) {
+		const at = next.tag.start;
+		const own = lineIndent(source, at);
+		return `${source.slice(0, at)}${text.split("\n").join(`\n${own}`)}\n${own}${source.slice(at)}`;
+	}
 	const container = parsed.containers.get(parent) ?? parsed.containers.get(null)!;
 	const { close, indent } = container;
 	const alone = /\n[ \t]*$/.test(source.slice(0, close));
@@ -245,21 +269,69 @@ function insert(source: string, parsed: Parsed, parent: string | null, text: str
 
 const attributeName = (field: string) => `data-${field}`;
 const isOpen = (item: BoardItem) => item.x === undefined || item.y === undefined;
+const asText = (value: string | number | null | undefined) => value === null || value === undefined ? null : String(value);
 
-/**
- * The source with the person's edits in it, each on its own item, and the texts
- * that had nowhere to go: their item is gone, or its words changed meanwhile.
- * Null when the source is no board.
- */
-export function applyBoardChange(source: string, change: BoardChange): { source: string; lost: string[] } | null {
+const FIELDS = ["type", "x", "y", "w", "h", "color", "from", "to", "line", "heads", ...BOARD_SIDES] as const;
+type Field = (typeof FIELDS)[number];
+function fieldsOf(item: BoardItem): Record<Field, string | null> {
+	const near = (side: BoardSide) => item.near?.side === side ? item.near.of : null;
+	return {
+		type: item.kind,
+		x: asText(item.x),
+		y: asText(item.y),
+		w: asText(item.w),
+		h: asText(item.h),
+		color: item.color ?? null,
+		from: item.from === undefined ? null : writeEnd(item.from),
+		to: item.to === undefined ? null : writeEnd(item.to),
+		line: item.dashed ? "dashed" : null,
+		heads: item.heads ?? null,
+		"right-of": near("right-of"),
+		"left-of": near("left-of"),
+		below: near("below"),
+		above: near("above"),
+	};
+}
+
+/** The change with what it was made on, so that it never takes the place of what the agent has written since. */
+export function guarded(board: Board, change: BoardChange): BoardChange {
+	const byId = new Map(board.items.map((item) => [item.id, item]));
+	return change.map((edit) => {
+		if (edit.kind !== "set" && edit.kind !== "reparent") return edit;
+		const item = byId.get(edit.id);
+		if (!item) return edit;
+		const own = fieldsOf(item);
+		if (edit.kind === "reparent") return { ...edit, was: { parent: item.parent ?? null, x: own.x, y: own.y } };
+		return { ...edit, was: Object.fromEntries(Object.keys(edit.fields).filter((field) => field in own).map((field) => [field, own[field as Field]])) };
+	});
+}
+
+const TOGETHER: readonly (readonly string[])[] = [["x", "y"], ["w", "h"]];
+
+/** The fields of an edit that may be written: those that still hold what it was made on, or already what it sets. */
+function allowed(item: BoardItem, fields: BoardFields, was: BoardFields | undefined): BoardFields {
+	if (!was) return fields;
+	const own = fieldsOf(item) as Record<string, string | null>;
+	const wanted = fields as Record<string, string | number | null>;
+	const taken = new Set(Object.keys(wanted).filter((field) => field in was && own[field] !== asText((was as Record<string, string | number | null>)[field]) && own[field] !== asText(wanted[field])));
+	for (const pair of TOGETHER) if (pair.some((field) => taken.has(field))) pair.forEach((field) => taken.add(field));
+	return Object.fromEntries(Object.entries(wanted).filter(([field]) => !taken.has(field)));
+}
+
+/** `lost`: texts that had nowhere to go; `refused`: some edit was left out, as the agent changed its item meanwhile. */
+export type AppliedChange = { source: string; lost: string[]; refused: boolean };
+
+/** The source with the person's edits in it, each on its own item, or null when it is no board. Made twice, a change is there once. */
+export function applyBoardChange(source: string, change: BoardChange): AppliedChange | null {
 	const first = parse(source);
 	if (!first) return null;
 	const lost: string[] = [];
+	let refused = false;
 	const wanted = new Map<string, Map<string, string | null>>();
 	const texts = new Map<string, string>();
 	const want = (id: string, fields: BoardFields) => {
 		const own = wanted.get(id) ?? new Map<string, string | null>();
-		for (const [field, value] of Object.entries(fields)) own.set(attributeName(field), value === null || value === undefined ? null : String(value));
+		for (const [field, value] of Object.entries(fields)) own.set(attributeName(field), asText(value));
 		wanted.set(id, own);
 	};
 	for (const edit of change) {
@@ -267,13 +339,22 @@ export function applyBoardChange(source: string, change: BoardChange): { source:
 		const item = first.places.get(edit.id)?.item;
 		if (edit.kind === "text") {
 			if (item && (item.text === edit.before || item.text === edit.after)) {
+				if (item.text === edit.after) continue;
 				if (item.kind === "frame") want(edit.id, { title: edit.after });
 				else if (item.kind === "image") wanted.set(edit.id, (wanted.get(edit.id) ?? new Map<string, string | null>()).set("alt", edit.after));
 				else texts.set(edit.id, edit.after);
-			} else if (edit.after.trim()) lost.push(edit.after);
-		} else if (item && (edit.kind === "set" || isOpen(item) || (item.kind === "frame" && item.h === undefined && edit.fields.h !== undefined))) {
-			if (edit.kind === "set") want(edit.id, edit.fields);
-			else want(edit.id, Object.fromEntries(Object.entries(edit.fields).filter(([field]) => item[field as "x" | "y" | "w" | "h"] === undefined)));
+			} else {
+				refused = true;
+				if (edit.after.trim()) lost.push(edit.after);
+			}
+		} else if (!item) {
+			if (edit.kind === "set") refused = true;
+		} else if (edit.kind === "set") {
+			const fields = allowed(item, edit.fields, edit.was);
+			if (Object.keys(fields).length < Object.keys(edit.fields).length) refused = true;
+			if (Object.keys(fields).length) want(edit.id, fields);
+		} else if (isOpen(item)) {
+			want(edit.id, Object.fromEntries(Object.entries(edit.fields).filter(([field]) => item[field as "x" | "y"] === undefined)));
 		}
 	}
 	const splices: Splice[] = [];
@@ -282,49 +363,121 @@ export function applyBoardChange(source: string, change: BoardChange): { source:
 		const attributes = new Map(wanted.get(id));
 		if (!place.named) attributes.set("id", id);
 		// A place by hand ends the hint it replaces.
-		if (attributes.has("data-x") && place.item.near) attributes.set(attributeName(place.item.near.side), null);
+		if (attributes.get("data-x") && place.item.near) attributes.set(attributeName(place.item.near.side), null);
 		splices.push({ start: place.tag.start, end: place.tag.end, text: setAttributes(source, place.tag, attributes) });
 		const text = texts.get(id);
 		if (text !== undefined) splices.push({ start: place.tag.end, end: place.inner, text: writeText(text) });
 	}
 	let next = splice(source, splices);
-	for (const edit of change) {
-		if (edit.kind !== "add" && edit.kind !== "remove" && edit.kind !== "reparent") continue;
+	const cut = ({ end, tag }: Place) => {
+		const line = lineOf(next, tag.start, end);
+		return next.slice(0, line.start) + next.slice(line.end);
+	};
+	const removing = new Set(change.flatMap((edit) => edit.kind === "remove" ? [edit.id] : []));
+	const structural = change.filter((edit) => edit.kind === "add" || edit.kind === "remove" || edit.kind === "reparent");
+	for (let at = 0; at < structural.length; at += 1) {
+		const edit = structural[at]!;
 		const parsed = parse(next);
 		if (!parsed) return null;
 		if (edit.kind === "add") {
-			let { id } = edit.item;
-			for (let n = 2; parsed.places.has(id); n += 1) id = `${edit.item.id}-${n}`;
-			next = insert(next, parsed, edit.item.parent ?? null, writeItem({ ...edit.item, id }));
+			const { item } = edit;
+			const there = parsed.places.get(item.id)?.item;
+			if (there) {
+				if (item.text.trim() && there.text !== item.text) lost.push(item.text);
+				continue;
+			}
+			const written = [edit.markup ?? writeItem(item)];
+			// Those that go to the same place are written in one go.
+			for (let more = structural[at + 1]; more?.kind === "add" && more.item.parent === item.parent && more.before === edit.before && !parsed.places.has(more.item.id); more = structural[at + 1]) {
+				written.push(more.markup ?? writeItem(more.item));
+				at += 1;
+			}
+			next = insert(next, parsed, item.parent ?? null, written.join("\n"), edit.before);
 			continue;
 		}
 		const place = parsed.places.get(edit.id);
-		if (!place) continue;
-		if (edit.kind === "remove") {
-			if (place.item.text !== edit.text || place.holds.length) continue;
-			const line = lineOf(next, place.tag.start, place.end);
-			next = next.slice(0, line.start) + next.slice(line.end);
+		if (!place) {
+			if (edit.kind === "reparent") refused = true;
 			continue;
 		}
-		if (edit.parent !== null && (!parsed.containers.has(edit.parent) || edit.parent === edit.id)) continue;
+		if (edit.kind === "remove") {
+			const holding = parsed.board.items.filter(({ from, id, to }) => !removing.has(id) && (from === edit.id || to === edit.id));
+			if (place.item.text !== edit.text || place.holds.length || (edit.unused && holding.length)) {
+				refused = true;
+				continue;
+			}
+			next = cut(place);
+			for (const { id } of holding) {
+				const arrow = parse(next)?.places.get(id);
+				if (arrow) next = cut(arrow);
+			}
+			continue;
+		}
+		if (edit.parent !== null && (!parsed.containers.has(edit.parent) || edit.parent === edit.id)) {
+			refused = true;
+			continue;
+		}
+		const parent = place.item.parent ?? null;
+		const own = fieldsOf(place.item);
+		if (parent === edit.parent && own.x === String(edit.x) && own.y === String(edit.y)) continue;
+		if (edit.was && (parent !== edit.was.parent || own.x !== asText(edit.was.x) || own.y !== asText(edit.was.y))) {
+			refused = true;
+			continue;
+		}
 		const attributes = new Map<string, string | null>([["id", edit.id], ["data-x", String(edit.x)], ["data-y", String(edit.y)]]);
 		if (place.item.near) attributes.set(attributeName(place.item.near.side), null);
 		const moved = setAttributes(next, place.tag, attributes) + next.slice(place.tag.end, place.end);
-		const line = lineOf(next, place.tag.start, place.end);
-		const without = next.slice(0, line.start) + next.slice(line.end);
+		const without = cut(place);
 		const left = parse(without);
-		if (left) next = insert(without, left, edit.parent, moved);
+		if (left && (edit.parent === null || left.containers.has(edit.parent))) next = insert(without, left, edit.parent, moved);
+		else refused = true;
 	}
-	return { source: next, lost };
+	return { source: next, lost, refused };
+}
+
+/** The edits that lead from one state of a board's file to another, each made only where the first still stands. */
+export function boardDifference(at: string, to: string): BoardChange | null {
+	const from = parse(at);
+	const into = parse(to);
+	if (!from || !into) return null;
+	const sets: BoardEdit[] = [];
+	const adds: BoardEdit[] = [];
+	const moves: BoardEdit[] = [];
+	const items = into.board.items;
+	items.forEach((item, index) => {
+		const before = from.places.get(item.id)?.item;
+		const place = into.places.get(item.id)!;
+		if (!before) {
+			const follows = items.slice(index + 1).find((each) => each.parent === item.parent && from.places.has(each.id))?.id;
+			const markup = place.named ? item.kind === "frame" ? `${to.slice(place.tag.start, place.tag.end)}\n</${place.tag.name}>` : to.slice(place.tag.start, place.end) : undefined;
+			adds.push({ kind: "add", item, before: follows, markup });
+			return;
+		}
+		const parent = item.parent ?? null;
+		const moved = parent !== (before.parent ?? null) && item.x !== undefined && item.y !== undefined;
+		const own = fieldsOf(item);
+		const old = fieldsOf(before);
+		const changed = FIELDS.filter((field) => own[field] !== old[field] && !(moved && (field === "x" || field === "y")));
+		if (changed.length) sets.push({ kind: "set", id: item.id, fields: Object.fromEntries(changed.map((field) => [field, own[field]])), was: Object.fromEntries(changed.map((field) => [field, old[field]])) });
+		if (item.text !== before.text) sets.push({ kind: "text", id: item.id, before: before.text, after: item.text });
+		if (moved) moves.push({ kind: "reparent", id: item.id, parent, x: item.x!, y: item.y!, was: { parent: before.parent ?? null, x: old.x, y: old.y } });
+	});
+	const removes = from.board.items.filter(({ id }) => !into.places.has(id)).reverse().map(({ id, text }): BoardEdit => ({ kind: "remove", id, text, unused: true }));
+	return [...sets, ...adds, ...moves, ...removes];
+}
+
+/** The items as a board of their own, for the clipboard. */
+export function writeBoard(items: readonly BoardItem[]): string {
+	return applyBoardChange("<main data-board>\n</main>", items.map((item) => ({ kind: "add", item })))!.source;
 }
 
 /** What a change holds of the person's own words, for the message when it cannot be kept. */
 export const typedIn = (change: BoardChange) => change.flatMap((edit) => edit.kind === "text" ? [edit.after] : edit.kind === "add" && edit.item.text ? [edit.item.text] : []).join("\n");
 
-/** An id no item has, in words a person reading the file follows: `note-3`. */
-export function freshId(board: Board, kind: BoardKind): string {
-	const taken = new Set(board.items.map(({ id }) => id));
-	let n = 1;
-	while (taken.has(`${kind}-${n}`)) n += 1;
-	return `${kind}-${n}`;
+/** An id no item has, here or in what the agent is writing meanwhile: `note-k3f9`. */
+export function freshId(taken: ReadonlySet<string>, kind: BoardKind): string {
+	for (;;) {
+		const id = `${kind}-${Math.random().toString(36).slice(2, 6).padEnd(4, "0")}`;
+		if (!taken.has(id)) return id;
+	}
 }

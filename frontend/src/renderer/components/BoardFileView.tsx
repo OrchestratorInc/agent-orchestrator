@@ -6,10 +6,6 @@ import { pictureUrl } from "../lib/board-picture";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { ArtifactPageTextEditing } from "./ArtifactPageTextEditor";
 import { BoardCanvas } from "./board/BoardCanvas";
-import type { ToolsPlace } from "./board/BoardTools";
-
-// Step 1 only: the placements to choose from, for the pictures. The choice replaces it.
-const toolsPlace = () => (window.localStorage.getItem("ao-board-tools") ?? "bottom") as ToolsPlace;
 
 /** A local whiteboard file. One that holds no board, or an item left open, shows as the page it is. */
 export function BoardFileView({ name, onPage, owner, page, path, rawUrl, readOnly, revision, sessionId, toolbarHost }: {
@@ -26,9 +22,9 @@ export function BoardFileView({ name, onPage, owner, page, path, rawUrl, readOnl
 	toolbarHost: HTMLElement | null;
 }) {
 	const edits = useArtifactPageEdits({ path, rawUrl, revision, sessionId });
-	const { hold, registerHandover, unreadable } = edits;
+	const { hold, unreadable } = edits;
 	useEffect(() => hold(), [hold]);
-	const { board, commit, failed, history } = useBoardEditor(edits);
+	const { board, commit, failed, history, onHandover } = useBoardEditor(edits);
 	const sourceOf = useCallback((src: string) => pictureUrl(src, { sessionId, path, rawUrl }), [path, rawUrl, sessionId]);
 	const asPage = unreadable || failed;
 	useLayoutEffect(() => {
@@ -44,5 +40,5 @@ export function BoardFileView({ name, onPage, owner, page, path, rawUrl, readOnl
 		);
 	}
 	if (!board) return null;
-	return <BoardCanvas board={board} cameraKey={`${sessionId}\n${path}`} commit={commit} label={name} onHandover={registerHandover} onHistory={history} readOnly={readOnly} sourceOf={sourceOf} toolsPlace={toolsPlace()} />;
+	return <BoardCanvas board={board} cameraKey={`${sessionId}\n${path}`} commit={commit} label={name} onHandover={onHandover} onHistory={history} readOnly={readOnly} sourceOf={sourceOf} />;
 }

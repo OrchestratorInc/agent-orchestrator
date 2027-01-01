@@ -81,7 +81,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	// Slides and sheets are not published yet.
 	const moreArtifacts = useMoreArtifacts();
 	const publishOff = moreArtifacts && Boolean(artifact && isSlidesOrSheet(artifact.path));
-	// A sheet's cells are drawn by the app: there is no page to pick from, unless it shows as one.
+	// A sheet's cells are drawn by the app: there is no page to pick from, unless it shows as one. A board picks its own items.
 	const [sheetPage, setSheetPage] = useState(false);
 	const showsSheet = moreArtifacts && !sheetPage && Boolean(artifact && !artifact.cloud && (!artifact.hostId || artifact.hostId === LOCAL_HOST) && (isSheetPath(artifact.path) || isBoardPath(artifact.path)));
 	const startSession = useStartSessionFromArtifact();
@@ -154,7 +154,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 								</DialogClose>
 							</div>
 						) : <div className="relative z-10 flex shrink-0 items-center gap-0.5">
-							{takesNotes && !showsSheet && notesPlaceable(artifact) && localCommentsPickable(artifact.path) ? <LocalArtifactCommentsButton queueKey={notesKey} slug={publishedSlug} /> : null}
+							{takesNotes && (!showsSheet || isBoardPath(artifact.path)) && notesPlaceable(artifact) && localCommentsPickable(artifact.path) ? <LocalArtifactCommentsButton queueKey={notesKey} slug={publishedSlug} /> : null}
 							{share && !publishOff ? <ShareArtifactButton className="transition-none" file={share} iconOnly name={artifact.name} published={Boolean(artifact.shareUrl)} revision={artifact.updatedAt} /> : null}
 							<ArtifactActionsMenu
 								artifact={artifact}

@@ -18,8 +18,24 @@
 .board-view .react-flow__pane.selection::before {
 	cursor: default;
 }
-.board-view .react-flow__node {
+.board-view :is(.react-flow__node, .react-flow__edge) {
 	outline: none;
+}
+.board-view[data-picking] :is(.react-flow__node, .react-flow__edge) {
+	cursor: crosshair;
+}
+.board-view[data-picking] .react-flow__node:hover:not(:has(.react-flow__node:hover)) > .board-item::after,
+.board-view .react-flow__node:focus-visible > .board-item::after {
+	position: absolute;
+	inset: -2px;
+	box-shadow: 0 0 0 2px var(--board-accent);
+	content: "";
+	pointer-events: none;
+}
+.board-view[data-picking] .react-flow__edge:hover .board-arrow__line,
+.board-view .react-flow__edge:focus-visible .board-arrow__line {
+	stroke: var(--board-accent);
+	stroke-width: 2.5;
 }
 .board-view[data-tool="hand"] .react-flow__node {
 	pointer-events: none;
@@ -153,15 +169,24 @@
 	visibility: hidden;
 }
 
-.board-point {
+.board-grip {
 	width: 10px;
 	height: 10px;
-	margin: -5px 0 0 -5px;
-	border-radius: var(--radius-full);
-}
-.board-point--shown {
 	border: 1.5px solid var(--board-accent);
+	border-radius: var(--radius-full);
 	background: var(--background);
+	cursor: grab;
+	touch-action: none;
+	z-index: 5;
+}
+.board-grip:active {
+	cursor: grabbing;
+}
+.board-grip::before {
+	position: absolute;
+	inset: -8px;
+	border-radius: var(--radius-full);
+	content: "";
 }
 
 .board-arrow__line {
@@ -176,7 +201,7 @@
 	stroke-width: 2;
 }
 .board-arrow__label {
-	z-index: 1;
+	z-index: 4;
 	background: var(--background);
 	color: var(--muted-foreground);
 }
@@ -196,9 +221,27 @@
 .board-stage {
 	container-type: inline-size;
 }
-/* Where the tools reach the corner, the zoom sits above them. */
+.board-view .react-flow__attribution {
+	background: none;
+	font-size: var(--font-size-caption);
+}
+.board-view .react-flow__attribution a {
+	color: var(--muted-foreground);
+}
+/* Where the tools reach the corners, the zoom and the credit sit above them: one row of tools, then two. */
 @container (max-width: 700px) {
 	.board-zoom {
 		bottom: calc(var(--space-3) * 2 + 38px);
+	}
+	.board-view .react-flow__panel.bottom.left {
+		bottom: calc(var(--space-3) + 38px);
+	}
+}
+@container (max-width: 480px) {
+	.board-zoom {
+		bottom: calc(var(--space-3) * 2 + 68px);
+	}
+	.board-view .react-flow__panel.bottom.left {
+		bottom: calc(var(--space-3) + 68px);
 	}
 }

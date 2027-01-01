@@ -1,17 +1,18 @@
-import { EdgeLabelRenderer, getSmoothStepPath, getStraightPath, Handle, NodeResizer, Position, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
+import { EdgeLabelRenderer, Handle, NodeResizer, Position, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import { getStroke } from "perfect-freehand";
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useMemo, type PointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { BoardItem, BoardKind, Point } from "../../lib/board-file";
-import type { ArrowEnds, Side } from "../../lib/board-layout";
+import type { Side } from "../../lib/board-layout";
+import { routeMiddle, routePath } from "../../lib/board-routes";
 import { cn } from "../../lib/utils";
 import { useBoard } from "./board-context";
 import { BoardText } from "./BoardText";
 
 export type ItemNode = Node<{ item: BoardItem; key: string; alone: boolean }, "item">;
-export type PointNode = Node<{ arrow: string; shown: boolean }, "point">;
+export type PointNode = Node<Record<string, never>, "point">;
 export type BoardNode = ItemNode | PointNode;
-export type ArrowEdge = Edge<{ item: BoardItem; ends: ArrowEnds; free: boolean }, "arrow">;
+export type ArrowEdge = Edge<{ item: BoardItem; points: Point[] }, "arrow">;
 
 export const colorClass = (item: Pick<BoardItem, "color" | "kind">) => `board-color-${item.color ?? (item.kind === "note" ? "yellow" : "gray")}`;
 
@@ -40,7 +41,7 @@ function Outline({ kind, width, height }: { kind: "diamond" | "database"; width:
 	);
 }
 
-const LABELS: Record<Exclude<BoardKind, "arrow">, string> = {
+export const KIND_LABELS: Record<Exclude<BoardKind, "arrow">, string> = {
 	box: "artifacts.board.box",
 	ellipse: "artifacts.slides.tools.ellipse",
 	diamond: "artifacts.board.diamond",
@@ -56,7 +57,7 @@ export const ItemView = memo(function ItemView({ data: { alone, item }, height =
 	const { t } = useTranslation();
 	const { drawing, edit, readOnly, resized, sourceOf } = useBoard();
 	const kind = item.kind as Exclude<BoardKind, "arrow">;
-	const label = t(LABELS[kind]);
+	const label = t(KIND_LABELS[kind]);
 	const stroke = useMemo(() => item.points ? penPath(item.points) : "", [item.points]);
 	const src = item.src ? sourceOf(item.src) : undefined;
 	const text = <BoardText id={item.id} label={label} line={kind === "frame"} text={item.text} />;
@@ -101,13 +102,9 @@ export const ItemView = memo(function ItemView({ data: { alone, item }, height =
 	);
 });
 
-/** An arrow's end that holds on to no item, which can be moved while the arrow is picked. */
-export const PointView = memo(function PointView({ data: { shown } }: NodeProps<PointNode>) {
-	return (
-		<div className={cn("board-point", shown && "board-point--shown")}>
-			<Handle className="board-handle board-handle--hidden" isConnectable={false} position={Position.Top} type="source" />
-		</div>
-	);
+/** Where an arrow's end holds on to no item. The arrow draws it. */
+export const PointView = memo(function PointView() {
+	return <Handle className="board-handle board-handle--hidden" isConnectable={false} position={Position.Top} type="source" />;
 });
 
 const HEAD = 9;
@@ -115,24 +112,44 @@ function headPath({ x, y }: Point, angle: number): string {
 	const wing = (turn: number) => `${(x + HEAD * Math.cos(angle + turn)).toFixed(1)} ${(y + HEAD * Math.sin(angle + turn)).toFixed(1)}`;
 	return `M${wing(0.5)}L${x} ${y}L${wing(-0.5)}`;
 }
-const AWAY: Record<Side, number> = { right: 0, bottom: Math.PI / 2, left: Math.PI, top: -Math.PI / 2 };
+const angleTo = (to: Point, from: Point) => Math.atan2(from.y - to.y, from.x - to.x);
+
+/** An arrow's end, to pull to another item or place. */
+function Grip({ at, end, id }: { at: Point; end: "from" | "to"; id: string }) {
+	const { pull, pulled } = useBoard();
+	const follow = (event: PointerEvent) => pull(id, end, { x: event.clientX, y: event.clientY });
+	return (
+		<div
+			className="board-grip nodrag nopan pointer-events-auto absolute"
+			data-board-grip={end}
+			onPointerCancel={() => pull(id, end, null)}
+			onPointerDown={(event) => {
+				if (event.button !== 0) return;
+				event.stopPropagation();
+				event.currentTarget.setPointerCapture(event.pointerId);
+			}}
+			onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) follow(event); }}
+			onPointerUp={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) pulled(); }}
+			// oxlint-disable-next-line shadcn/no-inline-styles -- the grip sits on its arrow's end, which is worked out
+			style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}
+		/>
+	);
+}
 
 export const ArrowView = memo(function ArrowView({ data, selected }: EdgeProps<ArrowEdge>) {
 	const { t } = useTranslation();
 	const { edit, editing, readOnly } = useBoard();
-	const { ends: { from, to }, free, item } = data!;
-	const line = { sourceX: from.x, sourceY: from.y, targetX: to.x, targetY: to.y };
-	const level = (from.side === "right" || from.side === "left") && Math.abs(from.y - to.y) < 3;
-	const upright = (from.side === "top" || from.side === "bottom") && Math.abs(from.x - to.x) < 3;
-	const straight = free || level || upright;
-	const [path, labelX, labelY] = straight ? getStraightPath(line) : getSmoothStepPath({ ...line, sourcePosition: POSITION[from.side], targetPosition: POSITION[to.side], borderRadius: 10, offset: 20 });
-	const angle = Math.atan2(from.y - to.y, from.x - to.x);
+	const { item, points } = data!;
+	const path = useMemo(() => routePath(points), [points]);
+	const label = routeMiddle(points);
+	const from = points[0]!;
+	const to = points.at(-1)!;
 	return (
 		<g className={cn("board-arrow", colorClass(item), selected && "board-arrow--selected")}>
 			<path className="react-flow__edge-interaction" d={path} fill="none" strokeOpacity={0} strokeWidth={16} />
 			<path className="board-arrow__line" d={path} strokeDasharray={item.dashed ? "6 5" : undefined} />
-			{item.heads === "none" ? null : <path className="board-arrow__line" d={headPath(to, straight ? angle : AWAY[to.side])} />}
-			{item.heads === "both" ? <path className="board-arrow__line" d={headPath(from, straight ? angle + Math.PI : AWAY[from.side])} /> : null}
+			{item.heads === "none" ? null : <path className="board-arrow__line" d={headPath(to, angleTo(to, points.at(-2)!))} />}
+			{item.heads === "both" ? <path className="board-arrow__line" d={headPath(from, angleTo(from, points[1]!))} /> : null}
 			{item.text || editing === item.id ? (
 				<EdgeLabelRenderer>
 					<div
@@ -142,10 +159,16 @@ export const ArrowView = memo(function ArrowView({ data, selected }: EdgeProps<A
 							edit(item.id);
 						}}
 						// oxlint-disable-next-line shadcn/no-inline-styles -- the label sits on its arrow's middle, which is worked out
-						style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
+						style={{ transform: `translate(-50%, -50%) translate(${label.x}px, ${label.y}px)` }}
 					>
 						<BoardText id={item.id} label={t("artifacts.board.arrowLabel")} line text={item.text} />
 					</div>
+				</EdgeLabelRenderer>
+			) : null}
+			{selected && !readOnly && editing !== item.id ? (
+				<EdgeLabelRenderer>
+					<Grip at={from} end="from" id={item.id} />
+					<Grip at={to} end="to" id={item.id} />
 				</EdgeLabelRenderer>
 			) : null}
 		</g>

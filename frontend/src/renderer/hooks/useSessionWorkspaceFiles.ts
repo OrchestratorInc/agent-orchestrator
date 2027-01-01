@@ -478,8 +478,8 @@ async function readArtifactTextResponse(response: Response): Promise<{ binary: b
 export type ArtifactSource = { content: string; fingerprint: string };
 
 /** A local text artifact's whole content as it is now, past what the file view shows, with the fingerprint a save must name. */
-export async function fetchArtifactSource(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string): Promise<ArtifactSource> {
-	const url = artifactContentUrl(sessionId, path, rawUrl);
+export async function fetchArtifactSource(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string, savedVersion?: number): Promise<ArtifactSource> {
+	const url = artifactContentUrl(sessionId, path, rawUrl, savedVersion);
 	const response = url ? await fetch(url, { cache: "no-store" }) : undefined;
 	if (!response?.ok) throw new Error(errorMessage);
 	const { bytes, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_SOURCE_BYTES);

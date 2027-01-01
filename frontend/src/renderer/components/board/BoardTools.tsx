@@ -8,10 +8,8 @@ import { IconChoice, type IconOption } from "../editor/IconChoice";
 
 export type DrawTool = BoardShape | "note" | "text" | "frame" | "arrow" | "pen";
 export type BoardTool = "select" | "hand" | DrawTool;
-export type ToolsPlace = "bottom" | "left" | "top";
 
 const icon = "size-icon-sm";
-const FLOATING = "editor-surface absolute z-20 rounded-(--radius-overlay) border p-1 shadow-(--shadow-popover)";
 
 function useShapes(): IconOption<BoardShape>[] {
 	const { t } = useTranslation();
@@ -23,12 +21,11 @@ function useShapes(): IconOption<BoardShape>[] {
 	];
 }
 
-/** What can be put on the board. Its place follows the slide and sheet tools. */
-export function BoardTools({ onHistory, onPicture, onTool, place, shape, tool }: {
+/** What can be put on the board. */
+export function BoardTools({ onHistory, onPicture, onTool, shape, tool }: {
 	onHistory: (redo: boolean) => void;
 	onPicture: (file: File) => void;
 	onTool: (tool: BoardTool) => void;
-	place: ToolsPlace;
 	/** The shape the shape tool draws. */
 	shape: BoardShape;
 	tool: BoardTool;
@@ -36,39 +33,31 @@ export function BoardTools({ onHistory, onPicture, onTool, place, shape, tool }:
 	const { t } = useTranslation();
 	const fileRef = useRef<HTMLInputElement>(null);
 	const shapes = useShapes();
-	const side = place === "top" ? "bottom" : "top";
 	const pick = (value: BoardTool, label: string, keys: string, mark: React.ReactNode) => (
-		<EditorTool aria-keyshortcuts={keys} label={label} onClick={() => onTool(value)} pressed={tool === value} side={side}>{mark}</EditorTool>
+		<EditorTool aria-keyshortcuts={keys} label={label} onClick={() => onTool(value)} pressed={tool === value} side="top">{mark}</EditorTool>
 	);
-	const divider = place === "left" ? <span aria-hidden="true" className="my-0.5 h-px w-4 shrink-0 bg-border" /> : <EditorToolDivider />;
 	return (
 		<div
 			aria-label={t("artifacts.board.tools")}
-			className={cn(
-				"flex items-center gap-0.5",
-				place === "top" && "shrink-0 border-b border-border bg-background p-1",
-				place === "bottom" && cn(FLOATING, "bottom-3 left-1/2 -translate-x-1/2"),
-				place === "left" && cn(FLOATING, "top-1/2 left-3 -translate-y-1/2 flex-col"),
-			)}
+			className="board-tools editor-surface absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-var(--space-6))] -translate-x-1/2 flex-wrap items-center justify-center gap-0.5 rounded-(--radius-overlay) border p-1 shadow-(--shadow-popover)"
 			role="toolbar"
 		>
 			{pick("select", t("artifacts.board.select"), "V", <MousePointer2 aria-hidden="true" className={icon} />)}
 			{pick("hand", t("artifacts.board.hand"), "H", <Hand aria-hidden="true" className={icon} />)}
-			{divider}
+			<EditorToolDivider />
 			{pick("note", t("artifacts.board.note"), "N", <StickyNote aria-hidden="true" className={icon} />)}
 			<IconChoice<BoardShape>
 				label={t("artifacts.slides.tools.shapes")}
 				onPick={onTool}
 				options={shapes}
 				pressed={shapes.some(({ value }) => value === tool)}
-				side={side}
 				value={shape}
 			/>
 			{pick("text", t("artifacts.slides.tools.text"), "T", <Type aria-hidden="true" className={icon} />)}
 			{pick("arrow", t("artifacts.board.arrow"), "A", <ArrowUpRight aria-hidden="true" className={icon} />)}
 			{pick("pen", t("artifacts.board.pen"), "P", <Pencil aria-hidden="true" className={icon} />)}
 			{pick("frame", t("artifacts.board.section"), "S", <Frame aria-hidden="true" className={icon} />)}
-			<EditorTool label={t("artifacts.board.picture")} onClick={() => fileRef.current?.click()} side={side}><Image aria-hidden="true" className={icon} /></EditorTool>
+			<EditorTool label={t("artifacts.board.picture")} onClick={() => fileRef.current?.click()}><Image aria-hidden="true" className={icon} /></EditorTool>
 			<input
 				accept="image/png,image/jpeg,image/webp,image/gif"
 				aria-hidden="true"
@@ -82,9 +71,9 @@ export function BoardTools({ onHistory, onPicture, onTool, place, shape, tool }:
 				tabIndex={-1}
 				type="file"
 			/>
-			{divider}
-			<EditorTool label={t("artifacts.sheets.undo")} onClick={() => onHistory(false)} side={side}><Undo2 aria-hidden="true" className={icon} /></EditorTool>
-			<EditorTool label={t("artifacts.sheets.redo")} onClick={() => onHistory(true)} side={side}><Redo2 aria-hidden="true" className={icon} /></EditorTool>
+			<EditorToolDivider />
+			<EditorTool label={t("artifacts.sheets.undo")} onClick={() => onHistory(false)}><Undo2 aria-hidden="true" className={icon} /></EditorTool>
+			<EditorTool label={t("artifacts.sheets.redo")} onClick={() => onHistory(true)}><Redo2 aria-hidden="true" className={icon} /></EditorTool>
 		</div>
 	);
 }

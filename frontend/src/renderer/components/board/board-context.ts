@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { Point } from "../../lib/board-file";
 
 export type BoardActions = {
 	editing: string | null;
@@ -8,6 +9,10 @@ export type BoardActions = {
 	edit: (id: string | null) => void;
 	writeText: (id: string, before: string, after: string) => void;
 	onHandover: (handover: () => void) => () => void;
+	/** Shows an arrow's end pulled to a place on the screen, or back where it was. */
+	pull: (id: string, end: "from" | "to", at: Point | null) => void;
+	/** Leaves it there. */
+	pulled: () => void;
 	resized: (id: string, rect: { x: number; y: number; width: number; height: number }) => void;
 	sourceOf: (src: string) => string | undefined;
 };

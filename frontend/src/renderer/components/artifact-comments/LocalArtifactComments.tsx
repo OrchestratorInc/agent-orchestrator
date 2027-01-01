@@ -464,10 +464,10 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 }
 
 /** A note with no place on the page, opened from the chat box or the thread list: its box floats at the bottom of the view. */
-export function LocalUnplacedNote({ elementsDrawn = false, mediaDrawn = false, queue }: { elementsDrawn?: boolean; mediaDrawn?: boolean; queue: ArtifactCommentQueue }) {
+export function LocalUnplacedNote({ elementsDrawn = false, mediaDrawn = false, placed, queue }: { elementsDrawn?: boolean; mediaDrawn?: boolean; /** Threads the view shows beside their place itself. */ placed?: ReadonlySet<string>; queue: ArtifactCommentQueue }) {
 	const { comments, key } = queue;
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
-	const shown = shownId ? comments.find((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line" || (comment.place.kind === "described" && !(elementsDrawn && comment.place.path)) || (comment.place.kind === "media" && !mediaDrawn))) : undefined;
+	const shown = shownId ? comments.find((comment) => comment.id === shownId && !placed?.has(comment.id) && (comment.place.kind === "file" || comment.place.kind === "line" || (comment.place.kind === "described" && !(elementsDrawn && comment.place.path)) || (comment.place.kind === "media" && !mediaDrawn))) : undefined;
 	return shown ? <UnplacedNoteBox comment={shown} key={shown.id} queue={queue} /> : null;
 }
 

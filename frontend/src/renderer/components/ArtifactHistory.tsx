@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { History, LoaderCircle, User } from "@/components/app-icons";
+import { isBoardPath } from "../../../../packages/shared/artifacts/artifact-names";
+import { useSharedMoreArtifacts } from "../hooks/useMoreArtifacts";
 import { useArtifactVersion, useArtifactVersions, useSyncArtifactVersions, type ArtifactVersionSummary, type CloudArtifactVersions } from "../hooks/useArtifactVersions";
 import { GithubAvatar } from "@aoagents/product-ui";
 import { useQuery } from "@tanstack/react-query";
@@ -14,6 +16,8 @@ import { SwitchedMarkdownFileView } from "./markdown/SwitchedMarkdownFileView";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "./ui/dropdown-menu";
 import { PanelMessage } from "./WorkspaceDiffView";
+
+const BoardVersion = lazy(() => import("./board/BoardVersion").then((module) => ({ default: module.BoardVersion })));
 
 // Version rows shown before "Show more".
 const VERSIONS_SHOWN = 8;
@@ -225,6 +229,8 @@ export function ArtifactVersionPreview({
 	const versions = useArtifactVersions({ cloud, enabled: Boolean(media), hostId, path, sessionId });
 	const createdAt = media ? versions.data?.find((item) => item.version === version)?.createdAt : query.data?.createdAt;
 	const markdown = /\.(md|markdown)$/i.test(path);
+	const asBoard = useSharedMoreArtifacts() && !cloud && !hostId && isBoardPath(path);
+	const page = pageUrl ? <ArtifactPageFrame owner={{ sessionId, path }} revision={pageOpen} src={`${pageUrl}${pageUrl.includes("?") ? "&" : "?"}artifactVersion=${version}`} title={path} /> : null;
 	return (
 		<div className="flex h-full min-h-0 flex-col bg-background">
 			<div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-sm">
@@ -255,7 +261,7 @@ export function ArtifactVersionPreview({
 				</div>
 			) : pageUrl ? (
 				<div className="relative min-h-0 flex-1">
-					<ArtifactPageFrame owner={{ sessionId, path }} revision={pageOpen} src={`${pageUrl}${pageUrl.includes("?") ? "&" : "?"}artifactVersion=${version}`} title={path} />
+					{asBoard ? <Suspense fallback={null}><BoardVersion key={version} page={page} path={path} rawUrl={rawUrl} sessionId={sessionId} version={version} /></Suspense> : page}
 				</div>
 			) : <div data-artifact-find-content="" data-artifact-find-unavailable={query.data?.truncated ? "partial" : undefined} className="board-scrollbar min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain">
 				{query.isPending ? (
