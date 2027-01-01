@@ -32,7 +32,7 @@ function Line({ reminder, text, children }: { reminder: boolean; text: string; c
 	return (
 		<View style={styles.line}>
 			<AppSymbol name={reminder ? "history" : "canWatch"} size={iconSize.xs} color={t.textTertiary} />
-			<Text numberOfLines={2} style={styles.text}>{text}</Text>
+			<Text style={styles.text}>{text}</Text>
 			{children}
 		</View>
 	);
