@@ -109,6 +109,12 @@ func (s *LocalSQLiteSink) Close(ctx context.Context) error {
 	}
 }
 
+func (s *LocalSQLiteSink) isClosed() bool {
+	s.queueMu.RLock()
+	defer s.queueMu.RUnlock()
+	return s.closed
+}
+
 func (s *LocalSQLiteSink) loop() {
 	defer s.wg.Done()
 	for ev := range s.ch {
@@ -158,7 +164,7 @@ func (s *LocalSQLiteSink) maybePrune() {
 			break
 		}
 		totalDeleted += n
-		if n < localPruneBatchLimit {
+		if n < localPruneBatchLimit || s.isClosed() {
 			break
 		}
 		s.sleep(localPruneBatchPause)

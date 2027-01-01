@@ -71,6 +71,18 @@ func TestPruneDeletesAllExpiredRows(t *testing.T) {
 	}
 }
 
+func TestPruneStopsAfterOneBatchOnceClosed(t *testing.T) {
+	store := &fakeStore{pruned: 10 * localPruneBatchLimit}
+	s := testSink(store)
+	s.closed = true
+
+	s.maybePrune()
+
+	if store.pruneCallCount != 1 {
+		t.Fatalf("prune batches after close = %d, want 1", store.pruneCallCount)
+	}
+}
+
 func TestPruneSkipsWhenCalledTooSoon(t *testing.T) {
 	store := &fakeStore{pruned: 100}
 	s := testSink(store)

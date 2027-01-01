@@ -1,0 +1,52 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+)
+
+// Other cleanup frees pages while the loop rests. That must not look like a
+// vacuum that made no progress and end the pass an hour early.
+func TestReclaimFreePagesContinuesWhileRowsAreDeleted(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	const batches, rows = 40, 20
+	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range batches * rows {
+		if err := store.CreateTelemetryEvent(ctx, sqlitestore.TelemetryEventRecord{
+			ID: fmt.Sprint("old-", i), OccurredAt: old, Name: "test", Source: "daemon", Level: "info", PayloadJSON: strings.Repeat("x", 8192),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.PruneTelemetryEventsBefore(ctx, time.Now(), rows); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reclaimFreePages(ctx, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	for range batches - 1 {
+		if _, err := store.PruneTelemetryEventsBefore(ctx, time.Now(), rows); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	<-done
+	if free, err := store.FreelistCount(ctx); err != nil || free >= sqlitestore.MaxVacuumPages {
+		t.Fatalf("free pages left = %d, error %v; want the pass to finish", free, err)
+	}
+}
