@@ -1198,12 +1198,13 @@ const sharedArtifactReads = new WeakMap<QueryClient, {
 	last: Map<string, CloudCpSessionArtifact[]>;
 	failed: Map<string, { version: string; at: number }>;
 	pending: Set<string>;
+	inFlight: Set<string>;
 }>();
 
 function getSharedArtifactReads(queryClient: QueryClient) {
 	let reads = sharedArtifactReads.get(queryClient);
 	if (!reads) {
-		reads = { last: new Map(), failed: new Map(), pending: new Set() };
+		reads = { last: new Map(), failed: new Map(), pending: new Set(), inFlight: new Set() };
 		sharedArtifactReads.set(queryClient, reads);
 	}
 	return reads;
@@ -1243,15 +1244,22 @@ function restorePendingSharedArtifactErrors(
 	workspaceKey: readonly unknown[],
 	baseUrl: string,
 	userId: string,
-	orgId?: string,
+	project?: { orgId: string; id: string },
 ) {
 	const reads = getSharedArtifactReads(queryClient);
+	const projectSessionIds = project
+		? new Set(
+			(queryClient.getQueryData<WorkspaceSummary[]>(workspaceKey) ?? [])
+				.find((workspace) => workspace.cloudOrgId === project.orgId && workspace.id === project.id)
+				?.sessions.map((session) => session.id) ?? [],
+		)
+		: undefined;
 	const suffix = `\n${userId}`;
 	for (const key of [...reads.pending]) {
-		if (!key.endsWith(suffix)) continue;
+		if (!key.endsWith(suffix) || reads.inFlight.has(key)) continue;
 		const [keyBaseUrl, keyOrgId, sessionId] = key.split("\n");
 		if (keyBaseUrl !== baseUrl || !keyOrgId || !sessionId) continue;
-		if (orgId !== undefined && keyOrgId !== orgId) continue;
+		if (project && (keyOrgId !== project.orgId || !projectSessionIds?.has(sessionId))) continue;
 		reads.pending.delete(key);
 		const files = reads.last.get(key);
 		patchSharedArtifactSession(
@@ -1301,9 +1309,17 @@ async function withSharedArtifactFiles(
 	userId: string,
 	session: CloudCpSession,
 ): Promise<CloudCpSession> {
-	if ((session.artifactCount ?? 0) === 0) return session;
 	const reads = getSharedArtifactReads(queryClient);
 	const key = sharedArtifactReadKey(baseUrl, session.orgId, session.id, userId);
+	if ((session.artifactCount ?? 0) === 0) {
+		if (session.artifactCount === 0) {
+			reads.last.delete(key);
+			reads.failed.delete(key);
+			reads.pending.delete(key);
+			reads.inFlight.delete(key);
+		}
+		return session;
+	}
 	const workspaceKey = [...sharedCloudWorkspacesQueryKey, baseUrl, userId];
 	const version = cloudArtifactVersion(session);
 	const withLastFiles = () => {
@@ -1313,6 +1329,7 @@ async function withSharedArtifactFiles(
 	const failed = reads.failed.get(key);
 	if (!reads.pending.has(key) && failed?.version === version && Date.now() - failed.at < SHARED_ARTIFACT_RETRY_MS) return withLastFiles();
 	reads.pending.add(key);
+	reads.inFlight.add(key);
 	try {
 		const artifactFiles = await queryClient.fetchQuery({
 			queryKey: [...cloudArtifactFilesQueryKey(baseUrl, session.orgId, session.id, version), "shared", userId],
@@ -1321,12 +1338,14 @@ async function withSharedArtifactFiles(
 			queryFn: ({ signal }) =>
 				withCloudArtifactListSlot(async () => (await client.listSessionArtifacts(session.orgId, session.id, { signal })).artifacts),
 		});
+		reads.inFlight.delete(key);
 		reads.pending.delete(key);
 		reads.failed.delete(key);
 		reads.last.set(key, artifactFiles);
 		patchSharedArtifactSession(queryClient, workspaceKey, session.orgId, session.id, { artifactFiles, artifactFilesPending: undefined, artifactFilesError: undefined });
 		return { ...session, artifactFiles };
 	} catch {
+		reads.inFlight.delete(key);
 		reads.pending.delete(key);
 		reads.failed.set(key, { version, at: Date.now() });
 		const files = reads.last.get(key);
@@ -1376,13 +1395,14 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			const workspaces = await Promise.all([...byProject.values()].map(async (items) => {
 				const item = items[0]!;
 				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id).catch((error: unknown) => {
-					restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId, item.project.orgId);
+					restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId, { orgId: item.project.orgId, id: item.project.id });
 					throw error;
 				});
 				const files = sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, userId, session));
 				if (first) reads.push(...files.filter((_, index) => (sessions[index]?.artifactCount ?? 0) > 0));
 				const withFiles = first
 					? sessions.map((session) => {
+						if ((session.artifactCount ?? 0) === 0) return session;
 						const cached = sharedReads.last.get(sharedArtifactReadKey(baseUrl, session.orgId, session.id, userId));
 						return cached ? { ...session, artifactFiles: cached } : session;
 					})
