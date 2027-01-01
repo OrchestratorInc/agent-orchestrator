@@ -2473,7 +2473,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description Lists the session's committed artifact files, sorted by path. Reads Postgres only and never wakes or resumes the sandbox. Present only when the deployment reports offering.artifacts; otherwise 404. */
+        /** @description Lists the session's committed artifact files, sorted by path. Reads prepared previews with the listing when requested. Never wakes or resumes the sandbox. Present only when the deployment reports offering.artifacts; otherwise 404. */
         get: operations["listSessionArtifacts"];
         put?: never;
         post?: never;
@@ -4318,7 +4318,7 @@ export interface paths {
         };
         /**
          * Read one artifact file through an access prefix.
-         * @description Streams the committed version of one artifact file. The token comes from createSessionArtifactAccess and binds one organization and session. Every response carries a Content-Security-Policy sandbox without allow-same-origin, X-Content-Type-Options nosniff, and an ETag of the file's SHA-256. A listed file whose stored object is gone returns 404 with code artifact_unavailable.
+         * @description Streams the committed version of one artifact file. The token comes from createSessionArtifactAccess and binds one organization and session. Every response carries a Content-Security-Policy sandbox without allow-same-origin, X-Content-Type-Options nosniff, and an ETag specific to the representation (the file's SHA-256 for an original). A listed file whose stored object is gone returns 404 with code artifact_unavailable.
          */
         get: operations["getSessionArtifactFile"];
         put?: never;
@@ -9937,6 +9937,20 @@ export interface components {
             /** Format: int64 */
             size: number;
             sha256: string;
+            /** @description Optional display hints for this exact revision. Only for an authorized preview listing. Treat previews as private file content. */
+            imagePreview?: {
+                /** @description Display width of the source image in pixels. */
+                width: number;
+                /** @description Display height of the source image in pixels. */
+                height: number;
+                /**
+                 * Format: byte
+                 * @description A small base64 JPEG. May be omitted to bound the list size.
+                 */
+                jpeg?: string;
+                /** @description A sharper thumbnail is available through the artifact file route. */
+                thumbnail?: boolean;
+            };
             /**
              * Format: date-time
              * @description When the control plane last committed a new version of the file, or registered it as a deliverable.
@@ -18130,8 +18144,14 @@ export interface operations {
     };
     listSessionArtifacts: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description Include available private image previews. Older servers ignore this option. Clients must also handle files without previews. */
+                imagePreviews?: boolean;
+            };
+            header?: {
+                /** @description The ETag of the same authorized gallery listing, if available. */
+                "If-None-Match"?: string;
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 sessionId: components["parameters"]["SessionId"];
@@ -18143,11 +18163,20 @@ export interface operations {
             /** @description The session's artifact files. */
             200: {
                 headers: {
+                    /** @description Validator for the list including any requested previews. */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SessionArtifactList"];
                 };
+            };
+            /** @description The caller still has access and the listing is unchanged. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -21250,7 +21279,10 @@ export interface operations {
     };
     getSessionArtifactFile: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Pass the listing's sha256 for an image with imagePreview.thumbnail. Requests a display-sized thumbnail under the same access checks. The original may be returned if the thumbnail is unavailable. */
+                thumbnail?: string;
+            };
             header?: {
                 "If-None-Match"?: string;
             };
@@ -21263,7 +21295,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The file bytes, with Content-Type from the file extension. */
+            /** @description The file or thumbnail bytes with their Content-Type. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21287,6 +21319,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+            /** @description The requested thumbnail belongs to a different file revision. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

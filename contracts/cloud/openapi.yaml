@@ -5328,15 +5328,37 @@ paths:
       tags: [Artifacts]
       description: >-
         Lists the session's committed artifact files, sorted by path. Reads
-        Postgres only and never wakes or resumes the sandbox. Present only
-        when the deployment reports offering.artifacts; otherwise 404.
+        prepared previews with the listing when requested. Never wakes or
+        resumes the sandbox. Present only when the deployment reports
+        offering.artifacts; otherwise 404.
+      parameters:
+        - name: imagePreviews
+          in: query
+          description: >-
+            Include available private image previews. Older servers ignore
+            this option. Clients must also handle files without previews.
+          schema:
+            type: boolean
+            default: false
+        - name: If-None-Match
+          in: header
+          description: The ETag of the same authorized gallery listing, if available.
+          schema:
+            type: string
       responses:
         "200":
           description: The session's artifact files.
+          headers:
+            ETag:
+              description: Validator for the list including any requested previews.
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SessionArtifactList"
+        "304":
+          description: The caller still has access and the listing is unchanged.
         default:
           $ref: "#/components/responses/Error"
     delete:
@@ -8724,8 +8746,9 @@ paths:
         from createSessionArtifactAccess and binds one organization and
         session. Every response carries a Content-Security-Policy sandbox
         without allow-same-origin, X-Content-Type-Options nosniff, and an
-        ETag of the file's SHA-256. A listed file whose stored object is gone
-        returns 404 with code artifact_unavailable.
+        ETag specific to the representation (the file's SHA-256 for an
+        original). A listed file whose stored object is gone returns 404
+        with code artifact_unavailable.
       parameters:
         - name: token
           in: path
@@ -8738,6 +8761,15 @@ paths:
           description: The file's path in the artifact directory; may contain slashes.
           schema:
             type: string
+        - name: thumbnail
+          in: query
+          description: >-
+            Pass the listing's sha256 for an image with imagePreview.thumbnail.
+            Requests a display-sized thumbnail under the same access checks.
+            The original may be returned if the thumbnail is unavailable.
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
         - name: If-None-Match
           in: header
           required: false
@@ -8745,12 +8777,14 @@ paths:
             type: string
       responses:
         "200":
-          description: The file bytes, with Content-Type from the file extension.
+          description: The file or thumbnail bytes with their Content-Type.
           content:
             "*/*":
               schema:
                 type: string
                 format: binary
+        "412":
+          description: The requested thumbnail belongs to a different file revision.
         "304":
           description: The file has not changed since the given ETag.
         "401":
@@ -20662,6 +20696,30 @@ components:
         sha256:
           type: string
           pattern: "^[0-9a-f]{64}$"
+        imagePreview:
+          type: object
+          additionalProperties: false
+          required: [width, height]
+          description: >-
+            Optional display hints for this exact revision. Only for an
+            authorized preview listing. Treat previews as private file content.
+          properties:
+            width:
+              type: integer
+              minimum: 1
+              description: Display width of the source image in pixels.
+            height:
+              type: integer
+              minimum: 1
+              description: Display height of the source image in pixels.
+            jpeg:
+              type: string
+              format: byte
+              maxLength: 5464
+              description: A small base64 JPEG. May be omitted to bound the list size.
+            thumbnail:
+              type: boolean
+              description: A sharper thumbnail is available through the artifact file route.
         updatedAt:
           type: string
           format: date-time
