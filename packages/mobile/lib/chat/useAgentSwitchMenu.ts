@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { rankAgents } from "../agentPicker";
 import { AUTOMATIC_MODEL, agentSwitchTargets, type AgentFastModels, type AgentSwitchTarget } from "../agentSwitch";
 import { getAgentModels, getAgents, getSettings } from "../api";
@@ -9,6 +9,7 @@ import type { SpawnAgentModels } from "../spawn-composer-controls.types";
 import { MENU_MODEL_LIMIT, menuModels, wholeMenuModels } from "../spawnModel";
 
 export type AgentSwitchMenu = {
+	requestModels?: () => void;
 	/** The agents the session can be handed to; never the running one. */
 	agents: AgentSwitchTarget[];
 	/** Each agent's models as the new task's menu lists them. */
@@ -19,13 +20,6 @@ export type AgentSwitchMenu = {
 	fast?: Readonly<Record<string, AgentFastModels>>;
 };
 
-/**
- * The model menu's "Other agents": every agent this Chat can be handed to,
- * each with its models listed as the new task's menu lists them. Loaded when
- * the screen opens so the native menu shows them at once, and not again when
- * only the connection came back (see reuseOnReturn.ts): they rarely change,
- * and on a slow link their reads held up everything the screen needed.
- */
 export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 	cfg: ServerConfig | null;
 	current: string;
@@ -33,6 +27,7 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 	enabled: boolean;
 }): AgentSwitchMenu | undefined {
 	const [agents, setAgents] = useState<AgentSwitchTarget[]>();
+	const [requested, requestModels] = useReducer(() => true, false);
 	const [models, setModels] = useState<Record<string, SpawnAgentModels>>({});
 	const [allModels, setAllModels] = useState<Record<string, () => SpawnAgentModels>>({});
 	const [fast, setFast] = useState<Record<string, AgentFastModels>>({});
@@ -78,7 +73,7 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 			setAllModels({});
 			setFast({});
 		}
-		if (!cfg || !targets) return;
+		if (!cfg || !targets || !requested) return;
 		let cancelled = false;
 		// getAgentModels keeps polling while an agent is still discovering its
 		// catalog: each agent's models show as soon as they arrive, so one slow
@@ -125,12 +120,14 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 				});
 		}
 		return () => { cancelled = true; abort.abort(); };
-	}, [catalogProject, cfg, targets, readModels, readAllModels, readFast]);
+	}, [catalogProject, cfg, targets, requested, readModels, readAllModels, readFast]);
 
 	// Never the running agent, even one listed before the chat moved to it while
 	// the connection was away (and the list could not be read again).
 	const offered = useMemo(() => agents?.filter((agent) => agent.id !== current), [agents, current]);
-	return useMemo(() => (offered?.length ? { agents: offered, models, allModels, fast } : undefined), [offered, models, allModels, fast]);
+	return useMemo(() => offered?.length ? {
+		agents: offered, models, allModels, fast, requestModels: requested ? undefined : requestModels,
+	} : undefined, [offered, models, allModels, fast, requested]);
 }
 
 /** The machine a read belongs to, whichever of its routes it went over. */

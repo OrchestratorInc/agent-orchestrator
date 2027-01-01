@@ -82,7 +82,8 @@ type RoutineResponse struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	Schedule      string `json:"schedule"`
-	ScheduleText  string `json:"scheduleText"`
+	ScheduleText  string `json:"scheduleText" description:"The schedule in words, such as Weekdays at 9:00 am, followed by its time zone in brackets when the routine names one."`
+	Timezone      string `json:"timezone,omitempty" description:"IANA time zone the schedule runs in: the routine's, or this machine's when it names none. Absent when the machine's has no known name."`
 	Instruction   string `json:"instruction"`
 	RunAs         string `json:"runAs" enum:"worker,orchestrator"`
 	OnlyIfChanged bool   `json:"onlyIfChanged"`
@@ -117,7 +118,7 @@ func (c *RoutinesController) list(w http.ResponseWriter, r *http.Request) {
 	out := ListRoutinesResponse{Routines: make([]RoutineResponse, len(statuses))}
 	for i, s := range statuses {
 		out.Routines[i] = RoutineResponse{
-			ID: s.Routine.ID, Name: s.Routine.Name, Schedule: s.Routine.Schedule, ScheduleText: s.ScheduleText,
+			ID: s.Routine.ID, Name: s.Routine.Name, Schedule: s.Routine.Schedule, ScheduleText: s.ScheduleText, Timezone: s.Timezone,
 			Instruction: s.Routine.Instruction, RunAs: string(s.Routine.RunAs.WithDefault()), OnlyIfChanged: s.Routine.ChangesOnly(),
 			CatchUp: routineCatchUpReported, NextRunAt: timePtr(s.NextRunAt), LastRunAt: timePtr(s.Run.LastRunAt),
 			LastResult: string(s.Run.LastResult), MissedCount: s.Run.MissedCount, Paused: s.Routine.Paused,

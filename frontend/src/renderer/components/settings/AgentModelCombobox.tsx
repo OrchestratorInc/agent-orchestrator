@@ -11,7 +11,7 @@ import { normalizeModelSearch } from "../../lib/model-search";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant, type ModelVariant } from "../../lib/model-variants";
 import { cn } from "../../lib/utils";
 import { ToggleRow } from "../chat/AgentSwitchPicker";
-import { EffortPicker, formatEffortLabel } from "./EffortPicker";
+import { EffortMenuItems, EffortPicker, formatEffortLabel } from "./EffortPicker";
 import { useModelTuning, type ModelTuningControlsProps } from "./ModelTuningControls";
 import { OptionMenuItem, OptionMenuSub, OptionMenuSubContent, OptionMenuSubTrigger } from "../ui/option-menu";
 import { Pressable } from "../ui/pressable";
@@ -72,6 +72,7 @@ function ScopedModelCombobox({
 	hostId,
 	value,
 	models,
+	effortModels,
 	allowCustom,
 	customModelEntry,
 	agentLabel,
@@ -101,11 +102,19 @@ function ScopedModelCombobox({
 	agentId,
 	tuning,
 	disabled = false,
+	/** The catalog has answered; an empty list is then a real answer, not a load still in flight. */
+	catalogLoaded = true,
+	/** A configured gateway catalog may omit efforts for models it can still run. */
+	catalogSource,
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	catalogCustomEndpoint,
 	"aria-label": ariaLabel,
 }: {
 	hostId?: string;
 	value: string;
 	models: AgentModel[];
+	/** Catalog-backed models for effort capability checks; excludes display-only pins. */
+	effortModels?: AgentModel[];
 	allowCustom?: boolean;
 	customModelEntry?: AgentModelCatalog["customModelEntry"];
 	agentLabel?: string;
@@ -157,6 +166,12 @@ function ScopedModelCombobox({
 	/** Where the unsupported-effort warning sits in the caller's layout. */
 	warningClassName?: string;
 	disabled?: boolean;
+	/** The catalog has answered; an empty list is then a real answer, not a load still in flight. */
+	catalogLoaded?: boolean;
+	/** A configured gateway catalog may omit efforts for models it can still run. */
+	catalogSource?: string;
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	catalogCustomEndpoint?: boolean;
 	"aria-label": string;
 }) {
 	const { t } = useTranslation();
@@ -176,8 +191,8 @@ function ScopedModelCombobox({
 		: concreteModels, [concreteModels, families]);
 	// A saved variant is checked against the catalog entry it comes from.
 	const tunedModel = families ? findModelVariant(families, explicitModel)?.variant.source ?? explicitModel : explicitModel;
-	const { selected: effortModel, invalidEffort } = useModelTuning({
-		models: concreteModels,
+	const { selected: effortModel, invalidEffort, effortChoices: effortOptions, unverifiedEfforts } = useModelTuning({
+		models: effortModels ?? concreteModels,
 		model: tunedModel,
 		effort: tuning?.effort ?? "",
 		effortsWithoutModel: tuning?.effortsWithoutModel,
@@ -185,15 +200,18 @@ function ScopedModelCombobox({
 		onEffortChange: tuning?.onEffortChange ?? ignoreEffortChange,
 		onEffortReset: tuning?.onEffortReset,
 		onValidityChange: tuning?.onValidityChange,
+		catalogLoaded,
+		catalogSource,
+		catalogCustomEndpoint,
+		agentId,
 	});
-	const effortOptions = effortModel?.efforts?.filter((effort) => effort && effort.toLowerCase() !== "default") ?? [];
 	const explicitEffort = tuning?.effort?.toLowerCase() === "default" ? "" : tuning?.effort;
 	const showEffort = Boolean(tuning && (effortOptions.length || explicitEffort));
 	const providerEffort = effortModel?.defaultEffort;
-	const defaultEffort = providerEffort && effortOptions.includes(providerEffort) ? providerEffort : "";
+	const defaultEffort = !unverifiedEfforts && providerEffort && effortOptions.includes(providerEffort) ? providerEffort : "";
 	// No provider default for these levels: AO picks one and saves it when the
 	// model is chosen, so the control never reads as unset.
-	const aoDefaultEffort = fallbackEffort(effortOptions, providerEffort);
+	const aoDefaultEffort = unverifiedEfforts ? undefined : fallbackEffort(effortOptions, providerEffort);
 	const effectiveEffort = explicitEffort || defaultEffort || aoDefaultEffort || "";
 	// A caller that pins choices treats an unset model as "follow the agent", so
 	// AO's fallback level is not written for it: that would pin an effort right
@@ -683,18 +701,23 @@ function ScopedModelCombobox({
 								setEffortMenuOpen(false);
 								effortTriggerRef.current?.focus();
 							}}>
-								{effortOptions.map((effort) => (
-									<OptionMenuItem key={effort} role="menuitemradio" aria-checked={effort === effectiveEffort}
-										active={effort === effectiveEffort} onSelect={() => {
-											tuning.onEffortChange(!preserveDefaultSelection && effort === defaultEffort ? "" : effort);
-											setEffortMenuOpen(false);
-											setAwaitingEffort(false);
-											setMenuOpen(false);
-										}} className="gap-3 text-xs">
-										{formatEffortLabel(effort, t)}
-										{effort === effectiveEffort && <Check className="ml-auto size-icon-sm shrink-0" aria-hidden="true" />}
-									</OptionMenuItem>
-								))}
+								<EffortMenuItems
+									value={effectiveEffort}
+									choices={effortOptions.map((effort) => ({ value: effort }))}
+									defaultValue=""
+									defaultEffort={defaultEffort || undefined}
+									keepDefaultPick={preserveDefaultSelection}
+									availability={effortOptions.length ? "supported" : "unknown"}
+									unverified={unverifiedEfforts}
+									agentId={agentId}
+									compact
+									onChange={(effort) => {
+										tuning.onEffortChange(!preserveDefaultSelection && effort === defaultEffort ? "" : effort);
+										setEffortMenuOpen(false);
+										setAwaitingEffort(false);
+										setMenuOpen(false);
+									}}
+								/>
 							</OptionMenuSubContent>
 						</OptionMenuSub>
 					</div>
@@ -704,7 +727,7 @@ function ScopedModelCombobox({
 	);
 	const effortRoleLabel = tuning?.roleLabel ? `${tuning.roleLabel} ` : "";
 	// Like useModelTuning: a listed model that reports no efforts hasn't ruled a saved effort out.
-	const effortAvailability = effortModel && effortModel.efforts === undefined ? "unknown" : "supported";
+	const effortAvailability = effortOptions.length ? "supported" : effortModel && effortModel.efforts === undefined ? "unknown" : "supported";
 	return (
 		<>
 			{/* The wrapper stays put while the catalog loads, so the model trigger is never remounted. */}
@@ -718,6 +741,8 @@ function ScopedModelCombobox({
 						defaultEffort={defaultEffort || undefined}
 						keepDefaultPick={preserveDefaultSelection || tuning.defaultEffortWithoutModel !== undefined}
 						availability={effortAvailability}
+						unverified={unverifiedEfforts}
+						agentId={agentId}
 						disabled={disabled}
 						triggerClassName="w-fit"
 						onChange={tuning.onEffortChange}
