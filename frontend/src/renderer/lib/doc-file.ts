@@ -392,7 +392,7 @@ export function readDoc(source: string): DocFile | null {
 			file.nodes.push(node);
 		}
 	} catch (error) {
-		if (error instanceof Unknown) return null;
+		if (error instanceof Unknown || error instanceof RangeError) return null;
 		throw error;
 	}
 	file.keys = file.nodes.map(rawKey);

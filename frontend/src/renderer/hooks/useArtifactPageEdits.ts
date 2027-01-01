@@ -166,6 +166,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 
 	// This view's editors' hand-overs: with one, each change counts as unsaved for the window until it is saved or refused.
 	const mine = useRef(new Set<() => void>());
+	const failing = useRef(false);
 	/**
 	 * Lets an editor hand over text typed but not saved yet. `handover` asks for
 	 * that change now (change(), at once) and does nothing when there is none.
@@ -258,10 +259,12 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			setContent(next);
 			if (moved || !isShown?.()) setReloads((count) => count + 1);
 			done = true;
+			failing.current = false;
 			discardUnsaved();
 			onSaved?.();
 		};
 		const failed = (error: unknown) => {
+			failing.current = true;
 			onFailed?.();
 			if (!quiet) throw error;
 		};
@@ -280,8 +283,8 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 				return onRefused();
 			}
 			const sent = saveSessionArtifactFileNow({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
-			// One that outlives the page is safe to leave; a larger one, or one the daemon is not there for, keeps the window asking.
-			const release = sent.survives && getEventsConnectionState() !== "disconnected" ? undefined : holdWindowChatDraftRisk("unsaved-artifact-edits");
+			// One that outlives the page is safe to leave; a larger one, or one likely to fail, keeps the window asking.
+			const release = sent.survives && !failing.current && getEventsConnectionState() !== "disconnected" ? undefined : holdWindowChatDraftRisk("unsaved-artifact-edits");
 			const finish = async (): Promise<void> => {
 				try {
 					await write(source, next, sent.saved);
