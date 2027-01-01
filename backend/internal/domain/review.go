@@ -136,6 +136,16 @@ type ReviewRun struct {
 	EndedAt           *time.Time `json:"endedAt,omitempty"`
 }
 
+// UnsubmittedReviewMessage is a reviewer's last Chat message, not a review result.
+type UnsubmittedReviewMessage struct {
+	RunID     string          `json:"runId"`
+	PRURL     string          `json:"prUrl"`
+	TargetSHA string          `json:"targetSha"`
+	Harness   ReviewerHarness `json:"harness"`
+	CreatedAt time.Time       `json:"createdAt"`
+	Message   string          `json:"message"`
+}
+
 // ReviewWorkerNotice is the delivery state of a pass's "review done" message.
 type ReviewWorkerNotice string
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -772,6 +774,7 @@ func TestReviewerChatCompletionSettlesOnlyItsUnsubmittedBatch(t *testing.T) {
 		errMessage     string
 		assistant      string
 		newerAssistant string
+		newerCount     int
 		wantBody       string
 		stale          bool
 		human          bool
@@ -790,10 +793,17 @@ func TestReviewerChatCompletionSettlesOnlyItsUnsubmittedBatch(t *testing.T) {
 		{name: "completed with multi-line assistant message", state: domain.TurnStateCompleted,
 			assistant: "I could not complete the review of PR #1, so I have not posted a review.\r\nTwo read-only commands were declined by the permission prompt.",
 			wantBody:  `reviewer's last message: "I could not complete the review of PR #1, so I have not posted a review. Two read-only commands were declined by the permission prompt."`},
+		{name: "completed with a finding past the summary", state: domain.TurnStateCompleted,
+			assistant: "changes requested (one P2)\n\n" + strings.Repeat("context. ", 40) + "\n\nP2: retry.go:42 overflows",
+			wantBody:  domain.CapSingleLine(`reviewer's last message: "changes requested (one P2)  `+strings.Repeat("context. ", 40), store.ReviewBodyDetailLimit-1) + `"`},
+		{name: "failed with message and assistant message", state: domain.TurnStateFailed,
+			errMessage: "API Error: 529 overloaded", assistant: "Notes before the error:\n- config.go:88 (P2)"},
 		{name: "completed with blank newest assistant message", state: domain.TurnStateCompleted,
 			assistant:      "The task needs shell access that you declined",
 			newerAssistant: "  \r\n\t",
 			wantBody:       `reviewer's last message: "The task needs shell access that you declined"`},
+		{name: "completed with ten blank newest messages", state: domain.TurnStateCompleted,
+			assistant: "P2: retry.go:42 overflows", newerAssistant: " \r\n\t", newerCount: 10},
 		{name: "interrupted", state: domain.TurnStateInterrupted},
 		{name: "interrupted with message", state: domain.TurnStateInterrupted, errMessage: "interrupted by provider error: server overload"},
 		{name: "obsolete controller", state: domain.TurnStateCompleted, stale: true},
@@ -821,6 +831,7 @@ func TestReviewerChatCompletionSettlesOnlyItsUnsubmittedBatch(t *testing.T) {
 			}
 			for _, run := range []domain.ReviewRun{
 				{ID: "missing", BatchID: "batch-1", Status: domain.ReviewRunRunning},
+				{ID: "sibling", BatchID: "batch-1", PRURL: "https://github.com/o/r/pull/2", Status: domain.ReviewRunRunning},
 				{ID: "submitted", BatchID: "batch-1", Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, Body: "submitted result"},
 				{ID: "next", BatchID: "batch-2", Status: domain.ReviewRunRunning},
 			} {
@@ -847,14 +858,18 @@ func TestReviewerChatCompletionSettlesOnlyItsUnsubmittedBatch(t *testing.T) {
 					t.Fatalf("settle assistant: %v", err)
 				}
 			}
-			if tc.newerAssistant != "" {
+			for i := range max(tc.newerCount, 1) {
+				if tc.newerAssistant == "" {
+					break
+				}
 				// A newer assistant message that is whitespace-only: it passes
 				// the non-empty SQL filter but folds to nothing, so the
 				// fallback must fall through to the earlier usable message.
-				if err := s.AppendAssistantDelta(ctx, conversation.ID, "provider-item-newer", "provider-turn", tc.newerAssistant, "batch-assistant-newer", now); err != nil {
+				item := fmt.Sprint("newer-", i)
+				if err := s.AppendAssistantDelta(ctx, conversation.ID, item, "provider-turn", tc.newerAssistant, item, now); err != nil {
 					t.Fatalf("newer assistant delta: %v", err)
 				}
-				if err := s.SettleAssistantMessage(ctx, conversation.ID, "provider-item-newer", "provider-turn", tc.newerAssistant, "batch-assistant-newer", now); err != nil {
+				if err := s.SettleAssistantMessage(ctx, conversation.ID, item, "provider-turn", tc.newerAssistant, item, now); err != nil {
 					t.Fatalf("settle newer assistant: %v", err)
 				}
 			}
@@ -897,10 +912,136 @@ func TestReviewerChatCompletionSettlesOnlyItsUnsubmittedBatch(t *testing.T) {
 			if err != nil || next.Status != domain.ReviewRunRunning {
 				t.Fatalf("new batch changed: %+v %v", next, err)
 			}
+			unsubmitted := func() map[string]string {
+				messages, err := s.ListUnsubmittedReviewMessages(ctx, session.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := map[string]string{}
+				for _, m := range messages {
+					out[m.RunID] = m.Message
+				}
+				if len(out) != len(messages) {
+					t.Fatalf("duplicate rows: %+v", messages)
+				}
+				return out
+			}
+			wantMessages := map[string]string{}
+			if want == domain.ReviewRunFailed && tc.assistant != "" {
+				wantMessages = map[string]string{"missing": tc.assistant, "sibling": tc.assistant}
+			}
+			if got := unsubmitted(); !maps.Equal(got, wantMessages) {
+				t.Fatalf("unsubmitted messages = %q, want %q", got, wantMessages)
+			}
+			if want != domain.ReviewRunFailed {
+				return
+			}
+			if ok, err := s.AppendReviewUserMessage(ctx, conversation.ID, session.ID, review.ID, "generation", domain.ConversationMessage{ID: "next-message", ClientMessageID: "review-batch:batch-2", Text: "Review again", Origin: domain.MessageOriginDaemon}, "next-turn", now); err != nil || !ok {
+				t.Fatalf("append next: %v %v", ok, err)
+			}
+			if err := s.BindTurnToProvider(ctx, "next-turn", "next-provider-turn", now); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SettleAssistantMessage(ctx, conversation.ID, "next-item", "next-provider-turn", "Ready to merge", "next-assistant", now); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SettleTurn(ctx, conversation.ID, "next-provider-turn", domain.TurnStateCompleted, "", now.Add(2*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ArchiveReviewsBySession(ctx, session.ID, now.Add(3*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			wantMessages["next"] = "Ready to merge"
+			if got := unsubmitted(); !maps.Equal(got, wantMessages) {
+				t.Fatalf("after a rerun and archiving = %q, want %q", got, wantMessages)
+			}
 		})
 	}
 }
 
+func TestUnsubmittedReviewMessagesNeedTheChatTurnThatEndedTheRun(t *testing.T) {
+	const queued, launching, running, failed = domain.ReviewRunQueued, domain.ReviewRunLaunching, domain.ReviewRunRunning, domain.ReviewRunFailed
+	for _, tc := range []string{"terminal idle failure after a switch", "chat settles during a switch", "replayed turn keeps its first end time", "row from before end times"} {
+		t.Run(tc, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := context.Background()
+			seedProject(t, s, "switch")
+			session, err := s.CreateSession(ctx, sampleRecord("switch"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC().Truncate(time.Second)
+			at := func(n int) time.Time { return now.Add(time.Duration(n) * time.Second) }
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			review := domain.Review{ID: "switch", SessionID: session.ID, ProjectID: session.ProjectID, Harness: domain.ReviewerClaudeCode, CreatedAt: now, UpdatedAt: now}
+			must(s.UpsertReview(ctx, review))
+			conversation, err := s.CreateReviewConversation(ctx, "switch-conversation", review.ID, session.ProjectID, session.ID, now)
+			must(err)
+			_, err = s.ClaimReviewChatController(ctx, review.ID, "provider", "generation", now)
+			must(err)
+			must(s.InsertReviewRun(ctx, domain.ReviewRun{ID: "run", BatchID: "batch", ReviewID: review.ID, SessionID: session.ID, Harness: domain.ReviewerClaudeCode, Status: queued, CreatedAt: now}))
+			move := func(from, to domain.ReviewRunStatus, patch domain.ReviewRunPatch) {
+				t.Helper()
+				if ok, err := s.TransitionReviewRun(ctx, "run", []domain.ReviewRunStatus{from}, to, patch); err != nil || !ok {
+					t.Fatalf("%s to %s: %v %v", from, to, ok, err)
+				}
+			}
+			move(queued, launching, domain.ReviewRunPatch{})
+			_, err = s.AppendReviewUserMessage(ctx, conversation.ID, session.ID, review.ID, "generation", domain.ConversationMessage{ID: "prompt", ClientMessageID: "review-batch:batch", Text: "Review this batch", Origin: domain.MessageOriginDaemon}, "turn", now)
+			must(err)
+			must(s.BindTurnToProvider(ctx, "turn", "provider-turn", now))
+			must(s.SettleAssistantMessage(ctx, conversation.ID, "item", "provider-turn", "Partial notes", "assistant", now))
+			move(launching, running, domain.ReviewRunPatch{})
+			settle := func(n int) {
+				must(s.SettleTurn(ctx, conversation.ID, "provider-turn", domain.TurnStateCompleted, "", at(n)))
+			}
+			relaunch := func() {
+				relaunched := at(1)
+				move(running, launching, domain.ReviewRunPatch{LaunchingAt: &relaunched})
+			}
+			toTerminal := func() {
+				_, err := s.SetReviewInterfaceMode(ctx, review.ID, domain.ReviewerInterfaceTUI, at(3))
+				must(err)
+			}
+			want := 1
+			switch tc {
+			case "terminal idle failure after a switch":
+				want = 0
+				relaunch()
+				toTerminal()
+				must(s.SettleReviewChatWork(ctx, review.ID, at(4)))
+				move(launching, running, domain.ReviewRunPatch{})
+				ended := at(5)
+				move(running, failed, domain.ReviewRunPatch{FailureReason: domain.ReviewFailureTurnEndedWithoutSubmit, EndedAt: &ended})
+			case "chat settles during a switch":
+				relaunch()
+				settle(2)
+				toTerminal()
+			case "replayed turn keeps its first end time":
+				must(s.SettleReviewChatWork(ctx, review.ID, at(1)))
+				_, err := s.ClaimReviewChatController(ctx, review.ID, "provider", "generation", at(1))
+				must(err)
+				settle(2)
+			case "row from before end times":
+				move(running, failed, domain.ReviewRunPatch{FailureReason: domain.ReviewFailureTurnEndedWithoutSubmit})
+				settle(1)
+			}
+			run, _, err := s.GetReviewRun(ctx, "run")
+			if err != nil || run.FailureReason != domain.ReviewFailureTurnEndedWithoutSubmit {
+				t.Fatalf("run = %+v %v", run, err)
+			}
+			messages, err := s.ListUnsubmittedReviewMessages(ctx, session.ID)
+			if err != nil || len(messages) != want {
+				t.Fatalf("unsubmitted messages = %+v %v, want %d", messages, err, want)
+			}
+		})
+	}
+}
 func TestInsertReviewRunAllowsRerunAfterApproval(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

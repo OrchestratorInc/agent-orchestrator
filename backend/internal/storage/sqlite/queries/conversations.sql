@@ -2888,7 +2888,7 @@ WHERE turn_id = sqlc.arg(turn_id)
   AND role = 'assistant'
   AND text != ''
 ORDER BY sequence DESC
-LIMIT 10;
+LIMIT sqlc.arg(newest);
 
 -- name: ListSubagentOutcomes :many
 -- A subagent's turns, oldest first, with who asked and the last thing it said in

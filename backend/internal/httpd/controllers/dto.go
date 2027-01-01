@@ -192,6 +192,11 @@ type ListFollowUpsQuery struct {
 	All bool `query:"all,omitempty" description:"Include fired and canceled follow-ups."`
 }
 
+// ListReviewsQuery is the query of GET /api/v1/sessions/{sessionId}/reviews.
+type ListReviewsQuery struct {
+	UnsubmittedMessages bool `query:"unsubmittedMessages,omitempty" description:"Include what reviewers last wrote in Chat passes that ended without a submit."`
+}
+
 // FollowUpIDParam is the {followUpId} path parameter.
 type FollowUpIDParam struct {
 	FollowUpID string `path:"followUpId" description:"Follow-up identifier."`

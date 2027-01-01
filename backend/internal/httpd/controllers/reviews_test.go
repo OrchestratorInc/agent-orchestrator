@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,7 @@ type fakeReviewService struct {
 	resolvePRURL      string
 	resolveCommentURL string
 	resolveErr        error
+	unsubmitted       []domain.UnsubmittedReviewMessage
 }
 
 func (*fakeReviewService) RecoverChatReviewers(context.Context) error { return nil }
@@ -170,6 +172,10 @@ func (f *fakeReviewService) SubmitMany(_ context.Context, _ domain.SessionID, re
 
 func (f *fakeReviewService) List(context.Context, domain.SessionID) (reviewcore.SessionReviews, error) {
 	return f.list, nil
+}
+
+func (f *fakeReviewService) UnsubmittedMessages(context.Context, domain.SessionID) ([]domain.UnsubmittedReviewMessage, error) {
+	return slices.Clone(f.unsubmitted), nil
 }
 
 func newReviewTestServer(t *testing.T, svc reviewsvc.Manager) *httptest.Server {
@@ -292,6 +298,26 @@ func TestReviewsListIncludesReviewStates(t *testing.T) {
 	}
 	if strings.Contains(string(body), `"items"`) || strings.Contains(string(body), `"reviewItems"`) || strings.Contains(string(body), `"reviewRuns"`) {
 		t.Fatalf("body contains deprecated review item aliases: %s", body)
+	}
+}
+
+func TestReviewsListUnsubmittedMessagesMatchTheListedRuns(t *testing.T) {
+	failed := domain.ReviewRun{ID: "failed", Status: domain.ReviewRunFailed, FailureReason: domain.ReviewFailureTurnEndedWithoutSubmit}
+	running := domain.ReviewRun{ID: "running", Status: domain.ReviewRunRunning}
+	srv := newReviewTestServer(t, &fakeReviewService{
+		list:        reviewcore.SessionReviews{Runs: []domain.ReviewRun{failed, running}},
+		unsubmitted: []domain.UnsubmittedReviewMessage{{RunID: "settled-after-the-list"}, {RunID: "running"}, {RunID: "failed"}},
+	})
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/mer-1/reviews?unsubmittedMessages=true", "")
+	var got struct {
+		UnsubmittedMessages []domain.UnsubmittedReviewMessage `json:"unsubmittedMessages"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil || status != http.StatusOK {
+		t.Fatalf("status = %d err = %v body=%s", status, err, body)
+	}
+	if len(got.UnsubmittedMessages) != 1 || got.UnsubmittedMessages[0].RunID != "failed" {
+		t.Fatalf("unsubmitted messages = %+v, want only the listed failed run", got.UnsubmittedMessages)
 	}
 }
 

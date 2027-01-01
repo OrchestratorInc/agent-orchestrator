@@ -168,6 +168,10 @@ func (f *fakeStore) ListPRComments(_ context.Context, prURL string) ([]domain.Pu
 	return out, nil
 }
 
+func (f *fakeStore) ListUnsubmittedReviewMessages(context.Context, domain.SessionID) ([]domain.UnsubmittedReviewMessage, error) {
+	return nil, nil
+}
+
 func (f *fakeStore) MarkPRReviewThreadResolved(_ context.Context, prURL, threadID string) error {
 	f.resolvedThreadIDs = append(f.resolvedThreadIDs, threadID)
 	comments := f.prComments[prURL]

@@ -1232,6 +1232,64 @@ func (q *Queries) ListSessionsWithPendingReviewRunNotices(ctx context.Context, m
 	return items, nil
 }
 
+const listUnsubmittedReviewTurnsBySession = `-- name: ListUnsubmittedReviewTurnsBySession :many
+SELECT review_run.id, review_run.pr_url, review_run.target_sha, review_run.harness, review_run.created_at, turn.id AS turn_id
+FROM review_run
+JOIN conversations ON conversations.review_id = review_run.review_id
+JOIN conversation_messages AS message ON message.conversation_id = conversations.id
+    AND message.client_message_id = 'review-batch:' || review_run.batch_id
+    AND message.client_message_id != ''
+JOIN conversation_turns AS turn ON turn.id = message.turn_id AND turn.conversation_id = message.conversation_id
+WHERE review_run.session_id = ?1
+  AND review_run.status = 'failed' AND review_run.failure_reason = 'turn_ended_without_submit'
+  AND review_run.batch_id != ''
+  AND turn.handled_by_review_id = review_run.review_id
+  AND turn.state IN ('completed', 'recovered', 'failed', 'interrupted', 'cancelled')
+  AND message.role = 'user' AND message.origin = 'daemon'
+  AND (review_run.body != '' OR review_run.ended_at IS NULL OR turn.completed_at = review_run.ended_at)
+ORDER BY review_run.created_at DESC, review_run.id DESC
+`
+
+type ListUnsubmittedReviewTurnsBySessionRow struct {
+	ID        string
+	PRURL     string
+	TargetSha string
+	Harness   domain.ReviewerHarness
+	CreatedAt time.Time
+	TurnID    string
+}
+
+// Only the turn that failed the run; rows without ended_at were only failed by Chat.
+func (q *Queries) ListUnsubmittedReviewTurnsBySession(ctx context.Context, sessionID domain.SessionID) ([]ListUnsubmittedReviewTurnsBySessionRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnsubmittedReviewTurnsBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnsubmittedReviewTurnsBySessionRow{}
+	for rows.Next() {
+		var i ListUnsubmittedReviewTurnsBySessionRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PRURL,
+			&i.TargetSha,
+			&i.Harness,
+			&i.CreatedAt,
+			&i.TurnID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markReviewRunNoticeSent = `-- name: MarkReviewRunNoticeSent :execrows
 UPDATE review_run SET worker_notice = 'sent' WHERE id = ? AND worker_notice = 'pending'
 `

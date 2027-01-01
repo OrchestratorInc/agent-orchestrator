@@ -84,6 +84,7 @@ type Manager interface {
 	Submit(ctx context.Context, workerID domain.SessionID, runID string, verdict domain.ReviewVerdict, body, githubReviewID string) (domain.ReviewRun, error)
 	SubmitMany(ctx context.Context, workerID domain.SessionID, reviews []SubmittedReview) ([]domain.ReviewRun, error)
 	List(ctx context.Context, workerID domain.SessionID) (reviewcore.SessionReviews, error)
+	UnsubmittedMessages(ctx context.Context, workerID domain.SessionID) ([]domain.UnsubmittedReviewMessage, error)
 }
 
 // Service is the API-facing review service. It delegates to the core engine.
@@ -138,6 +139,7 @@ type Store interface {
 	// MarkPRReviewThreadResolved records a thread resolved along with all its
 	// comments; the PR summary reads a thread's state from the thread row.
 	MarkPRReviewThreadResolved(ctx context.Context, prURL, threadID string) error
+	ListUnsubmittedReviewMessages(ctx context.Context, id domain.SessionID) ([]domain.UnsubmittedReviewMessage, error)
 }
 
 // PRRefresher fetches one pull request fresh from its provider and records it
@@ -1082,6 +1084,11 @@ func (s *Service) emitReviewNotification(ctx context.Context, run domain.ReviewR
 // List returns a worker's review state.
 func (s *Service) List(ctx context.Context, workerID domain.SessionID) (reviewcore.SessionReviews, error) {
 	return s.engine.List(ctx, workerID)
+}
+
+// UnsubmittedMessages returns reviewer messages that are not review results.
+func (s *Service) UnsubmittedMessages(ctx context.Context, workerID domain.SessionID) ([]domain.UnsubmittedReviewMessage, error) {
+	return s.store.ListUnsubmittedReviewMessages(ctx, workerID)
 }
 
 // ArchiveReviewer retires the reviewer surface while preserving its history.

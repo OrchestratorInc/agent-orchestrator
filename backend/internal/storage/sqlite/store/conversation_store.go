@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -2016,28 +2017,17 @@ func (s *Store) SettleTurnWithFailureCode(
 			// The turn settled as completed with no error (e.g. the reviewer
 			// ran out of allowed commands but AO did not classify it as
 			// failed). Use the reviewer's last assistant message as a human-
-			// readable hint so "ao review ls" shows something useful. The
-			// newest message can be blank or whitespace-only, so take the
-			// first one that is still usable after sanitizing and folding.
-			if texts, msgErr := q.SelectAssistantMessageTextsForTurn(ctx, sql.NullString{String: turn.ID, Valid: true}); msgErr == nil {
-				for _, text := range texts {
-					lastMsg := domain.CapSingleLine(domain.SanitizeControlChars(text), ReviewBodyDetailLimit)
-					if lastMsg == "" {
-						continue
-					}
-					// The assistant message is the reviewer talking to its user
-					// ("I could not complete the review…"), not an AO failure
-					// reason. Mark it as quoted so the CLI and the worker can
-					// tell it apart from an error string; a bare error-shaped
-					// detail reads as AO's own reason and blames the worker
-					// for permission declines it never made.
-					const reviewerLastMessagePrefix = `reviewer's last message: "`
-					budget := ReviewBodyDetailLimit - len(reviewerLastMessagePrefix) - 1
-					if capped := domain.CapSingleLine(lastMsg, budget); capped != "" {
-						detail = reviewerLastMessagePrefix + capped + `"`
-					}
-					break
-				}
+			// readable hint so "ao review ls" shows something useful.
+			if message, msgErr := lastReviewerMessage(ctx, q, turn.ID, newestReviewerMessages); msgErr == nil && message != "" {
+				// The assistant message is the reviewer talking to its user
+				// ("I could not complete the review…"), not an AO failure
+				// reason. Mark it as quoted so the CLI and the worker can
+				// tell it apart from an error string; a bare error-shaped
+				// detail reads as AO's own reason and blames the worker
+				// for permission declines it never made.
+				const reviewerLastMessagePrefix = `reviewer's last message: "`
+				budget := ReviewBodyDetailLimit - len(reviewerLastMessagePrefix) - 1
+				detail = reviewerLastMessagePrefix + domain.CapSingleLine(message, budget) + `"`
 			}
 		}
 		if err := q.FailUnsubmittedReviewBatchForChatTurn(ctx, gen.FailUnsubmittedReviewBatchForChatTurnParams{
@@ -2058,6 +2048,29 @@ func (s *Store) SettleTurnWithFailureCode(
 	}
 	return nil
 }
+
+// depths are query limits tried in turn; -1 searches the whole turn.
+func lastReviewerMessage(ctx context.Context, q *gen.Queries, turnID string, depths ...int64) (string, error) {
+	for _, depth := range depths {
+		texts, err := q.SelectAssistantMessageTextsForTurn(ctx, gen.SelectAssistantMessageTextsForTurnParams{
+			TurnID: sql.NullString{String: turnID, Valid: true}, Newest: depth,
+		})
+		if err != nil {
+			return "", err
+		}
+		for _, text := range texts {
+			if message := domain.SanitizeControlChars(text); strings.TrimSpace(message) != "" {
+				return message, nil
+			}
+		}
+		if int64(len(texts)) < depth {
+			break
+		}
+	}
+	return "", nil
+}
+
+const newestReviewerMessages = 10
 
 func (s *Store) moveEventAutoResume(ctx context.Context, q *gen.Queries, turn gen.ConversationTurn, errMessage string, resetsAt, now time.Time) error {
 	limit := domain.ParseConversationUsageLimit(errMessage, &now)

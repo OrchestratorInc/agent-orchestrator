@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +34,8 @@ type ListReviewsResponse struct {
 	// show one summary across reviewers without this.
 	Runs            []domain.ReviewRun      `json:"runs"`
 	ReviewerSurface *domain.ReviewerSurface `json:"reviewerSurface,omitempty"`
+	// Opt-in: the desktop polls this route and the messages are unbounded.
+	UnsubmittedMessages *[]domain.UnsubmittedReviewMessage `json:"unsubmittedMessages,omitempty" description:"What reviewers last wrote in Chat passes that ended without a submit. These are not review results. Present only when the request asks for them."`
 	// ActiveReviewers is every reviewer with a live pane or a running pass,
 	// selected reviewer first. Several reviewers can work on one worker at once.
 	ActiveReviewers []domain.ReviewerSurface `json:"activeReviewers"`
@@ -205,6 +208,19 @@ func (c *ReviewsController) list(w http.ResponseWriter, r *http.Request) {
 		runs = []domain.ReviewRun{}
 	}
 	resp := reviewsResponse(res, reviews, runs)
+	if r.URL.Query().Get("unsubmittedMessages") == "true" {
+		messages, err := c.Svc.UnsubmittedMessages(r.Context(), id)
+		if err != nil {
+			writeReviewError(w, r, err)
+			return
+		}
+		messages = slices.DeleteFunc(messages, func(m domain.UnsubmittedReviewMessage) bool {
+			return !slices.ContainsFunc(runs, func(run domain.ReviewRun) bool {
+				return run.ID == m.RunID && run.Status == domain.ReviewRunFailed && run.FailureReason == domain.ReviewFailureTurnEndedWithoutSubmit
+			})
+		})
+		resp.UnsubmittedMessages = &messages
+	}
 	if c.AutoReview != nil {
 		if d, ok, err := c.AutoReview.InspectSession(r.Context(), id); err == nil && ok {
 			resp.AutoReviewDecision = &AutoReviewDecision{
