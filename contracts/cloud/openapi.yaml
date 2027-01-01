@@ -5691,7 +5691,7 @@ paths:
           in: query
           description: >-
             Include available private image previews, with up to 64 inline
-            JPEGs. Use readArtifactPreviews for additional images. Older
+            images. Use readArtifactPreviews for additional images. Older
             servers ignore this option. Not all files have previews.
           schema:
             type: boolean
@@ -21339,11 +21339,11 @@ components:
               type: integer
               minimum: 1
               description: Display height of the source image in pixels.
-            jpeg:
+            base64:
               type: string
               format: byte
               maxLength: 5464
-              description: A small base64 JPEG. May be omitted to bound the list size.
+              description: A small base64 JPEG or transparent PNG. May be omitted to bound the list size.
             thumbnail:
               type: boolean
               description: A sharper thumbnail is available through the artifact file route.

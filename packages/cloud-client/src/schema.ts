@@ -10281,9 +10281,9 @@ export interface components {
                 height: number;
                 /**
                  * Format: byte
-                 * @description A small base64 JPEG. May be omitted to bound the list size.
+                 * @description A small base64 JPEG or transparent PNG. May be omitted to bound the list size.
                  */
-                jpeg?: string;
+                base64?: string;
                 /** @description A sharper thumbnail is available through the artifact file route. */
                 thumbnail?: boolean;
             };
@@ -18914,7 +18914,7 @@ export interface operations {
     listSessionArtifacts: {
         parameters: {
             query?: {
-                /** @description Include available private image previews, with up to 64 inline JPEGs. Use readArtifactPreviews for additional images. Older servers ignore this option. Not all files have previews. */
+                /** @description Include available private image previews, with up to 64 inline images. Use readArtifactPreviews for additional images. Older servers ignore this option. Not all files have previews. */
                 imagePreviews?: boolean;
             };
             header?: {
