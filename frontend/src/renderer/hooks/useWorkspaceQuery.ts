@@ -1199,15 +1199,22 @@ const sharedArtifactReads = new WeakMap<QueryClient, {
 	failed: Map<string, { version: string; at: number }>;
 	pending: Set<string>;
 	inFlight: Set<string>;
+	generations: Map<string, number>;
 }>();
 
 function getSharedArtifactReads(queryClient: QueryClient) {
 	let reads = sharedArtifactReads.get(queryClient);
 	if (!reads) {
-		reads = { last: new Map(), failed: new Map(), pending: new Set(), inFlight: new Set() };
+		reads = { last: new Map(), failed: new Map(), pending: new Set(), inFlight: new Set(), generations: new Map() };
 		sharedArtifactReads.set(queryClient, reads);
 	}
 	return reads;
+}
+
+function nextSharedArtifactGeneration(reads: ReturnType<typeof getSharedArtifactReads>, key: string) {
+	const next = (reads.generations.get(key) ?? 0) + 1;
+	reads.generations.set(key, next);
+	return next;
 }
 
 function sharedArtifactReadKey(baseUrl: string, orgId: string, sessionId: string, userId = "") {
@@ -1311,16 +1318,18 @@ async function withSharedArtifactFiles(
 ): Promise<CloudCpSession> {
 	const reads = getSharedArtifactReads(queryClient);
 	const key = sharedArtifactReadKey(baseUrl, session.orgId, session.id, userId);
+	const workspaceKey = [...sharedCloudWorkspacesQueryKey, baseUrl, userId];
 	if ((session.artifactCount ?? 0) === 0) {
 		if (session.artifactCount === 0) {
+			nextSharedArtifactGeneration(reads, key);
 			reads.last.delete(key);
 			reads.failed.delete(key);
 			reads.pending.delete(key);
 			reads.inFlight.delete(key);
+			patchSharedArtifactSession(queryClient, workspaceKey, session.orgId, session.id, { artifactFiles: [], artifactFilesPending: undefined, artifactFilesError: undefined });
 		}
 		return session;
 	}
-	const workspaceKey = [...sharedCloudWorkspacesQueryKey, baseUrl, userId];
 	const version = cloudArtifactVersion(session);
 	const withLastFiles = () => {
 		const files = reads.last.get(key);
@@ -1328,8 +1337,12 @@ async function withSharedArtifactFiles(
 	};
 	const failed = reads.failed.get(key);
 	if (!reads.pending.has(key) && failed?.version === version && Date.now() - failed.at < SHARED_ARTIFACT_RETRY_MS) return withLastFiles();
+	const generation = nextSharedArtifactGeneration(reads, key);
 	reads.pending.add(key);
 	reads.inFlight.add(key);
+	if (!reads.last.has(key)) {
+		patchSharedArtifactSession(queryClient, workspaceKey, session.orgId, session.id, { artifactFilesPending: true, artifactFilesError: undefined });
+	}
 	try {
 		const artifactFiles = await queryClient.fetchQuery({
 			queryKey: [...cloudArtifactFilesQueryKey(baseUrl, session.orgId, session.id, version), "shared", userId],
@@ -1338,6 +1351,7 @@ async function withSharedArtifactFiles(
 			queryFn: ({ signal }) =>
 				withCloudArtifactListSlot(async () => (await client.listSessionArtifacts(session.orgId, session.id, { signal })).artifacts),
 		});
+		if (reads.generations.get(key) !== generation) return session;
 		reads.inFlight.delete(key);
 		reads.pending.delete(key);
 		reads.failed.delete(key);
@@ -1345,6 +1359,7 @@ async function withSharedArtifactFiles(
 		patchSharedArtifactSession(queryClient, workspaceKey, session.orgId, session.id, { artifactFiles, artifactFilesPending: undefined, artifactFilesError: undefined });
 		return { ...session, artifactFiles };
 	} catch {
+		if (reads.generations.get(key) !== generation) return session;
 		reads.inFlight.delete(key);
 		reads.pending.delete(key);
 		reads.failed.set(key, { version, at: Date.now() });
