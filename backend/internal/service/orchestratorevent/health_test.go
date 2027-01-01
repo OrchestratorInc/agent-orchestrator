@@ -628,3 +628,29 @@ func TestCrashedWorkerReportedOnceAfterGrace(t *testing.T) {
 		t.Fatal("expected one crash report")
 	}
 }
+func TestDoneWatchFlagsMissingReport(t *testing.T) {
+	r := newOutcomeRig(t)
+	f := r.flow
+	worker := f.session(domain.KindWorker)
+	if _, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "done", Instruction: "start B"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.asked) != 0 {
+		t.Fatalf("a done watch messaged the worker: %+v", f.asked)
+	}
+	f.turn(worker, f.now, f.now.Add(time.Minute))
+	f.now = f.now.Add(12 * time.Minute)
+	f.tick(r.h)
+	f.runDue()
+	f.tick(r.h)
+	f.runDue()
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "ended without reporting") || !strings.Contains(f.delivery.sent[0].message, "Your follow-up for this: start B") {
+		t.Fatalf("submissions = %+v", f.delivery.sent)
+	}
+	*r.turnState = domain.TurnStateFailed
+	r.endWakeTurn("")
+	f.tick(r.h)
+	if len(r.shown) != 1 || strings.Count(r.shown[0].Text, "ended without reporting. Completion is unconfirmed.") != 1 {
+		t.Fatalf("failed wake recovery = %+v", r.shown)
+	}
+}

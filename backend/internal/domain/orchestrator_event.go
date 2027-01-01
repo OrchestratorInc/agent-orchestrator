@@ -260,6 +260,7 @@ type HeldReportSummary struct {
 
 // FiredWatch is an event watch a held report matched.
 type FiredWatch struct {
+	MatchState  string      `json:"matchState,omitempty"`
 	FollowUpID  string      `json:"followUpId"`
 	SessionID   SessionID   `json:"sessionId"`
 	ReportID    string      `json:"reportId"`

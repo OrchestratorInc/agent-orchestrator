@@ -236,12 +236,18 @@ func (f OrchestratorFollowUp) TimerMatches(rec ReportRecord) bool {
 	return stateMatches(f.MatchState, rec.State)
 }
 
+// SilentStopNote distinguishes a stopped turn from an overdue wait.
+const SilentStopNote = "Stopped mid-task without reporting"
+
 // Matches reports whether an event watch fires for a report: a conditional
 // watch only for a report that names it, any other watch for its state. A report
 // that names a follow-up answers only that one.
 func (f OrchestratorFollowUp) Matches(rec ReportRecord) bool {
 	if f.Conditional() || rec.FollowUpID != "" {
 		return rec.FollowUpID == f.ID && rec.State.AnswersFollowUp()
+	}
+	if rec.State == ReportSilent && f.MatchState == string(ReportDone) {
+		return strings.HasPrefix(rec.Note, SilentStopNote)
 	}
 	return stateMatches(f.MatchState, rec.State)
 }

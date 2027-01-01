@@ -497,7 +497,7 @@ func pastSilentGrace(rec domain.SessionRecord, turn domain.WorkerTurn, now time.
 func (h *HealthLoop) reportSilentStop(ctx context.Context, rec domain.SessionRecord, turn domain.WorkerTurn, now time.Time) error {
 	created, err := h.store.CreateReport(ctx, domain.ReportRecord{
 		ID: "rpt_" + uuid.NewString(), SessionID: rec.ID, ProjectID: rec.ProjectID, State: domain.ReportSilent,
-		Note:      "Stopped mid-task without reporting; its turn ended " + shortDuration(now.Sub(turn.EndedAt)) + " ago.",
+		Note:      domain.SilentStopNote + "; its turn ended " + shortDuration(now.Sub(turn.EndedAt)) + " ago.",
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now.Add(RideAlongLimit + time.Hour), RepeatCount: 1,
 	})
 	if err != nil {

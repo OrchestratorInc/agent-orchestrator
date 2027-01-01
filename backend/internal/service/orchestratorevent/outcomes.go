@@ -246,10 +246,27 @@ func (o *Outcomes) why(in reportsvc.WakeInput) string {
 	return strings.Join(parts, " ")
 }
 
+func unconfirmedCompletion(worker string) string {
+	return worker + " ended without reporting. Completion is unconfirmed."
+}
+
+func silentDoneWarning(r domain.ReportRecord, fired []domain.OrchestratorFollowUp) string {
+	if r.State != domain.ReportSilent || r.FilterReason != domain.ReportReasonWatchFired {
+		return ""
+	}
+	if slices.ContainsFunc(fired, func(w domain.OrchestratorFollowUp) bool { return w.MatchState == string(domain.ReportDone) }) {
+		return unconfirmedCompletion(plainReportName(r))
+	}
+	return ""
+}
+
 func reportWhy(r domain.ReportRecord, fired []domain.OrchestratorFollowUp) string {
 	name := plainReportName(r)
 	switch r.FilterReason {
 	case domain.ReportReasonWatchFired:
+		if warning := silentDoneWarning(r, fired); warning != "" {
+			return warning
+		}
 		if len(fired) > 0 && fired[0].Conditional() {
 			return fmt.Sprintf("%s confirmed what you were waiting for: %s.", name, strings.TrimSuffix(fired[0].Instruction, "."))
 		}
@@ -417,6 +434,10 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 		}
 		note := cmp.Or(strings.TrimSpace(r.Note), strings.TrimSpace(r.Message))
 		switch r.State {
+		case domain.ReportSilent:
+			if warning := silentDoneWarning(r, in.Batch.FollowUps[r.ID]); warning != "" {
+				wake.Facts = append(wake.Facts, warning)
+			}
 		case domain.ReportNeedsInput:
 			wake.Facts = append(wake.Facts, plainReportName(r)+" needs your input"+factSuffix(note))
 		case domain.ReportStuck:
