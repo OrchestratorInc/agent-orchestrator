@@ -182,6 +182,7 @@ func continuationContext(rows ConversationRows, stoppedID, startID, request stri
 		}
 	}
 
+	original.Text = domain.WithoutSlackReply(original.Text)
 	requestTruncated := request == "" && len(original.Text) > continuationTextBudget
 	if requestTruncated {
 		request = truncateUTF8Head(original.Text, continuationTextBudget/2) +
@@ -265,6 +266,7 @@ func withUnansweredRequest(ctx context.Context, store Store, reader SnapshotRead
 	if strings.TrimSpace(request) == "" {
 		return msg
 	}
+	request = domain.WithoutSlackReply(request)
 	if len(request) > continuationTextBudget {
 		request = truncateUTF8Head(request, continuationTextBudget)
 	}
