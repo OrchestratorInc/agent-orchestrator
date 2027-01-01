@@ -1,5 +1,5 @@
 import { cloudConversationReplayCases } from "../../../shared/cloud/conversation.fixtures";
-import { orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
+import { fromSlackLabel, isBareOrchestratorTurn, isFromSlack, orchestratorMessageOf, orchestratorV2Items, slackSentIn } from "../chat/orchestratorChat";
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
 import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
@@ -648,6 +648,28 @@ describe("where an orchestrator's question card sits when nothing waits for its 
 		expect(before.groups).toEqual([["card pending"]]);
 		expect(after.groups).toEqual([["card resolved", "Trains run hourly."], ["Tea", "Tea it is."]]);
 		expect(after.keys[0]).toBe(before.keys[0]);
+	});
+
+	it("marks what came from Slack and shows what was sent there, also in a turn that woke it", () => {
+		const sent = (id: string, to: string) => ({ activity: { id, kind: "system", summary: "Sent", detail: { event: "slack_sent", slackSent: { to, text: "It works" } } } });
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "is it out?", slackNote: "[Sent to you in Slack]", slackPlace: "me", clientMessageId: "slack-message:b:D1:1" }),
+			event("chat.user_message", { turnId: "t2", text: "and now?", slackPlace: "#dev", clientMessageId: "slack-message:b:C1:2" }),
+			event("chat.turn_steered", { turnId: "t1", queuedTurnId: "t2", text: "and now?", clientMessageId: "key" }),
+			event("chat.activity", { turnId: "t1", ...sent("s1", "#dev") }),
+			event("chat.user_message", { turnId: "wake", origin: "automation", text: "Daily report is due" }),
+			event("chat.activity", { turnId: "wake", ...sent("s2", "me") }),
+			event("chat.activity", { turnId: "wake", activity: { id: "n1", kind: "system", summary: "Not in Slack yet", detail: { event: "slack_needed" } } }),
+			event("chat.turn_completed", { turnId: "wake" }),
+		]);
+		const shown = orchestratorV2Items(snapshot.items, snapshot.turns, true);
+		const wake = shown.filter((item) => item.turnId === "wake");
+		expect(wake.map((item) => item.kind === "activity" && item.detail?.event)).toEqual(["slack_sent", "slack_needed"]);
+		expect(isBareOrchestratorTurn(wake)).toBe(true);
+		expect(shown.filter(isFromSlack).map((item) => item.kind === "message" ? item.text : item.detail?.text)).toEqual(expect.arrayContaining(["is it out?", "and now?"]));
+		const from = shown.flatMap((item) => fromSlackLabel(item) ?? []);
+		expect(from).toEqual(expect.arrayContaining(["From a Slack direct message · answers go there too", "From #dev in Slack · answers go there too"]));
+		expect(shown.flatMap((item) => slackSentIn(item) ?? [])).toEqual([{ to: "#dev", text: "It works" }, { to: "me", text: "It works" }]);
 	});
 
 	it("leaves what a wake wrote after ask_user gave up waiting to the daemon's tell, even once it is answered", () => {

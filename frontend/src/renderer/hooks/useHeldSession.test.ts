@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SESSION_HOLD_LIMIT_MS, SESSION_WORKSPACE_ID, useHeldSession } from "./useHeldSession";
+import { HISTORY_HOLD_LIMIT_MS, SESSION_WORKSPACE_ID, useHeldSession } from "./useHeldSession";
 
 const { heldMock } = vi.hoisted(() => ({ heldMock: vi.fn() }));
 vi.mock("./useSessionSwitchSnap", async (importOriginal) => ({
@@ -152,7 +152,7 @@ describe("useHeldSession", () => {
 			host.go({ sessionId: "b", pending: true });
 			expect(host.result.current.sessionId).toBe("a");
 
-			act(() => vi.advanceTimersByTime(SESSION_HOLD_LIMIT_MS));
+			act(() => vi.advanceTimersByTime(HISTORY_HOLD_LIMIT_MS));
 
 			expect(host.result.current).toEqual({ sessionId: "b", projectId: undefined, switching: false });
 			// The read landing later changes nothing.

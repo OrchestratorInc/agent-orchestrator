@@ -128,6 +128,17 @@ type CreateFollowUpRequest struct {
 	RequestedBy    string `json:"requestedBy,omitempty" enum:"user,orchestrator" description:"Whose idea it is: user when the user asked for this reminder or watch, orchestrator for the orchestrator's own check, which the user is not shown. Shown when omitted."`
 }
 
+// SendSlackMessageRequest is a message the user asked their orchestrator to send in Slack.
+type SendSlackMessageRequest struct {
+	To   string `json:"to" minLength:"1" description:"A channel the orchestrator's Slack bot is in, by name or ID, or me for the user's own direct messages."`
+	Text string `json:"text" minLength:"1" description:"The message."`
+}
+
+// SendSlackMessageResponse says where the message went.
+type SendSlackMessageResponse struct {
+	To string `json:"to" description:"The channel as #name, or me for the user's own direct messages."`
+}
+
 // FollowUpResponse is one orchestrator follow-up.
 type FollowUpResponse struct {
 	ID              string     `json:"id"`
@@ -4417,7 +4428,36 @@ type ConversationBotMentionRequest struct {
 	Name string `json:"name,omitempty"`
 	// Host is the name of the user's other machine the orchestrator runs on.
 	// The desktop delivers to it; the daemon only tells this chat's orchestrator.
-	Host string `json:"host,omitempty" maxLength:"200"`
+	Host           string           `json:"host,omitempty" maxLength:"200"`
+	CloudOrgID     string           `json:"cloudOrgId,omitempty"`
+	CloudSessionID domain.SessionID `json:"cloudSessionId,omitempty"`
+}
+
+// ListCloudBotMentionsResponse lists the mentions of orchestrators in Cloud that still wait for an answer.
+type ListCloudBotMentionsResponse struct {
+	Mentions []CloudBotMentionView `json:"mentions"`
+}
+
+// CloudBotMentionView is one of them.
+type CloudBotMentionView struct {
+	SessionID       domain.SessionID `json:"sessionId"`
+	ClientMessageID string           `json:"clientMessageId"`
+	ProjectID       domain.ProjectID `json:"projectId"`
+	CloudOrgID      string           `json:"cloudOrgId"`
+	CloudSessionID  domain.SessionID `json:"cloudSessionId"`
+	Sequence        int64            `json:"sequence"`
+	CreatedAt       time.Time        `json:"createdAt"`
+}
+
+// RecordCloudBotMentionRequest is what became of a message sent to an orchestrator in Cloud.
+type RecordCloudBotMentionRequest struct {
+	SessionID       domain.SessionID      `json:"sessionId"`
+	ClientMessageID string                `json:"clientMessageId"`
+	ProjectID       domain.ProjectID      `json:"projectId"`
+	Status          domain.BotReplyStatus `json:"status" enum:"working,needs_input,answered,failed"`
+	Reason          domain.BotReplyReason `json:"reason,omitempty" enum:"not_delivered,unconfirmed"`
+	Text            string                `json:"text,omitempty"`
+	Sequence        int64                 `json:"sequence,omitempty"`
 }
 
 // ResolveFileReferenceResponse describes the current availability of captured source.
@@ -5156,9 +5196,13 @@ type ConversationSnapshotResponse struct {
 	// SupportsExcerpts advertises daemon-owned source verification separately from
 	// provider capabilities. Older daemons silently ignore the excerpts input,
 	// so SupportsSteerExcerpts says a steer may carry them too.
-	SupportsExcerpts           bool   `json:"supportsExcerpts,omitempty"`
-	SupportsFileReferences     bool   `json:"supportsFileReferences,omitempty"`
-	SupportsSteerExcerpts      bool   `json:"supportsSteerExcerpts,omitempty"`
+	SupportsExcerpts       bool `json:"supportsExcerpts,omitempty"`
+	SupportsFileReferences bool `json:"supportsFileReferences,omitempty"`
+	SupportsSteerExcerpts  bool `json:"supportsSteerExcerpts,omitempty"`
+	// KeepsSlackChannelsApart says a message from a Slack channel is given nothing
+	// from elsewhere, and that the history tells what joined its turn. AO Cloud
+	// passes channel messages on to, and answers them from, such a daemon only.
+	KeepsSlackChannelsApart    bool   `json:"keepsSlackChannelsApart,omitempty"`
 	ConversationID             string `json:"conversationId"`
 	ActiveBranchID             string `json:"activeBranchId,omitempty"`
 	BranchedFromEarlierMessage bool   `json:"branchedFromEarlierMessage"`
