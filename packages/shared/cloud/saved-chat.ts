@@ -83,6 +83,11 @@ export function missingChats(org: string, sessions: readonly { id: string; isTer
 	return ([, , owner, id, shared]) => !shared && owner === org && !kept.has(id);
 }
 
+export function missingSharedProjects(projects: readonly { orgId: string; id: string }[]): ChatFilter {
+	const kept = new Set(projects.map(project => JSON.stringify([project.orgId, project.id])));
+	return ([, , org, , shared, project]) => shared && project !== undefined && !kept.has(JSON.stringify([org, project]));
+}
+
 export function deniedProject(orgId: string, projectId: string): ChatFilter {
 	return ([, , org, , shared, project]) => shared && org === orgId && project === projectId;
 }

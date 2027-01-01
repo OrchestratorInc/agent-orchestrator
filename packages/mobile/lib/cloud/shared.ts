@@ -198,7 +198,7 @@ export type SharedRead = {
  */
 export async function loadSharedProjects(
 	client: Pick<CloudClient, "listSharedProjects" | "listSharedProjectSessions" | "listSessionParticipants">,
-	options: { activeOrgId: string | undefined; userId: string | undefined; previous?: SharedRead; onDenied?: (org: string, project: string) => void },
+	options: { activeOrgId: string | undefined; userId: string | undefined; previous?: SharedRead; onListed?: (projects: CloudProject[]) => void; onDenied?: (org: string, project: string) => void },
 ): Promise<SharedRead> {
 	let items: CloudSharedProject[];
 	try {
@@ -209,6 +209,8 @@ export async function loadSharedProjects(
 	}
 	const previous = new Map((options.previous?.projects ?? []).map((project) => [project.key, project]));
 	const groups = groupSharedProjects(items ?? [], options.activeOrgId);
+	const projectsListed = groups.map(group => group[0]!.project);
+	options.onListed?.(projectsListed);
 	const projects = await mapLimited(groups, SHARED_READ_CONCURRENCY, async (group): Promise<SharedCloudProject> => {
 		const project = group[0]!.project;
 		const key = sharedProjectKey(project.orgId, project.id);

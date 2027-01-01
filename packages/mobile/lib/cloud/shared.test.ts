@@ -118,10 +118,12 @@ describe("loadSharedProjects", () => {
 
 	it("reports a denied project even when another project fails to load", async () => {
 		const onDenied = vi.fn();
+		const onListed = vi.fn();
 		const api = client({ listSharedProjectSessions: vi.fn(async (_orgId: string, projectId: string) => {
 			throw new CloudError("Unavailable", { status: projectId === "p1" ? 403 : 503 });
 		}) });
-		await expect(loadSharedProjects(api, { activeOrgId: "org-a", userId: "me", onDenied })).rejects.toThrow("Unavailable");
+		await expect(loadSharedProjects(api, { activeOrgId: "org-a", userId: "me", onListed, onDenied })).rejects.toThrow("Unavailable");
+		expect(onListed).toHaveBeenCalledWith([expect.objectContaining({ id: "p1" }), expect.objectContaining({ id: "p2" })]);
 		expect(onDenied).toHaveBeenCalledWith("org-b", "p1");
 	});
 

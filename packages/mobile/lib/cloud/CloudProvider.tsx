@@ -7,7 +7,7 @@ import { clearAccountHosts, syncAccountHosts } from "../accountHosts";
 import { shouldPoll } from "../appStatePoll";
 import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
-import { deniedProject, missingChats, missingShares } from "../../../shared/cloud/saved-chat";
+import { deniedProject, missingChats, missingSharedProjects, missingShares } from "../../../shared/cloud/saved-chat";
 import { forgetCloudPages } from "./savedChats";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import { cloudAgentOffered } from "./agents";
@@ -447,6 +447,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const userId = adopted.current?.id;
 		const reading = loadSharedProjects(client, {
 			activeOrgId: current.id, userId: meRef.current?.user.id, previous: sharedRef.current ?? undefined,
+			onListed(projects) {
+				if (own !== generation.current) return;
+				const missing = missingSharedProjects(projects);
+				forgetCloudPages(scope => scope[0] === client.baseUrl && scope[1] === userId && missing(scope));
+			},
 			onDenied(org, project) {
 				if (own !== generation.current) return;
 				const denied = deniedProject(org, project);

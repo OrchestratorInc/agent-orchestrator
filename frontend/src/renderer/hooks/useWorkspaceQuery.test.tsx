@@ -155,11 +155,28 @@ describe("cloud sessions shared with this person", () => {
 			await waitFor(() => expect(finish).toBeDefined());
 			cloudState.userId = "another-user";
 			finish();
-			await waitFor(() => expect(forget).toHaveBeenCalled());
-			const removes = forget.mock.lastCall![0]!;
+			const removes = await waitFor(() => {
+				const match = forget.mock.calls.find(([filter]) => filter?.(["https://cp.example.com", "guest-user", "org", "chat", true]))?.[0];
+				expect(match).toBeDefined();
+				return match!;
+			});
 			expect(removes(["https://cp.example.com", "guest-user", "org", "chat", true])).toBe(true);
 			expect(removes(["https://cp.example.com", "another-user", "org", "chat", true])).toBe(false);
 			expect(removes(["https://other.example.com", "guest-user", "org", "chat", true])).toBe(false);
+		} finally {
+			forget.mockRestore();
+		}
+	});
+
+	it("clears absent shared projects even if a listed project fails", async () => {
+		const forget = vi.spyOn(chatCache, "forgetCloudPages");
+		try {
+			listSharedProjectSessionsMock.mockRejectedValue(new CloudCpError("Unavailable", { status: 503 }));
+			renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(forget).toHaveBeenCalled());
+			const removes = forget.mock.calls[0]![0]!;
+			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "removed"])).toBe(true);
+			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "p-shared"])).toBe(false);
 		} finally {
 			forget.mockRestore();
 		}
@@ -175,8 +192,11 @@ describe("cloud sessions shared with this person", () => {
 				throw new CloudCpError("Unavailable", { status: project === "denied" ? 403 : 503 });
 			});
 			renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
-			await waitFor(() => expect(forget).toHaveBeenCalled());
-			const removes = forget.mock.calls[0]![0]!;
+			const removes = await waitFor(() => {
+				const match = forget.mock.calls.find(([filter]) => filter?.(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "denied"]))?.[0];
+				expect(match).toBeDefined();
+				return match!;
+			});
 			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "denied"])).toBe(true);
 			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "offline"])).toBe(false);
 		} finally {
