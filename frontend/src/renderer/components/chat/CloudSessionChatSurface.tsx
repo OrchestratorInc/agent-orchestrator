@@ -4070,7 +4070,7 @@ export function CloudSessionChatSurface({
 				if (showingSendSession()) setSwitchError(undefined);
 				const deliver = async () => {
 					if (arrival) await arrival();
-					if (recovery && target?.transitionId && !switchMessages) throw new Error(appI18n.t("agentSwitch.sendUnsupported"));
+					if (recovery && target?.transitionId && !switchMessages) throw new AoError("AGENT_SWITCH_MESSAGES_UNSUPPORTED", appI18n.t("agentSwitch.sendUnsupported"));
 					if (recovery && target?.transitionId) return sendMessage({ ...target, transitionId: target.transitionId });
 					if (!chosenSwitch) {
 						return sendMessage().then((sent) => {
@@ -4095,7 +4095,7 @@ export function CloudSessionChatSurface({
 							await invalidate();
 							const events = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", retryTarget.orgId, retryTarget.sessionId]);
 							const aborted = events?.find((event) => event.type === "chat.turn_aborted" && eventTurnID(event) === turnId && eventPayload(event).transitionId === transitionId);
-							if (aborted) failed(new Error(appI18n.t("agentSwitch.switchFailed")));
+							if (aborted) failed(new AoError(AGENT_SWITCH_FAILED, appI18n.t("agentSwitch.switchFailed")));
 						}
 					}
 					settleSend(retryTarget.orgId, retryTarget.sessionId, clientMessageId, { agentSwitch: confirmed ? {

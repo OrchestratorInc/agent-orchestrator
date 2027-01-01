@@ -9,6 +9,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { appI18n } from "../i18n";
 import type { components } from "../../api/schema";
 import { interfaceTransitionPollDelay } from "../../../../packages/shared/session/interface-transition-poll";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { AGENT_SWITCH_FAILED } from "../lib/composer-send-failure";
 import { apiErrorCode, apiErrorMessage, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { CloudCpAuthError, type CloudCpInterfaceTransition } from "../lib/cloud-cp";
@@ -617,7 +619,7 @@ export function useSessionInterfaceTransition(
 				if (query.isActive() && current?.id === id && interfaceTransitionIsActive(current) && !interfaceTransitionNeedsRestart(current)) return;
 				unsubscribe();
 				if (current?.id === id && (current.phase === "failed" || current.phase === "cancelled")) {
-					reject(new Error(current.errorDetail || appI18n.t("agentSwitch.switchFailed")));
+					reject(new AoError(AGENT_SWITCH_FAILED, current.errorDetail || appI18n.t("agentSwitch.switchFailed")));
 				} else {
 					resolve((!current || (current.id === id && current.phase === "completed")) && status?.currentHarness === harness);
 				}
