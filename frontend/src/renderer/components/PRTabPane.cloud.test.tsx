@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CloudCpError } from "../lib/cloud-cp";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "../lib/pr-display";
 import type { WorkspaceSession } from "../types/workspace";
@@ -59,6 +60,81 @@ describe("PRTabPane for an AO Cloud PR", () => {
 		expect(pane.getByRole("button", { name: /Squash and merge/ })).toBeInTheDocument();
 		// The state pill opens local's state menu.
 		expect(pane.getByTestId("pr-state").tagName).toBe("BUTTON");
+	});
+
+	it("shows one GitHub limit, honors Retry-After on click, then retries once manually", async () => {
+		const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+		try {
+			cloudCp.getPullRequestDetails.mockRejectedValueOnce(new CloudCpError("upstream", {
+				status: 429, code: "github_rate_limited", retryAfterMs: 60_000,
+			}));
+			const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
+			const retry = await pane.findByRole("button", { name: "Retry" });
+			expect(pane.getByRole("alert")).toHaveTextContent(/GitHub.*limit.*after/);
+			expect(pane.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", url);
+			expect(pane.queryByText("Couldn't load this PR's details.")).toBeNull();
+			expect(pane.queryByText("Ready to merge")).toBeNull();
+			await userEvent.click(retry);
+			expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
+			now.mockReturnValue(Date.now() + 60_001);
+			await userEvent.click(retry);
+			expect(await pane.findByText("Clamps the menu.")).toBeVisible();
+			expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(2);
+			expect(pane.queryByRole("alert")).toBeNull();
+		} finally {
+			now.mockRestore();
+		}
+	});
+
+	it("does not attribute other failures to GitHub or repeat the error in each section", async () => {
+		cloudCp.getPullRequestDetails.mockRejectedValue(new CloudCpError("private message", { status: 429, code: "rate_limited" }));
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
+		expect(await pane.findByRole("alert")).toHaveTextContent("Couldn't load this PR's details.");
+		expect(pane.getAllByText("Couldn't load this PR's details.")).toHaveLength(1);
+		expect(pane.queryByText(/private message|API limit/)).toBeNull();
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows the live head and available checks without claiming missing reviews are empty or ready to merge", async () => {
+		const tracked = cloudPR();
+		summary.prs = [{ ...tracked, mergeability: { ...tracked.mergeability, state: "conflicting" } }];
+		const observedAt = "2026-12-01T00:01:00Z";
+		cloudCp.getPullRequestDetails.mockResolvedValue({
+			summary: {
+				...tracked, repository: tracked.repo, headSha: "def", title: "Fixed menus", additions: 20,
+				mergeability: { ...tracked.mergeability, pullRequestUrl: url }, observedAt, ciObservedAt: observedAt, reviewObservedAt: observedAt,
+				mergeAccess: { permission: "unknown", via: "none" },
+			},
+			description: "Recovered body", checks: [{ name: "lint", status: "passed" }], detailsObservedAt: observedAt,
+			requestedReviewers: [{ login: "grace" }], commitCount: 3, threads: [], conversation: [], commits: [], labels: [],
+			unavailableSections: ["threads", "reviews", "commits", "conversation"],
+		});
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
+		expect(await pane.findByText("Recovered body")).toBeVisible();
+		expect(pane.getByRole("heading", { name: "Fixed menus" })).toBeVisible();
+		expect(pane.getByText("+20")).toBeVisible();
+		expect(pane.getByText("3 commits")).toBeVisible();
+		expect(pane.getByText("grace")).toBeVisible();
+		expect(pane.getByRole("progressbar", { name: "Checks" })).toHaveAttribute("aria-valuenow", "1");
+		expect(pane.queryByText(/Merge conflict|Ready to merge/)).toBeNull();
+		expect(pane.queryByRole("button", { name: /Squash and merge/ })).toBeNull();
+		await userEvent.click(pane.getByRole("tab", { name: /Comments/ }));
+		expect(pane.queryByText("No comments yet.")).toBeNull();
+		expect(pane.getByRole("alert")).toHaveTextContent(/reviews/i);
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not settle incomplete checks into no checks or enable merge", async () => {
+		summary.prs = [cloudPR({ ci: { ...cloudPR().ci, state: "unknown" } })];
+		cloudCp.getPullRequestDetails.mockResolvedValue({
+			description: "Recovered body", checks: [], requestedReviewers: [], threads: [], commits: [], conversation: [], labels: [],
+			detailsObservedAt: "2026-12-01T00:01:00Z", unavailableSections: ["checks", "requestedReviewers"],
+		});
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
+		expect(await pane.findByText("Recovered body")).toBeVisible();
+		expect(pane.queryByText(/No checks reported|No reviewers|Ready to merge/)).toBeNull();
+		expect(pane.getByRole("alert")).toHaveTextContent(/checks/i);
+		expect(pane.queryByRole("button", { name: /Squash and merge/ })).toBeNull();
 	});
 
 	// An older control plane: the tab shows the PR's status, as it did before.

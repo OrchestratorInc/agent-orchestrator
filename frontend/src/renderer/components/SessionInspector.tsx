@@ -111,7 +111,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useSharedSelections } from "../hooks/useSharedSelections";
 import { SharedSelectionsContext } from "./SharedArtifactSelection";
 import { useCachedQueryData } from "../hooks/useCloudScriptRuns";
-import { cloudPRDetailsQueryKey, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
+import { cloudPRDetailsQueryKey, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails, useCloudPRDetailsOptions } from "../hooks/useCloudPRDetails";
 import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
@@ -1696,7 +1696,7 @@ const SummaryView = memo(function SummaryView({
 	const focusedPR = prSummaries.find((pr) => prFocusKey(pr) === focusChoice)
 		?? branchPR
 		?? sortSessionPRs(prSummaries)[0];
-	const cloudFocusedPR = useCloudPRDetails(session.cloud ? focusedPR : undefined, session).pr;
+	const cloudFocusedPR = useCloudPRDetails(session.cloud && !query.isLoading ? focusedPR : undefined, session).pr;
 	const focusPR = (pr: SessionPRSummary) => {
 		prFocus.set(focusStore, prFocusKey(pr));
 		setFocusChoice(prFocusKey(pr));
@@ -1705,7 +1705,7 @@ const SummaryView = memo(function SummaryView({
 	// Another PR of the session that conflicts: its card hands that to the agent.
 	// A Cloud session has no local branch rows to plan from, so its focused PR,
 	// the branch's own included, takes the same step; a guest leaves it to the owner.
-	const conflictStepPR = session.cloud ? (session.cloud.shared ? undefined : focusedPR) : focusedIsBranchPR ? undefined : focusedPR;
+	const conflictStepPR = session.cloud ? (session.cloud.shared ? undefined : cloudFocusedPR) : focusedIsBranchPR ? undefined : focusedPR;
 	const otherPRConflict = useOtherPRConflictStep(session, hostId, conflictStepPR);
 	// CI, review, and merge policies act on a PR. Standalone sessions, local or
 	// a Cloud standalone agent, keep the row for Archive, except on a bot's page
@@ -2314,13 +2314,13 @@ export function PRSummaryCard({
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
-	usePRNoChecksClock([pr]);
-	const noChecks = prHasNoChecks(pr);
+	usePRNoChecksClock([pr.unavailableSections?.includes("checks") ? undefined : pr]);
+	const noChecks = !pr.unavailableSections?.includes("checks") && prHasNoChecks(pr);
 	// Labels, reviewers and checks on the card come from the PR's details.
 	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr, { noChecks });
 	const canMerge = prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
-	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
+	const mergeOutsideAO = pr.unavailableSections?.length ? undefined : cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		// Cloud sessions merge from here; a local session merges from its action button.
 		mutationFn: async () => {
@@ -2394,7 +2394,7 @@ export function PRSummaryCard({
 				) : undefined
 			}
 			mergeError={mergeError}
-			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
+			statusNotice={pr.unavailableSections?.length ? undefined : cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
@@ -3565,23 +3565,17 @@ function CloudReviewsSection({
 		credentialHarnesses.includes(selectedReviewerHarness) ||
 		(credentialHarnesses.length === 0 && selectedReviewerHarness === session.provider);
 	const listedPRs = (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts);
-	const prAccess = useCloudPRAccess(session);
+	const detailsOptions = useCloudPRDetailsOptions(session);
 	const openPRSummaries = (pullRequestsQuery.data?.pullRequests ?? [])
 		.filter((pr) => pr.state === "open" || pr.state === "draft")
 		.map((pr) => cloudPRSummaryToSessionPRSummary(pr, session.autoInjectCI === true));
-	const openPRDetails = useQueries({
-		queries: openPRSummaries.map((pr) => ({
-			queryKey: [...cloudPRDetailsQueryKey(orgId, session.id, pr.url), baseUrl, pr.headSha, pr.updatedAt, pr.state],
-			enabled: ready && prAccess.details && pr.provider === "github" && Boolean(pr.url),
-			staleTime: 30_000,
-			retry: 2,
-			queryFn: () => client.getPullRequestDetails(orgId, session.id, pr.number, pr.url),
-		})),
-	});
+	const reads = openPRSummaries.map(detailsOptions);
+	const openPRDetails = useQueries({ queries: reads });
 	// Only PRs whose Cloud details have arrived: a pending one would send the block's details read to this computer's daemon.
 	const providerPRs = openPRSummaries.flatMap((pr, index) => {
-		const details = openPRDetails[index]?.data;
-		return details?.detailsObservedAt ? [mergeCloudPRDetails(pr, details)] : [];
+		const details = reads[index].enabled ? openPRDetails[index]?.data?.details : undefined;
+		const merged = details && mergeCloudPRDetails(pr, details);
+		return merged?.detailsObservedAt && !merged.unavailableSections?.some((key) => key === "threads" || key === "reviews") ? [merged] : [];
 	});
 	const cloudSession = {
 		...session,

@@ -366,11 +366,12 @@ function useAttachmentConsent(location: string) {
 	return { confirm, dialog };
 }
 
-export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, onViewInDiff, pr, session }: {
+export function PRComments({ detailsFailed, detailsUnsupported, hostId, incomplete, linked, onViewInDiff, pr, session }: {
 	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
 	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
 	detailsUnsupported?: boolean;
+	incomplete?: boolean;
 	hostId?: string;
 	/** The comment a link asked for; a new key asks again. */
 	linked?: { anchor: string; key: number };
@@ -595,7 +596,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, 
 	};
 
 	const revealOf = (url?: string) => linked && prCommentAnchor(url) === linked.anchor ? linked.key : undefined;
-	const linkedMissing = linked && detailsStatus !== "pending" && !prShowsComment(pr, linked.anchor);
+	const linkedMissing = !incomplete && linked && detailsStatus !== "pending" && !prShowsComment(pr, linked.anchor);
 	const revealResolved = resolved.some((item) => item.kind === "thread" && item.thread.comments.some((comment) => revealOf(comment.url))) ? linked?.key : undefined;
 
 	// A thread's replies as they are; a quote reply without the quote and the @mention of `answering`.
@@ -734,7 +735,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, 
 					</Button>
 				</div>
 			) : null}
-			{items.length === 0 ? (
+			{!incomplete && items.length === 0 ? (
 				<p className="m-0 px-0.5 text-xs text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.none")}</p>
 			) : null}
 			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main">{[...main].reverse().map(card)}</div> : null}

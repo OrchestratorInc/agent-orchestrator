@@ -1,11 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery, type QueryClient, type QueryFunctionContext } from "@tanstack/react-query";
 import { useMemo } from "react";
-import type { CloudCpPullRequestDetails } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpPullRequestDetails } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
 import { PULL_REQUEST_ACTIONS_FEATURE } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
-import type { SessionPRSummary } from "./useSessionScmSummary";
+import { canonicalPRUrl, newerPRState, prMergeRoute, samePRUrl } from "../lib/pr-display";
+import { cloudPRSummaryToSessionPRSummary, type SessionPRSummary } from "./useSessionScmSummary";
 
 export const cloudPRDetailsQueryKey = (orgId: string | undefined, sessionId: string | undefined, url?: string) =>
 	url === undefined ? (["cloud-pr-details", orgId, sessionId] as const) : (["cloud-pr-details", orgId, sessionId, url] as const);
@@ -32,8 +33,36 @@ export function useCloudPRAccess(session: WorkspaceSession | undefined): { detai
 
 /** An AO Cloud PR with the details the control plane read, as local AO's daemon stores them. */
 export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRequestDetails): SessionPRSummary {
+	const live = details.summary;
+	const missing = details.unavailableSections ?? [];
+	const observed = Date.parse(pr.observedAt || pr.updatedAt);
+	const ciObserved = Date.parse(pr.ciObservedAt || pr.observedAt || pr.updatedAt);
+	const reviewObserved = Date.parse(pr.reviewObservedAt || pr.observedAt || pr.updatedAt);
+	const latest = Math.max(observed, ciObserved, reviewObserved, Date.parse(pr.updatedAt), Date.parse(pr.detailsObservedAt ?? pr.updatedAt));
+	const changedHead = live && pr.headSha && live.headSha !== pr.headSha;
+	const current = (value: string, previous: number) => changedHead ? Date.parse(value) > latest : Date.parse(value) >= previous;
+	if (!current(details.detailsObservedAt, latest)) return pr;
+	let summary = pr;
+	if (live) {
+		const repository = live.repository?.toLowerCase();
+		if (live.provider !== "github" || live.number !== pr.number || !samePRUrl(pr.url, live.url)
+			|| !repository || !canonicalPRUrl(pr.url)?.endsWith(`/${repository}/pull/${pr.number}`)
+			|| (pr.headSha && pr.repo.toLowerCase() !== repository)
+			|| !live.headSha || (pr.state !== live.state && newerPRState(pr, live))) return pr;
+		if (!current(live.observedAt, observed)
+			|| (!missing.includes("checks") && !current(live.ciObservedAt || live.observedAt, ciObserved))
+			|| (!missing.includes("reviews") && !current(live.reviewObservedAt || live.observedAt, reviewObserved))) return pr;
+		const fresh = cloudPRSummaryToSessionPRSummary(live, pr.ci.autoInjectCI);
+		const route = prMergeRoute(pr);
+		const keepAccess = route === "maintainer" || (route === "github" && prMergeRoute(fresh) === "ao");
+		summary = {
+			...fresh, url: pr.url, htmlUrl: pr.htmlUrl ?? pr.url,
+			openedBy: fresh.openedBy ?? pr.openedBy,
+			mergeAccess: keepAccess ? pr.mergeAccess : fresh.mergeAccess ?? pr.mergeAccess,
+		};
+	}
 	return {
-		...pr,
+		...summary,
 		description: details.description,
 		descriptionTruncated: details.descriptionTruncated,
 		labels: details.labels,
@@ -41,31 +70,77 @@ export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRe
 		commits: details.commits,
 		commitCount: details.commitCount,
 		conversation: details.conversation,
-		createdAt: details.createdAt ?? pr.createdAt,
+		createdAt: details.createdAt ?? summary.createdAt ?? pr.createdAt,
 		threads: details.threads,
-		ci: { ...pr.ci, checks: details.checks },
+		ci: {
+			...summary.ci, checks: details.checks,
+			state: missing.includes("checks") && summary.ci.state === "passing" ? "unknown" : summary.ci.state,
+		},
+		mergeability: missing.length && summary.mergeability.state === "mergeable"
+			? { ...summary.mergeability, state: "unknown" } : summary.mergeability,
+		unavailableSections: missing,
 		detailsObservedAt: details.detailsObservedAt,
 	};
 }
 
-/**
- * Reads an AO Cloud PR's details from the control plane, as local AO reads a
- * PR's details from its daemon, and gives the PR with them. They are read
- * again as the PR changes. `failed` says the read failed, as usePRDetailsLoad does.
- */
-export function useCloudPRDetails(pr: SessionPRSummary | undefined, session: WorkspaceSession | undefined): { pr: SessionPRSummary | undefined; failed: boolean } {
+type DetailsRead = { details?: CloudCpPullRequestDetails; githubLimited?: boolean; retryAt?: number };
+type Cooldown = { githubLimited: boolean; retryAt: number };
+const cooldowns = new WeakMap<QueryClient, Map<string, Cooldown>>();
+
+export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) {
 	const orgId = session?.cloud?.orgId;
-	const { client, ready, baseUrl } = useCloudCp(Boolean(orgId));
-	// Only a control plane that serves the details (pull-request-actions) is asked for them.
+	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId), { bindAccount: true });
 	const access = useCloudPRAccess(session);
-	const query = useQuery({
-		queryKey: [...cloudPRDetailsQueryKey(orgId, session?.id, pr?.url), baseUrl, pr?.headSha, pr?.updatedAt, pr?.state],
-		enabled: Boolean(orgId && session && ready && access.details && pr?.url && pr.provider === "github"),
-		staleTime: 30_000,
-		retry: 2,
-		queryFn: () => client.getPullRequestDetails(orgId!, session!.id, pr!.number, pr!.url),
-		placeholderData: (previous, previousQuery) => previousQuery?.queryKey[3] === pr?.url ? previous : undefined,
-	});
-	const merged = useMemo(() => (pr && query.data ? mergeCloudPRDetails(pr, query.data) : pr), [pr, query.data]);
-	return { pr: merged, failed: query.isError && !query.data };
+	return (pr: SessionPRSummary | undefined) => {
+		const identity = [...cloudPRDetailsQueryKey(orgId, session?.id, canonicalPRUrl(pr?.url ?? "") ?? pr?.url), baseUrl, userId, pr?.number];
+		const enabled = Boolean(orgId && session && ready && access.details && pr?.url && pr.provider === "github");
+		return {
+			queryKey: [...identity, pr?.headSha, pr?.updatedAt, pr?.state],
+			enabled,
+			staleTime: Infinity,
+			retry: false,
+			refetchOnWindowFocus: false,
+			refetchOnReconnect: false,
+			queryFn: async ({ client: cache }: QueryFunctionContext): Promise<DetailsRead> => {
+				const key = hashKey(identity);
+				let waits = cooldowns.get(cache);
+				if (!waits) {
+					waits = new Map();
+					cooldowns.set(cache, waits);
+				}
+				for (const [id, wait] of waits) if (wait.retryAt <= Date.now()) waits.delete(id);
+				const pending = waits.get(key);
+				if (pending) return pending;
+				try {
+					return { details: await client.getPullRequestDetails(orgId!, session!.id, pr!.number, pr!.url) };
+				} catch (error) {
+					if (!(error instanceof CloudCpError)) return {};
+					const seconds = error.details?.retryAfterSeconds;
+					const delay = error.retryAfterMs ?? (typeof seconds === "number" ? seconds * 1000 : 0);
+					const githubLimited = error.status === 429 && error.code === "github_rate_limited";
+					if (!Number.isFinite(delay) || delay <= 0) return { githubLimited };
+					const failure = { githubLimited, retryAt: Date.now() + delay };
+					waits.set(key, failure);
+					return failure;
+				}
+			},
+		};
+	};
+}
+
+export function useCloudPRDetails(pr: SessionPRSummary | undefined, session: WorkspaceSession | undefined) {
+	const detailsOptions = useCloudPRDetailsOptions(session);
+	const options = detailsOptions(pr);
+	const query = useQuery(options);
+	const read = options.enabled ? query.data : undefined;
+	const merged = useMemo(() => pr && read?.details ? mergeCloudPRDetails(pr, read.details) : pr, [pr, read]);
+	const failed = Boolean(read && merged === pr);
+	const unverified = session?.cloud && merged === pr && (options.enabled || pr?.mergeability.state === "mergeable");
+	const retry = () => {
+		if (options.enabled && (!read?.retryAt || Date.now() >= read.retryAt)) void query.refetch({ cancelRefetch: false });
+	};
+	return {
+		pr: pr && unverified ? { ...pr, mergeability: { ...pr.mergeability, state: "unknown" as const } } : merged,
+		failed, retry, retrying: query.isFetching, githubLimited: read?.githubLimited, retryAt: read?.retryAt,
+	};
 }

@@ -2,12 +2,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { CloudCpPullRequestDetails } from "../lib/cloud-cp";
-import { noPRDetails } from "../lib/pr-display";
+import { CloudCpError, type CloudCpPullRequestDetails, type CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
 import { mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "./useCloudPRDetails";
 import { usePRCommentWrites } from "./usePRCommentWrites";
-import type { SessionPRSummary } from "./useSessionScmSummary";
+import { cloudPRSummaryToSessionPRSummary } from "./useSessionScmSummary";
 
 const cloudCp = vi.hoisted(() => ({ getPullRequestDetails: vi.fn(), postPullRequestComment: vi.fn(), resolvePullRequestThread: vi.fn() }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test" }) }));
@@ -15,11 +14,17 @@ vi.mock("./useSendToSessionWorker", () => ({ useSendToSessionWorker: () => vi.fn
 const offering = vi.hoisted(() => ({ features: ["pull-request-actions"] as string[], source: "server" as string | undefined, isError: false }));
 vi.mock("./useCloudOffering", () => ({ useCloudOffering: () => ({ features: offering.features, source: offering.source, isError: offering.isError }) }));
 
-const pr = {
-	...noPRDetails(), url: "https://github.com/o/r/pull/7", number: 7, title: "Menus", state: "open", provider: "github", repo: "o/r",
+const url = "https://github.com/o/r/pull/7";
+const observed = "2026-12-01T00:00:00Z";
+const live: CloudCpPullRequestSummary = {
+	url, number: 7, title: "Menus", state: "open", provider: "github", repository: "o/r",
 	author: "jo", sourceBranch: "menus", targetBranch: "main", headSha: "abc", additions: 1, deletions: 0, changedFiles: 1,
-	ci: { state: "passing", failingChecks: [], checks: [], autoInjectCI: false }, updatedAt: "2026-12-01T00:00:00Z",
-} as unknown as SessionPRSummary;
+	ci: { state: "passing", failingChecks: [] },
+	mergeability: { state: "mergeable", reasons: [], conflictFiles: [], pullRequestUrl: url },
+	review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [], resolvedBy: [], reviews: [] },
+	updatedAt: observed, observedAt: observed, ciObservedAt: observed, reviewObservedAt: observed,
+};
+const pr = cloudPRSummaryToSessionPRSummary(live, false);
 
 const details: CloudCpPullRequestDetails = {
 	description: "Fixes the **menus**.", descriptionTruncated: false, labels: [{ name: "bug" }],
@@ -44,6 +49,71 @@ describe("useCloudPRDetails", () => {
 			conversation: details.conversation, ci: { state: "passing", checks: details.checks },
 		});
 		expect(result.current.failed).toBe(false);
+	});
+
+	it("drops details immediately on a new head, session, or loss of access and shares the read", async () => {
+		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce(details).mockReturnValue(new Promise(() => {}));
+		const { result, rerender } = renderHook(({ selected, session }) => [
+			useCloudPRDetails(selected, session), useCloudPRDetails(selected, session),
+		], { wrapper, initialProps: { selected: pr, session: cloudSession } });
+		await waitFor(() => expect(result.current[1].pr?.description).toBe(details.description));
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
+		rerender({ selected: { ...pr, headSha: "def" }, session: cloudSession });
+		expect(result.current[0].pr?.ci.checks).toEqual([]);
+		expect(result.current[0].pr?.description).toBeUndefined();
+		rerender({ selected: pr, session: { ...cloudSession, id: "s-2" } });
+		expect(result.current[0].pr?.description).toBeUndefined();
+		offering.features = [];
+		try {
+			rerender({ selected: pr, session: cloudSession });
+			expect(result.current[0].pr?.description).toBeUndefined();
+		} finally {
+			offering.features = ["pull-request-actions"];
+		}
+	});
+
+	it("rejects foreign and out-of-date observations, even if the details envelope is newer", () => {
+		const observedAt = "2026-12-01T00:01:00Z";
+		const tracked = { ...pr, observedAt, ciObservedAt: observedAt, reviewObservedAt: observedAt };
+		const summary = { ...live, observedAt, ciObservedAt: observedAt, reviewObservedAt: observedAt };
+		for (const change of [
+			{ url: "https://github.com/o/other/pull/7" }, { repository: "o/other" }, { number: 8 },
+			{ headSha: "def", observedAt: pr.updatedAt }, { headSha: "def", observedAt: "invalid" },
+			{ headSha: "def", observedAt: "2026-12-01T00:02:00Z", reviewObservedAt: "2026-12-01T00:02:00Z" },
+			{ headSha: "def" }, { observedAt: pr.updatedAt }, { ciObservedAt: pr.updatedAt }, { reviewObservedAt: pr.updatedAt },
+		]) {
+			const response = { ...details, summary: { ...summary, ...change }, detailsObservedAt: "2026-12-01T00:02:00Z" };
+			expect(mergeCloudPRDetails(tracked, response).detailsObservedAt).toBeUndefined();
+		}
+	});
+
+	it("keeps the more restrictive merge route on a fresh head and never reopens a merged PR", () => {
+		const observedAt = "2026-12-01T00:02:00Z";
+		const tracked = { ...pr, mergeAccess: { permission: "write", via: "github" } as const };
+		const summary = {
+			...live, repository: "O/R", headSha: "def", observedAt, updatedAt: observedAt, ciObservedAt: observedAt, reviewObservedAt: observedAt,
+			mergeAccess: { permission: "write", via: "ao" } as const,
+		};
+		const read = { ...details, summary, detailsObservedAt: observedAt };
+		expect(mergeCloudPRDetails(tracked, read)).toMatchObject({ headSha: "def", mergeAccess: tracked.mergeAccess });
+		expect(mergeCloudPRDetails({ ...pr, state: "merged" }, read).state).toBe("merged");
+		expect(mergeCloudPRDetails(pr, { ...read, summary: { ...read.summary, mergeAccess: { permission: "read", via: "none" } } }).mergeAccess?.via).toBe("none");
+	});
+
+	it("keeps a server cooldown across a head change without carrying it to a different repository", async () => {
+		cloudCp.getPullRequestDetails.mockReset().mockRejectedValueOnce(new CloudCpError("limited", {
+			status: 429, code: "github_rate_limited", details: { retryAfterSeconds: 30 },
+		})).mockResolvedValue(details);
+		const { result, rerender } = renderHook((selected) => useCloudPRDetails(selected, cloudSession), { wrapper, initialProps: pr });
+		await waitFor(() => expect(result.current.failed).toBe(true));
+		const deadline = result.current.retryAt;
+		rerender({ ...pr, headSha: "def" });
+		await waitFor(() => expect(result.current.failed).toBe(true));
+		expect(result.current.retryAt).toBe(deadline);
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
+		rerender({ ...pr, repo: "o/other", url: "https://github.com/o/other/pull/7" });
+		await waitFor(() => expect(result.current.pr?.description).toBe(details.description));
+		expect(result.current.retryAt).toBeUndefined();
 	});
 
 	it("reads nothing for a local session's PR", () => {
