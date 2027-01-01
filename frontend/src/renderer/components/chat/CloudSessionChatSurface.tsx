@@ -3693,6 +3693,7 @@ export function CloudSessionChatSurface({
 				}} />
 			) : undefined}
 			queuedInChat={waitingInChat}
+			liveShare={shared || myRole === "editor" || myRole === "viewer"}
 			canSteerQueuedMessage={collaboration?.steer === "own" ? (message) => Boolean(message.turnId && ownTurns.has(message.turnId)) : undefined}
 			steerHint={waitingInChat ? appI18n.t("chat.together.steerHint") : undefined}
 			canAnswerRequest={collaboration ? directsRequest : undefined}

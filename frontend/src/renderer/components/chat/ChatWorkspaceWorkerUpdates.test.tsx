@@ -8,7 +8,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps, ReactNode } from "react";
+import { Profiler, type ComponentProps, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { toSnapshot } from "./CloudSessionChatSurface";
@@ -2511,6 +2511,51 @@ describe("Orchestrator V2 chat", () => {
 			for (const spy of [heights, range, scrolled, tops]) spy.mockRestore();
 		});
 
+		it.each([true, false])("only labels waiting messages in a confirmed shared chat on every commit (bubbles %s)", (bubbles) => {
+			const hello = human("t3", 3, "hello");
+			const hi = { ...human("local:hi", 4, "hi"), id: "local:hi", delivery: "sending" as const };
+			const again = { ...hi, id: "local:again", turnId: "local:again", text: "again", sequence: 50 };
+			const history = { ...human("t4", 4, "hi"), delivery: "queued" as const };
+			const client = new QueryClient();
+			client.setQueryData(workspaceQueryKey, []);
+			const frames: number[] = [];
+			const capture = () => {
+				frames.push(document.querySelectorAll("[data-after-this-turn]").length);
+			};
+			const chat = (messages: ConversationMessage[], id = cloudSession.id, shared?: boolean, liveShare = false) => (
+				<QueryClientProvider client={client}>
+					<TooltipProvider>
+						<BubbleReplies.Provider value={bubbles}>
+							<Profiler id="chat" onRender={capture}>
+								<ChatWorkspace
+									session={{ ...cloudSession, id, cloud: { ...cloudSession.cloud, shared } }}
+									snapshot={{ ...running("t3", [hello, busy, ...messages], messages.map((message) => message.turnId!)), sessionId: id }}
+									sessionRole="orchestrator"
+									orchestratorV2
+									liveShare={liveShare}
+								/>
+							</Profiler>
+						</BubbleReplies.Provider>
+					</TooltipProvider>
+				</QueryClientProvider>
+			);
+			const view = render(chat([]));
+			const check = (next: ReactNode, count: number) => {
+				view.rerender(next);
+				expect(screen.getByText("hi").closest("[data-queued]")).not.toBeNull();
+				expect(screen.queryAllByText("after this turn")).toHaveLength(count);
+				expect(frames.length).toBeGreaterThan(0);
+				expect(new Set(frames.splice(0))).toEqual(new Set([count]));
+			};
+			check(chat([hi]), 0);
+			check(chat([hi, again]), 0);
+			check(chat([history], cloudSession.id, false), 0);
+			check(chat([history], cloudSession.id, false, true), 1);
+			check(chat([history]), 0);
+			check(chat([hi, again], "guest", true), 2);
+			check(chat([history], "private"), 0);
+		});
+
 		it("shows a message sent during background work in the chat, not the queue, and its answer once it joins", () => {
 			const ask = { ...human("t4", 4, "What is the status?"), clientMessageId: "ask-1", delivery: "queued" as const };
 			const waiting = show(running("t3", [wake, busy, ask], ["t4"]));
@@ -2521,11 +2566,11 @@ describe("Orchestrator V2 chat", () => {
 			const cloud = show(running("t3", [wake, busy, ask], ["t4"]), { session: cloudSession });
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
 			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
-			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(screen.queryByText("after this turn")).toBeNull();
 			expect(workingRows()).toHaveLength(1);
 			cloud.unmount();
 			const own = show(running("t3", [human("t3", 3, "Check CI"), busy, typed("t3", "Reading the log."), ask], ["t4"]), { session: cloudSession });
-			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(screen.queryByText("after this turn")).toBeNull();
 			expect(workingRows()).toHaveLength(1);
 			own.unmount();
 			const quiet = show(running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]), { session: cloudSession });
@@ -2540,7 +2585,7 @@ describe("Orchestrator V2 chat", () => {
 			hidden.unmount();
 			const sending = { ...human("local:ask-2", 9, "And the open PRs?"), id: "local:ask-2", delivery: "sending" as const };
 			const unsent = show(running("t3", [human("t3", 3, "Check CI"), busy, sending], ["local:ask-2"]), { session: cloudSession });
-			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(screen.queryByText("after this turn")).toBeNull();
 			expect(workingRows()).toHaveLength(1);
 			unsent.unmount();
 			const twice = show(running("t3", [wake, busy, sending, { ...sending, ...human("local:ask-3", 10, "And the failing ones?"), id: "local:ask-3" }], ["local:ask-2", "local:ask-3"]), { session: cloudSession });

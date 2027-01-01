@@ -1655,11 +1655,12 @@ export type QueuedPromptAction = {
 	onDelete?: () => Promise<unknown>;
 	onSteer?: () => void;
 	steerHint?: string;
-	/** Reads as waiting: dashed, tagged "after this turn", with its actions in view. */
+	/** Reads as waiting: dashed, with its actions in view. */
 	waits?: boolean;
 	error?: string;
 	busy: boolean;
 };
+export const SharedChat = createContext(false);
 export const ShowMessageAuthors = createContext(true);
 export const QueuedPromptActions = createContext<ReadonlyMap<string, QueuedPromptAction> | undefined>(undefined);
 
@@ -2087,6 +2088,7 @@ export function HumanMessage({
 	const timeStamped = useTimeStamped(message.id) && bubbleChat && !queued;
 	const waiting = useContext(QueuedPromptActions)?.get(message.turnId ?? "");
 	const waits = Boolean(waiting?.waits);
+	const showAfterTurn = useContext(SharedChat) && waits;
 	const messageActions = (
 		<>
 			{waits ? null : <MessageTimestamp createdAt={message.createdAt} timeOnly={bubbleChat} />}
@@ -2129,10 +2131,10 @@ export function HumanMessage({
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
-			{waits || (authorName && !aside && (!joinedAbove || bubbleChat)) ? (
+			{showAfterTurn || (authorName && !aside && (!joinedAbove || bubbleChat)) ? (
 				<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
 					{authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
-					{waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
+					{showAfterTurn ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
 				</span>
 			) : null}
 			{/* A queued message reads as not-yet-sent rather than as sent-and-ignored:
@@ -2381,6 +2383,16 @@ export function OriginMessage({ message, queued }: { message: ConversationMessag
 	);
 }
 
+export function AutomationMessageState({ id, queued, createdAt, hoverText }: { id: string; queued?: boolean; createdAt: string; hoverText?: string }) {
+	const { t } = useTranslation();
+	const shared = useContext(SharedChat);
+	return queued ? (
+		<span id={id} className={cn("shrink-0", hoverText)}>{shared ? t("chat.automation.afterThisTurn") : t("chat.input.queued")}</span>
+	) : (
+		<time id={id} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={createdAt}>{formatMessageTimestamp(createdAt)}</time>
+	);
+}
+
 function AutomationMessageFrame({
 	label,
 	createdAt,
@@ -2394,7 +2406,6 @@ function AutomationMessageFrame({
 	icon?: "agent" | "system" | "steer";
 	children: ReactNode;
 }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const [opened, setOpened] = useState(false);
 	const bodyId = useId();
@@ -2421,15 +2432,7 @@ function AutomationMessageFrame({
 					{label}
 				</span>
 				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
-				{queued ? (
-					<span id={stateId} className={cn("shrink-0", hoverText)}>
-						{t("chat.automation.afterThisTurn")}
-					</span>
-				) : (
-					<time id={stateId} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={createdAt}>
-						{formatMessageTimestamp(createdAt)}
-					</time>
-				)}
+				<AutomationMessageState id={stateId} queued={queued} createdAt={createdAt} hoverText={hoverText} />
 				<ChevronRight
 					aria-hidden="true"
 					className={cn("pointer-events-none size-icon-xs shrink-0 transition-transform duration-normal group-hover/origin-message:text-foreground motion-reduce:transition-none", open && "rotate-90")}

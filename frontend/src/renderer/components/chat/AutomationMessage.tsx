@@ -60,7 +60,7 @@ import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
 import { FileChip } from "./ChatFileIcon";
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
-import { firstOwnComment, formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
+import { AutomationMessageState, firstOwnComment, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
 import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type PullRequestState, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
 import { firstLineTime, LOGIN, pullRequestLineFacts, pullRequestLineKey, pullRequestRef, readPullRequestMessage } from "../../../../../packages/shared/chat/pull-request-watch";
@@ -1150,11 +1150,7 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 					{heading}
 				</span>
 				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
-				{queued ? (
-					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
-				) : (
-					<time id={stateId} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={at}>{formatMessageTimestamp(at)}</time>
-				)}
+				<AutomationMessageState id={stateId} queued={queued} createdAt={at} hoverText={hoverText} />
 				{hasDetails ? (
 					<ChevronRight
 						aria-hidden="true"
@@ -1280,11 +1276,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 					</>
 				) : null}
 				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
-				{queued ? (
-					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
-				) : (
-					<time id={stateId} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={createdAt}>{formatMessageTimestamp(createdAt)}</time>
-				)}
+				<AutomationMessageState id={stateId} queued={queued} createdAt={createdAt} hoverText={hoverText} />
 				<ChevronRight
 					aria-hidden="true"
 					className={cn("pointer-events-none size-icon-xs shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
@@ -1465,11 +1457,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 					</>
 				) : null}
 				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
-				{queued ? (
-					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
-				) : (
-					<time id={stateId} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={createdAt}>{formatMessageTimestamp(createdAt)}</time>
-				)}
+				<AutomationMessageState id={stateId} queued={queued} createdAt={createdAt} hoverText={hoverText} />
 				{hasDetails ? (
 					<ChevronRight
 						aria-hidden="true"

@@ -97,8 +97,7 @@ export function queuedAnswerRequestIds(snapshot: ConversationSnapshot, openingTu
 
 /**
  * Keep conversation signal while removing provider telemetry/noise. A queued
- * turn's PR review comments and failing CI stay: they draw as the PR's line
- * that says it goes "after this turn", as on the desktop.
+ * turn's PR review comments and failing CI stay: they draw as the PR's queued line.
  */
 export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string, botReplies = false): ConversationItem[] {
 	const replaced = botReplies ? replacedBotNotices(snapshot.items) : undefined;
@@ -301,7 +300,7 @@ function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string> | undefin
 /**
  * The newest group that is not a queued turn: where the conversation's live
  * edge is. The only queued turns the timeline draws are PR feedback waiting
- * behind the running turn ("after this turn"), and they sort after it; the
+ * behind the running turn, and they sort after it; the
  * turn a send started is still the newest row the person is reading.
  */
 export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>, nextTurnId?: string): number {

@@ -30,7 +30,7 @@ vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown", ChatLinkProvide
 vi.mock("../ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 
 import { useState } from "react";
-import { ConversationHarness, OpeningBrief, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { ConversationHarness, OpeningBrief, PullRequestFeedbackLine, SharedChat, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import type { WorkerUpdate } from "./automationMessages";
 import type { ConversationMessage } from "./types";
 
@@ -205,12 +205,24 @@ it("draws a PR's queued comments as one line: counts, reviewers people first, an
 		nudge("4", "coderabbitai[bot]", "c.ts:1", "2026-11-29T09:02:00Z"),
 	], true);
 	// "PC": the avatars' initials, drawn under the pictures until they load.
-	expect(textOf(line())).toBe("4 comments fromPCPrasad-D-Ware and coderabbitaion#9342·after this turn");
+	expect(textOf(line())).toBe("4 comments fromPCPrasad-D-Ware and coderabbitaion#9342·Queued");
+	expect(pressables()[0]!.props.accessibilityLabel).toMatch(/#9342, Queued$/);
 	expect(renderer!.root.findAll((node) => (node.type as unknown) === "Image").map((node) => node.props.source.uri)).toEqual([
 		"https://github.com/Prasad-D-Ware.png?size=64",
 		"https://github.com/coderabbitai.png?size=64",
 	]);
 	expect(renderer!.root.findAll((node) => node.props.testID === "pull-request-feedback-comment")).toEqual([]);
+});
+
+it("changes the visible and spoken queue label only while sharing is confirmed", async () => {
+	const messages = [ci];
+	await drawLine(messages, true);
+	for (const shared of [false, true, false]) {
+		await act(async () => renderer!.update(<SharedChat.Provider value={shared}><PullRequestFeedbackLine messages={messages} queued /></SharedChat.Provider>));
+		const state = shared ? "after this turn" : "Queued";
+		expect(textOf(line())).toContain(`#9342·${state}`);
+		expect(pressables()[0]!.props.accessibilityLabel).toContain(`#9342, ${state}`);
+	}
 });
 
 it("opens onto every comment, file by file, then the failing checks", async () => {

@@ -507,6 +507,8 @@ function ReviewerAvatar({ author, prUrl, size }: { author: string; prUrl?: strin
 	return <AccountAvatar account={{ name: login, email: author, avatarUrl: reviewerAvatarUrl(author, prUrl) }} size={size} />;
 }
 
+export const SharedChat = createContext(false);
+
 const SHOWN_AVATARS = 3;
 const AVATAR = 16;
 
@@ -550,7 +552,8 @@ function PullRequestLine({ summary, queued }: { summary: PullRequestFeedbackSumm
 	// A review's verb already leads to the number, except where the checks come between.
 	const join = plain ? plain.join : verb === "approved" ? "" : "on";
 	// Written as the chat writes a reply's time, so the line reads with the rows around it.
-	const state = queued ? "after this turn" : formatReplyTime(at);
+	const shared = useContext(SharedChat);
+	const state = queued ? (shared ? "after this turn" : "Queued") : formatReplyTime(at);
 	const openPR = openForge(pr.url);
 	const label = [
 		plain ? plain.strong : counted ? [commentCount, names && `from ${names}`].filter(Boolean).join(" ") : names && `${names} ${verb}`,

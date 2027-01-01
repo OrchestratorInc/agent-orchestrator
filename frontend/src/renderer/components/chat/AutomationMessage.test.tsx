@@ -16,6 +16,7 @@ import type { ConversationMessage } from "../../types/conversation";
 import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummary";
 import { TooltipProvider } from "../ui/tooltip";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { OriginMessage, SharedChat } from "./ChatTimelineItems";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, readAutomation } from "./AutomationMessage";
 
 vi.mock("../../lib/external-link-policy", async (importOriginal) => ({
@@ -600,7 +601,7 @@ describe("drawing PR feedback", () => {
 		draw(reviewComment, {}, true);
 		const queued = screen.getByTestId("pull-request-feedback");
 		expect(queued).toHaveTextContent("1 comment from illegalcall on #6974");
-		expect(queued).toHaveTextContent("after this turn");
+		expect(queued).toHaveTextContent("Queued");
 		expect(queued.querySelector("time")).toBeNull();
 		cleanup();
 
@@ -879,13 +880,35 @@ describe("AO review done notices", () => {
 		);
 	});
 
+	it("keeps queued automation labels and their accessible names in sync with sharing", () => {
+		const artifact = formatArtifactCommentBatch({
+			path: "notes.md", name: "notes.md", comments: [{ place: { kind: "line", line: 4 }, feedback: "Add details." }],
+		});
+		const rows = (shared: boolean) => (
+			<TooltipProvider>
+				<SharedChat.Provider value={shared}>
+					<OriginMessage message={message("Update")} queued />
+					{[reviewComment, changesRequestedNotice, artifact].map((text) => (
+						<AutomationMessage key={text} message={message(text)} queued fallback={null} />
+					))}
+				</SharedChat.Provider>
+			</TooltipProvider>
+		);
+		const view = render(rows(false));
+		for (const shared of [false, true, false]) {
+			view.rerender(rows(shared));
+			expect(screen.queryAllByText("after this turn")).toHaveLength(shared ? 4 : 0);
+			expect(screen.getAllByRole("button", { name: shared ? /after this turn$/ : /Queued$/ })).toHaveLength(4);
+		}
+	});
+
 	it("omits Open reviewer when no reviewer tab is available, and shows comment counts, failure reasons, and queued state", () => {
 		draw(changesRequestedNotice, {}, true);
 		const changesRow = screen.getByTestId("review-done-event");
 		expect(changesRow).toHaveAttribute("data-verdict", "changes requested");
 		expect(changesRow).toHaveTextContent("Changes requested on #9453");
 		expect(changesRow).toHaveTextContent("3 comments");
-		expect(changesRow).toHaveTextContent("after this turn");
+		expect(changesRow).toHaveTextContent("Queued");
 		expect(within(changesRow).queryByRole("button", { name: "Open reviewer" })).toBeNull();
 
 		cleanup();

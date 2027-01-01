@@ -8681,7 +8681,8 @@ describe("automation reports", () => {
 		const lines = screen.getAllByTestId("pull-request-feedback");
 		expect(lines).toHaveLength(1);
 		expect(lines[0]).toHaveTextContent("3 comments from coderabbitai on #9120");
-		expect(lines[0]).toHaveTextContent("after this turn");
+		expect(lines[0]).toHaveTextContent("Queued");
+		expect(lines[0]).not.toHaveTextContent("after this turn");
 	});
 
 	it("keeps queued Cloud feedback on the same number in two repositories as two lines", () => {

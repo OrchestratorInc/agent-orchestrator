@@ -13,6 +13,7 @@ import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { artifactLink, sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
+import { SharedChat } from "../chat/AutomationMessage";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
 import { useTurnsAgain, type TurnsAgain } from "../chat/turnRetry";
@@ -220,6 +221,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	// Fresh on every visit, and there for a session opened from a link before
 	// any list read it; only a shared session has people to read.
 	const peopleShared = isShared || listedPeople !== undefined;
+	const sharedChat = Boolean(
+		(sharedProject && sharedProject.orgId === orgId) ||
+		listedPeople?.some((person) => person.role === "viewer" || person.role === "editor") ||
+		(liveRole && live?.viewers.some((person) => person.userId && (person.role === "viewer" || person.role === "editor"))),
+	);
 	useEffect(() => {
 		if (!focused || status !== "ready" || !orgId || !peopleShared) return;
 		void readSessionPeople(client, new Map([[orgId, [sessionId]]]));
@@ -1197,6 +1203,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 						<MessageFileSourceContext.Provider value={fileSource}>
 							<TurnRecoveryContext.Provider value={turnRecovery}>
 							<MessageActionsContext.Provider value={messageActions}>
+							<SharedChat.Provider value={snapshot.sessionId === sessionId && sharedChat}>
 							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
@@ -1227,6 +1234,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 								jumpHidden={composerOpen}
 							/>
 							</CloudChatScope>
+							</SharedChat.Provider>
 							</MessageActionsContext.Provider>
 							</TurnRecoveryContext.Provider>
 						</MessageFileSourceContext.Provider>

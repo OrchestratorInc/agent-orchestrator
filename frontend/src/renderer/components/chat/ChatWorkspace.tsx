@@ -218,6 +218,7 @@ import {
 	TimeStampedMessages,
 	useTimeStamps,
 	QueuedPromptActions,
+	SharedChat,
 	type QueuedPromptAction,
 } from "./ChatTimelineItems";
 import { FollowUpFiredLabel, TurnFollowUpLines, useTurnFollowUps } from "../bots/OrchestratorFollowUpLine";
@@ -728,8 +729,9 @@ export interface ChatWorkspaceProps {
 	composerLockedPlaceholder?: string;
 	/** Someone else's draft shown in place of the chat box, which keeps its own text; its argument puts the caret back in the box. */
 	composerReader?: (focusComposer: () => void) => ReactNode;
-	/** Draws waiting messages in the chat, tagged "after this turn", instead of above the chat box. */
+	/** Draws waiting messages in the chat instead of above the chat box. */
 	queuedInChat?: boolean;
+	liveShare?: boolean;
 	/** Whether this person may steer a waiting message; every one by default. */
 	canSteerQueuedMessage?: (message: ConversationMessage) => boolean;
 	/** What a steered message then runs with, said on its Steer. */
@@ -1198,6 +1200,7 @@ function ChatWorkspaceContent({
 	composerLockedPlaceholder,
 	composerReader,
 	queuedInChat = false,
+	liveShare = false,
 	canSteerQueuedMessage: maySteerQueuedMessage,
 	steerHint,
 	canAnswerRequest,
@@ -1682,6 +1685,7 @@ function ChatWorkspaceContent({
 		[backgroundWakeQueuedTurnIds, localEchos, snapshot.items, snapshot.latestSequence],
 	);
 	const steerInQueue = steeringQueuedTurnIds !== undefined;
+	const sharedChat = session?.id === snapshot.sessionId && (session.cloud?.shared === true || liveShare);
 	const waitsInChat = queuedInChat || (quietWork && Boolean(session?.cloud) && turn?.state === "running");
 	// The daemon sends the user's message ahead of background work, so it waits in the chat, not the
 	// dock, unless a failed turn they started or joined holds the queue.
@@ -3422,6 +3426,7 @@ function ChatWorkspaceContent({
 							<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
+								<SharedChat.Provider value={sharedChat}>
 								<QueuedPromptActions.Provider value={queuedPromptActions}>
 								<BotQuestion.Provider value={botQuestion}>
 								<QuickReplies.Provider value={quickReplies}>
@@ -3513,6 +3518,7 @@ function ChatWorkspaceContent({
 								</QuickReplies.Provider>
 								</BotQuestion.Provider>
 								</QueuedPromptActions.Provider>
+								</SharedChat.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
 							</ChatHostId.Provider>

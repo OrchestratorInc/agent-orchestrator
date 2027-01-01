@@ -101,6 +101,7 @@ const lastProps = () => mocks.chatProps.mock.lastCall?.[0] as {
 	canInterrupt?: boolean;
 	canAnswerRequest?: (request: ConversationActivity) => boolean;
 	queuedInChat: boolean;
+	liveShare: boolean;
 	steerHint?: string;
 	canSteerQueuedMessage?: (message: ConversationMessage) => boolean;
 	snapshot: { items: ConversationItem[]; turns: { state: string }[] };
@@ -155,6 +156,7 @@ describe("shared session chat", () => {
 			view.rerender(<QueryClientProvider client={view.queryClient}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
 			const props = lastProps();
 			expect(props.queuedInChat).toBe(together);
+			expect(props.liveShare).toBe(together);
 			expect(Boolean(props.steerHint)).toBe(together);
 			expect(props.snapshot.turns.map((turn) => turn.state)).toEqual(["running", "queued", "queued"]);
 			const other = props.snapshot.items.find((item) => item.kind === "message" && item.turnId === "other");
@@ -184,6 +186,7 @@ describe("shared session chat", () => {
 		mocks.live = { ...mocks.live, viewers: [viewer, viewer] };
 		view.rerender(<QueryClientProvider client={view.queryClient}><CloudSessionChatSurface session={guest} /></QueryClientProvider>);
 		expect(lastProps().queuedInChat).toBe(false);
+		expect(lastProps().liveShare).toBe(true);
 		expect(lastProps().composerLockedPlaceholder).toBeTruthy();
 		expect(lastProps().onSteer).toBeUndefined();
 	});
