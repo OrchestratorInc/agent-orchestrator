@@ -124,6 +124,10 @@ export function prThreadDiffUrl(url: string): string {
 	return url.replace(/#discussion_r(\d+)$/, "/files#r$1");
 }
 
+/** The anchor of the comment, review comment or review a GitHub link names, such as `issuecomment-12`. */
+export function prCommentAnchor(url: string | undefined): string | undefined {
+	return /#(issuecomment-\d+|discussion_r\d+|pullrequestreview-\d+)$/.exec(url ?? "")?.[1];
+}
 
 // Older daemons and cloud responses can omit the provider's explanation list.
 // Keep the display layer tolerant of that wire-format drift because the PR

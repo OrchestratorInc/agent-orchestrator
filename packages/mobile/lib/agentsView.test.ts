@@ -315,6 +315,7 @@ describe("workerRowPresentation", () => {
 		expect(row).toEqual({
 			title: "Make remote coding feel local",
 			project: "Moonbase Terminal",
+			standalone: false,
 			branch: "feat/remote-command-center",
 			trailing: "Working",
 			trailingKind: "status",
@@ -354,6 +355,7 @@ describe("workerRowPresentation", () => {
 		expect(row).toEqual({
 			title: "Polish the handoff",
 			project: "agent-orch…8d163a851",
+			standalone: false,
 			branch: null,
 			trailing: "42m",
 			trailingKind: "time",

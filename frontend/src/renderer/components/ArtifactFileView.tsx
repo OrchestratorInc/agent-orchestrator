@@ -157,7 +157,9 @@ export function ArtifactFileView({
 	// A document scales with a transform and pans by the pane's scroll; media
 	// zoom in their own viewers, and an open editor keeps its own size.
 	// Applied straight to the DOM, so a pinch does not re-render the document.
-	const zoomController = useArtifactZoomRegistration(!scrollsItself && !editing);
+	// Long code is drawn from measured line heights, which a scale would throw off.
+	const [longCode, setLongCode] = useState(false);
+	const zoomController = useArtifactZoomRegistration(!scrollsItself && !editing && !longCode);
 	const contentRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const element = scrollRef.current;
@@ -210,7 +212,7 @@ export function ArtifactFileView({
 						<LocalMediaCommentsContext.Provider value={local ? queue : null}>
 						<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
 						<LocalArtifactFileContext.Provider value={localFile}>
-						<FileContentPane key={shown.current.replaced} active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} draftKeys={draftKeys} />
+						<FileContentPane key={shown.current.replaced} active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} onLongCodeChange={setLongCode} draftKeys={draftKeys} />
 						</LocalArtifactFileContext.Provider>
 						</LocalMediaDrawnContext.Provider>
 						</LocalMediaCommentsContext.Provider>

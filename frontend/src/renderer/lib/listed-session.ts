@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { machineIdQueryOptions, useMachineId } from "../hooks/useHostMove";
+import { machineIdQueryOptions } from "../hooks/useHostMove";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { CLOUD_PROJECT_KIND, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { LOCAL_HOST, type HostId } from "./hosts";
 import { CLOUD_LINK_HOST, type SessionLinkTarget } from "./session-links";
+import { useShellMaybe } from "./shell-context";
 
 export type ListedSession = { workspace: WorkspaceSummary; session: WorkspaceSession };
 
@@ -13,20 +14,18 @@ export function workspacePlace(workspace: Pick<WorkspaceSummary, "kind" | "hostI
 	return workspace.kind === CLOUD_PROJECT_KIND ? CLOUD_LINK_HOST : workspace.hostId ?? LOCAL_HOST;
 }
 
-/** The session a link names. A link without a machine finds one only when a single place has that session. */
-export function findListedSession(target: SessionLinkTarget, workspaces: readonly WorkspaceSummary[], machineId?: string): ListedSession | undefined {
+function listedSessions(target: SessionLinkTarget, workspaces: readonly WorkspaceSummary[], machineId?: string): ListedSession[] {
 	const place = target.hostId && target.hostId === machineId ? LOCAL_HOST : target.hostId;
-	const found = workspaces.flatMap((workspace) => {
+	return workspaces.flatMap((workspace) => {
 		if (workspace.id !== target.projectId || (place && workspacePlace(workspace) !== place)) return [];
 		const session = workspace.sessions.find((candidate) => candidate.id === target.sessionId);
 		return session ? [{ workspace, session }] : [];
 	});
-	return place || found.length === 1 ? found[0] : undefined;
 }
 
-/** Whether a link can name a session outside its chat's own list. In another machine's chat, one without a machine means that machine. */
-export function linkReachesElsewhere(target: SessionLinkTarget, sourceHostId?: string): boolean {
-	return Boolean(target.hostId) || !sourceHostId || sourceHostId === LOCAL_HOST;
+/** Whether to look past the chat's own list: the link names a machine, or that list is read and does not have the session. */
+export function linkReachesElsewhere(target: SessionLinkTarget, sourceReady: boolean): boolean {
+	return Boolean(target.hostId) || sourceReady;
 }
 
 /** Every session list the sidebar keeps fresh: this computer's, each connected machine's and Cloud's. */
@@ -36,28 +35,44 @@ export function useEveryWorkspace(): WorkspaceSummary[] {
 	return useMemo(() => [...(workspaces ?? []), ...remoteWorkspaces], [workspaces, remoteWorkspaces]);
 }
 
-export function useListedSession(target: SessionLinkTarget): ListedSession | undefined {
-	const workspaces = useEveryWorkspace();
-	const { projectId, sessionId, hostId } = target;
-	const machineId = useMachineId(Boolean(hostId) && hostId !== CLOUD_LINK_HOST);
-	return useMemo(() => findListedSession({ projectId, sessionId, hostId }, workspaces, machineId), [hostId, machineId, projectId, sessionId, workspaces]);
-}
+/** Why a link names no session here: its computer is away, several places have it, the machine it names does not list it, or nothing does. */
+export type MissingSession = "unreachable" | "ambiguous" | "notThere" | "notListed";
+export type LinkedSessionLookup = { found?: ListedSession; missing: MissingSession; isLoading: boolean; isError: boolean };
 
-/** Whether the place a link names is still being read, or could not be. */
-export function useLinkedPlaceState({ hostId }: SessionLinkTarget): { isLoading: boolean; isError: boolean } {
+/** The session a link names outside its chat's own list. One without a machine finds a session only when a single place has it. */
+export function useListedSession({ projectId, sessionId, hostId }: SessionLinkTarget): LinkedSessionLookup {
+	const remoteHosts = useShellMaybe()?.remoteHosts;
+	const savedHostIds = useMemo(() => remoteHosts?.map((host) => host.hostId), [remoteHosts]);
 	const local = useWorkspaceQuery({ enabled: false });
-	const remote = useRemoteWorkspaces({ enabled: false });
+	const remote = useRemoteWorkspaces({ enabled: false, cachedHostIds: savedHostIds });
 	const machine = useQuery({ ...machineIdQueryOptions, enabled: Boolean(hostId) && hostId !== CLOUD_LINK_HOST });
-	if (!hostId) return { isLoading: false, isError: false };
-	if (hostId === CLOUD_LINK_HOST) {
-		// Cloud projects are listed only once this computer's own list is.
-		if (local.data === undefined && (local.isLoading || local.isError)) return { isLoading: local.isLoading, isError: local.isError };
+	const listed = useMemo(
+		() => listedSessions({ projectId, sessionId, hostId }, [...(local.data ?? []), ...remote.data], machine.data),
+		[hostId, local.data, machine.data, projectId, remote.data, sessionId],
+	);
+	const only = hostId || listed.length === 1 ? listed[0] : undefined;
+	const remotePlace = only?.workspace.hostId;
+	const reachable = !remotePlace || remotePlace === LOCAL_HOST || remote.loadedSessionHostIds.includes(remotePlace);
+	// Another machine's first list may hold the same session, so a link without a machine waits for it.
+	const waiting = !hostId && remote.pendingHostIds.length > 0;
+	if (only && reachable && !waiting) return { found: only, missing: "notListed", isLoading: false, isError: false };
+	const hereOrLoaded = hostId === CLOUD_LINK_HOST || (hostId !== undefined && (machine.data === hostId || remote.loadedSessionHostIds.includes(hostId)));
+	const missing: MissingSession = listed.length > 1 ? "ambiguous" : only ? "unreachable" : !hostId ? "notListed" : hereOrLoaded ? "notThere" : "unreachable";
+	return { missing, ...placeState() };
+
+	function placeState(): { isLoading: boolean; isError: boolean } {
 		const { own, shared } = local.cloudSources;
-		return { isLoading: own === "pending" || shared === "pending", isError: own === "failed" || shared === "failed" };
+		const cloudPending = own === "pending" || shared === "pending";
+		if (!hostId) return { isLoading: waiting || (listed.length === 0 && (local.isLoading || cloudPending)), isError: false };
+		if (hostId === CLOUD_LINK_HOST) {
+			// Cloud projects are listed only once this computer's own list is.
+			if (local.data === undefined && (local.isLoading || local.isError)) return { isLoading: local.isLoading, isError: local.isError };
+			return { isLoading: cloudPending, isError: own === "failed" || shared === "failed" };
+		}
+		if (remote.pendingHostIds.includes(hostId)) return { isLoading: true, isError: false };
+		if (remote.failedHostIds.includes(hostId)) return { isLoading: false, isError: true };
+		if (remote.loadedSessionHostIds.includes(hostId)) return { isLoading: false, isError: false };
+		if (machine.data === hostId) return { isLoading: local.isLoading, isError: local.isError };
+		return { isLoading: machine.isLoading, isError: machine.isError };
 	}
-	if (remote.pendingHostIds.includes(hostId)) return { isLoading: true, isError: false };
-	if (remote.failedHostIds.includes(hostId)) return { isLoading: false, isError: true };
-	if (remote.loadedSessionHostIds.includes(hostId)) return { isLoading: false, isError: false };
-	if (machine.data === hostId) return { isLoading: local.isLoading, isError: local.isError };
-	return { isLoading: machine.isLoading, isError: machine.isError };
 }

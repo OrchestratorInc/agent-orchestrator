@@ -36,6 +36,7 @@ import { markdownPreviewLines } from "./AsideMarker";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { BotMascot } from "../bots/BotMascot";
 import { projectBotTarget, useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
+import { useClipped } from "../../hooks/useClipped";
 import { prefetchRemoteHostLists, useLocalSession, useRemoteHostSession, type SenderSource } from "../../hooks/useWorkspaceQuery";
 import { useMachineId } from "../../hooks/useHostMove";
 import { LOCAL_HOST } from "../../lib/hosts";
@@ -216,6 +217,18 @@ export const relayedVia = cachedBy((item): { name: string; body: string; automat
 export function senderHostOf(item: ConversationItem): SenderHost | undefined {
 	const host = item.kind === "message" ? item.senderHost : item.kind === "activity" ? item.detail?.senderHost : undefined;
 	return host?.hostId && host.sessionId ? host : undefined;
+}
+
+/** The session and machine a relayed message's label names; null for an agent the user ran outside AO (`codex on <machine>`). */
+function remoteSenderIn(name: string): RegExpExecArray | null {
+	return Object.hasOwn(AGENT_LABELS, name.split(" ")[0]!) ? null : REMOTE_SENDER.exec(name);
+}
+
+/** Whether a session on another machine sent this. One from before senders carried their machine shows only in its label, by a session's numbered id. */
+export function sentFromAnotherMachine(item: ConversationItem): boolean {
+	if (senderHostOf(item)) return true;
+	const via = relayedVia(item);
+	return Boolean(via && !via.automation && /-\d+$/.test(remoteSenderIn(via.name)?.[1] ?? ""));
 }
 
 /** Reads the lists of every connected machine a chat's relayed senders ran on, so their cards draw resolved. */
@@ -901,7 +914,7 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 			</SenderBubble>
 		);
 		const senderHost = senderHostOf(item);
-		const remote = senderHost || terminal || grokBot || harness ? null : REMOTE_SENDER.exec(via.name);
+		const remote = senderHost ? null : remoteSenderIn(via.name);
 		return (
 			<>
 				{senderHost ? (
@@ -1219,17 +1232,8 @@ function SenderBubble({ avatar, name, href, linkHostId, kind, createdAt, queued,
  */
 export function Folded({ watch, children }: { watch: unknown; children: ReactNode }) {
 	const [open, setOpen] = useState(false);
-	const [folds, setFolds] = useState(false);
 	const body = useRef<HTMLDivElement>(null);
-	useLayoutEffect(() => {
-		const element = body.current;
-		if (!element || open) return;
-		const measure = () => setFolds(element.scrollHeight > element.clientHeight + 1);
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(element);
-		return () => observer.disconnect();
-	}, [open, watch]);
+	const folds = useClipped(body, open, watch);
 	return (
 		<>
 			<div ref={body} className={cn("min-w-0", !open && "line-clamp-5")} onToggle={(event) => (event.target as HTMLDetailsElement).open && setOpen(true)}>
