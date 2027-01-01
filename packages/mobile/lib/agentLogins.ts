@@ -18,7 +18,7 @@ type LoginIdentity = {
 
 type AgentReadiness = { id: string; authentication?: { state?: string; account?: LoginIdentity } };
 
-/** The one login of an agent without managed accounts. Its account only draws the avatar: no route takes its id. */
+/** The one login of an agent without a managed account signed in. Its account only draws the avatar: no route takes its id. */
 export type AgentLogin = { account: AgentAccount; title: string; detail?: string };
 
 const METHOD_TITLES: Readonly<Record<string, string>> = { account: "Signed in", api_key: "API key", token: "Token" };
@@ -60,7 +60,7 @@ const orOnOlderMachine = <T,>(empty: T) => (error: unknown): T => {
 
 export type AgentLogins = {
 	accountsOf: (agent: string) => readonly AgentAccount[];
-	/** Undefined until the machine has said the agent has no managed accounts. */
+	/** Undefined until the machine has said the agent has no managed account signed in. */
 	loginOf: (agent: string) => AgentLogin | undefined;
 	/** Reads what is not known yet; `again` reads it all. */
 	read: (again?: boolean) => void;
@@ -98,7 +98,7 @@ export function useAgentLogins(cfg: ServerConfig | null | undefined): AgentLogin
 		const accountsOf = (agent: string) => accounts?.filter((account) => agentAccountHarness(account) === agent) ?? [];
 		return {
 			accountsOf,
-			loginOf: (agent) => accounts && accountsOf(agent).length === 0 ? logins?.get(agent) : undefined,
+			loginOf: (agent) => accounts && !accountsOf(agent).some((account) => account.signedIn) ? logins?.get(agent) : undefined,
 			read,
 		};
 	}, [accounts, logins, read]);
