@@ -3,6 +3,7 @@ import { MOTION_MS } from "../../renderer/lib/motion";
 import { AGENT_CURSOR_CHANNEL, AGENT_CURSOR_HOST_ATTRIBUTE, type AgentCursorEvent } from "../../shared/browser-agent-cursor";
 import type { AgentBrowserDebugger } from "./engine-contract";
 import { withSendCommand } from "./person-input";
+import { browserError } from "./utils";
 
 const EVENT_KINDS = { mouseMoved: "move", mousePressed: "down", mouseReleased: "up" } as const;
 const CAPTURE_WORLD_ID = 1014;
@@ -27,11 +28,14 @@ export type AgentCursor = {
 	hiddenDuring: <T>(capture: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
 };
 
+const abortReason = (signal: AbortSignal): unknown =>
+	signal.reason ?? browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled");
+
 function raceSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 	if (!signal) return promise;
-	if (signal.aborted) return Promise.reject(signal.reason ?? new Error("aborted"));
+	if (signal.aborted) return Promise.reject(abortReason(signal));
 	return new Promise<T>((resolve, reject) => {
-		const onAbort = (): void => reject(signal.reason ?? new Error("aborted"));
+		const onAbort = (): void => reject(abortReason(signal));
 		signal.addEventListener("abort", onAbort, { once: true });
 		void promise.then(
 			(value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
@@ -98,7 +102,7 @@ export function createAgentCursor(contents: AgentCursorContents, real: AgentBrow
 		} catch { /* A capture with the cursor in it is better than no capture. */ } finally { clearTimeout(timer); }
 	};
 	const hiddenDuring = async <T>(capture: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
-		if (signal?.aborted) throw signal.reason ?? new Error("aborted");
+		if (signal?.aborted) throw abortReason(signal);
 		const wasVisible = state !== "hidden";
 		if (state === "fading") clear();
 		if (++hideDepth === 1) {
