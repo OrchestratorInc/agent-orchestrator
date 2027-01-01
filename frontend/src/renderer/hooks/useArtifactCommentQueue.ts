@@ -331,8 +331,9 @@ export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessage
 		const thread = snapshot?.threads.find((item) => item.comments[0]?.id === commentId);
 		const nextBody = thread ? editArtifactBodyQuote(thread.anchor, thread.comments[0]!.body, body) : body;
 		const storedBody = thread?.comments[0]?.body;
+		const shownBody = storedBody === undefined ? undefined : readArtifactBodyQuote(thread.anchor, storedBody)?.comment ?? storedBody;
 		const expected = expectedBody !== undefined && thread && storedBody !== undefined
-			? (readArtifactBodyQuote(thread.anchor, storedBody)?.comment === expectedBody ? storedBody : editArtifactBodyQuote(thread.anchor, storedBody, expectedBody))
+			? (shownBody === expectedBody ? storedBody : editArtifactBodyQuote(thread.anchor, storedBody, expectedBody))
 			: expectedBody;
 		return edit(commentId, nextBody, expected);
 	}, [edit, snapshot]);
