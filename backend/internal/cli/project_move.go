@@ -39,33 +39,48 @@ func newProjectMoveCommand(ctx *commandContext) *cobra.Command {
 	var to, toProject string
 	var noWait, status, asJSON bool
 	cmd := &cobra.Command{
-		Use:   "move <project> --to <machine>",
-		Short: "Move a project's sessions to another of your machines",
+		Use:   "move <project> --to <machine|cloud>",
+		Short: "Move a project's sessions to another of your machines, or to Orchestrator Cloud and back",
 		Long: "Move every live session of a project to another machine on your Orchestrator account, the orchestrator first, " +
 			"and hand its issue intake over. --to takes a name or ID from `ao hosts`. This machine runs the move, so it finishes even if this command stops. " +
 			"It stops at the first session that does not move, and issue intake runs here again.\n\n" +
+			"--to cloud moves them to Orchestrator Cloud; with --host cloud, <project> is a Cloud project and its sessions move to this machine. " +
+			"The Orchestrator app on this machine runs those moves, so it must be open and signed in. Run it again to go on with a move that stopped.\n\n" +
 			"Run from one of the project's own sessions, that session moves when its turn ends and the command returns at once: end your turn after it.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if ctx.host != "" {
+			if ctx.host != "" && !ctx.onCloud() {
 				return usageError{errors.New("usage: ao project move runs on the machine the project is on; drop --host")}
 			}
 			project, out := args[0], cmd.OutOrStdout()
 			if status {
+				move, found, err := ctx.cloudMove(cmd.Context(), "project", project)
+				if err != nil {
+					return err
+				}
+				if found {
+					return reportProjectMove(out, project, move.project(), asJSON)
+				}
+				if ctx.onCloud() {
+					return errors.Errorf("this machine runs no move of %s", project)
+				}
 				var res projectMoveResponse
 				if err := ctx.getJSON(cmd.Context(), "projects/"+url.PathEscape(project)+"/move", &res); err != nil {
 					return err
 				}
 				return reportProjectMove(out, project, res.Move, asJSON)
 			}
+			if ctx.onCloud() || toCloud(to) {
+				return ctx.moveProjectCloud(cmd.Context(), out, project, to, toProject, noWait, asJSON)
+			}
 			if to == "" {
-				return usageError{errors.New("usage: ao project move <project> --to <machine>; `ao hosts` lists your machines")}
+				return usageError{errors.New("usage: ao project move <project> --to <machine|cloud>; `ao hosts` lists your machines")}
 			}
 			return ctx.moveProject(cmd.Context(), out, project, to, toProject, noWait, asJSON)
 		},
 	}
-	cmd.Flags().StringVar(&to, "to", "", "Machine to move to, by name or ID from `ao hosts`")
-	cmd.Flags().StringVar(&toProject, "to-project", "", "Project on that machine, when several have this repository")
+	cmd.Flags().StringVar(&to, "to", "", "Machine to move to, by name or ID from `ao hosts`, or cloud")
+	cmd.Flags().StringVar(&toProject, "to-project", "", "Project on the destination machine, when several have this repository")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return once the move starts")
 	cmd.Flags().BoolVar(&status, "status", false, "Show where the last move of this project stands")
 	ctx.bindJSON(cmd, &asJSON)
@@ -83,12 +98,8 @@ func (c *commandContext) moveProject(ctx context.Context, out io.Writer, project
 		}
 	}
 	req := startProjectMoveRequest{Destination: dest, ProjectID: toProject}
-	// A session of this project that asks moves after its turn, so this command must not wait for it.
-	if caller := strings.TrimSpace(os.Getenv("AO_SESSION_ID")); caller != "" {
-		var sess sessionResponse
-		if c.getJSON(ctx, "sessions/"+url.PathEscape(caller), &sess) == nil && sess.Session.ProjectID == project {
-			req.CallerSessionID, noWait = caller, true
-		}
+	if caller := c.callerIn(ctx, project); caller != "" {
+		req.CallerSessionID, noWait = caller, true
 	}
 	var res projectMoveResponse
 	if err := c.postJSON(ctx, "projects/"+url.PathEscape(project)+"/move", req, &res); err != nil {
@@ -107,6 +118,46 @@ func (c *commandContext) moveProject(ctx context.Context, out io.Writer, project
 		return err
 	}
 	return reportProjectMove(out, project, move, asJSON)
+}
+
+func (c *commandContext) callerIn(ctx context.Context, project string) string {
+	caller := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	var sess sessionResponse
+	if caller == "" || c.getJSON(ctx, "sessions/"+url.PathEscape(caller), &sess) != nil || sess.Session.ProjectID != project {
+		return ""
+	}
+	return caller
+}
+
+func (c *commandContext) moveProjectCloud(ctx context.Context, out io.Writer, project, to, toProject string, noWait, asJSON bool) error {
+	var req startCloudMoveRequest
+	flags := ""
+	if c.onCloud() {
+		here, err := c.cloudMoveHere(ctx, to, toProject)
+		if err != nil {
+			return err
+		}
+		req, flags = here, c.hostFlags()
+	} else {
+		if toProject != "" {
+			return usageError{errors.New("usage: --to-project does not go with --to cloud; the sessions move to the Cloud project of their repository")}
+		}
+		if req.WaitForSessionID = c.callerIn(ctx, project); req.WaitForSessionID != "" {
+			noWait = true
+		}
+	}
+	if err := c.getJSON(ctx, "projects/"+url.PathEscape(project), nil); err != nil {
+		return err
+	}
+	move, err := c.startCloudMove(ctx, "project", project, req, noWait)
+	if err != nil {
+		return err
+	}
+	if move.active() && !asJSON {
+		_, err := fmt.Fprintf(out, "moving %s to %s; `ao project move %s%s --status` shows where it stands\n", project, c.cloudMoveDestination(), project, flags)
+		return err
+	}
+	return reportProjectMove(out, project, move.project(), asJSON)
 }
 
 func reportProjectMove(out io.Writer, project string, move projectMoveStatus, asJSON bool) error {
@@ -134,7 +185,7 @@ func reportProjectMove(out io.Writer, project string, move projectMoveStatus, as
 		}
 	}
 	if move.State == "failed" {
-		return errors.Errorf("%s did not finish moving: %s", project, move.Error)
+		return errors.Errorf("%s did not finish moving, %d of %d sessions moved: %s", project, move.Moved, move.Total, move.Error)
 	}
 	return nil
 }

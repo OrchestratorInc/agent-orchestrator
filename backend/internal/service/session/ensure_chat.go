@@ -428,6 +428,10 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 		// The orchestrator keeps its conversation: an ended one comes back
 		// before a new one starts.
 		restored, ok := s.restoreEndedOrchestrator(ctx, project, "", true)
+		if !ok && s.orchestratorMovedToCloud(ctx, projectID) {
+			return EnsureChatResult{State: EnsureChatFailed, ReasonCode: "ORCHESTRATOR_MOVED",
+				Reason: "This project's orchestrator moved to Orchestrator Cloud and goes on there."}, nil
+		}
 		if !ok {
 			return s.startChatOrchestrator(ctx, project, nil)
 		}
@@ -531,6 +535,12 @@ func (s *Service) moveToChat(ctx context.Context, project domain.ProjectRecord, 
 	}
 	transition, err := mover.MoveWorkToChat(ctx, id, kind, note)
 	return transition, toAPIError(err)
+}
+
+func (s *Service) orchestratorMovedToCloud(ctx context.Context, projectID domain.ProjectID) bool {
+	ended := false
+	sessions, err := s.List(ctx, ListFilter{ProjectID: projectID, Active: &ended, OrchestratorOnly: true})
+	return err == nil && len(sessions) > 0 && newestSession(sessions).MovedTo != nil
 }
 
 // restoreEndedOrchestrator brings back the project's most recently ended

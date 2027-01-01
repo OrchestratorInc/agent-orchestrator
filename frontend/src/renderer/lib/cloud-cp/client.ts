@@ -59,6 +59,7 @@ import type {
 	CloudCpCreateOrchestratorRequest,
 	CloudCpSetOrchestratorIdentityRequest,
 	CloudCpProjectRepository,
+	CloudCpOrchestratorState,
 	CloudCpProjectRoutineList,
 	CloudCpNeedsYouList,
 	CloudCpProjectFollowUpList,
@@ -1011,6 +1012,8 @@ export interface CloudCpClient {
 	listProjectRoutines(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRoutineList>;
 	/** POST /orgs/{orgId}/projects/{projectId}/routines/{routineId}/pause */
 	pauseProjectRoutine(orgId: string, projectId: string, routineId: string, paused: boolean, options?: CloudCpRequestOptions): Promise<CloudCpProjectRoutineList>;
+	getOrchestratorState(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrchestratorState>;
+	putOrchestratorState(orgId: string, projectId: string, state: CloudCpOrchestratorState, options?: CloudCpRequestOptions): Promise<CloudCpOrchestratorState>;
 	/** GET /orgs/{orgId}/projects/{projectId}/needs-you: what waits for the user there (orchestrator.needs-you). */
 	listNeedsYou(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpNeedsYouList>;
 	/** GET /orgs/{orgId}/projects/{projectId}/follow-ups: the reminders and watches its V2 orchestrator set up (orchestrator.follow-ups). */
@@ -1954,6 +1957,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/routines`, { signal: o?.signal }),
 		pauseProjectRoutine: (orgId, projectId, routineId, paused, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/routines/${seg(routineId)}/pause`, { body: { paused }, signal: o?.signal }),
+		getOrchestratorState: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/state`, { signal: o?.signal, resourceForbidden: true }),
+		putOrchestratorState: (orgId, projectId, state, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/state`, { body: state, signal: o?.signal, resourceForbidden: true }),
 		listNeedsYou: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/needs-you`, { signal: o?.signal }),
 		listProjectFollowUps: (orgId, projectId, o) =>

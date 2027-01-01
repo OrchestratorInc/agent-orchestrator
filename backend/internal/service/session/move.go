@@ -38,6 +38,10 @@ type sessionMoveStore interface {
 	MarkSessionMoved(ctx context.Context, id domain.SessionID, move domain.SessionMove, updatedAt time.Time) (bool, error)
 }
 
+type orchestratorMoveStore interface {
+	MarkOrchestratorMoved(ctx context.Context, rec domain.SessionRecord, move domain.SessionMove, updatedAt time.Time) (bool, error)
+}
+
 type sessionMoveStartedStore interface {
 	SetSessionMoveStarted(ctx context.Context, id domain.SessionID, moveID string, updatedAt time.Time) (bool, error)
 }
@@ -63,6 +67,7 @@ type MoveExportInput struct {
 // MoveManifest is what the destination needs to start the session again.
 type MoveManifest struct {
 	SourceSessionID    domain.SessionID       `json:"sourceSessionId"`
+	Kind               domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
 	SourceLabel        string                 `json:"sourceLabel"`
 	RepoKey            string                 `json:"repoKey"`
 	Branch             string                 `json:"branch"`
@@ -204,7 +209,7 @@ func (s *Service) exportMove(ctx context.Context, id domain.SessionID, in MoveEx
 
 func moveManifest(rec domain.SessionRecord, label string, prs []string) MoveManifest {
 	return MoveManifest{
-		SourceSessionID: rec.ID, SourceLabel: label,
+		SourceSessionID: rec.ID, Kind: rec.Kind, SourceLabel: label,
 		Harness: rec.Harness, Model: rec.Metadata.Model, Effort: rec.Metadata.Effort,
 		Permissions: rec.Metadata.Permissions, Mode: rec.Mode, DisplayName: rec.DisplayName,
 		IssueID: rec.IssueID, RequestedOutput: rec.RequestedOutput, PullRequests: prs,
@@ -342,8 +347,8 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	case rec.IsTerminated:
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_TERMINATED", "Restore the session before moving it.", nil)
-	case rec.Kind != domain.KindWorker:
-		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_UNSUPPORTED_SESSION", "Only worker sessions can move.", nil)
+	case rec.Kind != domain.KindWorker && rec.Kind != domain.KindOrchestrator:
+		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_UNSUPPORTED_SESSION", "Only worker sessions and orchestrators can move.", nil)
 	case stopped && rec.Activity.State != domain.ActivityExited:
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_AGENT_RUNNING", "Stop the agent before moving the session.", nil)
 	case rec.Metadata.WorkspacePath == "":
@@ -433,6 +438,17 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 	if !found {
 		return MoveImportOutcome{}, apierr.NotFound("PROJECT_NOT_FOUND", "Project not found")
 	}
+	orchestrator := m.Kind == domain.KindOrchestrator
+	if orchestrator {
+		defer s.lockOrchestratorProject(in.ProjectID)()
+		running, err := s.activeOrchestrators(ctx, in.ProjectID)
+		if err != nil {
+			return MoveImportOutcome{}, err
+		}
+		if len(running) > 0 {
+			return MoveImportOutcome{}, apierr.Conflict("ORCHESTRATOR_RUNNING", "This project already has a running orchestrator on this computer.", nil)
+		}
+	}
 	notice := moveWIPNotice(m)
 	switch {
 	case len(m.Repositories) > 0:
@@ -489,6 +505,16 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 		// The session's own name outranks the title Claude Code gives its terminal.
 		DisplayName: m.DisplayName, KeepDisplayName: m.DisplayName != "", DisplayNameExplicit: m.DisplayName != "",
 	}
+	spawn := s.Spawn
+	if orchestrator {
+		if saved := project.Config.Orchestrator.Harness; saved != "" && saved != m.Harness {
+			s.saveOrchestratorAgent(ctx, project, m.Harness)
+		}
+		cfg.Kind, cfg.DisplayName, cfg.KeepDisplayName, cfg.DisplayNameExplicit = m.Kind, "", false, false
+		spawn = func(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+			return s.spawnUnlessAutoPaused(ctx, cfg, func(ctx context.Context) (domain.Session, int, int, error) { return s.spawn(ctx, cfg) })
+		}
+	}
 	var warnings []string
 	incomplete := false
 	if t := in.Transcript; t != nil && movesConversation(m.Harness) {
@@ -509,8 +535,11 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 			incomplete = true
 		} else {
 			// The resumed conversation holds the task; the note is only its fallback.
-			cfg.Transfer = &ports.SpawnTransfer{NativeArchive: archive, FallbackPrompt: prompt, SystemNote: notice}
+			cfg.Transfer = &ports.SpawnTransfer{NativeArchive: archive, FallbackPrompt: prompt, SystemNote: notice, ConversationRequired: orchestrator}
 			cfg.Prompt = ""
+		}
+		if orchestrator && incomplete {
+			return MoveImportOutcome{}, errMoveConversation
 		}
 	}
 	// A session in Chat where it came from starts here in Chat when its agent
@@ -529,19 +558,31 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 		if err := s.startMovedSession(ctx, in.MoveID); err != nil {
 			return err
 		}
+		if orchestrator {
+			now, _, err := s.store.GetSession(ctx, rec.ID)
+			if err != nil {
+				return err
+			}
+			if err := sessionmove.CheckoutBranch(ctx, now.Metadata.WorkspacePath, m.Branch); err != nil {
+				return s.moveAPIError(ctx, err)
+			}
+		}
 		missingArtifacts, artifactWarnings = s.placeMovedArtifacts(ctx, rec, in)
 		return nil
 	}
-	sess, _, _, err := s.Spawn(ctx, cfg)
+	sess, _, _, err := spawn(ctx, cfg)
 	if err != nil && cfg.RequestedMode == domain.SessionModeChat && chatUnavailable(err) {
 		// An explicit Chat this computer cannot run costs nothing, so the
 		// terminal start runs under the same move.
 		s.moveLog().WarnContext(ctx, "move: Chat unavailable here; starting in the terminal", "move", in.MoveID, "err", err)
 		cfg.RequestedMode = domain.SessionModeTUI
-		sess, _, _, err = s.Spawn(ctx, cfg)
+		sess, _, _, err = spawn(ctx, cfg)
 		if err == nil {
 			warnings = append(warnings, movedChatInTerminal)
 		}
+	}
+	if errors.Is(err, ports.ErrTransferConversation) {
+		return MoveImportOutcome{}, errMoveConversation
 	}
 	if err != nil {
 		return MoveImportOutcome{}, err
@@ -587,6 +628,8 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 	return out, nil
 }
 
+var errMoveConversation = apierr.Conflict("MOVE_CONVERSATION_NOT_PLACED", "This computer could not continue the orchestrator's conversation, so it stays where it is.", nil)
+
 // CompleteMove marks the session as moved to AO Cloud, then archives it. A
 // live orchestrator of the project is told so it does not respawn the worker;
 // the move does not wait for it to take the message.
@@ -616,7 +659,11 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 	}
 	if rec.MovedTo == nil {
 		d.At = s.clock().UTC()
-		marked, err := store.MarkSessionMoved(ctx, id, d, d.At)
+		mark := func() (bool, error) { return store.MarkSessionMoved(ctx, id, d, d.At) }
+		if orchestrators, ok := s.store.(orchestratorMoveStore); ok && rec.Kind == domain.KindOrchestrator {
+			mark = func() (bool, error) { return orchestrators.MarkOrchestratorMoved(ctx, rec, d, d.At) }
+		}
+		marked, err := mark()
 		if err != nil {
 			return domain.Session{}, err
 		}
@@ -638,7 +685,7 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 					"This session was resumed on this computer after the move started, so it stays here. Its cloud copy is still there; archive the one you don't need.", nil)
 			}
 			rec = now
-		} else {
+		} else if rec.Kind != domain.KindOrchestrator {
 			go s.tellOrchestrator(context.WithoutCancel(ctx), rec, d)
 		}
 	}
@@ -733,7 +780,11 @@ func moveRequestHash(in MoveImportInput) string {
 	for _, repo := range in.Manifest.Repositories {
 		repositories.WriteString("\x00" + repo.RepoKey + "\x00" + repo.Tip)
 	}
-	sum := sha256.Sum256([]byte(string(in.ProjectID) + "\x00" + in.Manifest.Branch + "\x00" + in.Manifest.Tip + repositories.String()))
+	kind := ""
+	if in.Manifest.Kind == domain.KindOrchestrator {
+		kind = "\x00" + string(in.Manifest.Kind)
+	}
+	sum := sha256.Sum256([]byte(string(in.ProjectID) + "\x00" + in.Manifest.Branch + "\x00" + in.Manifest.Tip + repositories.String() + kind))
 	return hex.EncodeToString(sum[:])
 }
 

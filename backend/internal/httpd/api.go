@@ -90,6 +90,7 @@ type APIDeps struct {
 	FollowUps          controllers.FollowUpService
 	NeedsYou           controllers.NeedsYouService
 	Routines           controllers.RoutineStatusService
+	OrchestratorState  controllers.OrchestratorStateService
 	SessionFolders     controllers.SessionFolderService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
@@ -141,6 +142,7 @@ type APIDeps struct {
 	Panes controllers.PaneService
 	// CloudSuggestions relays cloud suggestions between agents and the desktop app.
 	CloudSuggestions controllers.CloudSuggestionService
+	CloudMoves       controllers.CloudMoveService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
@@ -254,6 +256,7 @@ type API struct {
 	followUps     *controllers.FollowUpsController
 	needsYou      *controllers.NeedsYouController
 	routines      *controllers.RoutinesController
+	orchState     *controllers.OrchestratorStateController
 	folders       *controllers.SessionFoldersController
 	push          *controllers.PushController
 	webhook       *controllers.WebhookController
@@ -274,6 +277,7 @@ type API struct {
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
 	cloudSuggest  *controllers.CloudSuggestionsController
+	cloudMoves    *controllers.CloudMovesController
 	system        *controllers.SystemController
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
@@ -353,6 +357,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
 		needsYou:      &controllers.NeedsYouController{Svc: deps.NeedsYou},
+		orchState:     &controllers.OrchestratorStateController{Svc: deps.OrchestratorState},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		folders:       &controllers.SessionFoldersController{Svc: deps.SessionFolders},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
@@ -375,6 +380,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		storage:       &controllers.StorageController{Svc: deps.Storage},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		cloudMoves:    &controllers.CloudMovesController{Svc: deps.CloudMoves},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
@@ -650,6 +656,7 @@ func (a *API) Register(root chi.Router) {
 			a.followUps.Register(r)
 			a.needsYou.Register(r)
 			a.routines.Register(r)
+			a.orchState.Register(r)
 			a.folders.Register(r)
 			a.push.Register(r)
 			a.webhook.Register(r)
@@ -670,6 +677,7 @@ func (a *API) Register(root chi.Router) {
 			a.storage.Register(r)
 			a.panes.Register(r)
 			a.cloudSuggest.Register(r)
+			a.cloudMoves.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
 			a.endpoints.Register(r)

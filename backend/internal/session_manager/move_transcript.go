@@ -270,22 +270,18 @@ func (m *Manager) placeTransferConversation(ctx context.Context, harness domain.
 			return "", err
 		}
 		defer func() { _ = f.Close() }()
-		return cursorstore.Unpack(ctx, configDir, f, workspacePath)
+		return cursorstore.Unpack(ctx, configDir, f, workspacePath, m.moveBackupDir("cursor"))
 	}
 	f, err := os.Open(archive)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
-	res, err := nativetransfer.ImportClaude(ctx, f, nativetransfer.ClaudeImportOptions{ConfigDir: configDir, LaunchCwd: workspacePath})
+	res, err := nativetransfer.ImportClaude(ctx, f, nativetransfer.ClaudeImportOptions{ConfigDir: configDir, LaunchCwd: workspacePath, BackupDir: m.moveBackupDir("claude")})
 	if err != nil {
 		return "", err
 	}
-	// ImportClaude keeps a transcript already in place, as a repeated import
-	// should. For a move that copy predates the moved conversation, so
-	// resuming it would drop every turn taken since: the moved one counts as
-	// not placed, and the session starts from the note while the source keeps
-	// the full copy.
+	// A transcript already in place lacks the turns taken elsewhere since, so resuming it would drop them.
 	if res.Existing {
 		return "", errors.Errorf("a conversation %s is already in place here; the moved one was not placed over it", res.NativeID)
 	}

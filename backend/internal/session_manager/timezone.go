@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,26 @@ func userTimeZone(ctx context.Context, dataDir string) string {
 // plain copy rather than a link.
 func localTimeZone(ctx context.Context) string {
 	return resolveTimeZone(ctx, os.Getenv("TZ"), os.Readlink, os.ReadFile)
+}
+
+// MachineZoneName is the IANA name of this machine's time zone, empty when it is unknown.
+func MachineZoneName(ctx context.Context, dataDir string) string {
+	if zone := localTimeZone(ctx); zone != "" {
+		return zone
+	}
+	now := time.Now()
+	_, offset := now.Zone()
+	if zone := clienttz.Read(ctx, dataDir); zone != "" {
+		if loc, err := time.LoadLocation(zone); err == nil {
+			if _, same := now.In(loc).Zone(); same == offset {
+				return zone
+			}
+		}
+	}
+	if offset != 0 && offset%3600 == 0 {
+		return fmt.Sprintf("Etc/GMT%+d", -offset/3600)
+	}
+	return "UTC"
 }
 
 // MachineLocation is time.Local under its IANA name, or time.Local itself when no name for the same clock is found.

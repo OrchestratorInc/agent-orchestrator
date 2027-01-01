@@ -3209,6 +3209,53 @@ paths:
                 $ref: "#/components/schemas/ProjectFollowUpList"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator/state:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getOrchestratorState
+      tags: [Projects]
+      description: >-
+        What the project's Orchestrator V2 orchestrator takes along when it
+        moves to a computer, besides its conversation and branch. 403
+        PROJECT_SHARED when other people can write in the project; 409
+        ORCHESTRATOR_V2_REQUIRED in Orchestrator V1. Only on a control plane
+        whose offering lists orchestrator.move.
+      responses:
+        "200":
+          description: The orchestrator's state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrchestratorState"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: replaceOrchestratorState
+      tags: [Projects]
+      description: >-
+        Give the project the state of an orchestrator that is about to arrive,
+        before its session is created. It replaces the routines, open
+        reminders and settings the project had. Refused as the read is, and
+        with 409 ORCHESTRATOR_RUNNING while the project has a running
+        orchestrator. leftOut in the answer lists the instructions of the
+        PR watches that could not be kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrchestratorState"
+      responses:
+        "200":
+          description: The state as it was stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrchestratorState"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -16839,6 +16886,115 @@ components:
           type: string
           format: uuid
           description: The orchestrator chat turn its last firing woke, so that reply can say what woke it.
+    OrchestratorState:
+      type: object
+      required: [routines, followUps, settings]
+      properties:
+        routines:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/CarriedRoutine"
+        followUps:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/CarriedFollowUp"
+        settings:
+          $ref: "#/components/schemas/CarriedOrchestratorSettings"
+        leftOut:
+          type: array
+          description: The instructions of the reminders that stay behind.
+          items:
+            type: string
+    CarriedRoutine:
+      type: object
+      required: [name, schedule, timezone, instruction, runAs]
+      properties:
+        name:
+          type: string
+        schedule:
+          type: string
+        timezone:
+          type: string
+        instruction:
+          type: string
+        onlyIfChanged:
+          type: boolean
+        runAs:
+          type: string
+          enum: [worker, orchestrator]
+        deliversDigest:
+          type: boolean
+        paused:
+          type: boolean
+        objectiveManaged:
+          type: boolean
+        lastRunAt:
+          type: string
+          format: date-time
+        nextRunAt:
+          type: string
+          format: date-time
+          description: One in the past runs once on arrival.
+    CarriedFollowUp:
+      type: object
+      required: [kind, instruction, createdAt]
+      properties:
+        kind:
+          type: string
+          enum: [timer, event_watch]
+        user:
+          type: boolean
+        requestedBy:
+          type: string
+        pr:
+          type: string
+        match:
+          type: string
+        instruction:
+          type: string
+        dueAt:
+          type: string
+          format: date-time
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+    CarriedOrchestratorSettings:
+      type: object
+      required: [objective, objectiveTemplate, objectiveRules, prWatch, prWatchLimit, orchestratorRules, doneReports, silentWorkers, digest, paused]
+      properties:
+        objective:
+          type: string
+        objectiveTemplate:
+          type: string
+        objectiveRules:
+          type: string
+        prWatch:
+          type: boolean
+        prWatchLimit:
+          type: integer
+          description: 0 for the default.
+        orchestratorRules:
+          type: string
+        doneReports:
+          type: string
+          enum: [wake, log]
+        silentWorkers:
+          type: string
+          enum: [log, wake, "off"]
+        digest:
+          type: object
+          required: [enabled]
+          properties:
+            enabled:
+              type: boolean
+        paused:
+          type: boolean
     ProjectFollowUpList:
       type: object
       required: [followUps]

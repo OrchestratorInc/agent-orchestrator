@@ -23,6 +23,8 @@ export interface PendingMove {
 /** Several sessions moving together (Run N in cloud, Move N). */
 export interface BatchMoveRequest {
 	sessionIds: string[];
+	project?: { id: string; name: string; cloudOrgId?: string };
+	cli?: { id: string; cloudOrgId?: string; projectId?: string; waitForSessionId?: string; cancelled?: boolean };
 	suggestion?: CloudSuggestion;
 	surface: CloudSuggestionSurface | "session_header";
 }
@@ -44,6 +46,7 @@ export interface CloudSuggestionsState {
 	signingIn?: { key: string; surface: CloudSuggestionSurface | "session_header"; startedAt: number; sessionIds?: string[]; suggestion?: CloudSuggestion };
 	pendingMove?: PendingMove;
 	batchMove?: BatchMoveRequest;
+	cliMove?: BatchMoveRequest;
 
 	setScope(scope: string): void;
 	setUserEnabled(enabled: boolean): void;
@@ -166,5 +169,6 @@ export function resetCloudSuggestionsStore(): void {
 		signingIn: undefined,
 		pendingMove: undefined,
 		batchMove: undefined,
+		cliMove: undefined,
 	});
 }

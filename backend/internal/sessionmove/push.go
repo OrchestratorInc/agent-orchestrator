@@ -141,6 +141,12 @@ func ReleaseBranch(ctx context.Context, worktree string) error {
 	return err
 }
 
+// CheckoutBranch puts the worktree on branch, keeping files the switch does not touch.
+func CheckoutBranch(ctx context.Context, worktree, branch string) error {
+	_, err := runGit(ctx, worktree, nil, nil, "switch", "--quiet", branch)
+	return err
+}
+
 // CheckPush returns the refusal PushBranch would give c before pushing: Git
 // LFS files, files over maxFileBytes, or submodule commits not on their
 // remote, in commits origin does not have.

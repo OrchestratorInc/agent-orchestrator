@@ -38,7 +38,7 @@ func createFollowUp(ctx context.Context, q *gen.Queries, f domain.OrchestratorFo
 		CreatedBySessionID: string(f.CreatedBySessionID), CreatedAt: f.CreatedAt.UTC(),
 		TargetKind: string(f.TargetKind), MatchEvent: string(f.MatchEvent), FireMode: string(f.FireMode),
 		PRSeen: f.PRSeen, RelatedRef: f.RelatedRef, MaxAttempts: int64(f.MaxAttempts),
-		RequestedBy: string(f.RequestedBy),
+		RequestedBy: string(f.RequestedBy), Attempts: int64(f.Attempts),
 	})
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, errors.Errorf("create follow-up %s: %w", f.ID, err)

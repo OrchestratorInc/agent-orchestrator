@@ -90,6 +90,7 @@ import {
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { isSessionTitleNaming } from "../lib/session-branch";
+import { moveProjectCloudEntry } from "./MoveProjectCloudItem";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
@@ -2204,6 +2205,7 @@ const ProjectItem = memo(function ProjectItem({
 					accelerator: "p",
 				}]
 				: []),
+			...moveProjectCloudEntry(workspace),
 			...(developerMode ? [{
 				kind: "custom" as const,
 				id: "add-to-computer",

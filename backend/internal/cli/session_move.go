@@ -55,18 +55,20 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 	var to, project string
 	var afterTurn, stopTurn, noWait, status, cancel, asJSON bool
 	cmd := &cobra.Command{
-		Use:   "move <id> --to <machine>",
-		Short: "Move a session to another of your machines",
+		Use:   "move <id> --to <machine|cloud>",
+		Short: "Move a session to another of your machines, or to Orchestrator Cloud and back",
 		Long: "Move a session to another machine on your Orchestrator account, with its branch, uncommitted work and conversation. " +
 			"--to takes a name or ID from `ao hosts`. This machine runs the move, so it finishes even if this command stops. " +
 			"Moving the session you run in waits for your turn to end; end your turn after the command returns.\n\n" +
+			"--to cloud moves it to Orchestrator Cloud; with --host cloud, <id> is a Cloud session and moves to this machine. " +
+			"The Orchestrator app on this machine runs those moves, so it must be open and signed in.\n\n" +
 			"Run it again to finish a move that did not complete. --cancel stops a move still waiting for its turn, or keeps an unfinished one here.",
 		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if ctx.daemonHosted() {
 				return cloudRefusal("moving a session is not available in Orchestrator Cloud")
 			}
-			if ctx.host != "" {
+			if ctx.host != "" && !ctx.onCloud() {
 				return usageError{errors.New("usage: ao session move runs on the machine the session is on; drop --host")}
 			}
 			id, err := normalizeSessionID(args[0])
@@ -74,6 +76,23 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if cancel || status {
+				move, found, err := ctx.cloudMove(cmd.Context(), "session", id)
+				switch {
+				case err != nil:
+					return err
+				case found && status:
+					return ctx.reportCloudMove(cmd.Context(), out, id, move, asJSON)
+				case found && move.active():
+					return ctx.cancelCloudMove(cmd.Context(), out, id, move)
+				case ctx.onCloud():
+					return errors.Errorf("this machine runs no move of %s", id)
+				}
+			}
+			self := id == strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+			if ctx.onCloud() || toCloud(to) {
+				return ctx.moveSessionCloud(cmd.Context(), out, id, to, project, afterTurn || self, stopTurn, noWait || self, asJSON)
+			}
 			switch {
 			case cancel:
 				if err := ctx.deleteJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/move", nil); err != nil {
@@ -88,17 +107,16 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 				}
 				return ctx.reportMove(cmd.Context(), out, id, res.Move, asJSON)
 			case to == "":
-				return usageError{errors.New("usage: ao session move <id> --to <machine>; `ao hosts` lists your machines")}
+				return usageError{errors.New("usage: ao session move <id> --to <machine|cloud>; `ao hosts` lists your machines")}
 			}
-			self := id == strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 			return ctx.moveSession(cmd.Context(), out, id, to, project, startHostMoveRequest{
 				StopTurn:  stopTurn,
 				AfterTurn: afterTurn || self,
 			}, noWait || self, asJSON)
 		},
 	}
-	cmd.Flags().StringVar(&to, "to", "", "Machine to move to, by name or ID from `ao hosts`")
-	cmd.Flags().StringVarP(&project, "project", "p", "", "Project on that machine, when several have this repository")
+	cmd.Flags().StringVar(&to, "to", "", "Machine to move to, by name or ID from `ao hosts`, or cloud")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Project on the destination machine, when several have this repository")
 	cmd.Flags().BoolVar(&afterTurn, "after-turn", false, "Wait for a turn in progress to end, then move")
 	cmd.Flags().BoolVar(&stopTurn, "stop-turn", false, "End a turn in progress and move now")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return once the move starts")
@@ -107,6 +125,35 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 	ctx.bindJSON(cmd, &asJSON)
 	cmd.MarkFlagsMutuallyExclusive("after-turn", "stop-turn")
 	return cmd
+}
+
+func (c *commandContext) moveSessionCloud(ctx context.Context, out io.Writer, id, to, project string, afterTurn, stopTurn, noWait, asJSON bool) error {
+	var req startCloudMoveRequest
+	if c.onCloud() {
+		here, err := c.cloudMoveHere(ctx, to, project)
+		if err != nil {
+			return err
+		}
+		req = here
+	} else if project != "" {
+		return usageError{errors.New("usage: --project does not go with --to cloud; the session moves to the Cloud project of its repository")}
+	}
+	var sess sessionResponse
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(id), &sess); err != nil {
+		return err
+	}
+	working := sess.Session.Activity.State == "active" || sess.Session.Activity.State == "blocked"
+	if working && !afterTurn && !stopTurn {
+		return errors.Errorf("%s is in the middle of a turn; pass --after-turn to move it when the turn ends, or --stop-turn to end it now", id)
+	}
+	if afterTurn {
+		req.WaitForSessionID = id
+	}
+	move, err := c.startCloudMove(ctx, "session", id, req, noWait)
+	if err != nil {
+		return err
+	}
+	return c.reportCloudMove(ctx, out, id, move, asJSON)
 }
 
 func (c *commandContext) moveSession(ctx context.Context, out io.Writer, id, to, project string, req startHostMoveRequest, noWait, asJSON bool) error {

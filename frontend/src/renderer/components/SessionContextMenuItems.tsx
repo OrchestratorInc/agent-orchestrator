@@ -16,7 +16,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { aoBridge } from "../lib/bridge";
 import { withMoveStateText } from "../lib/cloud-move-state";
 import { moveKey, useMoveStore } from "../lib/move-runner";
-import { canMoveToCloud } from "../lib/cloud-suggestions/hooks";
+import { canMoveOrchestratorToCloud, canMoveToCloud } from "../lib/cloud-suggestions/hooks";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionPaneTargetFor } from "../lib/session-pane-target";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -184,7 +184,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	}
 	const destinations: MenuEntry[] = [];
 	const running = movePhase === "waiting" || movePhase === "moving";
-	if (cloudEnabled && canMoveToCloud(session)) {
+	if (cloudEnabled && (canMoveToCloud(session) || canMoveOrchestratorToCloud(session))) {
 		destinations.push({
 			kind: "item", id: "session-move-to-cloud", icon: <Cloud aria-hidden="true" />,
 			label: developerMode ? t("remote.aoCloud") : t("move.menuItem"), disabled: running, onSelect: () => openMoveSession(session),

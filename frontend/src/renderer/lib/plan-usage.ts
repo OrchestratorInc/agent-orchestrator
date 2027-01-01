@@ -85,6 +85,17 @@ export function planUsageBanner(summary: CloudCpBillingSummary): PlanUsageBanner
 	return null;
 }
 
+export function planRefusal(summary: CloudCpBillingSummary | undefined, count: number): string | undefined {
+	if (!summary?.entitled) return undefined;
+	const banner = summary.credits?.overflowEnabled ? null : planUsageBanner(summary);
+	if (banner?.kind === "weeklyReached") return "WEEKLY_LIMIT_REACHED";
+	if (banner?.kind === "windowReached") return "WINDOW_LIMIT_REACHED";
+	const { usage, limits } = summary;
+	if (!plansApply(summary) || !usage || !limits) return undefined;
+	const slots = runningSlots(limits);
+	return slots > 0 && usage.runningOrchestrators + usage.runningWorkers + count > slots ? "WORKER_SLOTS_FULL" : undefined;
+}
+
 /**
  * The key an amber banner is dismissed under: it stays dismissed until the
  * limit it is about resets, then shows again if it still applies. Red banners

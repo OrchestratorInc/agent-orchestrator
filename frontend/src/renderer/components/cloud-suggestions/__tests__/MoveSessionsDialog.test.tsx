@@ -6,6 +6,7 @@ import { MoveError, type MoveResult } from "../../../lib/move-session";
 import type { WorkspaceSession } from "../../../types/workspace";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true));
+vi.mock("../../../lib/navigate-to-session", () => ({ useNavigateToSession: () => () => undefined }));
 vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
@@ -19,7 +20,8 @@ const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as string[]);
 // The Cloud project each start was told to move into ("" for none: it creates one when Cloud has none).
 const startedInto = vi.hoisted(() => [] as string[]);
-vi.mock("../../../hooks/useSessionMove", () => ({
+vi.mock("../../../hooks/useSessionMove", async (importOriginal) => ({
+	...(await importOriginal<object>()),
 	useSessionMove: (session: WorkspaceSession) => {
 		const script = scripts.get(session.id) ?? { outcome: "moved" };
 		const [result, setResult] = useState<MoveResult>();
@@ -74,6 +76,10 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 	},
 }));
 
+const reports = vi.hoisted(() => [] as { state: string; code?: string; error?: string }[]);
+vi.mock("../../../hooks/useCliMoves", async (importOriginal) => ({ ...(await importOriginal<object>()), useCliMoves: () => undefined, reportCliMove: async (_cli: unknown, status: (typeof reports)[number]) => void reports.push(status) }));
+vi.mock("../../../hooks/useMoveSession", async (importOriginal) => ({ ...(await importOriginal<object>()), pauseIntake: async () => undefined }));
+
 import { MoveSessionsDialog } from "../MoveSessionsDialog";
 import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../../../lib/cloud-suggestions/store";
 import type { CloudSuggestion } from "../../../lib/cloud-suggestions/types";
@@ -97,6 +103,7 @@ beforeEach(() => {
 	scripts.clear();
 	started.length = 0;
 	startedInto.length = 0;
+	reports.length = 0;
 	capture.mockClear();
 	useUiStore.setState({ globalToast: null } as never);
 });
@@ -308,5 +315,42 @@ describe("what counts as the whole batch", () => {
 		expect(useUiStore.getState().globalToast?.title).toBeTruthy();
 		const accepted = capture.mock.calls.find(([event]) => event === "ao.renderer.cloud_suggestion_accepted");
 		expect(accepted?.[1]).toMatchObject({ result: "moved" });
+	});
+});
+
+describe("moving a whole project", () => {
+	const project = [workerSession("w1"), workerSession("w2"), workerSession("o1", { kind: "orchestrator" })];
+	const openProject = (cli?: { id: string; cancelled?: boolean }) => act(() => {
+		useCloudSuggestionsStore.setState({ [cli ? "cliMove" : "batchMove"]: { sessionIds: [], project: { id: "p1", name: "api-service" }, cli, surface: "session_header" } });
+	});
+
+	it("moves the orchestrator first, stops at the first failure, and goes on from there", async () => {
+		scripts.set("w1", { outcome: "failed" });
+		renderWithApp(<MoveSessionsDialog />, project);
+		openProject();
+		await userEvent.click(screen.getByRole("button", { name: "Move project" }));
+		await screen.findByText("Moved 1 of 3, then stopped");
+		expect(started).toEqual(["o1", "w1"]);
+		scripts.set("w1", { outcome: "moved" });
+		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument(), { timeout: 5_000 });
+		expect(started).toEqual(["o1", "w1", "w1", "w2"]);
+		expect(startedInto).toEqual(["cp", "cp", "cp", "cp"]);
+	});
+
+	it("moves nothing while one of its sessions cannot move", async () => {
+		scripts.set("w2", { unavailable: "w2 is on the default branch", outcome: "moved" });
+		renderWithApp(<MoveSessionsDialog />, project);
+		openProject({ id: "m1" });
+		await waitFor(() => expect(reports).toEqual([expect.objectContaining({ state: "failed", error: expect.stringMatching(/"[^"]+" did not move: w2 is on the default branch/) })]));
+		expect(started).toEqual([]);
+	});
+
+	it("runs a move asked for in the CLI without a dialog and reports how it ends", async () => {
+		renderWithApp(<MoveSessionsDialog />, project);
+		openProject({ id: "m1" });
+		await waitFor(() => expect(reports.at(-1)).toMatchObject({ state: "done", moved: 3, total: 3, projectId: "cp", sessionId: "cloud-o1" }), { timeout: 5_000 });
+		expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument();
+		expect(started).toEqual(["o1", "w1", "w2"]);
 	});
 });

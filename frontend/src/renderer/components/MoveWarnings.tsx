@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { agentLabel } from "../lib/agent-options";
@@ -9,6 +10,21 @@ import { Button } from "./ui/button";
 /** Past this many names, the folder itself tells more. */
 const MAX_NAMED_FILES = 100;
 
+export function moveWarningText(warning: MoveWarning, t: TFunction, host?: string): string {
+	switch (warning.kind) {
+		case "artifacts":
+			return warning.files === 0
+				? t("move.warnArtifactsUnknown")
+				: t(host ? "move.warnArtifactsOnHost" : "move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes), host });
+		case "reminders":
+			return t("move.warnReminders", { count: warning.count });
+		case "interface":
+			return t("move.warnInterface", { agent: agentLabel(warning.reason) });
+		default:
+			return t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason });
+	}
+}
+
 /** What a move left behind, with Cloud's reason, and a way to the artifact files it left here. `host` names the remote computer that has them instead. */
 export function MoveWarnings({ sessionId, host, warnings }: { sessionId: string; host?: string; warnings?: MoveWarning[] }) {
 	const { t } = useTranslation();
@@ -19,13 +35,7 @@ export function MoveWarnings({ sessionId, host, warnings }: { sessionId: string;
 			<ul role="alert" className="space-y-1 text-sm text-warning">
 				{warnings.map((warning) => (
 					<li key={warning.kind}>
-						{warning.kind === "artifacts"
-							? warning.files === 0
-								? t("move.warnArtifactsUnknown")
-								: t(host ? "move.warnArtifactsOnHost" : "move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes), host })
-							: warning.kind === "interface"
-								? t("move.warnInterface", { agent: agentLabel(warning.reason) })
-								: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
+						{moveWarningText(warning, t, host)}
 						{warning.kind === "artifacts" && warning.paths?.length ? (
 							<ul className="settings-thin-scrollbar mt-0.5 flex max-h-16 flex-wrap gap-x-2 overflow-y-auto text-caption text-settings-muted" aria-label={t("move.artifacts")}>
 								{warning.paths.slice(0, MAX_NAMED_FILES).map((file) => <li key={file} className="break-all">{file}</li>)}

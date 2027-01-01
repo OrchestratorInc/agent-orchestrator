@@ -36,6 +36,7 @@ import { folderScope as folderScopeOf, foldersOf, useListedFolders, useProjectFo
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, workerSessions, CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { getSessionRowIndicator, getSessionRowMarker, isSessionRowWorkingIndicator } from "../lib/session-presentation";
+import { moveProjectCloudEntry } from "./MoveProjectCloudItem";
 import { useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
@@ -1694,6 +1695,7 @@ function useProjectRowMenu({
 					accelerator: "p",
 				}]
 				: []),
+			...moveProjectCloudEntry(workspace),
 			...(!isStandalone && !isAgent
 				? [
 					{
