@@ -39,7 +39,7 @@ import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
-import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks } from "../lib/chat-draft-boundary";
+import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks, getWindowChatDraftRisks, hasWindowChatDraftHolds, windowChatDraftHoldsSettled } from "../lib/chat-draft-boundary";
 import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
@@ -80,7 +80,7 @@ import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
-import { ShownWorkspacesProvider, useSidebarLists } from "../hooks/useSidebarLists";
+import { ShownRemoteWorkspacesProvider, ShownWorkspacesProvider, useSidebarLists } from "../hooks/useSidebarLists";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -150,6 +150,9 @@ import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-man
 import { markLaunchUsable } from "../lib/launch-telemetry";
 import { useSessionOpenTiming } from "../lib/performance-telemetry";
 import { uiUsage } from "../lib/ui-usage-telemetry";
+
+// Under main's one second wait for a flush (CHAT_DRAFT_FLUSH_TIMEOUT_MS).
+const CHAT_DRAFT_SAVE_WAIT_MS = 800;
 
 const SHELL_LOADER_STALE_MS = 2_000;
 // The agent update notice checks every installed harness, and on a daemon that
@@ -1646,13 +1649,23 @@ function ShellLayout() {
 		() =>
 			aoBridge.app.onChatDraftFlushRequest?.((requestId) => {
 				const risks = flushAndGetWindowChatDraftRisks();
-				aoBridge.app.resolveChatDraftFlush?.(requestId, risks, chatDraftDialogCopy(risks));
+				if (!hasWindowChatDraftHolds()) {
+					aoBridge.app.resolveChatDraftFlush?.(requestId, risks, chatDraftDialogCopy(risks));
+					return;
+				}
+				// A save on its way, as an artifact's text just handed over: the close or quit waits for it, within main's
+				// wait for this answer. Told first, so main still asks should it stop waiting.
+				aoBridge.app.setChatDraftRisk?.(risks, chatDraftDialogCopy(risks));
+				void windowChatDraftHoldsSettled(CHAT_DRAFT_SAVE_WAIT_MS).then(() => {
+					const left = getWindowChatDraftRisks();
+					aoBridge.app.resolveChatDraftFlush?.(requestId, left, chatDraftDialogCopy(left));
+				});
 			}),
 		[],
 	);
 	useEffect(() => {
 		const onBeforeUnload = (event: BeforeUnloadEvent) => {
-			const risks = flushAndGetWindowChatDraftRisks();
+			const risks = flushAndGetWindowChatDraftRisks({ unload: true });
 			if (risks.length === 0) return;
 			aoBridge.app.setChatDraftRisk?.(risks, chatDraftDialogCopy(risks));
 			event.preventDefault();
@@ -2304,7 +2317,7 @@ function ShellLayout() {
 					projectId={replacementErrorProjectId}
 					workspaces={workspaces}
 				/>
-					{shellReady ? <CommandPalette /> : null}
+					{shellReady ? <ShownRemoteWorkspacesProvider value={sidebarLists.remoteWorkspaces}><CommandPalette /></ShownRemoteWorkspacesProvider> : null}
 				</div>
 				</TerminalCacheProvider>
 				</>) : quitConfirmDialog}
