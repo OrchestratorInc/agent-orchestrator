@@ -121,6 +121,8 @@ export const symbols = {
 	attach: { ios: "paperclip", android: "attach_file" },
 	photo: { ios: "photo", android: "photo" },
 	send: { ios: "arrow.up", android: "arrow_upward" },
+	jumpToLatest: { ios: "arrow.down", android: "arrow_downward" },
+	scrollToTop: { ios: "arrow.up.to.line", android: "vertical_align_top" },
 	next: { ios: "arrow.right", android: "arrow_forward" },
 	keyboardDismiss: { ios: "keyboard.chevron.compact.down", android: "keyboard_hide" },
 	/** Opens an agent's page from its preview in the conversation. */

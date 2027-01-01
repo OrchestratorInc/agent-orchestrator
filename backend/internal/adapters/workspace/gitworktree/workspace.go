@@ -32,6 +32,7 @@ const (
 	// at once and the lookup runs again in the background, so a remote that
 	// renames its default branch is picked up by the start after that.
 	automaticDefaultRecheck = 10 * time.Minute
+	gitPipeDrainDelay       = time.Second
 )
 
 // ErrUnsafePath is returned when a resolved worktree path escapes the managed
@@ -278,13 +279,66 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 	if target.BaseRef != wantRef {
 		return errors.Errorf("gitworktree: invalid default branch target %q (want %q)", target.BaseRef, wantRef)
 	}
-	if err := w.validateBranch(ctx, repo, target.Branch); err != nil {
+	err = w.validateBranch(ctx, repo, target.Branch)
+	if errors.Is(err, ErrBranchInvalid) {
 		return err
 	}
-	if _, err := w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...); err != nil {
-		return errors.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
+	remoteConfirmsMissing := func() bool { return true }
+	if target.Requested && w.onlyRemoteKnowsBranch(ctx, repo, target) {
+		// Beside the fetch, not after it, so a slow remote has the whole limit for each answer.
+		lookupCtx, cancelLookup := context.WithCancel(ctx)
+		lookedUp := make(chan struct{})
+		var lookupErr error
+		go func() {
+			defer close(lookedUp)
+			_, lookupErr = w.run(lookupCtx, w.binary, remoteBranchExistsArgs(repo, target.Remote, target.Branch)...)
+		}()
+		defer func() {
+			cancelLookup()
+			<-lookedUp
+		}()
+		remoteConfirmsMissing = func() bool {
+			<-lookedUp
+			return exitCode(lookupErr) == remoteBranchMissingExitCode
+		}
 	}
-	return nil
+	if err == nil {
+		_, err = w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...)
+	}
+	if err == nil {
+		return nil
+	}
+	if !remoteConfirmsMissing() {
+		return errors.Errorf("%w: %q was not found locally and could not be looked up on %q; check the connection and retry, or, if the branch is new, name the branch it starts from with --base (%v)", ErrBranchNotFetched, target.Branch, target.Remote, err)
+	}
+	return errors.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
+}
+
+// onlyRemoteKnowsBranch reports that the branch is not known locally, so only
+// its remote can tell whether it exists.
+func (w *Workspace) onlyRemoteKnowsBranch(fetchCtx context.Context, repo string, target ports.WorkspaceDefaultBranch) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(fetchCtx), defaultBranchResolutionBudget)
+	defer cancel()
+	for _, ref := range []string{"refs/heads/" + target.Branch, target.BaseRef} {
+		exists, err := w.refExists(ctx, repo, ref)
+		if err != nil {
+			// A broken repository gets its own recovery message from Create.
+			return exitCode(err) != gitFatalExitCode
+		}
+		if exists {
+			return false
+		}
+	}
+	exists, err := w.remoteExists(ctx, repo, target.Remote)
+	return err != nil || exists
+}
+
+func exitCode(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
 }
 
 func (w *Workspace) remoteExists(ctx context.Context, repo, remote string) (bool, error) {
@@ -1780,6 +1834,16 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		_, err := w.run(ctx, w.binary, append(args, path)...)
 		return "", err
 	}
+	if baseRef != "" && seedRef == "" {
+		// A restore's recorded base is gone once its remote or branch is, so resolve a fresh one.
+		exists, err := w.refExists(ctx, repo, baseRef)
+		if err != nil {
+			return "", err
+		}
+		if !exists {
+			baseRef = ""
+		}
+	}
 	if baseRef == "" {
 		refs, resolveErr := w.resolveWorktreeRefsWithBudget(ctx, repo, branch, baseBranch)
 		err = resolveErr
@@ -2860,7 +2924,18 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 		cmd.Env = untranslatedGitEnv(cmd.Env)
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+	subcommand := gitSubcommand(args)
+	usesNetwork := subcommand == "fetch" || subcommand == "ls-remote"
+	if usesNetwork {
+		// Network helpers (git-remote-https, ssh) inherit git's output pipe and would keep Wait blocked past ctx.
+		aoprocess.ConfigureTreeCancellation(cmd)
+		cmd.WaitDelay = gitPipeDrainDelay
+	}
 	out, err := cmd.CombinedOutput()
+	if usesNetwork && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		// git finished; a process it left behind (an ssh master, a hook's child) still held the pipe.
+		err = nil
+	}
 	if err != nil {
 		return out, commandError{args: append([]string{binary}, args...), output: string(out), err: err}
 	}
@@ -2873,14 +2948,19 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 // git repository" probe). Every other command, and any hook it runs, keeps the
 // user's locale.
 func readsGitMessages(args []string) bool {
+	subcommand := gitSubcommand(args)
+	return subcommand == "worktree" || subcommand == "status"
+}
+
+func gitSubcommand(args []string) string {
 	for i := 0; i < len(args); i++ {
 		if args[i] == "-C" || args[i] == "-c" {
 			i++
 			continue
 		}
-		return args[i] == "worktree" || args[i] == "status"
+		return args[i]
 	}
-	return false
+	return ""
 }
 
 // untranslatedGitEnv switches only the message language to English, so

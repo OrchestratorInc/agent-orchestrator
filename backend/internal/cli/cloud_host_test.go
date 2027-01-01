@@ -28,8 +28,8 @@ type cloudFakeEvent struct {
 }
 
 type cloudFakeRequest struct {
-	method, path, key string
-	body              map[string]any
+	method, path, query, key string
+	body                     map[string]any
 }
 
 type cloudFake struct {
@@ -125,7 +125,7 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"code":"unauthorized","message":"token expired"}`)
 		return
 	}
-	req := cloudFakeRequest{method: r.Method, path: path, key: r.Header.Get("Idempotency-Key")}
+	req := cloudFakeRequest{method: r.Method, path: path, query: r.URL.RawQuery, key: r.Header.Get("Idempotency-Key")}
 	if messagefiles.IsUpload(r) {
 		files, err := messagefiles.Open(r)
 		if err != nil || json.Unmarshal(files.Request, &req.body) != nil {
@@ -429,6 +429,9 @@ func TestCloudSessionListAndGet(t *testing.T) {
 	if s.URL != "https://orchestrator.inc/open/session/p1/s1?host=cloud&org=org_team" {
 		t.Fatalf("url = %q", s.URL)
 	}
+	if s.Link != "ao://sessions/p1/s1?host=cloud" {
+		t.Fatalf("link = %q", s.Link)
+	}
 
 	out, err = f.run(t, "session", "get", "s3")
 	if err != nil {
@@ -439,9 +442,18 @@ func TestCloudSessionListAndGet(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"provisionState": "provisioning"`) {
 		t.Fatalf("s4: %v %s", err, out)
 	}
-	if _, err = f.run(t, "session", "get", "missing"); err == nil || !strings.Contains(err.Error(), "session not found") {
+	if _, err = f.run(t, "session", "get", "missing"); err == nil || !strings.Contains(err.Error(), "session missing was not found in this Orchestrator Cloud organization") {
 		t.Fatalf("missing session: %v", err)
 	}
+
+	f.sessions["o1"] = cloudSessionJSON("o1", "p1", "orchestrator", nil)
+	if out, err = f.run(t, "orchestrator", "ls"); err != nil || !strings.Contains(out, "p1:\n  o1 ") || strings.Contains(out, "s1") {
+		t.Fatalf("orchestrator ls: %v %s", err, out)
+	}
+	if out, err = f.run(t, "session", "ls"); err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "Use --all or `ao orchestrator ls --host cloud --org org_team` to show.")
 }
 
 func TestCloudTranscript(t *testing.T) {
@@ -827,8 +839,11 @@ func TestCloudSendAndWait(t *testing.T) {
 	if len(sent) != 1 || !strings.HasSuffix(sent[0].body["text"].(string), "] please rebase") || sent[0].key == "" {
 		t.Fatalf("sent = %+v", sent)
 	}
-	if _, err := f.run(t, "send", "--session", "s1", "--message", "x", "--steer"); err == nil || !strings.Contains(err.Error(), "not available on Orchestrator Cloud yet (POST sessions/s1/conversation/steer-or-send)") {
-		t.Fatalf("steer: %v", err)
+	if _, err := f.run(t, "send", "--session", "s1", "--steer", "--recover-only", "--client-message-id", "k1"); err == nil || !strings.Contains(err.Error(), "--recover-only is not available on Orchestrator Cloud") {
+		t.Fatalf("recover only: %v", err)
+	}
+	if sent = f.find(http.MethodPost, "/orgs/org_team/sessions/s1/messages"); len(sent) != 1 {
+		t.Fatalf("recover only sent a message: %+v", sent)
 	}
 	out, err := f.run(t, "session", "wait", "s1")
 	if err != nil {
@@ -870,6 +885,225 @@ func TestCloudSendAndWait(t *testing.T) {
 	}
 }
 
+func TestCloudSendToABusySession(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "orchestrator", map[string]any{"activityState": "active"})
+	f.events["s1"] = []cloudFakeEvent{
+		{1, "chat.user_message", map[string]any{"turnId": "t1", "text": "write a story"}, "2026-12-05T09:00:00Z"},
+		{2, "chat.turn_started", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+		{3, "chat.assistant_delta", map[string]any{"turnId": "t1", "itemId": "a", "text": "Once upon"}, "2026-12-05T09:00:02Z"},
+	}
+	messages := "/orgs/org_team/sessions/s1/messages"
+	if _, err := f.run(t, "send", "s1", "the code?", "--wait"); err == nil || !strings.Contains(err.Error(), "`ao session wait s1 --host cloud --org org_team`") || f.find(http.MethodPost, messages) != nil {
+		t.Fatalf("a plain --wait must send nothing and name a command that works: %v", err)
+	}
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+		if strings.HasSuffix(path, "/steer-queued") {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"code":"TURN_NOT_QUEUED","message":"no longer queued"}`)
+			return true
+		}
+		if r.Method != http.MethodPost || path != messages {
+			return false
+		}
+		f.events["s1"] = append(f.events["s1"],
+			cloudFakeEvent{4, "chat.user_message", map[string]any{"turnId": "t2", "text": body["text"]}, "2026-12-05T09:00:03Z"},
+			cloudFakeEvent{5, "chat.turn_steered", map[string]any{"turnId": "t1", "queuedTurnId": "t2", "text": body["text"]}, "2026-12-05T09:00:04Z"},
+			cloudFakeEvent{6, "chat.turn_interrupted", map[string]any{"turnId": "t2", "reason": "steered"}, "2026-12-05T09:00:04Z"},
+			cloudFakeEvent{7, "chat.assistant_delta", map[string]any{"turnId": "t1", "itemId": "b", "text": "KI"}, "2026-12-05T09:00:05Z"},
+			cloudFakeEvent{8, "chat.assistant_delta", map[string]any{"turnId": "t1", "itemId": "b", "text": "WI"}, "2026-12-05T09:00:05Z"},
+			cloudFakeEvent{9, "chat.assistant_delta", map[string]any{"turnId": "t1", "itemId": "c", "text": "The end."}, "2026-12-05T09:00:06Z"},
+			cloudFakeEvent{10, "chat.turn_completed", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:07Z"})
+		f.sessions["s1"]["activityState"] = "idle"
+		return false
+	}
+	out, err := f.run(t, "send", "s1", "the code?", "--steer", "--wait", "--json", "--client-message-id", "k1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got sendResult
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if sent := f.find(http.MethodPost, messages); len(sent) != 1 || sent[0].key != "k1" || got.Reply != "Once upon\n\nKIWI\n\nThe end." {
+		t.Fatalf("sent %+v, reply %q", sent, got.Reply)
+	}
+	if out, err = f.run(t, "session", "history", "s1", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	var history sessionHistoryResponse
+	if err := json.Unmarshal([]byte(out), &history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Turns) != 1 || !strings.HasPrefix(history.Turns[0].UserRequest, "write a story\n\n[") || !strings.HasSuffix(history.Turns[0].UserRequest, "] the code?") {
+		t.Fatalf("history = %+v", history)
+	}
+}
+
+func TestCloudSteerMovesAQueuedMessageIntoTheRunningTurn(t *testing.T) {
+	for _, tc := range []struct{ name, activity, code, event, want, outcome string }{
+		{"taken", "active", "", "chat.turn_steered", "accepted the message", "accepted"},
+		{"no answer yet", "active", "", "", "accepted the message", "accepted"},
+		{"turned down later", "active", "", "chat.turn_steer_failed", "queued the message", "queued"},
+		{"already taken", "active", "TURN_NOT_QUEUED", "", "accepted the message", "accepted"},
+		{"stays queued", "active", "TURN_NOT_STEERABLE", "", "queued the message", "queued"},
+		{"idle", "idle", "TURN_NOT_STEERABLE", "", "accepted the message", "accepted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCloudFake(t)
+			f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+			steer := "/orgs/org_team/sessions/s1/turns/t9/steer-queued"
+			f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+				if path == "/orgs/org_team/sessions/s1/messages" {
+					f.sessions["s1"]["activityState"] = tc.activity
+				}
+				if path != steer {
+					return false
+				}
+				if tc.code != "" {
+					w.WriteHeader(http.StatusConflict)
+					_, _ = io.WriteString(w, `{"code":"`+tc.code+`","message":"no"}`)
+					return true
+				}
+				f.events["s1"] = append(f.events["s1"],
+					cloudFakeEvent{2, "chat.turn_steer_failed", map[string]any{"turnId": "t1", "queuedTurnId": "t9"}, "2026-12-05T11:00:01Z"},
+					cloudFakeEvent{3, "chat.turn_steer_requested", map[string]any{"turnId": "t1", "queuedTurnId": "t9"}, "2026-12-05T11:00:02Z"})
+				if tc.event != "" {
+					f.events["s1"] = append(f.events["s1"], cloudFakeEvent{4, tc.event, map[string]any{"turnId": "t1", "queuedTurnId": "t9"}, "2026-12-05T11:00:03Z"})
+				}
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = io.WriteString(w, `{"event":{"sequence":3}}`)
+				return true
+			}
+			out, err := f.run(t, "send", "s1", "stop", "--steer")
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("send = %q, %v", out, err)
+			}
+			asked := f.find(http.MethodPost, steer)
+			if len(asked) != map[string]int{"active": 1}[tc.activity] || len(asked) == 1 && asked[0].query != "keepQuestionsOpen=true" {
+				t.Fatalf("asked for the steer with %+v", asked)
+			}
+			if tc.outcome != "queued" {
+				return
+			}
+			f.events["s1"] = nil
+			out, err = f.run(t, "send", "s1", "stop", "--steer", "--wait", "--json")
+			if err == nil || !strings.Contains(err.Error(), "do not send it again") || !strings.Contains(err.Error(), "--host cloud --org org_team`") || !strings.Contains(out, `"outcome": "queued"`) {
+				t.Fatalf("wait = %q, %v", out, err)
+			}
+		})
+	}
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	sent := false
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+		sent = sent || strings.HasSuffix(path, "/messages")
+		if !sent || r.Method != http.MethodGet {
+			return false
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"code":"RATE_LIMITED","message":"slow down"}`)
+		return true
+	}
+	if _, err := f.run(t, "send", "s1", "stop", "--steer", "--wait"); err == nil || !strings.Contains(err.Error(), "the message was sent") || !strings.Contains(err.Error(), "retry safely with --client-message-id") {
+		t.Fatalf("a failed read after the send must keep the retry handle: %v", err)
+	}
+}
+
+func TestCloudSendKeepsAnOpenQuestion(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "orchestrator", nil)
+	f.events["s1"] = []cloudFakeEvent{
+		{1, "chat.input_requested", map[string]any{"turnId": "t1", "requestId": "q1", "async": true, "message": "What first?"}, "2026-12-05T09:00:00Z"},
+		{2, "chat.turn_completed", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+	}
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(file, []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"send", "s1", "hi"}, {"send", "s1", "hi", "--steer"}, {"send", "s1", "hi", "--attach", file}} {
+		f.requests = nil
+		if _, err := f.run(t, args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/messages"); len(sent) != 1 || sent[0].query != "keepQuestionsOpen=true" {
+			t.Fatalf("%v sent %+v", args, sent)
+		}
+	}
+	for i := range 600 {
+		f.events["s1"] = append(f.events["s1"], cloudFakeEvent{int64(3 + i), "chat.assistant_delta", map[string]any{"turnId": "t2", "itemId": "a", "text": "x"}, "2026-12-05T09:00:03Z"})
+	}
+	out, err := f.run(t, "session", "answer", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "s1 asks: What first?")
+}
+
+func TestCloudSendNamesASafeRetryAfterALostReply(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "orchestrator", nil)
+	messages := "/orgs/org_team/sessions/s1/messages"
+	for _, reply := range []func(http.ResponseWriter){
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "99")
+			_, _ = io.WriteString(w, `{"event":`)
+		},
+		func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"event":`) },
+		func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) },
+	} {
+		f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+			if path != messages {
+				return false
+			}
+			reply(w)
+			return true
+		}
+		f.requests = nil
+		_, err := f.run(t, "send", "s1", "hi")
+		sent := f.find(http.MethodPost, messages)
+		if len(sent) != 1 || err == nil || !strings.Contains(err.Error(), "--steer --client-message-id "+sent[0].key+",") {
+			t.Fatalf("sent %+v, err %v", sent, err)
+		}
+	}
+	sent := f.find(http.MethodPost, messages)
+	f.extra = nil
+	if _, err := f.run(t, "send", "s1", "hi", "--steer", "--client-message-id", sent[0].key); err != nil {
+		t.Fatal(err)
+	}
+	if again := f.find(http.MethodPost, messages); len(again) != 2 || again[1].key != again[0].key || !reflect.DeepEqual(again[1].body, again[0].body) {
+		t.Fatalf("the retry must repeat the same request: %+v", again)
+	}
+}
+
+func TestCloudSessionErrorsSayWhatToDo(t *testing.T) {
+	f := newCloudFake(t)
+	f.me = `{"organizations":[{"id":"org_personal","displayName":"Me","offering":{"kind":"b2c"}},{"id":"org_team","offering":{"kind":"b2b"}}]}`
+	f.sessions["gone"] = cloudSessionJSON("gone", "p1", "orchestrator", map[string]any{"isTerminated": true})
+	f.sessions["busy"] = cloudSessionJSON("busy", "p1", "orchestrator", nil)
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+		if r.Method != http.MethodPost || strings.Contains(path, "/other/") {
+			return false
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"code":"conflict","message":"The resource conflicts with an existing record."}`)
+		return true
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"send", "gone", "hi"}, "session gone has ended; list the running ones with `ao session ls --all --host cloud --org org_team`"},
+		{[]string{"send", "busy", "hi"}, "The resource conflicts with an existing record."},
+		{[]string{"session", "get", "other"}, "session other was not found in this Orchestrator Cloud organization"},
+		{[]string{"session", "wait", "other"}, "pass --org for another of your organizations: Me (org_personal)"},
+	} {
+		if _, err := f.run(t, tc.args...); ExitCode(err) != 1 || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%v: %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}
+
 func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 	f := newCloudFake(t)
 	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
@@ -883,7 +1117,7 @@ func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 	if _, err := f.run(t, "agent", "default", "standalone", "--agent", "codex", "--model", "example"); err == nil || !strings.Contains(err.Error(), "not available on Orchestrator Cloud") {
 		t.Fatalf("agent default: %v", err)
 	}
-	if _, err := f.run(t, "spawn", "--name", "w", "--project", "p1", "--agent", "codex", "--account", "work", "--model", "example", "--effort", "high", "--skip-agent-check"); err == nil || !strings.Contains(err.Error(), "this command is not available on Orchestrator Cloud yet (POST sessions)") {
+	if _, err := f.run(t, "spawn", "--name", "w", "--project", "p1", "--agent", "codex", "--account", "work", "--model", "example", "--effort", "high", "--skip-agent-check"); err == nil || !strings.Contains(err.Error(), "--account is not available on Orchestrator Cloud") {
 		t.Fatalf("spawn: %v", err)
 	}
 	for _, r := range f.requests {
@@ -901,6 +1135,68 @@ func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 	}
 	if len(f.requests) != 0 {
 		t.Fatalf("refused commands reached Cloud: %+v", f.requests)
+	}
+}
+
+func TestCloudFolders(t *testing.T) {
+	f := newCloudFake(t)
+	old := false
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+		if !strings.Contains(path, "session-folders") {
+			return false
+		}
+		switch {
+		case old:
+			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"folders":[{"id":"fld_0123456789ab","projectId":"p1","name":"Bugs","sessionIds":["s1"],"createdBy":"user"}]}`)
+		case strings.HasSuffix(path, "/assign"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			_, _ = io.WriteString(w, `{"folder":{"id":"fld_0123456789ab","name":"Bugs","sessionIds":["s1"]},"created":true}`)
+		}
+		return true
+	}
+	if out, err := f.run(t, "folder", "create", "Bugs", "s1", "--project", "p1"); err != nil || !strings.Contains(out, `created folder "Bugs"`) {
+		t.Fatalf("create: %s, %v", out, err)
+	}
+	if out, err := f.run(t, "folder", "add", "bugs", "s2", "--project", "p1"); err != nil {
+		t.Fatalf("add: %s, %v", out, err)
+	}
+	moved := f.find(http.MethodPost, "/orgs/org_team/projects/p1/session-folders/assign")
+	if len(moved) != 1 || moved[0].body["folderId"] != "fld_0123456789ab" {
+		t.Fatalf("moved = %+v", moved)
+	}
+	if out, err := f.run(t, "spawn", "--name", "Fix", "--project", "p1", "--prompt", "fix it", "--folder", "Bugs", "--permission", "auto"); err != nil {
+		t.Fatalf("spawn: %s, %v", out, err)
+	}
+	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions"); len(sent) != 1 || sent[0].key == "" || sent[0].body["folder"] != "Bugs" || sent[0].body["approvalMode"] != "auto" || sent[0].body["kind"] != "worker" || sent[0].body["harness"] != "claude-code" {
+		t.Fatalf("spawned = %+v", sent)
+	}
+	if _, err := f.run(t, "spawn", "--name", "Fix", "--project", "p1", "--permission", "auto", "--mode", "tui"); ExitCode(err) != 2 {
+		t.Fatalf("a terminal worker took --permission auto: %v", err)
+	}
+
+	f.requests = nil
+	t.Setenv("AO_SESSION_ID", "shop-1")
+	if _, err := f.run(t, "folder", "rename", "Bugs", "Mine", "--project", "p1"); err == nil || !strings.Contains(err.Error(), "only the folders of its own project") {
+		t.Fatalf("an agent renamed a Cloud project's folder: %v", err)
+	}
+	if sent := f.find(http.MethodPatch, "/orgs/org_team/projects/p1/session-folders/fld_0123456789ab"); sent != nil {
+		t.Fatalf("an agent's change reached Cloud: %+v", sent)
+	}
+	t.Setenv("AO_SESSION_ID", "shop-1")
+	if _, err := f.run(t, "spawn", "--name", "Fix", "--project", "p1", "--prompt", "fix it", "--folder", "Mine"); err == nil || !strings.Contains(err.Error(), "only the folders of its own project") {
+		t.Fatalf("an agent's spawn made a Cloud project's folder: %v", err)
+	}
+	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions"); sent != nil {
+		t.Fatalf("an agent's spawn into a folder reached Cloud: %+v", sent)
+	}
+	t.Setenv("AO_SESSION_ID", "")
+
+	old = true
+	if out, err := f.run(t, "folder", "list", "--project", "p1"); err != nil || !strings.Contains(out, "no folders") {
+		t.Fatalf("an older control plane: %s, %v", out, err)
 	}
 }
 

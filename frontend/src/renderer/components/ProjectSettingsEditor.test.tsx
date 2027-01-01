@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { OrchestratorSwitchError } from "../lib/apply-orchestrator-selection";
 import { ProjectSettingsEditor, rebased, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
+import { AutosaveTextField } from "./settings/AutosaveTextField";
 import { TooltipProvider } from "./ui/tooltip";
 
 const initialValues: ProjectSettingsDraft = {
@@ -297,11 +299,11 @@ describe("Browser start setting", () => {
 });
 
 describe("orchestrator defaults refreshed from Chat", () => {
-	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>, onSaveState?: (state: { phase: string; dirty?: boolean }) => void, queryClient = new QueryClient(), readAt = 0) {
+	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>, onSaveState?: (state: { phase: string; dirty?: boolean }) => void, queryClient = new QueryClient(), readAt = 0, workerInstructions?: ReactNode) {
 		return <QueryClientProvider client={queryClient}><TooltipProvider>
 			<ProjectSettingsEditor initialValues={values} readAt={readAt} section="agents"
 				capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: true }}
-				details={[]} modelScope={() => ""} save={save} onSaveState={onSaveState}
+				details={[]} modelScope={() => ""} save={save} onSaveState={onSaveState} workerInstructions={workerInstructions}
 				renderAgent={({ role, value, onChange }) => <input aria-label={`${role} choice`} value={value} onChange={(event) => onChange(event.target.value)} />} />
 		</TooltipProvider></QueryClientProvider>;
 	}
@@ -471,6 +473,23 @@ describe("orchestrator defaults refreshed from Chat", () => {
 			else view.rerender(refreshedEditor({ ...initialValues, workerAgent: step.read }, save, undefined, queryClient));
 		}
 		expect(worker).toHaveValue(want);
+	});
+
+	it("keeps an outside change read while a save waits for a text field's", async () => {
+		let finish!: (stored: string) => void;
+		const saveText = () => new Promise<string>((resolve) => { finish = resolve; });
+		const field = <AutosaveTextField id="rules" draftKey="queued-save" label="Rules" value="" normalize={(text) => text} save={saveText} />;
+		const save = vi.fn().mockResolvedValue({});
+		const queryClient = new QueryClient();
+		const view = render(refreshedEditor(initialValues, save, undefined, queryClient, 0, field));
+		fireEvent.change(screen.getByLabelText("Rules"), { target: { value: "Be brief" } });
+		fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(finish).toBeDefined());
+		view.rerender(refreshedEditor({ ...initialValues, orchestratorModel: "outside-model" }, save, undefined, queryClient, 1, field));
+		expect(save).not.toHaveBeenCalled();
+		await act(async () => finish("Be brief"));
+		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ workerAgent: "goose", orchestratorModel: "outside-model" }), expect.objectContaining({ workerAgent: "codex", orchestratorModel: "outside-model" })));
 	});
 
 	it("keeps a failed change back to the old choice unsaved while no read followed the save before it", async () => {

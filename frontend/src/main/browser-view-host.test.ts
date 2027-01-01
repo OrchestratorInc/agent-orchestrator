@@ -521,12 +521,12 @@ describe("browser live stream", () => {
 		expect(debuggerSendCommand).not.toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", expect.anything());
 
 		emit("browser:setBounds", 1, { viewId, revision: 2, rect: hiddenRect, visible: false });
-		expect(debuggerSendCommand).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", {
+		await vi.waitFor(() => expect(debuggerSendCommand).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", {
 			width: 480,
 			height: 520,
 			deviceScaleFactor: 0,
 			mobile: false,
-		});
+		}));
 
 		await host.handleRemoteInput("sess-1", { kind: "pointer", phase: "down", x: 1, y: 1, button: "left" });
 		expect(webContents.sendInputEvent).toHaveBeenLastCalledWith(expect.objectContaining({ type: "mouseDown", x: 479, y: 519 }));
@@ -3530,10 +3530,10 @@ describe("browser profile partitions and replacement", () => {
 
 	// Regression, reproduced live: after a profile pick the dropdown returns
 	// focus to "Browser controls", whose tooltip raises the overlay while the
-	// replacement tabs are still reloading. The macOS surface refresh then hit
+	// replacement tabs are still reloading. A macOS surface refresh, since removed, then hit
 	// the empty activeTabId and crashed the main process ("A JavaScript error
 	// occurred in the main process: Active browser tab is unavailable").
-	it("keeps an active tab for overlay refreshes and renderer calls while a profile switch reloads tabs", async () => {
+	it("keeps an active tab for renderer calls while a profile switch reloads tabs", async () => {
 		const store = fakeBrowserProfileStore(profile, { "worker-1": profile.id });
 		let releaseReload!: () => void;
 		let replacementReloadStarted!: () => void;
@@ -3560,13 +3560,43 @@ describe("browser profile partitions and replacement", () => {
 
 		const switching = fixture.host.switchProfile(nav.viewId, null);
 		await replacementStarted;
-		expect(() => fixture.host.refreshLastFocusedPanelSurface()).not.toThrow();
 		await expect(fixture.invoke("browser:ensure", "worker-1")).resolves.toMatchObject({ viewId: nav.viewId });
-		await new Promise((resolve) => setTimeout(resolve, 0));
 		releaseReload();
 
 		await expect(switching).resolves.toMatchObject({ profileId: null, temporary: true });
-		expect(() => fixture.host.refreshLastFocusedPanelSurface()).not.toThrow();
+	});
+
+	it("keeps the old profile's page out of reach while the new profile's page loads", async () => {
+		const store = fakeBrowserProfileStore(profile, { "worker-1": profile.id });
+		let releaseReload!: () => void;
+		const reloadHeld = new Promise<void>((resolve) => {
+			releaseReload = resolve;
+		});
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost(store, false, async (viewIndex) => {
+			if (viewIndex > 0) await reloadHeld;
+		});
+		const nav = (await invoke("browser:ensure", "worker-1")) as BrowserNavState;
+		const place = (revision: number, width: number) =>
+			emit("browser:setBounds", { viewId: nav.viewId, revision, rect: { x: 24, y: 32, width, height: 420 }, visible: true });
+		place(1, 640);
+		await invoke("browser:navigate", { viewId: nav.viewId, url: "https://example.com/" });
+		const oldPage = views[0]!;
+
+		const switching = host.switchProfile(nav.viewId, null);
+		await vi.waitFor(() => expect(views).toHaveLength(2));
+		expect(oldPage.webContents.close).not.toHaveBeenCalled();
+		for (const name of ["before-mouse-event", "before-input-event"]) {
+			const event = { preventDefault: vi.fn() };
+			oldPage.listeners.get(name)?.(event as never, { type: "keyDown", key: "a" } as never);
+			expect(event.preventDefault).toHaveBeenCalled();
+		}
+		expect(debuggerCommands).toContainEqual({ method: "Input.setIgnoreInputEvents", params: { ignore: true } });
+		place(2, 500);
+		expect(oldPage.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 500 }));
+
+		releaseReload();
+		await switching;
+		expect(oldPage.webContents.close).toHaveBeenCalled();
 	});
 
 	it("does not recreate tabs after a worker is destroyed during profile replacement", async () => {
@@ -3879,42 +3909,6 @@ describe("native browser visibility", () => {
 
 		await invoke("browser:navigate", { viewId: "1:sess-1", url: "http://localhost:3000" });
 		expect(view.setVisible).toHaveBeenLastCalledWith(true);
-	});
-
-	// Regression, reported live (macOS, maximized/popped-out panel): opening a
-	// toolbar dropdown over the browser blanked the live page to black.
-	// window-composition.ts documents the same class of bug for its own shell
-	// view — re-adding a view to reorder it can leave its *previous*
-	// compositor surface on screen until a real geometry change rebuilds it.
-	// Visibility must restore on the next tick with the bounds nudge: a
-	// same-turn hide/show can coalesce into a no-op and leave the page blank
-	// for the whole overlay lifetime.
-	it("hides immediately, then restores visibility with bounds on the next tick", async () => {
-		const { emit, host, invoke, view } = setupHost();
-		await invoke("browser:ensure", "sess-1");
-		emit("browser:setBounds", 1, {
-			viewId: "1:sess-1",
-			revision: 1,
-			rect: { x: 10, y: 20, width: 320, height: 240 },
-			visible: true,
-		});
-		await invoke("browser:navigate", { viewId: "1:sess-1", url: "http://localhost:3000" });
-		view.setBounds.mockClear();
-		view.setVisible.mockClear();
-
-		host.refreshLastFocusedPanelSurface();
-		expect(view.setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 239 });
-		expect(view.setVisible.mock.calls).toEqual([[false]]);
-
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(view.setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
-		expect(view.setVisible.mock.calls).toEqual([[false], [true]]);
-	});
-
-	it("does nothing when nothing has been focused yet, or the panel is hidden", async () => {
-		const { host, view } = setupHost();
-		host.refreshLastFocusedPanelSurface();
-		expect(view.setBounds).not.toHaveBeenCalled();
 	});
 
 	it("keeps rounded native geometry across page zoom", async () => {
@@ -4967,6 +4961,28 @@ describe("agent browser runtime", () => {
 		);
 	});
 
+	it("shows a popup its page opened blank, and keeps the empty state for AO's own blank tab", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://shop.example.test/" });
+		const shown = () => views.at(-1)!.setVisible.mock.calls.at(-1)?.[0];
+		const navState = () => invoke("browser:stop", viewId) as Promise<{ url: string }>;
+
+		views[0].webContents.openWindow("about:blank");
+		await vi.waitFor(async () => expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2" }));
+		expect(await navState()).toMatchObject({ url: "about:blank" });
+		expect(await invoke("browser:getTabs", viewId)).toMatchObject({ tabs: [{ id: "t1" }, { id: "t2", blankPopup: true }] });
+		expect(shown()).toBe(true);
+
+		await invoke("browser:clear", viewId);
+		expect(await navState()).toMatchObject({ url: "" });
+
+		await invoke("browser:openTab", { viewId });
+		expect(await navState()).toMatchObject({ url: "" });
+		expect(shown()).toBe(false);
+	});
+
 	it("refuses a human pointer action while the agent's tab is behind the person's", async () => {
 		const { emit, host, invoke } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
@@ -5514,8 +5530,10 @@ describe("agent browser runtime", () => {
 		await started;
 		emit("browser:setBounds", { viewId, revision: 3, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
 
+		await vi.waitFor(() =>
+			expect(debuggerCommands).toContainEqual({ method: "Page.startScreencast", params: expect.objectContaining({ maxWidth: 32 }) }),
+		);
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
-		expect(debuggerCommands).toContainEqual({ method: "Page.startScreencast", params: expect.objectContaining({ maxWidth: 32 }) });
 		release();
 		await reading;
 	});

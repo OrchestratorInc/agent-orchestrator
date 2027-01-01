@@ -3,6 +3,7 @@
 package perplexity
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgestate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -34,6 +36,15 @@ const (
 
 	// Perplexity ignores two bare Escape bytes in one write, so each is sent as an unambiguous key code.
 	interruptKeys = "\x1b[27u\x1b[27u"
+)
+
+const (
+	metadataKeyProviderConversationID = "providerConversationId"
+	metadataKeyLatestUserPrompt       = "latestUserPrompt"
+	metadataKeyLatestAssistantUpdate  = "latestAssistantUpdate"
+	metadataKeySessionModel           = "model"
+	metadataKeySessionEffort          = "effort"
+	metadataKeyDataDir                = "dataDir"
 )
 
 // Plugin is the Perplexity adapter.
@@ -57,6 +68,7 @@ var (
 	_ ports.TurnInterruptKey                  = (*Plugin)(nil)
 	_ ports.AgentNativeSessionResolver        = (*Plugin)(nil)
 	_ ports.AgentNativeSessionTerminator      = (*Plugin)(nil)
+	_ ports.AgentInterfaceHandoff             = (*Plugin)(nil)
 	_ ports.AgentInterfaceHandoffHistoryProbe = (*Plugin)(nil)
 )
 
@@ -222,6 +234,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err != nil {
 		return nil, err
 	}
+	if err := saveLaunchSettings(cfg); err != nil {
+		return nil, errors.Errorf("perplexity: save launch settings: %w", err)
+	}
 	argv := []string{binary, "computer", "--device", "here", "--no-project"}
 	if cfg.WorkspacePath != "" {
 		argv = append(argv, "--cwd", cfg.WorkspacePath)
@@ -236,6 +251,20 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		argv = append(argv, "--prompt="+prompt)
 	}
 	return argv, nil
+}
+
+func saveLaunchSettings(cfg ports.LaunchConfig) error {
+	dataDir := cmp.Or(strings.TrimSpace(cfg.Env["AO_DATA_DIR"]), strings.TrimSpace(cfg.DataDir))
+	if cfg.SessionID == "" || dataDir == "" {
+		return nil
+	}
+	stateDir, err := chatStateDir(map[string]string{"AO_DATA_DIR": dataDir})
+	if err != nil {
+		return err
+	}
+	return bridgestate.SaveLaunchSettings(stateDir, cfg.SessionID, bridgestate.LaunchSettings{
+		Model: strings.TrimSpace(cfg.Config.Model), Effort: strings.TrimSpace(cfg.Config.Effort),
+	})
 }
 
 // GetRestoreCommand resumes the exact session. The CLI rejects new-session options here.
@@ -282,4 +311,151 @@ func (*Plugin) SessionInfo(ctx context.Context, ref ports.SessionRef) (ports.Ses
 		return ports.SessionInfo{}, false, err
 	}
 	return ports.SessionInfo{AgentSessionID: id}, true, nil
+}
+
+// NativeConversationID bridges Chat's provider id and Terminal's captured session id.
+func (p *Plugin) NativeConversationID(
+	ctx context.Context,
+	session ports.SessionRef,
+	currentMode domain.SessionMode,
+	providerConversationID string,
+) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	if currentMode == domain.SessionModeChat {
+		stateDir, err := chatStateDir(map[string]string{"AO_DATA_DIR": session.Metadata[metadataKeyDataDir]})
+		if err != nil {
+			return "", false, err
+		}
+		id, ok, err := bridgestate.NativeSessionID(stateDir, strings.TrimSpace(providerConversationID))
+		return id, ok, err
+	}
+	id := strings.TrimSpace(session.Metadata[ports.MetadataKeyAgentSessionID])
+	return id, id != "", nil
+}
+
+// PrepareInterfaceHandoffStorage prepares the bridge state for a Perplexity interface switch.
+func (p *Plugin) PrepareInterfaceHandoffStorage(
+	ctx context.Context,
+	session ports.SessionRef,
+	from, to domain.SessionMode,
+	nativeConversationID string,
+	env map[string]string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	stateDir, err := chatStateDir(env)
+	if err != nil {
+		return err
+	}
+	if from == domain.SessionModeChat && to == domain.SessionModeTUI {
+		bridgeID := strings.TrimSpace(session.Metadata[metadataKeyProviderConversationID])
+		if bridgeID == "" {
+			return nil
+		}
+		return bridgestate.CloneNativeSession(stateDir, bridgeID, nativeConversationID, session.WorkspacePath)
+	}
+	if from != domain.SessionModeTUI || to != domain.SessionModeChat {
+		return nil
+	}
+	state := bridgestate.NativeSessionState{ID: nativeConversationID, Cwd: session.WorkspacePath, NativeID: nativeConversationID}
+	saved, hasSaved, err := bridgestate.SavedNativeSessionState(stateDir, nativeConversationID, session.WorkspacePath)
+	if err != nil {
+		return err
+	}
+	if hasSaved {
+		state.NativeModel, state.NativeEffort = saved.NativeModel, saved.NativeEffort
+	} else {
+		launched, recorded, err := bridgestate.SavedLaunchSettings(stateDir, session.ID)
+		if err != nil {
+			return err
+		}
+		if !recorded {
+			launched.Model = strings.TrimSpace(session.Metadata[metadataKeySessionModel])
+			launched.Effort = strings.TrimSpace(session.Metadata[metadataKeySessionEffort])
+		}
+		state.NativeModel, state.NativeEffort = launched.Model, launched.Effort
+	}
+	rows, err := terminalTranscriptRows(env, nativeConversationID)
+	if err != nil {
+		return errors.Errorf("perplexity: read Terminal history: %w", err)
+	}
+	if len(rows) > 0 {
+		state.Transcript = rows
+		return bridgestate.PrepareNativeSessionState(stateDir, state)
+	}
+	if prompt := strings.TrimSpace(session.Metadata[metadataKeyLatestUserPrompt]); prompt != "" {
+		state.Transcript = append(state.Transcript, bridgestate.TranscriptRow{Role: "user", Text: prompt})
+	}
+	if response := strings.TrimSpace(session.Metadata[metadataKeyLatestAssistantUpdate]); response != "" {
+		state.Transcript = append(state.Transcript, bridgestate.TranscriptRow{Role: "agent", Text: response})
+	}
+	if len(state.Transcript) == 0 {
+		if !hasSaved {
+			return errors.Errorf("Perplexity has no settled Terminal checkpoint to replay in Chat")
+		}
+		state.Transcript = saved.Transcript
+	}
+	return bridgestate.PrepareNativeSessionState(stateDir, state)
+}
+
+func terminalTranscriptRows(env map[string]string, nativeID string) ([]bridgestate.TranscriptRow, error) {
+	nativeID = strings.TrimSpace(nativeID)
+	if !sessionIDPattern.MatchString(nativeID) {
+		return nil, nil
+	}
+	runtimeDir, err := perplexityRuntimeDir(env)
+	if err != nil {
+		return nil, err
+	}
+	files, err := runtimeFiles(env, "transcripts", nativeID+".jsonl")
+	if err != nil {
+		return nil, err
+	}
+	path := ""
+	var newest time.Time
+	for _, file := range files {
+		// Keeps the transcript path inside Perplexity's runtime directory.
+		if !strings.HasPrefix(file, runtimeDir) {
+			continue
+		}
+		info, statErr := os.Stat(file)
+		if statErr != nil || (path != "" && !info.ModTime().After(newest)) {
+			continue
+		}
+		path, newest = file, info.ModTime()
+	}
+	if path == "" {
+		return nil, nil
+	}
+	entries, err := readTranscript(path, 0)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]bridgestate.TranscriptRow, 0, len(entries))
+	for _, entry := range entries {
+		role := "user"
+		if entry.Assistant {
+			role = "agent"
+		}
+		rows = append(rows, bridgestate.TranscriptRow{Role: role, Text: entry.Text, ID: entry.ID})
+	}
+	return rows, nil
+}
+
+func chatStateDir(env map[string]string) (string, error) {
+	dataDir := strings.TrimSpace(env["AO_DATA_DIR"])
+	if dataDir == "" {
+		dataDir = strings.TrimSpace(os.Getenv("AO_DATA_DIR"))
+	}
+	if dataDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dataDir = filepath.Join(home, ".ao", "data")
+	}
+	return filepath.Join(dataDir, "chat-bridge", string(domain.HarnessPerplexity)), nil
 }

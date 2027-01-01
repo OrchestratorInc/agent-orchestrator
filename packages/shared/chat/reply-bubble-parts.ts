@@ -5,8 +5,8 @@
  * lines and message breaks fall between two parts.
  *
  * - A table is a part of its own, drawn as its own box.
- * - A code block is a part of its own, drawn as its own box: a short shell block
- *   as a card per command, a few lines of anything else as plain cards.
+ * - A code block is a part of its own, drawn as its own bubble: a short shell block
+ *   as a row per command, a few lines of anything else as plain rows.
  * - A heading, or a line that is only bold ("**Top issues:**"), opens a new part
  *   and keeps what follows it.
  * - A part that has grown long ends at the next plain paragraph.

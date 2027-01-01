@@ -102,6 +102,14 @@ export function writeBotSetup(botId: string, record: BotSetupRecord | undefined)
 	for (const listener of listeners) listener();
 }
 
+/** For one made on the phone or another desktop, which keeps no record here: its repos were left for later. */
+export const MADE_ELSEWHERE: BotSetupRecord = { page: true, repos: { later: true }, done: true, starting: true };
+
+/** Whether this is the empty record older versions saved for an orchestrator made elsewhere. */
+export function isUnansweredSetup(record: BotSetupRecord): boolean {
+	return Object.keys(record).length === 0;
+}
+
 /** Forgets a deleted bot's setup. */
 export function forgetBotSetup(botId: string) {
 	writeBotSetup(botId, undefined);

@@ -34,6 +34,8 @@ const (
 	// WakeAbandonAfter ends a wake whose turn never seems to end.
 	WakeAbandonAfter = 2 * time.Hour
 	maxStatusWorkers = 15
+	// maxStatusPRWatches keeps a wake short however many PRs are watched.
+	maxStatusPRWatches = 15
 )
 
 // OutcomeStore is what wake outcomes read and write.
@@ -329,10 +331,21 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 	followUps, err := o.d.Store.ListOrchestratorFollowUps(ctx, projectID)
 	if err == nil {
 		var open []string
+		prs := 0
 		for _, f := range followUps {
-			if f.Status == domain.FollowUpOpen {
-				open = append(open, "- "+followUpSummary(f))
+			if f.Status != domain.FollowUpOpen {
+				continue
 			}
+			if f.ForPR() {
+				prs++
+				if prs > maxStatusPRWatches {
+					continue
+				}
+			}
+			open = append(open, "- "+followUpSummary(f))
+		}
+		if prs > maxStatusPRWatches {
+			open = append(open, fmt.Sprintf("- and %d more PR watches (ao follow-up list)", prs-maxStatusPRWatches))
 		}
 		if len(open) > 0 {
 			lines = append(lines, "Open follow-ups:")

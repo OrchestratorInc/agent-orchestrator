@@ -391,6 +391,9 @@ async function importAutoUpdater(
   vi.doMock("./mac-differential-v2-updater", () => ({
     MacDifferentialV2Updater: class { constructor() { return autoUpdater; } },
   }));
+  vi.doMock("./verified-nsis-updater", () => ({
+    VerifiedNsisUpdater: class { constructor() { return autoUpdater; } },
+  }));
   vi.doMock("electron-updater", () => ({ autoUpdater }));
   vi.doMock("electron", () => ({
     powerMonitor,
