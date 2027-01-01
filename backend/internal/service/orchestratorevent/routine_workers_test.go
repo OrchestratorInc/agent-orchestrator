@@ -18,6 +18,7 @@ type fakeRoutineWorkers struct {
 	stopped  []domain.SessionID
 	removed  []domain.SessionID
 	startErr error
+	stopErr  error
 }
 
 func (w *fakeRoutineWorkers) Start(ctx context.Context, projectID domain.ProjectID, orchestratorID domain.SessionID, r domain.OrchestratorRoutine, _ domain.RoutineDue) (domain.SessionID, error) {
@@ -38,6 +39,9 @@ func (w *fakeRoutineWorkers) Start(ctx context.Context, projectID domain.Project
 
 func (w *fakeRoutineWorkers) Stop(ctx context.Context, id domain.SessionID) error {
 	w.stopped = append(w.stopped, id)
+	if w.stopErr != nil {
+		return w.stopErr
+	}
 	rec, _, err := w.f.store.GetSession(ctx, id)
 	if err != nil {
 		return err
@@ -318,5 +322,26 @@ func TestUnpauseWakeGoesOutWhenARoutineWorkerCannotStart(t *testing.T) {
 	f.tick(h)
 	if len(workers.started) != 1 {
 		t.Fatalf("started %v, want the routine worker on the next tick", workers.started)
+	}
+}
+
+func TestRoutineWorkerStartFailureWakesImmediately(t *testing.T) {
+	f := newFlow(t)
+	f.addWorkerRoutine("rt_brief", "Morning brief")
+	h, w := f.workerRoutineLoop()
+	f.at(h, 14, 9, 0)
+	if _, err := f.store.SetSessionProvisionState(f.ctx, w.started[0], domain.SessionProvisionFailed, "cannot open workspace", f.now); err != nil {
+		t.Fatal(err)
+	}
+	w.stopErr = errors.New("stop failed")
+	f.timerAt("fu_stop", f.now)
+	if err := h.Tick(f.ctx); err == nil {
+		t.Fatal("expected a stop failure")
+	}
+	w.stopErr = nil
+	f.at(h, 14, 9, 1)
+	f.at(h, 14, 9, 2)
+	if len(w.stopped) != 2 || len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "cannot open workspace") {
+		t.Fatalf("wakes = %+v", f.delivery.sent)
 	}
 }

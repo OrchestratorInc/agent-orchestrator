@@ -59,7 +59,7 @@ func (h *HealthLoop) workerRunning(ctx context.Context, t *tickState, id domain.
 			return false, nil
 		}
 		if rec.ProvisionState == domain.SessionProvisionFailed {
-			return false, h.workers.Stop(ctx, id)
+			return false, nil
 		}
 		latest, found, err := h.store.GetLatestReportBySession(ctx, id)
 		if err != nil {
@@ -139,6 +139,21 @@ func (h *HealthLoop) checkRoutineWorker(ctx context.Context, rec domain.SessionR
 			return h.workers.Stop(ctx, rec.ID)
 		}
 	case found && latest.State == domain.ReportDone:
+	case rec.ProvisionState == domain.SessionProvisionFailed:
+		if !h.told[rec.ID].Equal(rec.CreatedAt) {
+			event := domain.RoutineWorkerEvent(rec.ProjectID, domain.RoutineWorkerPayload{
+				SessionID: rec.ID, Name: rec.DisplayName, Reason: domain.RoutineWorkerStartFailed, Since: rec.CreatedAt, Error: rec.ProvisionError,
+			}, t.now)
+			if err := h.handle(ctx, event); err != nil {
+				return err
+			}
+			h.told[rec.ID] = rec.CreatedAt
+		}
+		if err := h.workers.Stop(ctx, rec.ID); err != nil {
+			return err
+		}
+		delete(h.told, rec.ID)
+		return nil
 	case t.now.Sub(rec.CreatedAt) >= RoutineWorkerTimeout:
 		event := domain.RoutineWorkerEvent(rec.ProjectID, domain.RoutineWorkerPayload{
 			SessionID: rec.ID, Name: rec.DisplayName, Reason: domain.RoutineWorkerTimedOut, Since: rec.CreatedAt,
