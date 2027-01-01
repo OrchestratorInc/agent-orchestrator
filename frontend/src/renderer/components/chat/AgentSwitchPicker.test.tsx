@@ -99,14 +99,16 @@ describe("AgentModelPicker", () => {
 		forgetLastModels();
 	});
 
-	it.each(["local", "cloud"] as const)("handles an explicit same-level pick in %s Chat", async (harnessView) => {
+	it.each([
+		["local", false], ["local", true], ["cloud", false], ["cloud", true],
+	] as const)("handles an explicit same-level pick in %s Chat with unverifiedEfforts=%s", async (harnessView, unverifiedEfforts) => {
 		const user = userEvent.setup();
 		const onPickEffort = vi.fn();
 		render(
 			<QueryClientProvider client={new QueryClient()}>
 				<AgentModelPicker currentHarness="codex"
 					current={{ models: [{ id: "m", label: "Model" }], modelId: "m", modelLabel: "Model",
-						efforts: [{ value: "high", label: "High" }, { value: "low", label: "Low" }], effort: "high", onPickEffort }}
+						efforts: [{ value: "high", label: "High" }, { value: "low", label: "Low" }], effort: "high", unverifiedEfforts, onPickEffort }}
 					agentSwitch={{ projectId: "p", harnessView, trackEffortPicks: harnessView === "local", onPendingChange: vi.fn() }}
 				/>
 			</QueryClientProvider>,
