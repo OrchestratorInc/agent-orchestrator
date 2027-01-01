@@ -27,16 +27,19 @@ function escapeText(text: string, escape: string, lineStart: boolean): string {
 	return written.replace(/^(\d{1,9})(?=[.)])/, "$1\\").replace(/^(?=[-+>=:#|~*])/, "\\");
 }
 
-/** Every way to write a node, the cleanest first. A character there were as many of in `old` is no news to try alone. */
+/** Every way to write a node, the cleanest first. A character there were as many of in `old` is no news to try alone, and `]` is escaped only when nothing else will do. */
 function* stylesFor(node: Node, bullet: string, file: DocFile, old?: Node): Generator<Style> {
 	const text = node.textContent;
 	const before = old?.textContent ?? "";
 	const present = SPECIAL.filter((char) => text.includes(char));
 	const added = present.filter((char) => text.split(char).length > before.split(char).length);
-	const escapes = [...new Set(["", "^", ...added, `^${present.join("")}`])];
-	for (const references of [false, true]) {
-		for (const [reuse, whole, plain] of [[file, false, false], [null, false, false], [null, true, false], [null, true, true]] as const) {
-			if (!references || !reuse) for (const escape of escapes) yield { whole, plain, reuse, references, escape, bullet };
+	const all = `^${present.join("")}`;
+	const closing = text.includes("]") ? ["]", `${all}]`] : [];
+	for (const escapes of [[...new Set(["", "^", ...added, all])], closing]) {
+		for (const references of [false, true]) {
+			for (const [reuse, whole, plain] of [[file, false, false], [null, false, false], [null, true, false], [null, true, true]] as const) {
+				if (!references || !reuse) for (const escape of escapes) yield { whole, plain, reuse, references, escape, bullet };
+			}
 		}
 	}
 }

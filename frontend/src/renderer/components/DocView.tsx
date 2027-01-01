@@ -15,7 +15,6 @@ import "./doc-editor.css";
 import { Pencil } from "@/components/app-icons";
 import { useMarkdownFontsReady } from "../hooks/useMarkdownFontsReady";
 import { useArtifactPageEdits, type ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
-import { aoBridge } from "../lib/bridge";
 import { docPlugins, placeOfPart } from "../lib/doc-commands";
 import { readDoc, type DocFile } from "../lib/doc-file";
 import { docNodeViews, type DocPart } from "../lib/doc-node-views";
@@ -110,9 +109,9 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 	const openInAppBrowser = useContext(AppBrowserLinkContext);
 	const toast = useCallback((title: string, body?: string) => useUiStore.getState().showGlobalToast(title, body, "error"), []);
 	// The editor outlives each render: what it calls is read when it is called.
-	const { change, discardUnsaved, keepUnsaved, registerHandover, settled } = edits;
-	const latest = useRef({ change, discardUnsaved, keepUnsaved, draw, onUnsaved, openInAppBrowser, t, toast });
-	latest.current = { change, discardUnsaved, keepUnsaved, draw, onUnsaved, openInAppBrowser, t, toast };
+	const { change, discardUnsaved, keepUnsaved, registerHandover, settled, tellLost } = edits;
+	const latest = useRef({ change, discardUnsaved, keepUnsaved, draw, onUnsaved, openInAppBrowser, t, tellLost, toast });
+	latest.current = { change, discardUnsaved, keepUnsaved, draw, onUnsaved, openInAppBrowser, t, tellLost, toast };
 	const [parts, setParts] = useState<ReadonlyMap<HTMLElement, DocPart>>(new Map());
 	// Drawn anew only for someone else's version, which may have come with new pictures: each save here would make them blink.
 	const [drawn, setDrawn] = useState({ draw, footnotes: [] as DocFile["footnotes"], addresses: "" });
@@ -121,13 +120,9 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		change: (change) => latest.current.change(change),
 		onAtRisk: () => latest.current.keepUnsaved(),
 		onLost: (text) => {
-			const { t: say } = latest.current;
-			useUiStore.getState().showGlobalToast(say("artifacts.editText.failed"), say("artifacts.docs.lostDetail"), {
-				action: { label: say("artifacts.docs.copyText"), run: () => void aoBridge.clipboard.writeText(text).then(latest.current.discardUnsaved) },
-				durationMs: 0,
-				onDismiss: latest.current.discardUnsaved,
-				tone: "error",
-			});
+			const { discardUnsaved: discard, t: say, tellLost: tell } = latest.current;
+			if (text) tell(say("artifacts.editText.failed"), say("artifacts.docs.lostDetail"), text);
+			else discard();
 		},
 		onState: setState,
 		onBothKept: () => useUiStore.getState().showGlobalToast(latest.current.t("artifacts.docs.bothKept"), latest.current.t("artifacts.docs.bothKeptDetail")),
@@ -326,17 +321,12 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 		if (kind === "html") return markdown;
 		if (kind === "footnoteReference") {
 			const label = footnoteLabel(markdown);
-			const target = `user-content-fn-${encodeURIComponent(label)}`;
 			return (
 				<sup>
 					<a
 						data-footnote={label}
 						data-footnote-ref=""
-						href={`#${target}`}
-						onClick={(event) => {
-							event.preventDefault();
-							if (hostRef.current) scrollToPart(hostRef.current, target);
-						}}
+						href={`#user-content-fn-${encodeURIComponent(label)}`}
 					>
 						{labels.indexOf(label) + 1}
 					</a>
@@ -370,7 +360,16 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 
 	return (
 		<MediaGalleryProvider>
-			<div className="relative pb-24">
+			<div
+				className="relative pb-24"
+				onClick={(event) => {
+					// In the text itself the editor opens a link; this is for what is drawn in or under it.
+					const link = event.target instanceof Element ? event.target.closest('[data-part] a[href^="#"], .doc-footnotes a[href^="#"]') : null;
+					if (!link || !hostRef.current) return;
+					event.preventDefault();
+					scrollToPart(hostRef.current, link.getAttribute("href")!.slice(1));
+				}}
+			>
 				<div ref={hostRef} />
 				{notes ? (
 					<div

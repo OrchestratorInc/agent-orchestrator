@@ -46,7 +46,7 @@ describe("docEngine", () => {
 
 	it("saves what was typed during a save when the document closes, also after that save fails", () => {
 		for (const fails of [false, true]) {
-			const { asked, engine, file, finish, onLost, session, type } = openFile("One\n");
+			const { asked, engine, file, finish, onAtRisk, onLost, session, type } = openFile("One\n");
 			type(" two");
 			vi.advanceTimersByTime(800);
 			const [change] = asked;
@@ -59,6 +59,7 @@ describe("docEngine", () => {
 				file.source = saving;
 				change!.onSaved!();
 			}
+			expect(onAtRisk).toHaveBeenCalledOnce();
 			vi.advanceTimersByTime(1000);
 			finish();
 			expect(file.source).toBe("One two three\n");
@@ -66,15 +67,16 @@ describe("docEngine", () => {
 		}
 	});
 
-	it("hands over the text of a closed document that cannot be saved", () => {
+	it("hands over the text and pictures of a closed document that cannot be saved", () => {
 		const { asked, engine, finish, onLost, session, type } = openFile("One\n");
 		type(" two");
+		engine.dispatch(session, session.state.tr.insert(session.state.doc.content.size, docOf(readDoc("![a](b.png)\n")!).content));
 		engine.close(session);
 		while (asked.length) {
 			finish(true);
 			vi.advanceTimersByTime(30_000);
 		}
-		expect(onLost).toHaveBeenCalledExactlyOnceWith("One two");
+		expect(onLost).toHaveBeenCalledExactlyOnceWith("One two\n\n![a](b.png)");
 	});
 
 	it("keeps the window asking while a closed document tries a failed save again", () => {

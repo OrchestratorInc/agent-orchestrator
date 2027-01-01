@@ -21,11 +21,11 @@ export function pastedText(text: string, _context?: ResolvedPos, plain = false):
 /** Tags that say what the text is, as an editor's coloured lines do not. */
 const MEANT = /<(?:h[1-6]|[uo]l|table|blockquote|pre|strong|b|em|i|s|del|a|code|img)\b|data-pm-slice/i;
 
-/** An address pasted over words links them, and text only styled on the clipboard is read as Markdown. */
-export function pastedMarkdown(view: EditorView, event: ClipboardEvent): boolean {
+/** An address pasted over words links them, and text only styled on the clipboard is read as Markdown. Neither when it is pasted as plain text. */
+export function pastedMarkdown(view: EditorView, event: ClipboardEvent, _slice: Slice, plain: boolean): boolean {
 	const text = event.clipboardData?.getData("text/plain") ?? "";
 	const { $from, $to, empty } = view.state.selection;
-	if (!text || $from.parent.type.spec.code) return false;
+	if (plain || !text || $from.parent.type.spec.code) return false;
 	const address = !empty && $from.sameParent($to) && /^(https?:\/\/|mailto:)/i.test(text.trim()) ? linkAddress(text) : null;
 	if (address) return linkCommand(address)(view.state, view.dispatch);
 	const html = event.clipboardData?.getData("text/html") ?? "";

@@ -5,7 +5,7 @@ import { MAX_ARTIFACT_TEXT_BYTES } from "./artifacts";
 import { canonicalBlocks, childrenOf, misplacedMarks, nodeKey, placeOf, rawKey, readDoc, type DocFile } from "./doc-file";
 import { mergeDoc } from "./doc-merge";
 import { docSchema } from "./doc-schema";
-import { writeWhatFits, type WrittenDoc } from "./doc-write";
+import { imageMarkdown, writeWhatFits, type WrittenDoc } from "./doc-write";
 
 /** Typing is saved once it pauses, and at least this often while it does not. */
 const SAVE_PAUSE_MS = 800;
@@ -54,7 +54,7 @@ export type DocHost = {
 	onTrouble: (trouble: DocTrouble) => void;
 	/** Text of the open document may not reach the file: close and quit must ask, until a save succeeds or it is typed back. */
 	onAtRisk: () => void;
-	/** The document is closed and this text of it could not be saved. */
+	/** The document is closed and this text of it could not be saved: empty when only something taken out was not. */
 	onLost: (text: string) => void;
 };
 
@@ -88,6 +88,9 @@ export function isUnsaved(session: DocSession): boolean {
 /** Whether a block of the document is not in the file as it shows. */
 export const isMarked = ({ left, stands }: DocSession, block: Node): boolean => (left.size > 0 || stands.size > 0) && (left.has(nodeKey(block)) || stands.has(nodeKey(block)));
 
+/** What a picture or a part only drawn has in the file, in place of the text it has none of. */
+const leafSource = (leaf: Node): string => (leaf.type === docSchema.nodes.image ? imageMarkdown(leaf, true) : (leaf.attrs.markdown as string | undefined) ?? "\n");
+
 /** A file over this size could be written, but never edited again. */
 const isTooBig = (source: string) => source.length > MAX_ARTIFACT_TEXT_BYTES || new TextEncoder().encode(source).length > MAX_ARTIFACT_TEXT_BYTES;
 
@@ -118,6 +121,7 @@ export function docEngine(host: DocHost) {
 			else host.onAtRisk();
 			return;
 		}
+		if (session.closed) host.onAtRisk();
 		session.unsavedSince ||= performance.now();
 		const wait = Math.min(SAVE_PAUSE_MS, session.unsavedSince + SAVE_AT_LEAST_MS - performance.now());
 		later(session, session.closed ? 0 : Math.max(0, wait));
@@ -125,8 +129,8 @@ export function docEngine(host: DocHost) {
 	/** Hands over what is only in a document that is closed. */
 	const lose = (session: DocSession) => {
 		const saved = new Set(session.base.keys);
-		const text = blocksOf(session).filter((node) => !saved.has(rawKey(node))).map((node) => node.textBetween(0, node.content.size, "\n", "\n")).filter((each) => each.trim()).join("\n\n");
-		if (text) host.onLost(text);
+		const text = blocksOf(session).filter((node) => !saved.has(rawKey(node))).map((node) => (node.isLeaf ? leafSource(node) : node.textBetween(0, node.content.size, "\n", leafSource))).filter((each) => each.trim()).join("\n\n");
+		host.onLost(text);
 	};
 	/** Brings a newer version of the file into the open document. False when it is none, or does not fit what was typed. */
 	const takeIn = (session: DocSession, source: string): boolean => {

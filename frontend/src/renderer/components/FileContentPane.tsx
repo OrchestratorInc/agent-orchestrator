@@ -651,7 +651,9 @@ export function FileContentPane({
 		if (writesDocument) {
 			// The source opens with what was just typed in the document.
 			if (!(await documentView.settle())) return;
-			current = (await query.refetch()).data ?? detail;
+			const saved = await query.refetch();
+			if (saved.isError || !saved.data) return useUiStore.getState().showGlobalToast(t("files.error.loadArtifact"), undefined, "error");
+			current = saved.data;
 		}
 		setMode("file");
 		if (source.kind !== "memory") {

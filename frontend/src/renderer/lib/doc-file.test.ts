@@ -112,6 +112,7 @@ describe("writeDoc", () => {
 			expect(source.startsWith(page.slice(0, page.indexOf("End")))).toBe(true);
 		}
 		expect(edited("End", "snake_case * 2")).toBe(page.replace("End", "snake_case * 2"));
+		expect(edited("e n", "e n]")).toBe(page.replace("the notes", "the n\\]otes"));
 	});
 
 	it("writes bold, italic and struck words that touch a letter outside in a way that is read back", () => {
