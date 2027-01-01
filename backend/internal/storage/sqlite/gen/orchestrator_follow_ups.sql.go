@@ -1017,6 +1017,7 @@ WHERE orchestrator_follow_ups.project_id = ?1 AND orchestrator_follow_ups.status
       SELECT 1 FROM orchestrator_follow_ups AS o
       WHERE o.project_id = orchestrator_follow_ups.project_id AND o.status = 'open' AND o.target_kind = 'pr'
         AND o.match_event = orchestrator_follow_ups.match_event AND lower(o.related_ref) = lower(orchestrator_follow_ups.related_ref)
+        AND (o.match_event <> 'needs_user' OR o.requested_by = 'orchestrator')
   )
 `
 

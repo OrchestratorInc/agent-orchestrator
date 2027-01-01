@@ -18,6 +18,8 @@ type ObjectiveSetup struct {
 	Routines  []OrchestratorRoutine `json:"routines,omitempty"`
 	// WatchesEndedAt is when the PR watches set for it were canceled, zero while they are still on.
 	WatchesEndedAt time.Time `json:"watchesEndedAt,omitzero"`
+	// RoutinesEnded means clearing the objective removed Routines; otherwise one that is gone was removed by someone.
+	RoutinesEnded bool `json:"routinesEnded,omitempty"`
 }
 
 // ObjectiveReview is a change of objective the orchestrator has not been told of yet.
@@ -36,16 +38,18 @@ func (i *OrchestratorIdentity) PendingObjectiveReview() *ObjectiveReview {
 	return i.ObjectiveReview
 }
 
-// ObjectiveReviewTold records that the orchestrator was told of an objective. An edit made since then stays pending.
-func (i *OrchestratorIdentity) ObjectiveReviewTold(objective string) {
-	if i.ObjectiveReview == nil {
-		return
-	}
+// ObjectiveReviewTold records that the orchestrator was told of an objective. An edit made since then, also one back to
+// what it knew before, is still to be told.
+func (i *OrchestratorIdentity) ObjectiveReviewTold(objective string, now time.Time) {
 	if i.Objective == objective {
 		i.ObjectiveReview = nil
 		return
 	}
-	i.ObjectiveReview = &ObjectiveReview{From: objective, At: i.ObjectiveReview.At}
+	at := now.UTC()
+	if i.ObjectiveReview != nil {
+		at = i.ObjectiveReview.At
+	}
+	i.ObjectiveReview = &ObjectiveReview{From: objective, At: at}
 }
 
 // OrchestratorIdentityEdit changes the fields of an orchestrator's identity that are set.
@@ -134,6 +138,10 @@ func (cfg *ProjectConfig) changeObjective(objective, template string, now time.T
 			Objective: before, Template: i.ObjectiveTemplate, Rules: i.ObjectiveRules, PRWatch: i.PRWatch,
 			Routines: cfg.objectiveRoutines(),
 		}
+	} else if before != "" && earlier != nil && earlier.Objective == i.ObjectiveRulesFor {
+		kept := *earlier
+		kept.Routines = cfg.objectiveRoutines()
+		i.PreviousSetup, earlier = &kept, &kept
 	}
 	i.Objective = objective
 	if objective != before {
@@ -143,12 +151,17 @@ func (cfg *ProjectConfig) changeObjective(objective, template string, now time.T
 	case objective == "":
 		i.ObjectiveTemplate, i.ObjectiveRules, i.ObjectiveRulesFor, i.PRWatch = "", "", "", false
 		cfg.setObjectiveRoutines(nil)
+		if i.PreviousSetup != nil && before != "" {
+			kept := *i.PreviousSetup
+			kept.RoutinesEnded = true
+			i.PreviousSetup = &kept
+		}
 	case earlier != nil && earlier.Objective == objective && (!ready || template == earlier.Template):
 		if i.PreviousSetup == earlier {
 			i.PreviousSetup = nil
 		}
 		i.ObjectiveTemplate, i.ObjectiveRules, i.ObjectiveRulesFor, i.PRWatch = earlier.Template, earlier.Rules, "", earlier.PRWatch
-		cfg.setObjectiveRoutines(earlier.Routines)
+		cfg.restoreObjectiveRoutines(*earlier)
 		return earlier.WatchesEndedAt
 	case ready:
 		i.ObjectiveTemplate, i.ObjectiveRules, i.ObjectiveRulesFor = template, rules, ""
@@ -195,18 +208,24 @@ func (cfg *ProjectConfig) objectiveRoutines() []OrchestratorRoutine {
 	return slices.DeleteFunc(slices.Clone(cfg.Routines), func(r OrchestratorRoutine) bool { return !r.ObjectiveManaged })
 }
 
-// setObjectiveRoutines replaces the objective's routines. One paused or resumed meanwhile stays so.
-func (cfg *ProjectConfig) setObjectiveRoutines(routines []OrchestratorRoutine) {
-	now := map[string]OrchestratorRoutine{}
-	for _, r := range cfg.objectiveRoutines() {
-		now[r.ID] = r
-	}
-	routines = slices.Clone(routines)
-	for i, r := range routines {
-		if current, ok := now[r.ID]; ok {
-			routines[i].Paused, routines[i].ResumedAt = current.Paused, current.ResumedAt
+// restoreObjectiveRoutines brings an earlier setup's routines back. Ones still here keep the time and pause they have
+// now, and ones removed meanwhile stay removed.
+func (cfg *ProjectConfig) restoreObjectiveRoutines(setup ObjectiveSetup) {
+	routines := slices.Clone(setup.Routines)
+	if !setup.RoutinesEnded {
+		current := cfg.objectiveRoutines()
+		routines = routines[:min(len(routines), len(current))]
+		for i, r := range routines {
+			routines[i] = current[i]
+			routines[i].Name, routines[i].DeliversDigest = r.Name, r.DeliversDigest
 		}
 	}
+	cfg.setObjectiveRoutines(routines)
+	cfg.UseCurrentObjectiveText()
+}
+
+// setObjectiveRoutines replaces the objective's routines.
+func (cfg *ProjectConfig) setObjectiveRoutines(routines []OrchestratorRoutine) {
 	cfg.Routines = append(slices.DeleteFunc(slices.Clone(cfg.Routines), func(r OrchestratorRoutine) bool { return r.ObjectiveManaged }), routines...)
 }
 
@@ -228,15 +247,23 @@ func (cfg *ProjectConfig) useObjectiveRoutine(first bool, now time.Time) {
 	cfg.UseCurrentObjectiveText()
 }
 
+// setupTemplate is the ready objective the setup in force came from, which may be for an earlier objective.
+func (i *OrchestratorIdentity) setupTemplate() string {
+	if previous := i.PreviousSetup; i.ObjectiveRulesFor != "" && previous != nil && previous.Objective == i.ObjectiveRulesFor {
+		return previous.Template
+	}
+	return i.ObjectiveTemplate
+}
+
 // UseCurrentObjectiveText gives the objective's routines, and the parts of its rules Orchestrator wrote, this version's
-// text: a stored config keeps the one of the version that made it.
+// text: a stored config keeps the one of the version that made it. An instruction someone wrote stays.
 func (cfg *ProjectConfig) UseCurrentObjectiveText() {
 	if cfg.Identity != nil {
 		cfg.Identity.ObjectiveRules = orchestratorv2.CurrentRules(cfg.Identity.ObjectiveRules)
 	}
 	for i := range cfg.Routines {
 		r := &cfg.Routines[i]
-		if !r.ObjectiveManaged {
+		if !r.ObjectiveManaged || !orchestratorv2.IsStarterInstruction(r.Instruction) {
 			continue
 		}
 		r.OnlyIfChanged = nil
@@ -246,7 +273,7 @@ func (cfg *ProjectConfig) UseCurrentObjectiveText() {
 		}
 		r.Instruction = orchestratorv2.MorningBriefInstruction
 		if cfg.Identity != nil {
-			if brief, ok := orchestratorv2.TemplateBrief(cfg.Identity.ObjectiveTemplate); ok {
+			if brief, ok := orchestratorv2.TemplateBrief(cfg.Identity.setupTemplate()); ok {
 				r.Instruction = brief
 			}
 		}

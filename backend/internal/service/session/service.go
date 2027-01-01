@@ -248,6 +248,8 @@ type Service struct {
 	orchestratorMode func(context.Context) domain.OrchestratorMode
 	// greetedInV2 holds the projects greeted since V2 was last turned on, so a move to V2 greets once.
 	greetedInV2 sync.Map
+	// greeting holds the projects whose first greeting, which covers a changed objective, is on its way.
+	greeting sync.Map
 	// objectiveReviewReady has the health loop tell a returning orchestrator of its changed objective.
 	objectiveReviewReady atomic.Pointer[func()]
 	// v2MarkMu keeps a move that ends and a page that opens from both writing the "V1 → V2" line.

@@ -149,3 +149,19 @@ func TestAnUndoneChangeIsNotTold(t *testing.T) {
 	r.objective("Review PRs")
 	r.tick(time.Hour, 0, "back to what it knew")
 }
+
+func TestANoteWhoseTurnFailedIsTriedAgainLater(t *testing.T) {
+	r := newObjectiveRig(t)
+	r.objective("Merge green PRs")
+	r.refuse = domain.ErrNoteTurnFailed
+	r.tick(time.Minute, 0, "its turn failed")
+	r.refuse = nil
+	r.tick(2*time.Minute, 0, "right after")
+	r.tick(time.Minute+objectiveFailedRetry, 1, "later")
+	r.objective("Cut costs")
+	r.refuse = domain.ErrNoteTurnFailed
+	r.tick(time.Hour, 1, "its turn failed again")
+	r.refuse = nil
+	r.objective("Cut cloud costs")
+	r.tick(time.Hour, 2, "a newer edit")
+}

@@ -343,10 +343,10 @@ func TestPRWatchBudgetAndPagination(t *testing.T) {
 	f.pass(0)
 	f.pass(Interval)
 	ref, _ := domain.ParsePRWatchRef(key)
-	if baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits); err != nil || baseline != "" {
-		t.Fatalf("baseline beyond budget = %q, %v; want the watch set without one", baseline, err)
+	if baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits); err != nil || !strings.Contains(baseline, `"head":"a"`) {
+		t.Fatalf("baseline beyond budget = %q, %v; want the PR read all the same", baseline, err)
 	}
-	if len(f.provider.batches) != 1 || f.provider.threadReads != 1 || f.matched != 0 {
+	if len(f.provider.batches) != 2 || f.provider.threadReads != 1 || f.matched != 0 {
 		t.Fatal("budget exceeded or partial result matched")
 	}
 	f.provider.allowance.Limit = 5000

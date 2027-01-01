@@ -151,7 +151,8 @@ func lookEvery(n int) time.Duration {
 	return max(Interval, time.Duration(n)*intervalPerPR)
 }
 
-// Baseline snapshots change-sensitive fields before a watch is accepted, or nothing while the allowance is used up. For an addressed watch it also reads the first
+// Baseline snapshots change-sensitive fields before a watch is accepted, also past watching's own share of the allowance:
+// without it a change before the first look would be missed. For an addressed watch it also reads the first
 // page of review threads, so comments the user just left count even if the author answers them before the first look.
 func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event domain.FollowUpEvent) (string, error) {
 	now := w.d.Now().UTC()
@@ -165,12 +166,8 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event dom
 			return string(data), err
 		}
 	}
-	if w.d.Enabled != nil && !w.d.Enabled(ctx) {
-		return "", errors.New("PR watching is off")
-	}
-	if !w.allowed(ctx, now, 1) {
-		// The watch then compares with what its first look finds.
-		return "", ctx.Err()
+	if !w.open(ctx, now) {
+		return "", errors.New("PR watching is temporarily paused")
 	}
 	ctx, cancel := context.WithTimeout(ctx, passTimeout)
 	defer cancel()
@@ -200,14 +197,23 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event dom
 	return string(data), err
 }
 
+// open reports whether watching may ask GitHub at all now.
+func (w *Watcher) open(ctx context.Context, now time.Time) bool {
+	w.budgetMu.Lock()
+	paused := now.Before(w.pausedUntil)
+	w.budgetMu.Unlock()
+	return ctx.Err() == nil && !paused && (w.d.Enabled == nil || w.d.Enabled(ctx)) && (w.d.WorkersLimited == nil || !w.d.WorkersLimited())
+}
+
+// allowed reports whether cost more requests stay within watching's share of the allowance.
 func (w *Watcher) allowed(ctx context.Context, now time.Time, cost int) bool {
 	w.budgetMu.Lock()
 	if now.Sub(w.spentSince) >= time.Hour {
 		w.spent, w.spentSince = 0, now
 	}
-	inBudget := !now.Before(w.pausedUntil) && (w.limit == 0 || w.spent+cost <= w.limit/budgetShare)
+	inBudget := w.limit == 0 || w.spent+cost <= w.limit/budgetShare
 	w.budgetMu.Unlock()
-	return ctx.Err() == nil && inBudget && (w.d.Enabled == nil || w.d.Enabled(ctx)) && (w.d.WorkersLimited == nil || !w.d.WorkersLimited())
+	return inBudget && w.open(ctx, now)
 }
 
 // Pass judges every watch on a PR a worker tracks, then asks GitHub about the other PRs whose turn it is, at most one

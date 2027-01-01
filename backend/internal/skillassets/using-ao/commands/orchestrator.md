@@ -68,8 +68,10 @@ those the user asked for stay until you cancel them.
 
 The objective's daily check tells the user each day whether the objective is
 met, yes or not yet, and what is left. `--morning-brief on` adds one at 9 am when
-there is none; off removes it and keeps the user's own routines. If the user
-wants it at another time, paused or gone, do that with `ao orchestrator routine`.
+there is none; off removes only the brief, and an objective the user wrote then
+goes back to the daily progress check. The user's own routines stay. If the user
+wants the daily check at another time, paused or gone, do that with
+`ao orchestrator routine`.
 
 Pass the whole text of the rules; an empty string clears them, and the
 orchestrator then writes its own. When the user changes the objective, the rules,

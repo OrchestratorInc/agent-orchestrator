@@ -241,14 +241,22 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 	if first {
 		text = orchestratorGreetingPrompt(project)
 		if teller, ok := s.store.(objectiveReviewTeller); ok && review != nil {
-			if err := teller.ObjectiveReviewTold(ctx, project.ID, project.Config.Identity.Objective); err != nil && s.logger != nil {
-				s.logger.Warn("session: record the objective a greeting covers", "projectID", project.ID, "error", err)
-			}
+			s.greeting.Store(project.ID, true)
+			s.sendOrchestratorNote(ctx, project.ID, sess.ID, text, clientMessageID, func(ctx context.Context, sent error) {
+				defer s.greeting.Delete(project.ID)
+				if sent != nil {
+					return
+				}
+				if err := teller.ObjectiveReviewTold(ctx, project.ID, project.Config.Identity.Objective); err != nil && s.logger != nil {
+					s.logger.Warn("session: record the objective a greeting covers", "projectID", project.ID, "error", err)
+				}
+			})
+			return
 		}
 	} else {
 		clientMessageID += ":" + uuid.NewString()
 	}
-	s.sendOrchestratorNote(ctx, project.ID, sess.ID, text, clientMessageID)
+	s.sendOrchestratorNote(ctx, project.ID, sess.ID, text, clientMessageID, nil)
 }
 
 // objectiveReviewTeller records which objective an orchestrator was told of.
@@ -261,25 +269,42 @@ func (s *Service) OnObjectiveReviewReady(fn func()) {
 	s.objectiveReviewReady.Store(&fn)
 }
 
-// SendObjectiveReview sends the hidden note about a change of objective. A retry with the same key asks once.
+// SendObjectiveReview sends the hidden note about a change of objective. A retry with the same key asks once, unless the
+// turn of the one before failed.
 func (s *Service) SendObjectiveReview(ctx context.Context, project domain.ProjectID, id domain.SessionID, text, key string) error {
 	sender, ok := s.manager.(clientMessageSender)
 	if !ok {
 		return errors.New("this session manager cannot send a note once")
 	}
-	err := sender.SendWithClientMessageID(ctx, id, text, OrchestratorGreetingMessagePrefix+string(project)+":objective:"+key)
-	if errors.Is(err, domain.ErrClientMessageConflict) {
+	if _, greeting := s.greeting.Load(string(project)); greeting {
+		return errors.New("its first greeting is on the way")
+	}
+	messageID := OrchestratorGreetingMessagePrefix + string(project) + ":objective:" + key
+	note, err := s.openingNote(ctx, id, messageID)
+	if err != nil || note.Sent {
+		return err
+	}
+	err = sender.SendWithClientMessageID(ctx, id, text, note.MessageID)
+	if err == nil || errors.Is(err, domain.ErrClientMessageConflict) {
 		return nil
+	}
+	if after, lookErr := s.openingNote(ctx, id, messageID); lookErr == nil && after.MessageID != note.MessageID {
+		return errors.Errorf("%w: %w", domain.ErrNoteTurnFailed, err)
 	}
 	return err
 }
 
-// sendOrchestratorNote sends a hidden note in the background, once the orchestrator's chat is up.
-func (s *Service) sendOrchestratorNote(ctx context.Context, projectID string, id domain.SessionID, text, clientMessageID string) {
+// sendOrchestratorNote sends a hidden note in the background, once the orchestrator's chat is up, and tells then, if any,
+// how that went.
+func (s *Service) sendOrchestratorNote(ctx context.Context, projectID string, id domain.SessionID, text, clientMessageID string, then func(context.Context, error)) {
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
 		defer cancel()
-		if err := s.deliverOrchestratorNote(bg, id, text, clientMessageID); err != nil && s.logger != nil {
+		err := s.deliverOrchestratorNote(bg, id, text, clientMessageID)
+		if then != nil {
+			then(bg, err)
+		}
+		if err != nil && s.logger != nil {
 			s.logger.Warn("session: greet new orchestrator", "projectID", projectID, "sessionID", id, "error", err)
 		}
 	}()

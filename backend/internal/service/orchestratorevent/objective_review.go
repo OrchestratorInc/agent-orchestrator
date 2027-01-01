@@ -19,6 +19,8 @@ const (
 	// objectiveRetryFor it waits for the next regular pass.
 	objectiveRetry    = 5 * time.Second
 	objectiveRetryFor = 2 * time.Minute
+	// objectiveFailedRetry is the wait after a note whose turn failed, each of which the user sees in the chat.
+	objectiveFailedRetry = 10 * time.Minute
 )
 
 // ObjectiveReviewDeps are what ObjectiveReviews works with.
@@ -38,6 +40,12 @@ type ObjectiveReviewDeps struct {
 type ObjectiveReviews struct {
 	d    ObjectiveReviewDeps
 	next time.Time
+	// failed is when each project's note whose turn failed is tried again.
+	failed map[string]failedReview
+}
+
+type failedReview struct {
+	of, again time.Time
 }
 
 // NewObjectiveReviews constructs ObjectiveReviews.
@@ -45,7 +53,7 @@ func NewObjectiveReviews(d ObjectiveReviewDeps) *ObjectiveReviews {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &ObjectiveReviews{d: d}
+	return &ObjectiveReviews{d: d, failed: map[string]failedReview{}}
 }
 
 // NextDue is when a changed objective has settled or a failed note is tried again, or zero.
@@ -72,17 +80,26 @@ func (o *ObjectiveReviews) HealthTick(ctx context.Context, projects []domain.Pro
 			o.lookAgain(due)
 			continue
 		}
+		if failed := o.failed[project.ID]; failed.of.Equal(review.At) && failed.again.After(now) {
+			o.lookAgain(failed.again)
+			continue
+		}
 		text := orchestratorv2.ObjectiveReview(orchestratorv2.ObjectiveReviewInput{
 			ID: project.ID, Objective: identity.Objective, Was: review.From,
 			Ready: identity.ObjectiveRules != "" && identity.ObjectiveRulesFor == "",
 		})
 		if err := o.d.Send(ctx, domain.ProjectID(project.ID), orchestrator, text, strconv.FormatInt(review.At.UnixNano(), 10)); err != nil {
 			o.d.Logger.Info("orchestrator could not be told of its changed objective yet", "projectID", project.ID, "error", err)
-			if now.Sub(review.At) < objectiveRetryFor {
+			if errors.Is(err, domain.ErrNoteTurnFailed) {
+				o.failed[project.ID] = failedReview{of: review.At, again: now.Add(objectiveFailedRetry)}
+			} else if now.Sub(review.At) < objectiveRetryFor {
 				o.lookAgain(now.Add(objectiveRetry))
 			}
 			continue
 		}
+		delete(o.failed, project.ID)
+		// An edit may have landed while it was being told.
+		o.lookAgain(now.Add(ObjectiveSettle))
 		if err := o.d.Store.ObjectiveReviewTold(ctx, project.ID, identity.Objective); err != nil {
 			errs = append(errs, errors.Errorf("project %s objective: %w", project.ID, err))
 		}

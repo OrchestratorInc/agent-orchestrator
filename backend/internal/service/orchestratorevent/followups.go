@@ -230,14 +230,15 @@ func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollow
 	return nil
 }
 
-// lastReportedCI is what this orchestrator's last ended CI watch on the PR saw, so a new one does not report it again.
+// lastReportedCI is what this orchestrator's last ended CI watch on the PR told it, so a new one does not report it again.
 func (s *FollowUps) lastReportedCI(ctx context.Context, projectID domain.ProjectID, ref domain.PRWatchRef) (string, error) {
 	all, err := s.store.ListOrchestratorFollowUps(ctx, projectID)
 	if err != nil {
 		return "", err
 	}
 	for _, old := range slices.Backward(all) {
-		if old.Status == domain.FollowUpOpen || old.MatchEvent != domain.PRWatchCIFinished {
+		untold := old.Status != domain.FollowUpFired && old.Outcome != ""
+		if old.Status == domain.FollowUpOpen || old.MatchEvent != domain.PRWatchCIFinished || untold {
 			continue
 		}
 		if watched, ok := domain.ParsePRWatchRef(old.RelatedRef); ok && watched.Key() == ref.Key() {

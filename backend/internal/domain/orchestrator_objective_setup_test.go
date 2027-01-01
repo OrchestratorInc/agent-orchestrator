@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 func TestAChangedObjectiveKeepsItsSetupUntilItIsReplaced(t *testing.T) {
@@ -25,7 +27,7 @@ func TestAChangedObjectiveKeepsItsSetupUntilItIsReplaced(t *testing.T) {
 	if review := cfg.Identity.PendingObjectiveReview(); review == nil || review.From != "" {
 		t.Fatalf("review of a first objective = %+v", review)
 	}
-	cfg.Identity.ObjectiveReviewTold("A")
+	cfg.Identity.ObjectiveReviewTold("A", now)
 	edit(OrchestratorIdentityEdit{ObjectiveRules: new("- a")})
 	check := daily()
 
@@ -46,13 +48,13 @@ func TestAChangedObjectiveKeepsItsSetupUntilItIsReplaced(t *testing.T) {
 	}
 
 	edit(OrchestratorIdentityEdit{Objective: new("B")})
-	cfg.Identity.ObjectiveReviewTold("B")
+	cfg.Identity.ObjectiveReviewTold("B", now)
 	if got = edit(OrchestratorIdentityEdit{ObjectiveRules: new("- b"), PRWatch: new(false)}); got.ObjectiveRulesFor != "" {
 		t.Fatalf("after B's rules were saved = %+v", got)
 	}
 	// A wording edit: the same rules saved again count for the new text.
 	edit(OrchestratorIdentityEdit{Objective: new("B, please")})
-	cfg.Identity.ObjectiveReviewTold("B, please")
+	cfg.Identity.ObjectiveReviewTold("B, please", now)
 	if got = edit(OrchestratorIdentityEdit{ObjectiveRules: new("- b")}); got.ObjectiveRules != "- b" || got.ObjectiveRulesFor != "" {
 		t.Fatalf("after the same rules were saved for the new wording = %+v", got)
 	}
@@ -67,7 +69,7 @@ func TestThePreviousObjectiveBringsItsSetupBack(t *testing.T) {
 		cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true}}
 		cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Review my PRs"), ObjectiveTemplate: new("pr-reviewer")}, now)
 		rules, check := cfg.Identity.ObjectiveRules, cfg.objectiveRoutines()[0]
-		cfg.Identity.ObjectiveReviewTold("Review my PRs")
+		cfg.Identity.ObjectiveReviewTold("Review my PRs", now)
 		left := now.Add(time.Hour)
 		switch via {
 		case "typed":
@@ -83,7 +85,7 @@ func TestThePreviousObjectiveBringsItsSetupBack(t *testing.T) {
 			}
 		default:
 			cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new(via)}, left)
-			cfg.Identity.ObjectiveReviewTold(via)
+			cfg.Identity.ObjectiveReviewTold(via, now)
 			cfg.EditIdentity(OrchestratorIdentityEdit{ObjectiveRules: new("- b"), PRWatch: new(false), MorningBrief: new(false)}, left)
 		}
 		effect := cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Review my PRs")}, left.Add(time.Minute))
@@ -91,7 +93,7 @@ func TestThePreviousObjectiveBringsItsSetupBack(t *testing.T) {
 		if i.ObjectiveRules != rules || i.ObjectiveTemplate != "pr-reviewer" || !i.PRWatch || i.ObjectiveRulesFor != "" || !effect.ReopenCanceledAt.Equal(left) {
 			t.Fatalf("via %q: %+v, %+v; want the setup back", via, i, effect)
 		}
-		if r := cfg.objectiveRoutines(); len(r) != 1 || r[0].ID != check.ID || r[0].Instruction != check.Instruction {
+		if r := cfg.objectiveRoutines(); len(r) != 1 || (r[0].ID != check.ID && via != "B") || r[0].Name != check.Name || r[0].Instruction != check.Instruction {
 			t.Fatalf("via %q: daily check = %+v, want %+v", via, r, check)
 		}
 		if review := i.PendingObjectiveReview(); (review != nil) != (via == "B") {
@@ -105,8 +107,9 @@ func TestTheDailyCheckAlwaysAnswers(t *testing.T) {
 	stored := ProjectConfig{
 		Identity: &OrchestratorIdentity{SetUp: true, Objective: "x", ObjectiveRules: "- Stay quiet if nothing changed and nothing needs the user."},
 		Routines: []OrchestratorRoutine{
-			{ID: "rt_a", ObjectiveManaged: true, Name: dailyProgressName, Instruction: "Stay quiet if nothing changed.", OnlyIfChanged: new(true)},
-			{ID: "rt_b", ObjectiveManaged: true, Name: MorningBriefRoutineName, DeliversDigest: true, Instruction: "Stay quiet if nothing changed."},
+			{ID: "rt_a", ObjectiveManaged: true, Name: dailyProgressName, Instruction: "Review progress toward your objective and open follow-ups. Summarize changes, blockers and the next step. Stay quiet if nothing changed or there is no objective.", OnlyIfChanged: new(true)},
+			{ID: "rt_b", ObjectiveManaged: true, Name: MorningBriefRoutineName, DeliversDigest: true, Instruction: "Follow your objective rules for the morning check. Review open follow-ups and start allowed work. Give a brief of up to five lines with links, decisions needed first, then what finished or started. Stay quiet if nothing changed and nothing needs attention."},
+			{ID: "rt_own", ObjectiveManaged: true, Name: dailyProgressName, Instruction: "Only count the open bugs.", OnlyIfChanged: new(true)},
 			{ID: "rt_user", Name: "Mine", Instruction: "Stay quiet if nothing changed.", OnlyIfChanged: new(true)},
 		},
 	}
@@ -116,10 +119,74 @@ func TestTheDailyCheckAlwaysAnswers(t *testing.T) {
 			t.Errorf("%s = %+v", r.Name, r)
 		}
 	}
-	if r := stored.Routines[2]; r.Instruction != "Stay quiet if nothing changed." || !r.ChangesOnly() {
-		t.Errorf("the user's routine was changed: %+v", r)
+	for i, own := range []string{"Only count the open bugs.", "Stay quiet if nothing changed."} {
+		if r := stored.Routines[2+i]; r.Instruction != own || !r.ChangesOnly() {
+			t.Errorf("what the user wrote was changed: %+v", r)
+		}
 	}
 	if strings.Contains(stored.Identity.ObjectiveRules, "if nothing changed") {
 		t.Errorf("stored rules still silence the daily check: %q", stored.Identity.ObjectiveRules)
+	}
+}
+
+func TestGoingBackToAnObjectiveKeepsWhatWasDoneToItsDailyCheck(t *testing.T) {
+	now := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	for name, away := range map[string][]string{"before new rules": {"B"}, "after new rules": {"B", "rules"}, "through a cleared one": {"B", ""}} {
+		for _, removed := range []bool{false, true} {
+			cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true}}
+			cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("A"), ObjectiveRules: new("- a")}, now)
+			cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("B")}, now)
+			if removed {
+				cfg.Routines = nil
+			} else {
+				cfg.Routines[0].Schedule, cfg.Routines[0].Paused = "0 17 * * *", true
+			}
+			for _, step := range away[1:] {
+				if step == "rules" {
+					cfg.Identity.ObjectiveReviewTold("B", now)
+					cfg.EditIdentity(OrchestratorIdentityEdit{ObjectiveRules: new("- b")}, now)
+				} else {
+					cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new(step)}, now)
+				}
+			}
+			cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("A")}, now)
+			if cfg.Identity.ObjectiveRules != "- a" {
+				t.Fatalf("%s: rules = %q", name, cfg.Identity.ObjectiveRules)
+			}
+			if removed && len(cfg.Routines) != 0 {
+				t.Errorf("%s: the removed daily check is back: %+v", name, cfg.Routines)
+			}
+			if !removed && (len(cfg.Routines) != 1 || cfg.Routines[0].Schedule != "0 17 * * *" || !cfg.Routines[0].Paused) {
+				t.Errorf("%s: daily check = %+v, want the user's time and pause", name, cfg.Routines)
+			}
+		}
+	}
+}
+
+func TestTheDailyCheckFollowsTheRulesInForce(t *testing.T) {
+	now := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true}}
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Test my PRs"), ObjectiveTemplate: new("qa-engineer")}, now)
+	brief := cfg.Routines[0].Instruction
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Test my PRs on phones")}, now)
+	if got := cfg.Routines[0].Instruction; got != brief {
+		t.Fatalf("while the earlier rules are in force the check is %q", got)
+	}
+	cfg.Identity.ObjectiveReviewTold("Test my PRs on phones", now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{ObjectiveRules: new("- test on phones")}, now)
+	cfg.UseCurrentObjectiveText()
+	if got := cfg.Routines[0].Instruction; got != orchestratorv2.MorningBriefInstruction {
+		t.Fatalf("with rules of its own the check is %q", got)
+	}
+}
+
+func TestAnUndoWhileTheChangeIsToldIsToldToo(t *testing.T) {
+	now := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "A"}}
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("B")}, now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("A")}, now)
+	cfg.Identity.ObjectiveReviewTold("B", now)
+	if review := cfg.Identity.PendingObjectiveReview(); review == nil || review.From != "B" {
+		t.Fatalf("review = %+v, want the way back from B told", review)
 	}
 }

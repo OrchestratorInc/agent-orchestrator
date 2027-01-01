@@ -223,6 +223,7 @@ type objectiveSetup struct {
 	PRWatch        bool            `json:"prWatch,omitempty"`
 	Routines       []routineConfig `json:"routines,omitempty"`
 	WatchesEndedAt time.Time       `json:"watchesEndedAt,omitzero"`
+	RoutinesEnded  bool            `json:"routinesEnded,omitempty"`
 }
 
 // objectiveReview mirrors domain.ObjectiveReview.

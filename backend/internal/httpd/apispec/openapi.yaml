@@ -34765,6 +34765,8 @@ components:
           items:
             $ref: '#/components/schemas/OrchestratorRoutine'
           type: array
+        routinesEnded:
+          type: boolean
         rules:
           type: string
         template:

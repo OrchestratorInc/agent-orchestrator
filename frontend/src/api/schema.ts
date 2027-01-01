@@ -11912,6 +11912,7 @@ export interface components {
             objective: string;
             prWatch?: boolean;
             routines?: components["schemas"]["OrchestratorRoutine"][];
+            routinesEnded?: boolean;
             rules?: string;
             template?: string;
             /** Format: date-time */

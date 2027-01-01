@@ -219,6 +219,9 @@ func OrchestratorNames(projects []ProjectRecord) map[string]string {
 	return names
 }
 
+// ErrNoteTurnFailed means a hidden note reached the chat and its turn failed.
+var ErrNoteTurnFailed = errors.New("the turn of the note failed")
+
 // OpeningQuestion is where a note that has an orchestrator ask the user something stands.
 type OpeningQuestion struct {
 	// MessageID is the client message id it was sent under, or is to be sent under.

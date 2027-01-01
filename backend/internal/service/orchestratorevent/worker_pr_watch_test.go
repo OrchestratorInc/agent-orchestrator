@@ -338,6 +338,21 @@ func TestAUsersCIWatchOnAWorkersPRTellsEachResultOnce(t *testing.T) {
 	r.look(5*time.Minute, 3, "a rerun that passed")
 }
 
+func TestACIResultACanceledWatchNeverToldIsNotTakenAsTold(t *testing.T) {
+	r := newPRRig(t)
+	const seen = `{"looked":true,"reportedCI":"one:1:failed"}`
+	old := r.watch(domain.PRWatchCIFinished, domain.FollowUpRequestedByUser, "tell the user about CI")
+	if ok, err := r.store.MatchPRWatch(r.ctx, old.ID, "CI finished and failed.", seen, r.now); err != nil || !ok {
+		t.Fatalf("match = %v, %v", ok, err)
+	}
+	if ok, err := r.store.CloseOrchestratorFollowUp(r.ctx, old.ID, domain.FollowUpCanceled, r.now); err != nil || !ok {
+		t.Fatalf("cancel = %v, %v", ok, err)
+	}
+	if again := r.watch(domain.PRWatchCIFinished, domain.FollowUpRequestedByUser, "tell the user about CI"); strings.Contains(again.PRSeen, "reportedCI") {
+		t.Fatalf("the new watch starts from %s, so the failure is never told", again.PRSeen)
+	}
+}
+
 func TestWatchesSetBeforeAWorkerTookThePRAreFolded(t *testing.T) {
 	r := newPRRig(t)
 	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })

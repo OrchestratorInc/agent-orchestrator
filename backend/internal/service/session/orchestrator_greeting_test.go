@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -33,11 +34,12 @@ func TestOrchestratorGreetingPromptWithoutObjectiveAsksWhatToWorkToward(t *testi
 type greetingCommander struct {
 	*fakeCommander
 	notes chan [2]string
+	err   error
 }
 
 func (c *greetingCommander) SendWithClientMessageID(_ context.Context, _ domain.SessionID, text, id string) error {
 	c.notes <- [2]string{text, id}
-	return nil
+	return c.err
 }
 
 func TestOrchestratorGreetingEachChatStart(t *testing.T) {
@@ -88,16 +90,16 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 
 type reviewTellerStore struct {
 	*fakeStore
-	told []string
+	told chan string
 }
 
 func (s *reviewTellerStore) ObjectiveReviewTold(_ context.Context, _, objective string) error {
-	s.told = append(s.told, objective)
+	s.told <- objective
 	return nil
 }
 
 func TestAGreetingCoversAChangedObjectiveAndAReturnLeavesItToTheNote(t *testing.T) {
-	st := &reviewTellerStore{fakeStore: newFakeStore()}
+	st := &reviewTellerStore{fakeStore: newFakeStore(), told: make(chan string, 4)}
 	project := domain.ProjectRecord{ID: "qa"}
 	project.Config.Identity = &domain.OrchestratorIdentity{SetUp: true, Objective: "Test my PRs", ObjectiveReview: &domain.ObjectiveReview{At: time.Now()}}
 	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
@@ -114,9 +116,25 @@ func TestAGreetingCoversAChangedObjectiveAndAReturnLeavesItToTheNote(t *testing.
 	case <-time.After(50 * time.Millisecond):
 	}
 	if ready != 1 || len(st.told) != 0 {
-		t.Fatalf("on a return: looked %d times, told %v; want the change left to the note", ready, st.told)
+		t.Fatalf("on a return: looked %d times, told %d; want the change left to the note", ready, len(st.told))
 	}
 
+	c.err = errors.New("the chat did not start")
+	svc.greetOrchestrator(t.Context(), project, sess, true)
+	<-c.notes
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		if _, greeting := svc.greeting.Load("qa"); !greeting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the failed greeting still counts as on its way")
+		}
+	}
+	if len(st.told) != 0 {
+		t.Fatal("a greeting that never arrived counts as told")
+	}
+
+	c.err = nil
 	svc.greetOrchestrator(t.Context(), project, sess, true)
 	select {
 	case note := <-c.notes:
@@ -126,8 +144,34 @@ func TestAGreetingCoversAChangedObjectiveAndAReturnLeavesItToTheNote(t *testing.
 	case <-time.After(time.Second):
 		t.Fatal("no greeting")
 	}
-	if ready != 1 || len(st.told) != 1 || st.told[0] != "Test my PRs" {
-		t.Fatalf("on a first greeting: looked %d times, told %v", ready, st.told)
+	select {
+	case told := <-st.told:
+		if ready != 1 || told != "Test my PRs" {
+			t.Fatalf("on a first greeting: looked %d times, told %q", ready, told)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the greeting does not count as told")
+	}
+}
+
+func TestANoteAboutTheObjectiveIsSentAgainAfterItsTurnFailed(t *testing.T) {
+	const key = OrchestratorGreetingMessagePrefix + "mer:objective:1"
+	st := &movedWorkStore{firstFocusStore: &firstFocusStore{orchestratorV2MarkerStore: &orchestratorV2MarkerStore{fakeStore: newFakeStore(), conversation: &domain.ConversationRecord{ID: "c1"}}}, noteID: key}
+	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
+	svc := &Service{store: st, manager: c}
+	send := func() error { return svc.SendObjectiveReview(t.Context(), "mer", "mer-1", "look again", "1") }
+
+	st.note = domain.OpeningQuestion{MessageID: key + ":t1", Lost: true}
+	if err := send(); err != nil || len(c.notes) != 1 || (<-c.notes)[1] != key+":t1" {
+		t.Fatalf("after a failed turn: %v; want a new message", err)
+	}
+	st.note = domain.OpeningQuestion{MessageID: key, Sent: true}
+	if err := send(); err != nil || len(c.notes) != 0 {
+		t.Fatalf("after it arrived: %v, %d messages; want none", err, len(c.notes))
+	}
+	svc.greeting.Store("mer", true)
+	if err := send(); err == nil || len(c.notes) != 0 {
+		t.Fatal("the note overtook the first greeting")
 	}
 }
 

@@ -620,15 +620,16 @@ func TestAnObjectivesWatchesEndWithItAndComeBack(t *testing.T) {
 	})
 	svc := f.followUps()
 	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
-	watch := func(pr string, by domain.FollowUpRequester) string {
+	watch := func(pr, event string, by domain.FollowUpRequester) string {
 		t.Helper()
-		created, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: pr, State: "closed", Instruction: "Check merge", RequestedBy: by})
+		created, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: pr, State: event, Instruction: "Check merge", RequestedBy: by})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return created.ID
 	}
-	own, users := watch("acme/web#1", domain.FollowUpRequestedByOrchestrator), watch("acme/web#2", domain.FollowUpRequestedByUser)
+	own, users := watch("acme/web#1", "closed", domain.FollowUpRequestedByOrchestrator), watch("acme/web#2", "closed", domain.FollowUpRequestedByUser)
+	needs := watch("acme/web#3", "needs_user", domain.FollowUpRequestedByOrchestrator)
 	set := func(objective string, want domain.FollowUpStatus) {
 		t.Helper()
 		if _, err := f.store.SetProjectIdentity(f.ctx, "proj", domain.OrchestratorIdentityEdit{Objective: &objective}); err != nil {
@@ -646,7 +647,16 @@ func TestAnObjectivesWatchesEndWithItAndComeBack(t *testing.T) {
 	if open, err := f.store.ListOpenPRWatches(f.ctx); err != nil || len(open) != 1 || open[0].ID != users {
 		t.Fatalf("looked at without an objective: %+v, %v; want the user's watch", open, err)
 	}
+	// The user asking about a PR meanwhile does not stand for the orchestrator's own follow-up on it.
+	set("Cut costs", domain.FollowUpCanceled)
+	if _, err := f.store.SetProjectIdentity(f.ctx, "proj", domain.OrchestratorIdentityEdit{PRWatch: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	watch("acme/web#3", "needs_user", domain.FollowUpRequestedByUser)
 	set("Review PRs", domain.FollowUpOpen)
+	if got := f.followUp(needs).Status; got != domain.FollowUpOpen {
+		t.Fatalf("its own follow-up on a PR the user asked about is %s", got)
+	}
 }
 
 func TestArchivingEndsTheWatches(t *testing.T) {
