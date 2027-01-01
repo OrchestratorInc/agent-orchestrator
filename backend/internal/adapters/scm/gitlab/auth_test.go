@@ -3,6 +3,9 @@ package gitlab
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -175,4 +178,55 @@ func TestErrorOriginStack(t *testing.T) {
 		t.Fatalf("not-found sentinel lost: %v", err)
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/scm/gitlab")
+}
+
+func TestGLabAuthTokenSurvivesHelperHoldingOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in glab is a shell script")
+	}
+	for _, tc := range []struct {
+		name, script, want string
+		cancel             bool
+	}{
+		{name: "glab exits", script: "sleep 30 &\necho 'Token: glpat-test'\n", want: "glpat-test"},
+		{name: "glab hangs until the daemon stops", script: "touch \"$0.started\"\nsleep 30\n", cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			glab := filepath.Join(t.TempDir(), "glab")
+			if err := os.WriteFile(glab, []byte("#!/bin/sh\n"+tc.script), 0o700); err != nil { //nolint:gosec // The stand-in must be executable.
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", filepath.Dir(glab)+string(os.PathListSeparator)+os.Getenv("PATH"))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			type result struct {
+				token string
+				err   error
+			}
+			done := make(chan result, 1)
+			go func() {
+				token, err := glabAuthToken(ctx)
+				done <- result{token, err}
+			}()
+			if tc.cancel {
+				for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+					if _, err := os.Stat(glab + ".started"); err == nil {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("glab did not start")
+					}
+				}
+				cancel()
+			}
+			select {
+			case got := <-done:
+				if got.token != tc.want || errors.Is(got.err, context.Canceled) != tc.cancel {
+					t.Fatalf("glabAuthToken = %q, %v", got.token, got.err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("lookup did not return while a helper held glab's output")
+			}
+		})
+	}
 }

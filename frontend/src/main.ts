@@ -120,6 +120,7 @@ import { createListenPortScanner, defaultRunFilePath, parseRunFile } from "./sha
 import type { DaemonStatus } from "./shared/daemon-status";
 import { canonicalPathInside, sameCanonicalPath } from "./shared/path-identity";
 import {
+	dataDirHolderPid,
 	refreshSlowDaemonStartupDetails,
 	slowDaemonStartupStatus,
 } from "./shared/daemon-startup-status";
@@ -2015,6 +2016,8 @@ function resolveAgentBrowserBinaryPath(): string {
 // this window is reported with its captured output instead of being treated as
 // ready on an assumed port.
 const PORT_DISCOVERY_TIMEOUT_MS = 30_000;
+// Longer than an ordinary daemon takes to stop, so a normal replacement shows nothing.
+const DATA_DIR_HELD_NOTICE_MS = 5_000;
 const DAEMON_RESTART_STOP_TIMEOUT_MS = 5_000;
 const RUN_FILE_POLL_MS = 300;
 // Accept run-files stamped slightly before our spawn timestamp: the daemon's
@@ -3254,8 +3257,10 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	let childExited = false;
 	let runFileTimer: ReturnType<typeof setInterval> | undefined;
 	let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+	let dataDirHeldTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const stopDiscovery = () => {
+		clearTimeout(dataDirHeldTimer);
 		if (runFileTimer) clearInterval(runFileTimer);
 		runFileTimer = undefined;
 		if (fallbackTimer) clearTimeout(fallbackTimer);
@@ -3334,6 +3339,21 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		}, RUN_FILE_POLL_MS);
 	}
 
+	const reportSlowStartup = () => setDaemonStatus(slowDaemonStartupStatus({
+		output: daemonOutput,
+		executablePath: launch.command,
+		workingDirectory: launch.cwd,
+		handshakePath,
+	}));
+
+	dataDirHeldTimer = setTimeout(() => {
+		if (portConfirmed || daemonProcess !== child || daemonStoppingProcess === child) return;
+		const holderPid = dataDirHolderPid(daemonOutput);
+		if (holderPid === undefined) return;
+		lifecycleLog("daemon_data_dir_held", { daemonPid: child.pid ?? null, holderPid, waitedMs: Date.now() - spawnedAtMs });
+		reportSlowStartup();
+	}, DATA_DIR_HELD_NOTICE_MS);
+
 	// Neither source confirmed startup yet. The child is still alive and both
 	// discovery mechanisms remain active, so surface this as slow progress rather
 	// than a failure. A later listen line or running.json handshake still moves
@@ -3345,12 +3365,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		// the only way a slow-but-successful boot can still recover to ready.
 		fallbackTimer = undefined;
 		lifecycleLog("daemon_port_unconfirmed", { daemonPid: child.pid ?? null, waitedMs: Date.now() - spawnedAtMs });
-		setDaemonStatus(slowDaemonStartupStatus({
-			output: daemonOutput,
-			executablePath: launch.command,
-			workingDirectory: launch.cwd,
-			handshakePath,
-		}));
+		reportSlowStartup();
 	}, PORT_DISCOVERY_TIMEOUT_MS);
 
 	child.once("error", (error) => {
