@@ -3120,6 +3120,8 @@ export const ActivityRow = memo(function ActivityRow({
 	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail, renderSource) : undefined;
 	const mediaRef = activity.activityKind === "system" ? readMediaRef(activity.detail) : undefined;
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
+	const bubble = useContext(BubbleReplies);
+	const timeStamped = useTimeStamped(activity.id) && bubble;
 
 	let content: ReactNode;
 	if (activity.activityKind === "mcp_tool") content = <McpToolRow activity={activity} />;
@@ -3143,6 +3145,7 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
+			{timeStamped ? <MessageTimeStamp createdAt={activity.createdAt} /> : null}
 			{renderRef ? <RenderFrame render={renderRef} /> : mediaRef ? <InlineMedia media={mediaRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
 		</div>
 	);

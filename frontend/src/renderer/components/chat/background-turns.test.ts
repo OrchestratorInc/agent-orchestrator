@@ -234,6 +234,14 @@ describe("a wake's reply tags", () => {
 		expect(saidAfter([lead("wake"), sent, needed], 0)).toBe(false);
 	});
 
+	it("leave what it posted for the user above its message, in order, even when it ends silent", () => {
+		const photo = act("photo", 2, { detail: { event: "media" } });
+		const page = act("page", 3, { detail: { event: "render" } });
+		const step = act("step", 2.5, { activityKind: "command" });
+		expect(shown([lead("wake"), photo, step, page, say("r", 4, "[now] Two looks."), told("Two looks.")])).toEqual(["photo", "page", "told"]);
+		expect(shown([lead("wake"), photo, step, say("r", 4, "[silent] Nothing to add.")])).toEqual(["photo"]);
+	});
+
 	it("leave a told reply reading as it was written, however the daemon split it", () => {
 		const recorded = (text: string, detail?: string) => act("told", 9, { summary: text, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, detail } } });
 		const drawn = (reply: string, text: string, detail?: string) =>

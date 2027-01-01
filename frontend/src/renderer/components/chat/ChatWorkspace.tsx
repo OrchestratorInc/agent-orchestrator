@@ -5,7 +5,7 @@ import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from 
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
-import { readRenderSelection } from "../../lib/render-frame";
+import { isPosted, readRenderSelection } from "../../lib/render-frame";
 import { usePendingMove, useSessionMovedTo } from "../../hooks/useSessionMovedTo";
 import { moveKey, useMoveStore } from "../../lib/move-runner";
 import type { ChatSelectionFrame } from "../../hooks/useChatSelectionPosition";
@@ -10305,7 +10305,7 @@ function groupDrawsBubbles(group: TimelineGroup, draws: BubbleDrawing): boolean 
 function bubbleSide(item: ConversationItem): "user" | "bot" | undefined {
 	if (item.kind === "message") return item.role === "user" ? (item.origin === "human" ? "user" : undefined) : "bot";
 	if (item.kind === "activity") {
-		if (spawnedWorker(item) || isSubagentLaunch(item)) return "bot";
+		if (spawnedWorker(item) || isSubagentLaunch(item) || isPosted(item)) return "bot";
 		if (isSteer(item)) return "user";
 		if (item.activityKind === "user_input" || item.detail?.event === "orchestrator_message") return "bot";
 	}

@@ -5,6 +5,7 @@ import { wholeTell } from "../../../../../packages/shared/chat/whole-tell";
 import { followsReaction, isReactionSteer } from "../../../../../packages/shared/chat/reaction";
 import { mcpToolName } from "../../../../../packages/shared/chat/mcp-tool";
 import { botEras, withoutTag } from "../../lib/bot-chat";
+import { isPosted } from "../../lib/render-frame";
 import { automationOf } from "./AutomationMessage";
 import { isPullRequestWatch } from "../../../../../packages/shared/chat/pull-request-automation";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
@@ -322,7 +323,8 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
 
 /**
  * What Orchestrator V2 shows of a turn: all of the user's own turns, and of a
- * turn AO opened only the tell or digest its outcome sent the user. The
+ * turn AO opened only the tell or digest its outcome sent the user, and what it
+ * posted for them to see (a photo, a video, a page), even when it ended silent. The
  * orchestrator's own reply text in a wake never shows: what reaches the user
  * passes through its outcome. An approval, a question or a turn that failed on
  * the user's account still shows whole, less what its tell repeats of its reply.
@@ -340,7 +342,7 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const own = said.some(isYours) || Boolean(outcome && accountFailure(outcome));
 	const reaction = said.find(isReaction);
 	const answer = own ? fromUserSteer(withoutRepeatedQuestion(said, answered), items, outcome)
-		: said.filter((item) => isOrchestratorMessage(item) || isSlackRecord(item) || (reaction && isSpoken(item) && followsReaction(item, reaction)));
+		: said.filter((item) => isOrchestratorMessage(item) || isSlackRecord(item) || isPosted(item) || (reaction && isSpoken(item) && followsReaction(item, reaction)));
 	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;
