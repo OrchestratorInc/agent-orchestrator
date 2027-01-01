@@ -2114,6 +2114,7 @@
 	"pr.comments.none": "No comments yet.",
 	"pr.comments.linkedMissing": "The linked comment isn't shown here.",
 	"pr.comments.openOnProvider": "Open on GitHub",
+	"pr.comments.suggestedChange": "Suggested change",
 	"pr.comments.reply": "Reply",
 	"pr.comments.cancel": "Cancel",
 	"pr.comments.comment": "Comment",

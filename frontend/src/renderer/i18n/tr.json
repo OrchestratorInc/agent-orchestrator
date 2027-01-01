@@ -2039,6 +2039,7 @@
 	"pr.comments.none": "Henüz yorum yok.",
 	"pr.comments.linkedMissing": "Bağlantıdaki yorum burada gösterilmiyor.",
 	"pr.comments.openOnProvider": "GitHub üzerinde aç",
+	"pr.comments.suggestedChange": "Önerilen değişiklik",
 	"pr.comments.reply": "Yanıtla",
 	"pr.comments.cancel": "İptal",
 	"pr.comments.comment": "Yorum yap",

@@ -2157,6 +2157,7 @@
 	"pr.comments.none": "Ainda não há comentários.",
 	"pr.comments.linkedMissing": "O comentário do link não é exibido aqui.",
 	"pr.comments.openOnProvider": "Abrir no GitHub",
+	"pr.comments.suggestedChange": "Alteração sugerida",
 	"pr.comments.reply": "Responder",
 	"pr.comments.cancel": "Cancelar",
 	"pr.comments.comment": "Comentar",

@@ -2074,6 +2074,7 @@
 	"pr.comments.none": "Комментариев пока нет.",
 	"pr.comments.linkedMissing": "Комментарий по ссылке здесь не показан.",
 	"pr.comments.openOnProvider": "Открыть на GitHub",
+	"pr.comments.suggestedChange": "Предложенное изменение",
 	"pr.comments.reply": "Ответить",
 	"pr.comments.cancel": "Отмена",
 	"pr.comments.comment": "Комментировать",
