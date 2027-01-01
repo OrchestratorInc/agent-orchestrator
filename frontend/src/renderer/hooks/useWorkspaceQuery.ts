@@ -1238,6 +1238,32 @@ function patchSharedArtifactSession(
 	});
 }
 
+function restorePendingSharedArtifactErrors(
+	queryClient: QueryClient,
+	workspaceKey: readonly unknown[],
+	baseUrl: string,
+	userId: string,
+	orgId?: string,
+) {
+	const reads = getSharedArtifactReads(queryClient);
+	const suffix = `\n${userId}`;
+	for (const key of [...reads.pending]) {
+		if (!key.endsWith(suffix)) continue;
+		const [keyBaseUrl, keyOrgId, sessionId] = key.split("\n");
+		if (keyBaseUrl !== baseUrl || !keyOrgId || !sessionId) continue;
+		if (orgId !== undefined && keyOrgId !== orgId) continue;
+		reads.pending.delete(key);
+		const files = reads.last.get(key);
+		patchSharedArtifactSession(
+			queryClient,
+			workspaceKey,
+			keyOrgId,
+			sessionId,
+			files ? { artifactFiles: files, artifactFilesPending: undefined, artifactFilesError: undefined } : { artifactFilesPending: undefined, artifactFilesError: true },
+		);
+	}
+}
+
 export function retryCloudArtifactFiles(queryClient: QueryClient, baseUrl: string, orgId: string, sessionId: string, shared = false, userId?: string) {
 	if (shared) {
 		const reads = getSharedArtifactReads(queryClient);
@@ -1247,14 +1273,13 @@ export function retryCloudArtifactFiles(queryClient: QueryClient, baseUrl: strin
 			reads.pending.add(readKey);
 			const workspaceKey = [...sharedCloudWorkspacesQueryKey, baseUrl, userId];
 			patchSharedArtifactSession(queryClient, workspaceKey, orgId, sessionId, { artifactFilesPending: true, artifactFilesError: undefined });
-			void queryClient.invalidateQueries({ queryKey: cloudArtifactSessionFilesQueryKey(baseUrl, orgId, sessionId) });
-			return queryClient.invalidateQueries({ queryKey: workspaceKey, exact: true });
-		}
-		const prefix = `${baseUrl}\n${orgId}\n${sessionId}\n`;
-		for (const key of reads.failed.keys()) {
-			if (key.startsWith(prefix)) {
-				reads.failed.delete(key);
-				reads.pending.add(key);
+		} else {
+			const prefix = `${baseUrl}\n${orgId}\n${sessionId}\n`;
+			for (const key of reads.failed.keys()) {
+				if (key.startsWith(prefix)) {
+					reads.failed.delete(key);
+					reads.pending.add(key);
+				}
 			}
 		}
 	}
@@ -1336,6 +1361,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			const { shared } = await client.listSharedProjects().catch((error: unknown) => {
 				// A control plane without a shared list has nothing to share; a 404 on one project's sessions says nothing of the others.
 				if (error instanceof CloudCpError && error.status === 404) return { shared: [] };
+				restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId);
 				throw error;
 			});
 			const byProject = new Map<string, CloudCpSharedProject[]>();
@@ -1349,7 +1375,10 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			const reads: Promise<CloudCpSession>[] = [];
 			const workspaces = await Promise.all([...byProject.values()].map(async (items) => {
 				const item = items[0]!;
-				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id);
+				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id).catch((error: unknown) => {
+					restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId, item.project.orgId);
+					throw error;
+				});
 				const files = sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, userId, session));
 				if (first) reads.push(...files.filter((_, index) => (sessions[index]?.artifactCount ?? 0) > 0));
 				const withFiles = first
