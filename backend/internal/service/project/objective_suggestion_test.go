@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 )
@@ -13,6 +14,7 @@ import (
 func TestConvertedProjectSuggestsOneObjective(t *testing.T) {
 	ctx := t.Context()
 	f := newRepoFixture(t)
+	clienttz.NewRecorder(ctx, f.dataDir).Observe(ctx, "Asia/Kolkata")
 	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web")}); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +68,7 @@ func TestConvertedProjectSuggestsOneObjective(t *testing.T) {
 	if id := row.Config.Identity; id.Objective != "Keep PRs moving." || !id.PRWatch || !id.SetUp || id.Color != "green" || id.FirstFocus != "" {
 		t.Fatalf("identity = %+v", id)
 	}
-	if r := row.Config.Routines; len(r) != 2 || r[0].ID != "rt_mine" || !r[1].ObjectiveManaged {
+	if r := row.Config.Routines; len(r) != 2 || r[0].ID != "rt_mine" || r[0].Timezone != "" || !r[1].ObjectiveManaged || r[1].Timezone != "Asia/Kolkata" {
 		t.Fatalf("routines = %+v", r)
 	}
 }

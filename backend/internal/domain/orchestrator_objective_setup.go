@@ -85,6 +85,7 @@ func (i *OrchestratorIdentity) ObjectiveReviewSettled(at time.Time, failed bool)
 
 // OrchestratorIdentityEdit changes the fields of an orchestrator's identity that are set.
 type OrchestratorIdentityEdit struct {
+	RoutineTimezone        string
 	Name, Color, Objective *string
 	// ObjectiveTemplate counts only with an objective; an unknown one is ignored.
 	ObjectiveTemplate *string
@@ -104,6 +105,7 @@ type ObjectiveEffect struct {
 
 // EditIdentity applies edit to the config's identity and the routines that came with its objective.
 func (cfg *ProjectConfig) EditIdentity(edit OrchestratorIdentityEdit, now time.Time) ObjectiveEffect {
+	before := *cfg
 	identity := OrchestratorIdentity{}
 	if cfg.Identity != nil {
 		identity = *cfg.Identity
@@ -143,6 +145,7 @@ func (cfg *ProjectConfig) EditIdentity(edit OrchestratorIdentityEdit, now time.T
 		identity.FirstFocus = ""
 	}
 	cfg.setMorningBrief(edit.MorningBrief, now)
+	cfg.SetRoutineTimezones(before, edit.RoutineTimezone)
 	effect.EndWatches = hadWatch && !identity.PRWatch
 	if left := identity.PreviousSetup; effect.EndWatches && left != nil && left.Objective == setupFor {
 		kept := *left

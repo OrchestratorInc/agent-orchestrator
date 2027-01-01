@@ -392,7 +392,7 @@ func (s *Store) ReturnObjectiveSuggestion(ctx context.Context, id string) error 
 
 // AcceptObjectiveSuggestion saves the objective the user agreed to. One they set elsewhere meanwhile stays, and is
 // reported as domain.ErrNoObjectiveSuggestion; accepting the same one twice is fine.
-func (s *Store) AcceptObjectiveSuggestion(ctx context.Context, id, objective string, prWatch bool) error {
+func (s *Store) AcceptObjectiveSuggestion(ctx context.Context, id, objective string, prWatch bool, timezone string) error {
 	now := time.Now()
 	var effect domain.ObjectiveEffect
 	found, err := s.updateProjectIdentityThen(ctx, id, "objective suggestion", func(config *domain.ProjectConfig) (bool, error) {
@@ -400,7 +400,9 @@ func (s *Store) AcceptObjectiveSuggestion(ctx context.Context, id, objective str
 		case objective:
 			return false, nil
 		case "":
+			before := *config
 			effect = config.AcceptObjective(objective, prWatch, now)
+			config.SetRoutineTimezones(before, timezone)
 			return true, nil
 		default:
 			return false, domain.ErrNoObjectiveSuggestion

@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -672,9 +674,48 @@ func TestRenamingTheOrchestratorRewritesItsFiles(t *testing.T) {
 	}
 }
 
+func TestRoutineCreationUsesReportedZoneOnlyForNewIDs(t *testing.T) {
+	ctx := t.Context()
+	f := newRepoFixture(t)
+	legacy := domain.OrchestratorRoutine{ID: "rt_old", Name: "Morning", Schedule: "0 9 * * *", Instruction: "Summarize"}
+	cfg := domain.ProjectConfig{Routines: []domain.OrchestratorRoutine{legacy}}
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web"), Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	rec := clienttz.NewRecorder(ctx, f.dataDir)
+	rec.Observe(ctx, "Asia/Kolkata")
+	rec.Observe(ctx, "Mars/Base")
+	fresh, explicit := legacy, legacy
+	fresh.ID = "rt_new"
+	explicit.ID, explicit.Timezone = "rt_copy", "Europe/London"
+	cfg.Routines = []domain.OrchestratorRoutine{legacy, fresh, explicit}
+	if _, err := f.mgr.SetConfig(ctx, "web", project.SetConfigInput{Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
+	status := orchestratorevent.NewRoutineStatuses(f.store, now, time.UTC)
+	check := func() {
+		t.Helper()
+		got, err := status.List(ctx, "web")
+		if err != nil || len(got) != 3 || got[0].Routine.Timezone != "" || !got[0].NextRunAt.Equal(now().Add(9*time.Hour)) ||
+			got[1].ScheduleText != "Every day at 9:00 am (Asia/Kolkata)" || !got[1].NextRunAt.Equal(now().Add(210*time.Minute)) ||
+			got[2].Routine.Timezone != "Europe/London" {
+			t.Fatalf("routine statuses = %+v, %v", got, err)
+		}
+	}
+	check()
+	rec.Observe(ctx, "America/New_York")
+	cfg.Routines = []domain.OrchestratorRoutine{legacy, fresh, explicit}
+	if _, err := f.mgr.UpdateSettings(ctx, "web", project.UpdateSettingsInput{DisplayName: "Web", Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
 func TestNewOrchestratorStartsWithItsTemplateRulesAndAMorningBrief(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)
+	clienttz.NewRecorder(ctx, f.dataDir).Observe(ctx, "Asia/Kolkata")
 	add := func(name string, identity domain.OrchestratorIdentity) (domain.ProjectConfig, error) {
 		t.Helper()
 		p, err := f.mgr.Add(ctx, project.AddInput{Name: ptr(name), Repos: []project.AddRepoInput{}, Config: &domain.ProjectConfig{Identity: &identity}})
@@ -693,7 +734,7 @@ func TestNewOrchestratorStartsWithItsTemplateRulesAndAMorningBrief(t *testing.T)
 	if rules == "" || ready.Identity.ObjectiveRules != rules || !ready.Identity.PRWatch {
 		t.Fatalf("ready objective identity = %+v", ready.Identity)
 	}
-	if len(ready.Routines) != 1 || ready.Routines[0].Name != domain.MorningBriefRoutineName || ready.Routines[0].RunAs != domain.RoutineRunAsOrchestrator {
+	if len(ready.Routines) != 1 || ready.Routines[0].Timezone != "Asia/Kolkata" || ready.Routines[0].Name != domain.MorningBriefRoutineName || ready.Routines[0].RunAs != domain.RoutineRunAsOrchestrator {
 		t.Fatalf("routines = %+v, want the morning brief", ready.Routines)
 	}
 	own, err := add("Own", domain.OrchestratorIdentity{SetUp: true, Objective: "Keep the docs current."})

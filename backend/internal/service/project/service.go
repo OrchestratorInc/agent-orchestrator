@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
@@ -427,6 +428,9 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 		}
 		projectConfig = *in.Config
+	}
+	if err := m.setAddedRoutineTimezones(ctx, id, &projectConfig); err != nil {
+		return Project{}, err
 	}
 	if err := m.routineIDsFree(ctx, string(id), projectConfig.Routines); err != nil {
 		return Project{}, err
@@ -948,6 +952,9 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.Validate(); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// Routine runs are kept by routine id, so the same locked check as SetConfig.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
 	row, ok, err := m.store.GetProject(ctx, string(id))
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
@@ -966,15 +973,13 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	// Routine runs are kept by routine id, so the same locked check as SetConfig.
-	m.addMu.Lock()
-	defer m.addMu.Unlock()
 	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
 		return Project{}, err
 	}
 	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
 		return Project{}, err
 	}
+	in.Config.SetRoutineTimezones(row.Config, clienttz.Read(ctx, m.dataDir))
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
@@ -1004,6 +1009,9 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.Validate(); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// Routine runs are kept by routine id, so an id may belong to one project only; addMu keeps two saves from both passing.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
 	row, ok, err := m.store.GetProject(ctx, string(id))
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
@@ -1019,15 +1027,13 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	// Routine runs are kept by routine id, so an id may belong to one project only; addMu keeps two saves from both passing.
-	m.addMu.Lock()
-	defer m.addMu.Unlock()
 	if err := m.routineIDsFree(ctx, row.ID, in.Config.Routines); err != nil {
 		return Project{}, err
 	}
 	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config); err != nil {
 		return Project{}, err
 	}
+	in.Config.SetRoutineTimezones(row.Config, clienttz.Read(ctx, m.dataDir))
 	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {
 		return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
@@ -1045,6 +1051,18 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	m.refreshProjectFiles(ctx, fresh)
 	m.tellObjective(fresh)
 	return m.projectFromRow(ctx, fresh), nil
+}
+
+func (m *Service) setAddedRoutineTimezones(ctx context.Context, id domain.ProjectID, cfg *domain.ProjectConfig) error {
+	if len(cfg.Routines) == 0 {
+		return nil
+	}
+	prior, _, err := m.store.GetProject(ctx, string(id))
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	cfg.SetRoutineTimezones(prior.Config, clienttz.Read(ctx, m.dataDir))
+	return nil
 }
 
 func (m *Service) routineIDsFree(ctx context.Context, id string, routines []domain.OrchestratorRoutine) error {

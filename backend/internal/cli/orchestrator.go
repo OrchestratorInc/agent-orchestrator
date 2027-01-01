@@ -40,7 +40,7 @@ func newOrchestratorCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newOrchestratorObjectiveRulesCommand(ctx))
 	cmd.AddCommand(newOrchestratorSuggestObjectiveCommand(ctx))
 	cmd.AddCommand(newRoutineCommandFor(ctx, "ao orchestrator routine", "orchestrator", "Wake an orchestrator on a schedule",
-		"A routine wakes the orchestrator on a 5-field cron schedule in its --timezone (default: this machine's),\n"+
+		"A routine wakes the orchestrator on a 5-field cron schedule in its --timezone (default: the last time zone reported by the app, otherwise this machine's),\n"+
 			"at most once every 15 minutes. Every run happens unless --only-if-changed skips runs when nothing changed."))
 	return cmd
 }
