@@ -192,6 +192,22 @@ describe("CloudProvider", () => {
 		expect(latest?.sessions).toEqual([]);
 	});
 
+	it("revalidates each page independently and starts another account in the same organization cold", async () => {
+		const first = { items: [{ id: "old" }], page: { hasMore: true, nextCursor: "next" } };
+		const second = page([{ id: "older" }]);
+		fixtures.client.listSessions.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+		await mount();
+		fixtures.client.listSessions.mockClear().mockResolvedValueOnce(first).mockResolvedValueOnce(page([{ id: "changed" }]));
+		await act(async () => { await latest!.refreshSessions(); });
+		expect(fixtures.client.listSessions.mock.calls[0][1].previous).toBe(first);
+		expect(fixtures.client.listSessions.mock.calls[1][1].previous).toBe(second);
+		expect(latest?.sessions.map((session) => session.id)).toEqual(["old", "changed"]);
+		fixtures.client.listSessions.mockClear().mockResolvedValueOnce(page([{ id: "other-account" }]));
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(fixtures.client.listSessions.mock.calls[0][1].previous).toBeUndefined();
+		expect(latest?.sessions.map((session) => session.id)).toEqual(["other-account"]);
+	});
+
 	it("cancels a superseded session read and ignores a late response even when the transport completes it", async () => {
 		await mount();
 		let finish!: (value: unknown) => void;

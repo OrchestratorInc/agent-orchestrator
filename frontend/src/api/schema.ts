@@ -8963,6 +8963,7 @@ export interface components {
             allowCustom: boolean;
             binaryVersion?: string;
             configuredProviders?: string[];
+            customEndpoint?: boolean;
             /** @enum {string} */
             customModelEntry: "none" | "direct" | "configured";
             /** Format: date-time */
@@ -27001,6 +27002,13 @@ export interface operations {
                     "application/json": components["schemas"]["ListSessionsResponse"];
                 };
             };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
@@ -27276,6 +27284,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ListProjectsResponse"];
                 };
+            };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Internal Server Error */
             500: {

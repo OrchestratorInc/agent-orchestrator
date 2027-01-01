@@ -8208,6 +8208,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListSessionsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "500":
           content:
             application/json:
@@ -8407,6 +8409,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListProjectsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "500":
           content:
             application/json:
@@ -27397,6 +27401,8 @@ components:
           items:
             type: string
           type: array
+        customEndpoint:
+          type: boolean
         customModelEntry:
           enum:
           - none
