@@ -11,9 +11,11 @@ import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { markApiError } from "../lib/reported-errors";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
+import { AutosaveTextField } from "./settings/AutosaveTextField";
 import { Button } from "./ui/button";
 
 type Project = components["schemas"]["Project"];
+type InstructionsInput = components["schemas"]["SetProjectInstructionsInput"];
 
 export type InstructionsDraft = {
 	agentRules: string;
@@ -38,56 +40,13 @@ function draftsEqual(a: InstructionsDraft, b: InstructionsDraft): boolean {
 	return a.agentRules === b.agentRules && a.orchestratorRules === b.orchestratorRules;
 }
 
-/**
- * A local or remote host project's standing instructions: text added to every worker's prompt
- * (agentRules) and to the orchestrator's prompt (orchestratorRules).
- */
-export function ProjectInstructionsSettings({ projectId, hostId, onSaveState, asOrchestrator = false }: {
-	projectId: string;
-	/** Installation ID of the self-hosted daemon that owns this project. */
-	hostId?: string;
-	onSaveState?: (state: ProjectSettingsSaveState) => void;
-	/** Orchestrator V2: loading and errors name the orchestrator. */
-	asOrchestrator?: boolean;
-}) {
+function useSaveProjectInstructions(projectId: string, hostId?: string) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const connected = useConnectedHosts();
-	const hostConnected = !hostId || connected.includes(hostId);
 	const queryKey = hostId ? ["project", hostId, projectId] : ["project", projectId];
-	const query = useQuery({
-		queryKey,
-		enabled: hostConnected,
-		queryFn: async () => {
-			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
-			if (error) throw apiErrorException(error);
-			if (data?.status !== "ok") throw new AoError("PROJECT_INSTRUCTIONS_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
-			return data.project as Project;
-		},
-	});
-	if (query.isLoading && !query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t(asOrchestrator ? "settings.orchestrator.loading" : "settings.project.loading")}</p>;
-	const loadError = !hostConnected ? t("remote.hostOffline") : query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed");
-	const retryLoad = hostConnected ? () => void query.refetch() : undefined;
-	if (!query.data) {
-		return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)">
-			<p role="alert" className="text-sm text-error">{loadError}</p>
-			{retryLoad ? <Button type="button" variant="quiet" size="sm" onClick={retryLoad}>{t("settings.project.retry")}</Button> : null}
-		</div>;
-	}
-	const project = query.data;
-	const refreshError = !hostConnected || query.isError ? loadError : undefined;
-	const save = async (values: InstructionsDraft, baseline: InstructionsDraft) => {
-		const body: components["schemas"]["SetProjectInstructionsInput"] = {};
-		if (values.agentRules !== baseline.agentRules) {
-			body.agentRules = values.agentRules;
-		}
-		if (values.orchestratorRules !== baseline.orchestratorRules) {
-			body.orchestratorRules = values.orchestratorRules;
-		}
-		if (body.agentRules === undefined && body.orchestratorRules === undefined) {
-			return baseline;
-		}
-		if (!hostConnected) {
+	const save = async (project: Project, body: InstructionsInput): Promise<Project> => {
+		if (hostId && !connected.includes(hostId)) {
 			const offline = new AoError("HOST_OFFLINE", t("remote.hostOffline"));
 			markApiError(offline);
 			throw offline;
@@ -108,7 +67,109 @@ export function ProjectInstructionsSettings({ projectId, hostId, onSaveState, as
 		};
 		await queryClient.cancelQueries({ queryKey, exact: true });
 		queryClient.setQueryData(queryKey, nextProject);
-		return draftFromProject(nextProject);
+		return nextProject;
+	};
+	const refresh = () => {
+		void queryClient.invalidateQueries({ queryKey });
+		void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId, projectId] : ["project-config", projectId] });
+		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+	};
+	return { save, refresh };
+}
+
+type RulesField = "agentRules" | "orchestratorRules";
+
+/** One of an orchestrator's two standing instructions: its own on General, its workers' in the Worker card on Agents. */
+export function OrchestratorInstructionsField({ field, draftKey, value, save, validate, readOnlyMessage }: {
+	field: RulesField;
+	draftKey: string;
+	value: string;
+	save: (body: { [key in RulesField]?: string }) => Promise<string>;
+	validate?: (text: string) => string | undefined;
+	readOnlyMessage?: string;
+}) {
+	const { t } = useTranslation();
+	const forWorkers = field === "agentRules";
+	return <AutosaveTextField
+		id={forWorkers ? "projectAgentRules" : "projectOrchestratorRules"}
+		draftKey={`${draftKey}/${field}`}
+		label={t(forWorkers ? "settings.project.instructions" : "settings.orchestrator.yourInstructions")}
+		hint={forWorkers ? undefined : t("settings.orchestrator.yourInstructionsHint")}
+		placeholder={t(forWorkers ? "settings.orchestrator.workerInstructionsPlaceholder" : "settings.project.orchestratorInstructionsPlaceholder")}
+		value={value}
+		normalize={(text) => text.trim() === "" ? "" : text}
+		validate={validate}
+		save={(text) => save({ [field]: text })}
+		readOnlyMessage={readOnlyMessage}
+		inCard={forWorkers}
+	/>;
+}
+
+/** The same field for an orchestrator on this computer or a remote host. */
+export function LocalOrchestratorInstructions({ field, project, hostId }: { field: RulesField; project: Project; hostId?: string }) {
+	const { save, refresh } = useSaveProjectInstructions(project.id, hostId);
+	return <OrchestratorInstructionsField
+		field={field}
+		draftKey={refKey({ host: hostId ?? LOCAL_HOST, id: project.id })}
+		value={project.config?.[field] ?? ""}
+		save={async (body) => {
+			const updated = await save(project, body);
+			refresh();
+			return updated.config?.[field] ?? "";
+		}}
+	/>;
+}
+
+/**
+ * A local or remote host project's standing instructions: text added to every worker's prompt
+ * (agentRules) and to the orchestrator's prompt (orchestratorRules).
+ */
+export function ProjectInstructionsSettings({ projectId, hostId, onSaveState, asOrchestrator = false }: {
+	projectId: string;
+	/** Installation ID of the self-hosted daemon that owns this project. */
+	hostId?: string;
+	onSaveState?: (state: ProjectSettingsSaveState) => void;
+	/** Orchestrator V2: loading and errors name the orchestrator. */
+	asOrchestrator?: boolean;
+}) {
+	const { t } = useTranslation();
+	const connected = useConnectedHosts();
+	const hostConnected = !hostId || connected.includes(hostId);
+	const queryKey = hostId ? ["project", hostId, projectId] : ["project", projectId];
+	const query = useQuery({
+		queryKey,
+		enabled: hostConnected,
+		queryFn: async () => {
+			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
+			if (error) throw apiErrorException(error);
+			if (data?.status !== "ok") throw new AoError("PROJECT_INSTRUCTIONS_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
+			return data.project as Project;
+		},
+	});
+	const { save: saveInstructions, refresh } = useSaveProjectInstructions(projectId, hostId);
+	if (query.isLoading && !query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t(asOrchestrator ? "settings.orchestrator.loading" : "settings.project.loading")}</p>;
+	const loadError = !hostConnected ? t("remote.hostOffline") : query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed");
+	const retryLoad = hostConnected ? () => void query.refetch() : undefined;
+	if (!query.data) {
+		return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)">
+			<p role="alert" className="text-sm text-error">{loadError}</p>
+			{retryLoad ? <Button type="button" variant="quiet" size="sm" onClick={retryLoad}>{t("settings.project.retry")}</Button> : null}
+		</div>;
+	}
+	const project = query.data;
+	const refreshError = !hostConnected || query.isError ? loadError : undefined;
+	const save = async (values: InstructionsDraft, baseline: InstructionsDraft) => {
+		const body: InstructionsInput = {};
+		if (values.agentRules !== baseline.agentRules) {
+			body.agentRules = values.agentRules;
+		}
+		if (values.orchestratorRules !== baseline.orchestratorRules) {
+			body.orchestratorRules = values.orchestratorRules;
+		}
+		if (body.agentRules === undefined && body.orchestratorRules === undefined) {
+			return baseline;
+		}
+		return draftFromProject(await saveInstructions(project, body));
 	};
 	return <InstructionsEditor
 		key={refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}
@@ -117,11 +178,7 @@ export function ProjectInstructionsSettings({ projectId, hostId, onSaveState, as
 		refreshError={refreshError}
 		onRetryRefresh={retryLoad}
 		onSaveState={onSaveState}
-		onSaved={() => {
-			void queryClient.invalidateQueries({ queryKey });
-			void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId, projectId] : ["project-config", projectId] });
-			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-		}}
+		onSaved={refresh}
 	/>;
 }
 

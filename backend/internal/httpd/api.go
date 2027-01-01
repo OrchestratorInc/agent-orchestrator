@@ -89,6 +89,7 @@ type APIDeps struct {
 	Reports            controllers.ReportService
 	Goals              controllers.GoalService
 	FollowUps          controllers.FollowUpService
+	SlackSends         controllers.SlackSendService
 	NeedsYou           controllers.NeedsYouService
 	Routines           controllers.RoutineStatusService
 	SessionFolders     controllers.SessionFolderService
@@ -254,6 +255,7 @@ type API struct {
 	reports       *controllers.ReportsController
 	goals         *controllers.GoalsController
 	followUps     *controllers.FollowUpsController
+	slackSends    *controllers.SlackSendsController
 	needsYou      *controllers.NeedsYouController
 	routines      *controllers.RoutinesController
 	folders       *controllers.SessionFoldersController
@@ -355,6 +357,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		goals:         &controllers.GoalsController{Svc: deps.Goals},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
+		slackSends:    &controllers.SlackSendsController{Svc: deps.SlackSends},
 		needsYou:      &controllers.NeedsYouController{Svc: deps.NeedsYou},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		folders:       &controllers.SessionFoldersController{Svc: deps.SessionFolders},
@@ -652,6 +655,7 @@ func (a *API) Register(root chi.Router) {
 			a.reports.Register(r)
 			a.goals.Register(r)
 			a.followUps.Register(r)
+			a.slackSends.Register(r)
 			a.needsYou.Register(r)
 			a.routines.Register(r)
 			a.folders.Register(r)
