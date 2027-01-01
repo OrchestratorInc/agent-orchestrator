@@ -36,6 +36,7 @@ export type ArtifactsBackend = {
 	/** For caches: names the machine (its stable host id), or the Cloud account. */
 	key: string;
 	cloud: boolean;
+	galleryScope?: object;
 	/** Whether this person may delete a file or restore a version (on Cloud, the session's creator). */
 	canChange: boolean;
 	list(sessionId: string, signal?: AbortSignal): Promise<SessionArtifact[]>;

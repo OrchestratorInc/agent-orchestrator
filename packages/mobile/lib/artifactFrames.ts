@@ -3,14 +3,15 @@ import type { ArtifactsBackend } from "./artifactsBackend";
 import { forgetOnCloudAccountChange } from "./cloud/accountCaches";
 
 export type PosterFrame = { readonly __expo_shared_object_id__: number; readonly bytes: number; readonly uniform?: boolean };
-type File = { backend: ArtifactsBackend; sessionId: string; path: string };
+type File = { backend: ArtifactsBackend; sessionId: string; path: string; galleryAppearance?: string };
 type Dependencies = Set<string>;
-type Cached = File & { image: PosterFrame; dependencies: Dependencies };
+type Cached = File & { image: PosterFrame; dependencies: Dependencies; closedVersion?: string };
 type Start = (attempt: Attempt | undefined, previous?: Attempt) => void;
 export type Attempt = {
 	id: number;
 	signal: AbortSignal;
 	hasPreview: boolean;
+	preparedPage?: Promise<string>;
 	dependOn(path: string, listed?: boolean): boolean;
 	painted(): void;
 	keepLive(): void;
@@ -29,6 +30,7 @@ type Display = File & {
 };
 
 const frames = new Map<string, Cached>();
+const pendingPages = new Map<string, File & { listedVersion: string; cancel(): void; take(signal: AbortSignal): Promise<string> | undefined }>();
 const displays = new Map<string, Display>();
 const runtime = Date.now();
 const fallbackImages = new Map<string, File & { id: string }>();
@@ -98,6 +100,44 @@ export function readFrame(key: string, visible = false, previous?: string) {
 	return display ? display.image : cachedFrame(key, previous)?.image;
 }
 
+export function prepareFramePage(key: string, backend: ArtifactsBackend, sessionId: string, file: SessionArtifact) {
+	const { path } = file;
+	const listedVersion = version(file);
+	if (pendingPages.has(key) || frames.has(key) || displays.has(key) || lists.get(listKey(backend, sessionId))?.paths?.get(path) !== listedVersion) return;
+	const controller = new AbortController();
+	let page: Promise<string> | undefined;
+	let timer = setTimeout(() => {
+		timer = setTimeout(cancel, 5000);
+		page = backend.page(sessionId, path, controller.signal);
+		void page.catch((error) => {
+			if (pendingPages.get(key)?.cancel !== cancel) return;
+			cancel();
+			const lost = accessLost(error);
+			if (lost) clearAccess(backend, sessionId, lost === "file" ? path : undefined);
+		});
+	}, 160);
+	function cancel() {
+		if (pendingPages.get(key)?.cancel !== cancel) return;
+		pendingPages.delete(key);
+		clearTimeout(timer);
+		controller.abort();
+	}
+	pendingPages.set(key, {
+		backend, sessionId, path, listedVersion, cancel,
+		take(signal) {
+			if (!page) {
+				cancel();
+				return;
+			}
+			pendingPages.delete(key);
+			clearTimeout(timer);
+			signal.addEventListener("abort", () => controller.abort(), { once: true });
+			return page;
+		},
+	});
+	return cancel;
+}
+
 export function fallbackImageKey(key: string, file: File) {
 	const entry = fallbackImages.get(key) ?? { ...file, id: `poster-${runtime}-${++nextScope}` };
 	fallbackImages.delete(key);
@@ -117,9 +157,10 @@ function trimGallery(keep?: GalleryImage) {
 export function galleryImage(backend: ArtifactsBackend, sessionId: string, file: SessionArtifact, request: string, cachedOnly: boolean) {
 	const key = JSON.stringify([backend.key, sessionId, file.path, request]) + "\n" + version(file);
 	const previous = galleryImages.get(key);
-	if (cachedOnly && !previous?.ratio) return;
-	const image: GalleryImage = previous ?? {
-		backend, sessionId, path: file.path, id: `gallery-${runtime}-${++nextScope}`,
+	if (cachedOnly && (!previous?.ratio || previous.revoked)) return;
+	const restore = previous?.revoked && file.updatedAt && previous.listedVersion && previous.listedVersion === lists.get(listKey(backend, sessionId))?.paths?.get(file.path);
+	const image: GalleryImage = previous && !previous.revoked ? previous : {
+		backend, sessionId, path: file.path, id: restore ? previous.id : `gallery-${runtime}-${++nextScope}`,
 		listedVersion: file.size > 0 ? version(file) : undefined, revoked: false, views: new Map(),
 	};
 	galleryImages.delete(key);
@@ -152,14 +193,15 @@ export function galleryImageLoaded(image: GalleryImage, width: number, height: n
 	image.views.forEach((notify) => notify());
 }
 
-function revokeGalleryImage(key: string, image: GalleryImage) {
-	galleryImages.delete(key);
+function revokeGalleryImage(key: string, image: GalleryImage, keepKey = false) {
+	if (!keepKey) galleryImages.delete(key);
 	image.revoked = true;
 	image.views.forEach((notify) => notify());
 }
 
 export function trimFrames() {
 	pressure++;
+	pendingPages.forEach((page) => page.cancel());
 	fallbackImages.clear();
 	frames.clear();
 	bytes = 0;
@@ -172,9 +214,10 @@ function remove(key: string) {
 	frames.delete(key);
 }
 
-function publish(key: string, file: Display, image: PosterFrame) {
+function publish(key: string, file: Display, image: PosterFrame, standalone: boolean) {
 	remove(key);
-	frames.set(key, { backend: file.backend, sessionId: file.sessionId, path: file.path, image, dependencies: new Set(file.dependencies) });
+	const { backend, sessionId, path } = file;
+	frames.set(key, { backend, sessionId, path, image, dependencies: new Set(file.dependencies), galleryAppearance: standalone ? file.galleryAppearance : undefined });
 	bytes += image.bytes;
 	while (frames.size > 24 || bytes > 12 << 20) remove(frames.keys().next().value!);
 }
@@ -198,15 +241,23 @@ function dropLive(display: Display, start: Start) {
 
 function invalidate(matches: (file: File, dependencies: Dependencies | undefined, key: string) => boolean, mode: "remove" | "clear" | ((path: string) => boolean)) {
 	let changed = false;
+	for (const [key, page] of pendingPages) if (matches(page, undefined, key)) page.cancel();
 	for (const [key, file] of galleryImages) {
 		if (!matches(file, undefined, key)) continue;
 		if (mode === "remove" && lists.has(listKey(file.backend, file.sessionId))) continue;
 		revokeGalleryImage(key, file);
 	}
 	for (const [key, file] of fallbackImages) if (matches(file, undefined, key)) fallbackImages.delete(key);
-	for (const [key, file] of frames) {
+	for (const [key, file] of [...frames]) {
 		if (!matches(file, file.dependencies, key)) continue;
-		remove(key);
+		const listed = mode === "remove" && file.galleryAppearance && !file.closedVersion
+			&& lists.get(listKey(file.backend, file.sessionId))?.paths?.get(file.path);
+		if (listed && key.endsWith("\n" + listed)) {
+			frames.delete(key);
+			frames.set("closed:" + key, { ...file, closedVersion: listed });
+		} else {
+			remove(key);
+		}
 		changed = true;
 	}
 	for (const [key, display] of displays) {
@@ -263,7 +314,9 @@ export function retainFrameList(backend: ArtifactsBackend, sessionId: string) {
 		if (!list.users && lists.get(key) === list) {
 			lists.delete(key);
 			for (const [id, image] of galleryImages) {
-				if (image.backend.key === backend.key && image.sessionId === sessionId) revokeGalleryImage(id, image);
+				if (image.backend.key !== backend.key || image.sessionId !== sessionId) continue;
+				const reusable = backend.cloud && !!image.ratio && !!image.listedVersion && list.paths?.get(image.path) === image.listedVersion;
+				revokeGalleryImage(id, image, reusable);
 			}
 		}
 	};
@@ -329,10 +382,28 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 			const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
 			invalidate((file) => {
 				if (!scoped(file)) return false;
+				if ("closedVersion" in file && file.closedVersion) return paths.get(file.path) !== file.closedVersion;
 				if ("listedVersion" in file) return !!file.listedVersion && paths.get(file.path) !== file.listedVersion;
 				return !paths.has(file.path);
 			}, "clear");
 			invalidate((file, dependencies) => scoped(file) && !!dependencies && [...dependencies].some((path) => !paths.has(path)), (path) => !paths.has(path));
+			if (!list || !backend.galleryScope) return;
+			for (const [id, cached] of frames) {
+				if (!cached.closedVersion || !cached.galleryAppearance || !scoped(cached)) continue;
+				const entry = files.find((file) => file.path === cached.path);
+				if (!entry || cached.backend.galleryScope !== backend.galleryScope
+					|| id !== "closed:" + frameKey(cached.backend, sessionId, entry, cached.galleryAppearance)) {
+					remove(id);
+					continue;
+				}
+				const next = frameKey(backend, sessionId, entry, cached.galleryAppearance);
+				if (frames.has(next) || displays.has(next)) {
+					remove(id);
+					continue;
+				}
+				frames.delete(id);
+				frames.set(next, { ...cached, backend, closedVersion: undefined });
+			}
 		},
 	};
 }
@@ -350,6 +421,7 @@ function pump() {
 		const controller = new AbortController();
 		const generation = pressure;
 		let painted = false;
+		let standalone = true;
 		display.owner = owner;
 		running++;
 
@@ -364,7 +436,9 @@ function pump() {
 			id: ++nextAttempt,
 			signal: controller.signal,
 			hasPreview: !!display.image || display.live.has(owner),
+			preparedPage: pendingPages.get(key)?.take(controller.signal),
 			dependOn(path, listed = true) {
+				standalone = false;
 				if (controller.signal.aborted || display.excluded?.has(path)) return false;
 				const paths = lists.get(scope)?.paths;
 				if (paths && (paths.get(path) === null || (listed && !paths.has(path)))) return false;
@@ -407,7 +481,7 @@ function pump() {
 					display.image = image;
 					display.borrowed = false;
 					display.dependencies = dependencies;
-					if (!image.uniform && generation === pressure) publish(key, display, image);
+					if (!image.uniform && generation === pressure) publish(key, display, image, standalone);
 					display.live.forEach((_, start) => { dropLive(display, start); start(undefined); });
 					listeners.forEach((notify) => notify());
 				}

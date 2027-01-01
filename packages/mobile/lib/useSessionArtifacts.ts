@@ -111,13 +111,14 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		return hidden.length > 0 ? shown?.filter((artifact) => !hidden.includes(artifact.path)) : shown;
 	}, [backend, base, removed, verified]);
 
-	useLayoutEffect(() => backend && sessionId ? retainFrameList(backend, sessionId) : undefined, [backend, sessionId]);
-
-	useLayoutEffect(() => () => {
-		pending.current?.abort();
-		pending.current = null;
-		if (!backend) return;
-		forgetFrames((file) => file.backend === backend && file.sessionId === sessionId);
+	useLayoutEffect(() => {
+		const release = backend && sessionId ? retainFrameList(backend, sessionId) : undefined;
+		return () => {
+			pending.current?.abort();
+			pending.current = null;
+			if (backend) forgetFrames((file) => file.backend === backend && file.sessionId === sessionId);
+			release?.();
+		};
 	}, [backend, sessionId]);
 
 	useLayoutEffect(() => {

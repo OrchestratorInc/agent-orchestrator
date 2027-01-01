@@ -1,6 +1,6 @@
 import { Image, type ImageRef } from "expo-image";
 import { type ComponentProps, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Platform, StyleSheet } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { accessLost, clearAccess, galleryImage, galleryImageLoaded, galleryImageState, watchGalleryImage } from "./artifactFrames";
 import { artifactTitle, type SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
@@ -26,12 +26,13 @@ type Props = {
 	retries?: number;
 	page?: boolean;
 	zoomed?: boolean;
+	onLoad?: () => void;
 	onFailed?: () => void;
 };
 
 type PageSize = { id: string; width: number; height: number };
 
-export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, retries = 0, page, zoomed, onFailed }: Props) {
+export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, retries = 0, page, zoomed, onLoad, onFailed }: Props) {
 	const { path, updatedAt, size } = artifact;
 	const theme = useTheme();
 	const cacheable = size > 0 && size <= MAX_CACHED_IMAGE_BYTES;
@@ -117,14 +118,15 @@ export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, r
 					setPageSize({ id: image.id, width: source.width, height: source.height });
 				}
 				galleryImageLoaded(image, source.width, source.height);
+				onLoad?.();
 			}}
 			onError={() => {
 				if (!image.revoked && image.views.has(view)) setError(loading);
 			}}
-			style={page ? { width: "100%", aspectRatio: ratio ?? 1 } : [preview, !!ratio && { backgroundColor: theme.bgSurface }]}
+			style={page ? { width: "100%", aspectRatio: ratio ?? 1 } : preview}
 		/>
 	);
-	return <>{loadingPage}{content}</>;
+	return <>{loadingPage}{!page && ratio ? <View style={[preview, { backgroundColor: theme.bgSurface }]} /> : null}{content}</>;
 }
 
 function GalleryPicture({ priority, zoom, ...props }: ComponentProps<typeof Image> & { zoom?: PageSize }) {

@@ -6,7 +6,7 @@ import { galleryPriority, type GalleryPriority } from "../../lib/ArtifactGallery
 import { ArtifactPoster } from "../../lib/ArtifactPoster";
 import { useArtifactActions } from "../../lib/artifact-menu";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
-import { artifactTitle, artifactTypeWord, formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
+import { artifactTitle, artifactTypeWord, artifactViewKind, formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
@@ -41,7 +41,7 @@ function SessionArtifactsContent() {
 	const appMachine = useAppSelector(machineState);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
-	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
+	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "", { preloadList: true });
 	const machine = !backend && !cloud ? appMachine : "ok";
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -80,13 +80,21 @@ function SessionArtifactsContent() {
 	}, [routeHostId, router, sessionId]);
 
 	const [range, setRange] = useState<{ first: number; last: number }>();
+	const [prefetch, setPrefetch] = useState(false);
+	const startPrefetch = useCallback(() => setPrefetch(true), []);
 	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ index?: number }> }) => {
 		const first = viewableItems[0]?.index;
 		const last = viewableItems.at(-1)?.index;
 		if (first != null && last != null) setRange({ first, last });
 	}).current;
-	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 120 }).current;
+	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 55 }).current;
 	const { first, last } = range ?? { first: 0, last: columns * 3 - 1 };
+	const opening = !prefetch && first === 0 && listedArtifacts.slice(0, last + 1).some((item) => artifactViewKind(item) === "image");
+	const lookahead = !range ? columns : opening ? 0 : columns * 2;
+	const nextPage = backend?.cloud && first > 0
+		? listedArtifacts.slice(last + 1, last + 1 + Math.min(10, last - first + 1))
+			.find((item) => item.updatedAt && item.size > 0 && item.size <= 64 << 10 && artifactViewKind(item) === "html")
+		: undefined;
 	const openCardMenu = useCallback((artifact: SessionArtifact) => {
 		openMenu(artifact, {
 			onOpen: () => open(artifact),
@@ -102,8 +110,10 @@ function SessionArtifactsContent() {
 				artifact={item}
 				backend={backend}
 				sessionId={sessionId}
-				visible={!!range && index >= range.first && index <= range.last}
-				priority={galleryPriority(item, Math.max(first - index, index - last, 0), columns * 2)}
+				visible={range ? index >= first && index <= last : index < columns}
+				priority={artifactViewKind(item) === "html" ? (item === nextPage ? "low" : "cached")
+					: galleryPriority(item, Math.max(first - index, index - last, 0), range && item.size <= 128 << 10 ? lookahead * 2 : lookahead)}
+				onPhotoLoad={startPrefetch}
 				refreshes={refreshes}
 				now={now}
 				versionOf={versionOf}
@@ -111,7 +121,7 @@ function SessionArtifactsContent() {
 				onMenu={item.bundle ? undefined : openCardMenu}
 			/>
 		</View>
-	), [backend, columns, first, last, now, open, openCardMenu, range, refreshes, sessionId, versionOf]);
+	), [backend, columns, first, last, lookahead, nextPage, now, open, openCardMenu, range, refreshes, sessionId, startPrefetch, versionOf]);
 
 	const onRefresh = useCallback(async () => {
 		haptics.tap();
@@ -143,10 +153,11 @@ function SessionArtifactsContent() {
 				data={listedArtifacts}
 				numColumns={columns}
 				initialNumToRender={5}
-				windowSize={5}
+				windowSize={columns === 2 ? 9 : 5}
 				columnWrapperStyle={listedArtifacts.length ? styles.row : undefined}
 				keyExtractor={(artifact) => artifact.path}
 				onViewableItemsChanged={onViewableItemsChanged}
+				onScrollBeginDrag={startPrefetch}
 				viewabilityConfig={viewabilityConfig}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={t.accent} />}
 				ListHeaderComponent={title ? <Text numberOfLines={1} style={styles.caption}>{title}</Text> : undefined}
@@ -159,13 +170,14 @@ function SessionArtifactsContent() {
 	);
 }
 
-const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, visible, priority, refreshes, now, versionOf, onOpen, onMenu }: {
+const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, visible, priority, onPhotoLoad, refreshes, now, versionOf, onOpen, onMenu }: {
 	artifact: SessionArtifact;
 	backend: ArtifactsBackend | null;
 	sessionId: string;
 	/** On screen: the card's preview of its contents may load. */
 	visible: boolean;
 	priority: GalleryPriority;
+	onPhotoLoad(): void;
 	/** Pulls to refresh so far; a failed preview is tried again after one. */
 	refreshes: number;
 	now: number;
@@ -192,7 +204,7 @@ const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, 
 			style={styles.card}
 		>
 			{({ pressed }) => (<>
-				<ArtifactPoster artifact={artifact} backend={backend} sessionId={sessionId} visible={visible} gallery={priority} versionOf={versionOf} retries={refreshes} style={styles.poster} />
+				<ArtifactPoster artifact={artifact} backend={backend} sessionId={sessionId} visible={visible} gallery={priority} onPhotoLoad={onPhotoLoad} versionOf={versionOf} retries={refreshes} style={styles.poster} />
 				<View style={styles.label}>
 					<Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.name}>{artifactTitle(artifact.name)}</Text>
 					{meta ? <Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.meta}>{meta}</Text> : null}

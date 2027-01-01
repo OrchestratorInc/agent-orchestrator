@@ -4,7 +4,7 @@ import { resolveArtifactReference } from "../artifactPageInliner";
 import { isSafeArtifactPath, parseArtifacts, sortArtifacts } from "../artifacts";
 import type { ArtifactsBackend, ArtifactSource } from "../artifactsBackend";
 import { parseVersion, parseVersionSummaries } from "../artifactVersions";
-import { loadShareRecords, verifyShareLinks } from "../artifactShareLinks";
+import { hasSessionShareRecords, loadShareRecords, verifyShareLinks } from "../artifactShareLinks";
 import { forgetOnCloudAccountChange } from "./accountCaches";
 import type { CloudClient } from "./client";
 import type { CloudArtifactShareList } from "./types";
@@ -20,7 +20,7 @@ const ARTIFACT_FILE_TIMEOUT_MS = 30_000;
 // loads a page from it as it is, which keeps the control plane's sandboxing
 // and lets the page's own links work.
 
-type Access = { root: string; expiresAt: number };
+type Access = { root: string; expiresAt: number; galleryScope: object };
 type Entry = { key: string; access?: Access; pending?: Promise<Access>; listeners: Set<() => void>; renewedAt?: number };
 
 // Keyed by API, organization and session but not account: the client is the
@@ -76,7 +76,7 @@ export async function cloudArtifactAccess(client: CloudClient, orgId: string, se
 		// answer with access asked under the current one.
 		if (!current(entry)) return cloudArtifactAccess(client, orgId, sessionId);
 		const expiresAt = Date.parse(answer.expiresAt);
-		const access = { root: `${client.baseUrl}${answer.filesPrefix.endsWith("/") ? answer.filesPrefix : `${answer.filesPrefix}/`}`, expiresAt: Number.isFinite(expiresAt) ? expiresAt : Date.now() + 9 * 60_000 };
+		const access = { galleryScope: {}, root: `${client.baseUrl}${answer.filesPrefix.endsWith("/") ? answer.filesPrefix : `${answer.filesPrefix}/`}`, expiresAt: Number.isFinite(expiresAt) ? expiresAt : Date.now() + 9 * 60_000 };
 		entry.access = access;
 		entry.pending = undefined;
 		for (const listener of entry.listeners) listener();
@@ -149,7 +149,46 @@ async function readShareLinks(client: CloudClient, signal?: AbortSignal): Promis
 	}
 }
 
-export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChange, renew }: {
+function cloudArtifactKey(client: CloudClient, orgId: string) {
+	return JSON.stringify(["cloud", client.baseUrl, orgId]);
+}
+
+export function cloudArtifactListing(client: CloudClient, orgId: string, sessionId: string, canChange: boolean) {
+	const key = cloudArtifactKey(client, orgId);
+	const read = (signal?: AbortSignal) => inCloudWords(async () => {
+		const saved = canChange ? loadShareRecords() : Promise.resolve({});
+		const [{ artifacts }, records, shares] = await Promise.all([
+			client.listSessionArtifacts(orgId, sessionId, signal),
+			saved,
+			saved.then((all) => !signal?.aborted && hasSessionShareRecords(all, key, sessionId) ? readShareLinks(client, signal) : null),
+		]);
+		return sortArtifacts(verifyShareLinks(parseArtifacts(artifacts), shares, records, key, sessionId));
+	});
+	let pending: { controller: AbortController; result: ReturnType<typeof read> } | undefined;
+	return {
+		prepare() {
+			const controller = new AbortController();
+			const result = read(controller.signal);
+			void result.catch(() => {});
+			pending = { controller, result };
+			return () => {
+				if (pending?.controller === controller) pending = undefined;
+				controller.abort();
+			};
+		},
+		list(_sessionId: string, signal?: AbortSignal) {
+			if (!pending) return read(signal);
+			const { controller, result } = pending;
+			pending = undefined;
+			const abort = () => controller.abort();
+			if (signal?.aborted) abort();
+			else signal?.addEventListener("abort", abort);
+			return result.finally(() => signal?.removeEventListener("abort", abort));
+		},
+	};
+}
+
+export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChange, renew, list }: {
 	client: CloudClient;
 	orgId: string;
 	sessionId: string;
@@ -157,6 +196,7 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 	root: string;
 	canChange: boolean;
 	renew(): void;
+	list?: ArtifactsBackend["list"];
 }): ArtifactsBackend {
 	const urlOf = (path: string, at = root) => isSafeArtifactPath(path) ? `${at}${escapedPath(path)}` : undefined;
 	/**
@@ -216,20 +256,14 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 		},
 	});
 	// Not the signed prefix: a renewed one reads the same files, and caches keep them.
-	const key = JSON.stringify(["cloud", client.baseUrl, orgId]);
+	const key = cloudArtifactKey(client, orgId);
+	const grant = list ? usable(entryFor(client, orgId, sessionId).access) : undefined;
 	return {
 		key,
 		cloud: true,
+		galleryScope: grant?.root === root ? grant.galleryScope : undefined,
 		canChange,
-		// Only the session's creator publishes its files, so only their list looks for links.
-		list: (_sessionId, signal) => inCloudWords(async () => {
-			const [{ artifacts }, shares, records] = await Promise.all([
-				client.listSessionArtifacts(orgId, sessionId, signal),
-				canChange ? readShareLinks(client, signal) : Promise.resolve(null),
-				canChange ? loadShareRecords() : Promise.resolve({}),
-			]);
-			return sortArtifacts(verifyShareLinks(parseArtifacts(artifacts), shares, records, key, sessionId));
-		}),
+		list: list ?? cloudArtifactListing(client, orgId, sessionId, canChange).list,
 		text: (_sessionId, path, signal) => fetchFile(path, readText, signal),
 		bytes: (_sessionId, path, signal) => fetchFile(path, (response) => response.arrayBuffer(), signal),
 		// As written: Cloud writes no theme into a page.

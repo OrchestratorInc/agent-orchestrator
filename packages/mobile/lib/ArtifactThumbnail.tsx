@@ -65,13 +65,14 @@ function PageThumbnail({ versionOf, backend, sessionId, artifact, visible, width
 	const web = useRef<WebView>(null);
 	const theme = useRenderTheme();
 	const [loaded, setLoaded] = useState(false);
+	const reveal = useRef<number | undefined>(undefined);
 	// Small images only: a dozen cards may load at once, and each is drawn small.
 	const versions = useRef(versionOf);
 	versions.current = versionOf;
 	const linked = useCallback((path: string) => {
 		return !attempt || attempt.dependOn(path, versions.current(path) !== undefined);
 	}, [attempt]);
-	const inlined = useInlinedArtifactPage({ linked, preservePreview: attempt?.hasPreview, enabled: visible, backend, sessionId, path: artifact.path, version: attempt ? undefined : artifact.updatedAt, signal: attempt?.signal, limits: CARD_PAGE_LIMITS });
+	const inlined = useInlinedArtifactPage({ linked, preparedPage: attempt?.preparedPage, preservePreview: attempt?.hasPreview, enabled: visible, backend, sessionId, path: artifact.path, version: attempt ? undefined : artifact.updatedAt, signal: attempt?.signal, limits: CARD_PAGE_LIMITS });
 	// The app's theme is written in, so the card paints in it rather than the
 	// system's. Cloud's page has none to take: it is drawn on white, as the
 	// desktop draws it.
@@ -80,7 +81,13 @@ function PageThumbnail({ versionOf, backend, sessionId, artifact, visible, width
 	// The page lays out in a 420-point window, drawn scaled down to the card.
 	const scale = thumbnailScale(width);
 	const frame = { width: THUMBNAIL_PAGE_WIDTH, height: Math.ceil(height / scale), transform: [{ scale }] };
-	useEffect(() => setLoaded(false), [html]);
+	useEffect(() => {
+		setLoaded(false);
+		return () => {
+			if (reveal.current !== undefined) cancelAnimationFrame(reveal.current);
+			reveal.current = undefined;
+		};
+	}, [html]);
 	const failed = inlined.failed;
 	useEffect(() => { if (failed) onFailed(inlined.error); }, [failed, inlined.error, onFailed]);
 	useEffect(() => { if (loaded && visible) onPaint?.(); }, [loaded, visible, onPaint]);
@@ -104,8 +111,16 @@ function PageThumbnail({ versionOf, backend, sessionId, artifact, visible, width
 			// Only the page itself; a card never navigates.
 			onShouldStartLoadWithRequest={(request) => request.isTopFrame === false || /^(about:|data:)/.test(request.url)}
 			onLoad={() => {
-				if (!paper) web.current?.injectJavaScript(renderThemeScript(theme));
-				setLoaded(true);
+				if (!paper) {
+					web.current?.injectJavaScript(renderThemeScript(theme));
+					setLoaded(true);
+					return;
+				}
+				if (reveal.current !== undefined) return;
+				// A WebView can finish loading a frame before it paints over the white backing.
+				reveal.current = requestAnimationFrame(() => {
+					reveal.current = requestAnimationFrame(() => setLoaded(true));
+				});
 			}}
 			onError={() => onFailed()}
 			onContentProcessDidTerminate={() => onFailed()}

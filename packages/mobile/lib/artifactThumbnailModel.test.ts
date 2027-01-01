@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { beginFrameList, lastFrameKey, removeArtifact, retainFrameList, retryFrame, fallbackImageKey, forgetFrames, frameKey, galleryImage, galleryImageLoaded, galleryImageState, watchGalleryImage, readFrame, refreshFrame, trimFrames, type Attempt } from "./artifactFrames";
+import { beginFrameList, clearAccess, lastFrameKey, prepareFramePage, removeArtifact, retainFrameList, retryFrame, fallbackImageKey, forgetFrames, frameKey, galleryImage, galleryImageLoaded, galleryImageState, watchGalleryImage, readFrame, refreshFrame, trimFrames, type Attempt } from "./artifactFrames";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { forgetCloudAccountCaches } from "./cloud/accountCaches";
 import { cachedThumbnailText, THUMBNAIL_PAGE_WIDTH, thumbnailPageHtml, thumbnailScale } from "./artifactThumbnailModel";
@@ -58,6 +58,117 @@ describe("painted posters", () => {
 	}
 
 	afterEach(() => forgetFrames());
+
+	it("transfers an independent report only after the next gallery verifies its version and grant", () => {
+		const grant = {};
+		function open(galleryScope = grant) {
+			const device = { ...backend, cloud: true, galleryScope };
+			const release = retainFrameList(device, file.sessionId);
+			const accept = (files = [artifact]) => beginFrameList(device, file.sessionId).accept(files);
+			const id = frameKey(device, file.sessionId, artifact, "light");
+			const close = () => {
+				forgetFrames((entry) => entry.backend === device);
+				release();
+			};
+			function capture() {
+				let pending: Attempt | undefined;
+				const leave = refreshFrame(id, { ...file, backend: device, galleryAppearance: "light" }, (attempt) => { pending = attempt; });
+				return { attempt: pending!, leave };
+			}
+			return { device, id, accept, close, capture };
+		}
+		function save(linked = false) {
+			const first = open();
+			first.accept();
+			const tile = first.capture();
+			if (linked) tile.attempt.dependOn("icon.png", false);
+			tile.attempt.finish(image);
+			tile.leave();
+			first.close();
+			expect(readFrame(first.id)).toBeUndefined();
+		}
+		save();
+		const next = open();
+		expect(readFrame(next.id)).toBeUndefined();
+		next.accept();
+		expect(readFrame(next.id)).toBe(image);
+		expect(readFrame(frameKey(next.device, file.sessionId, artifact, "dark"))).toBeUndefined();
+		const visible = next.capture();
+		const other = open();
+		other.accept();
+		expect(readFrame(other.id)).toBeUndefined();
+		other.close();
+		expect(visible.attempt.signal.aborted).toBe(false);
+		next.close();
+		expect(visible.attempt.signal.aborted).toBe(true);
+		visible.leave();
+		const renewed = open({});
+		renewed.accept();
+		expect(readFrame(renewed.id)).toBeUndefined();
+		renewed.close();
+		save(true);
+		const linked = open();
+		linked.accept();
+		expect(readFrame(linked.id)).toBeUndefined();
+		linked.close();
+		for (const invalidate of [
+			() => beginFrameList(backend, file.sessionId).accept([]),
+			() => beginFrameList(backend, file.sessionId).accept([{ ...artifact, size: 20 }]),
+			() => clearAccess(backend, file.sessionId),
+			() => forgetCloudAccountCaches(),
+			() => trimFrames(),
+		]) {
+			save();
+			invalidate();
+			const reopened = open();
+			reopened.accept();
+			expect(readFrame(reopened.id)).toBeUndefined();
+			reopened.close();
+		}
+	});
+
+	it("hands a nearby report to its visible card only while the listed version and access remain valid", async () => {
+		vi.useFakeTimers();
+		const reads: AbortSignal[] = [];
+		const cloud = { ...backend, cloud: true, page: async (_session: string, _path: string, signal: AbortSignal) => {
+			reads.push(signal);
+			return "report " + reads.length;
+		} };
+		const id = frameKey(cloud, file.sessionId, artifact, "light 72");
+		const release = retainFrameList(cloud, file.sessionId);
+		const list = (entry = artifact) => beginFrameList(cloud, file.sessionId).accept([entry]);
+		function approach() {
+			const cancel = prepareFramePage(id, cloud, file.sessionId, artifact);
+			vi.advanceTimersByTime(200);
+			return cancel;
+		}
+		try {
+			list();
+			approach();
+			list({ ...artifact, updatedAt: "2" });
+			expect(reads[0].aborted).toBe(true);
+			expect(approach()).toBeUndefined();
+			list();
+			const old = approach();
+			clearAccess(cloud, file.sessionId, file.path);
+			expect(reads[1].aborted).toBe(true);
+			const cancel = approach();
+			old?.();
+			let current: Attempt | undefined;
+			const leave = refreshFrame(id, { ...file, backend: cloud }, (attempt) => { current = attempt; });
+			cancel?.();
+			expect(await current?.preparedPage).toBe("report 3");
+			expect(reads[2].aborted).toBe(false);
+			leave();
+			expect(reads[2].aborted).toBe(true);
+			approach();
+			forgetCloudAccountCaches();
+			expect(reads[3].aborted).toBe(true);
+		} finally {
+			release();
+			vi.useRealTimers();
+		}
+	});
 
 	it("returns the old decoded frame synchronously until a live replacement succeeds", () => {
 		start().current!.finish(image);
@@ -450,6 +561,35 @@ describe("painted posters", () => {
 		expect(galleryImageState(current, view)).toBe("unavailable");
 		expect(open("photo.png")!.id).not.toBe(current.id);
 		leave();
+	});
+
+	it("only reuses a closed Cloud gallery's disk key after confirming the same authorized version", () => {
+		const cloud = { ...backend, cloud: true };
+		const photo = { ...artifact, path: "photo.png" };
+		const open = (request = "signed") => galleryImage(cloud, file.sessionId, photo, request, false)!;
+		const list = (files = [photo]) => beginFrameList(cloud, file.sessionId).accept(files);
+		function visit() {
+			const leave = retainFrameList(cloud, file.sessionId);
+			list();
+			const image = open();
+			galleryImageLoaded(image, 90, 60);
+			leave();
+			expect(galleryImageState(image, Symbol())).toBe("unavailable");
+			return image.id;
+		}
+		const first = visit();
+		expect(galleryImage(cloud, file.sessionId, photo, "signed", true)).toBeUndefined();
+		expect(visit()).toBe(first);
+		expect(open("renewed").id).not.toBe(first);
+		expect(open().id).not.toBe(first);
+		const beforeRemoval = visit();
+		const leave = retainFrameList(cloud, file.sessionId);
+		list([]);
+		leave();
+		const restored = visit();
+		expect(restored).not.toBe(beforeRemoval);
+		forgetCloudAccountCaches();
+		expect(visit()).not.toBe(restored);
 	});
 
 	it("rejects a removed or superseded gallery photo even on a late remount, and leaves direct links alone", () => {
