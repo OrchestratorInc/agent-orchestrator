@@ -637,7 +637,7 @@ function reviewReadinessRow(pr: SessionPRSummary): PRCardStatus {
 	// The label is the whole fact in words; `value` is what follows "Review" on a row that splits it.
 	const row = (label: string, tone: PRDisplayTone, detail: string | undefined, state: PRCheckState, value = label): PRCardStatus =>
 		({ key: "review", label, detail, links: [], tone, fact: { title: appI18n.t("pr.fact.review"), value, state } });
-	if (pr.unavailableSections?.includes("reviews")) return row(appI18n.t("pr.fact.unknown"), "passive", unresolved, "pending");
+	if (pr.unavailableSections?.includes("reviews")) return row(appI18n.t("pr.fact.unknown"), "warning", unresolved, "pending");
 	const decision = pr.review.decision;
 	if (decision === "changes_requested" || (decision === "none" && changesRequestedBy.length > 0)) {
 		return row(
