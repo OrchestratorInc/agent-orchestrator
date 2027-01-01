@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { LayoutChangeEvent } from "react-native";
 import { useAnimatedReaction, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { useMountedCallback } from "../useMountedCallback";
 
 /**
  * The conversation's padding for the composer: its measured height, plus the
@@ -52,11 +53,11 @@ export function useComposerPadding(
 		clearTimeout(timer.current);
 		timer.current = setTimeout(() => settled.current(Math.round(laidOut.current + correction.current), Math.round(laidOut.current), correctionMeasured.current), settleMs);
 	}, [settleMs]);
-	const takeCorrection = useCallback((next: number, nextMeasured: boolean) => {
+	const takeCorrection = useMountedCallback((next: number, nextMeasured: boolean) => {
 		correction.current = next;
 		correctionMeasured.current = nextMeasured;
 		if (mounted.current && laidOut.current) settle();
-	}, [settle]);
+	});
 	// Read together, so a settle never pairs the measured flag with a correction from before it.
 	useAnimatedReaction(() => ({ value: deficit.value - growth.value, measured: measured.value }), (next, previous) => {
 		if (next.value !== previous?.value || next.measured !== previous?.measured) scheduleOnRN(takeCorrection, next.value, next.measured);

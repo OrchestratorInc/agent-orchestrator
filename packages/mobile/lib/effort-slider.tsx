@@ -11,6 +11,7 @@ import { isUltraEffort, magneticOffset, nearestStop } from "./modelEffort";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { duration, iconSize, space, type, ultraGradient } from "./tokens";
+import { useMountedCallback } from "./useMountedCallback";
 import { useReducedMotion } from "./useReducedMotion";
 import { useEffortSlider, type EffortSliderProps } from "./useEffortSlider";
 
@@ -194,8 +195,8 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 
 	// The worklets call JS through these, so they always reach the latest
 	// render's callbacks without rebuilding the gesture.
-	const onLevelRef = useStableCallback(onLevel);
-	const onEndRef = useStableCallback(onEnd);
+	const onLevelRef = useMountedCallback(onLevel);
+	const onEndRef = useMountedCallback(onEnd);
 
 
 	const drag = useMemo(() => {
@@ -375,13 +376,6 @@ const SliderTrack = memo(function SliderTrack({ trackWidth, laidOut, keys, lit, 
 		</GestureDetector>
 	);
 });
-
-/** A function that keeps its identity while always calling the latest one given. */
-function useStableCallback<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
-	const latest = useRef(fn);
-	latest.current = fn;
-	return useRef((...args: A) => latest.current(...args)).current;
-}
 
 /**
  * Ultracode's switch, beside the bolt: "Ultra" in a soft pill, muted while off and in desktop's Ultracode

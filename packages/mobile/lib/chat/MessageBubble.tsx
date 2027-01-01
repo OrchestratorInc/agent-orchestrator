@@ -8,6 +8,7 @@ import { haptics } from "../haptics";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { duration, iconSize, radius, space, spring } from "../tokens";
+import { useMountedCallback } from "../useMountedCallback";
 import { useReducedMotion } from "../useReducedMotion";
 import { BubbleTextContext } from "./bubbleText";
 import { MessageActionsContext } from "./messageActions";
@@ -85,12 +86,13 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 			latest.current.openMenu({ frame, measure, target, copyText, own, reaction, setLifted, content: <BubbleTextContext.Provider value={PLAIN_TEXT}><View style={[bubble, { width: frame.width }]}>{children}</View></BubbleTextContext.Provider> });
 		});
 	}, []);
-	const reply = useCallback(() => {
+	const onGesture = useMountedCallback((action: "open" | "showArrow" | "arm" | "reply") => {
+		if (action === "open") return open();
+		if (action === "showArrow") return setSwiped(true);
+		if (action === "arm") return haptics.armed();
 		const { target, actions } = latest.current;
 		if (target) actions?.reply?.(target);
-	}, []);
-	const bump = useCallback(() => haptics.armed(), []);
-	const showArrow = useCallback(() => setSwiped(true), []);
+	});
 
 	const gesture = useMemo(() => {
 		const swipe = Gesture.Pan()
@@ -98,26 +100,26 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 			.activeOffsetX(14)
 			.failOffsetX(-10)
 			.failOffsetY([-10, 10])
-			.onStart(() => scheduleOnRN(showArrow))
+			.onStart(() => scheduleOnRN(onGesture, "showArrow"))
 			.onUpdate((event) => {
 				const dragged = Math.max(0, event.translationX);
 				x.value = dragged <= REPLY_AT ? dragged : REPLY_AT + (dragged - REPLY_AT) * RESISTANCE;
 				const past = dragged >= REPLY_AT;
 				if (past !== armed.value) {
 					armed.value = past;
-					if (past) scheduleOnRN(bump);
+					if (past) scheduleOnRN(onGesture, "arm");
 				}
 			})
 			.onEnd(() => {
-				if (armed.value) scheduleOnRN(reply);
+				if (armed.value) scheduleOnRN(onGesture, "reply");
 			})
 			.onFinalize(() => {
 				armed.value = false;
 				x.value = reduceMotion ? 0 : withSpring(0, spring.snappy);
 			});
-		const hold = Gesture.LongPress().minDuration(HOLD_MS).maxDistance(12).onStart(() => scheduleOnRN(open));
+		const hold = Gesture.LongPress().minDuration(HOLD_MS).maxDistance(12).onStart(() => scheduleOnRN(onGesture, "open"));
 		return Gesture.Race(swipe, hold);
-	}, [armed, bump, canReply, open, reduceMotion, reply, showArrow, x]);
+	}, [armed, canReply, onGesture, reduceMotion, x]);
 	const moved = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
 	const text = useMemo(() => ({ selectable: false, openMenu: open }), [open]);
 
