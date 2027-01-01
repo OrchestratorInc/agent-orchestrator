@@ -4,7 +4,7 @@ import { aoBridge } from "../../lib/bridge";
 import { rememberSentAttachments, resetSentAttachmentPreviewsForTest } from "../../lib/sent-attachment-previews";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
-import { attachmentURL, stagedAttachmentParts } from "./messageAttachments";
+import { attachmentURL, pendingAttachmentPath, stagedAttachmentParts } from "./messageAttachments";
 
 const API = "http://127.0.0.1:4000";
 const IMAGE = ".ao/attachments/attachment-shot.png";
@@ -40,6 +40,19 @@ describe("StagedAttachmentItems with a just-sent local copy", () => {
 		fireEvent.error(screen.getByRole("img"));
 		expect(screen.getByRole("img")).toHaveAttribute("src", attachmentURL(API, "s1", IMAGE));
 		expect(screen.queryByText("Image 1")).toBeNull();
+	});
+
+	it("keeps an image tile's node and picture when its upload's placeholder becomes the staged file", () => {
+		const file = new Blob(["png"], { type: "image/png" });
+		const placeholder = pendingAttachmentPath("f1", "image/png");
+		rememberSentAttachments([{ path: placeholder, mimeType: "image/png", bytes: 3, file }]);
+		const { rerender } = render(<StagedAttachmentItems paths={[placeholder]} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
+		const tile = screen.getByRole("img");
+		rememberSentAttachments([{ path: IMAGE, mimeType: "image/png", bytes: 3, file }]);
+		rerender(<StagedAttachmentItems paths={[IMAGE]} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
+		expect(screen.getByRole("img")).toBe(tile);
+		expect(tile).toHaveAttribute("src", "blob:app/1");
+		expect(URL.createObjectURL).toHaveBeenCalledOnce();
 	});
 
 	it("reads a text preview from the daemon when the local copy cannot be read", async () => {

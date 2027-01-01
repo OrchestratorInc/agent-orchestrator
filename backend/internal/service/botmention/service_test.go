@@ -260,7 +260,7 @@ func TestMentionUsesTheNameTheUserSees(t *testing.T) {
 	must(t, err)
 	project.Config.Identity.Name = "Ada"
 	must(t, f.store.UpsertProject(ctx, project))
-	_, err = f.store.SetProjectIdentity(ctx, "web", *project.Config.Identity, nil)
+	_, err = f.store.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ada")})
 	must(t, err)
 	f.share(t, "m1")
 	f.chat.finish(f.target, domain.TurnStateCompleted, "Done.")

@@ -46,7 +46,10 @@ long notes with `<details>`.
 - Every change needs proof. UI changes need before and after images for each
   changed state. Match viewport, theme and data on base and head. Caption
   where to look, zoom subtle differences and add video for motion. Label
-  simulations. Attach sanitized media to the PR, never commit it.
+  simulations. Attach sanitized media to the PR, never commit it or register
+  it as an artifact: `gh pr create` and `gh pr edit` take `--attach <file>`
+  (`gh` 2.99 or newer). With an older `gh`, link it from a separate
+  `<pr-branch>-assets` branch.
 - Keep permanent tests only for a realistic gap in existing checks where a
   regression would warrant a hotfix or have serious consequences. Say what
   they protect and why, or “Tests kept: none”.

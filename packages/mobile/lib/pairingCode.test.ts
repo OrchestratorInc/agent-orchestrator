@@ -72,6 +72,15 @@ describe("parsePairingCode", () => {
 		const padded = encodePairingCode(offer);
 		expect(parsePairingCode(padded.replace(/=+$/, ""))?.hostId).toBe("h_b3e07f31");
 	});
+
+	it.each([
+		["text after the host", { host: "a.example\n\nTrusted", port: 443 }],
+		["another host behind an @", { host: "a.example@b.example", port: 443 }],
+		["an impossible port", { host: "a.example", port: 70000 }],
+	])("rejects an address with %s", (_name, address) => {
+		const endpoints = [{ kind: "tunnel" as const, secure: true, ...address }];
+		expect(parsePairingCode(encodePairingCode({ v: 2, hostId: "h", name: "", platform: "", endpoints, token: "pw" }))).toBeNull();
+	});
 });
 
 // A scheme mismatch between the desktop's QR and the app's registered scheme

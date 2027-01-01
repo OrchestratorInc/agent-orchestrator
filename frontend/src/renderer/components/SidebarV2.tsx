@@ -141,6 +141,7 @@ import { isUrgentMarker } from "../hooks/useSidebarGroup";
 import { applyOrder, arrangeProjectSessions, coverGroupOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, placeInGroupOrder, slotAmong, type GroupOrder, type PlaceSession, type SessionPlace } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { useConfirmedCloudSignOut } from "./useConfirmedCloudSignOut";
 import { useSettings } from "../hooks/useSettings";
 import { removeRemoteHost } from "../lib/remote-host-removal";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -152,6 +153,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
+import { BotRowWords, useBotRowWords } from "./BotRowWords";
 import { projectBotViewId } from "./bots/bot-ops";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchestratorPlacesLabelled, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, shownSidebarOrchestrators, sidebarOrchestrators, sidebarWorkerOwners, projectBotTarget, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
@@ -1109,34 +1111,30 @@ export const SidebarV2 = memo(function SidebarV2({
 			)}
 		>
 			<SidebarHeader className="gap-0 p-0 px-3 pt-2 group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:pt-2">
-				{!isIconRail && !isCollapsedRail ? (
+				{!settingsPage && !isIconRail && !isCollapsedRail ? (
 					<div className="flex w-full shrink-0 items-center gap-0.5 pb-2" data-sidebar-nav-strip="">
-						{!settingsPage ? (
-							<>
-								<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
-									<CalendarClock aria-hidden="true" />
-								</SidebarStripButton>
-								<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
-									<Package aria-hidden="true" />
-								</SidebarStripButton>
-								<SidebarStripButton active={selection.isPullRequests} label={t("pullRequests.title")} onClick={selection.goPullRequests}>
-									<GitPullRequest aria-hidden="true" />
-								</SidebarStripButton>
-								{threads.supported ? (
-									<SidebarStripButton
-										active={selection.isThreads}
-										badge={threads.count > 0}
-										label={threads.count > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threads.count })}` : t("threads.title")}
-										onClick={selection.goThreads}
-									>
-										<MessagesSquare aria-hidden="true" />
-									</SidebarStripButton>
-								) : null}
-								<SidebarStripButton active={selection.isUsage} data-telemetry-id="sidebar.usage" label={t("usage.title")} onClick={selection.goUsage}>
-									<Gauge aria-hidden="true" />
-								</SidebarStripButton>
-							</>
+						<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
+							<CalendarClock aria-hidden="true" />
+						</SidebarStripButton>
+						<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
+							<Package aria-hidden="true" />
+						</SidebarStripButton>
+						<SidebarStripButton active={selection.isPullRequests} label={t("pullRequests.title")} onClick={selection.goPullRequests}>
+							<GitPullRequest aria-hidden="true" />
+						</SidebarStripButton>
+						{threads.supported ? (
+							<SidebarStripButton
+								active={selection.isThreads}
+								badge={threads.count > 0}
+								label={threads.count > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threads.count })}` : t("threads.title")}
+								onClick={selection.goThreads}
+							>
+								<MessagesSquare aria-hidden="true" />
+							</SidebarStripButton>
 						) : null}
+						<SidebarStripButton active={selection.isUsage} data-telemetry-id="sidebar.usage" label={t("usage.title")} onClick={selection.goUsage}>
+							<Gauge aria-hidden="true" />
+						</SidebarStripButton>
 						<span className="flex-1" />
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -2148,7 +2146,9 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, consumeDragCl
 	const [removing, setRemoving] = useState(false);
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
-	const cloudBaseUrl = useSettings().settings?.cloudControlPlaneUrl ?? "";
+	const signedIn = useCloudSession().status === "authenticated";
+	const { settings } = useSettings();
+	const cloudBaseUrl = signedIn ? settings?.cloudControlPlaneUrl ?? "" : "";
 	const actions = labelled && remote && host ? host : undefined;
 	const placeId = placeSortableId(place.key);
 	const sortable = useSortable({ animateLayoutChanges: noLayoutAnimation, data: PLACE_SORTABLE_DATA, disabled: !labelled || editing || Boolean(fold), id: placeId });
@@ -2553,6 +2553,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
 	// The face moves only while the one in its open chat types.
 	const sharedFace = useBotFace(orchestrator ? botFaceKey(project.hostId, orchestrator.id) : undefined);
+	const work = busy || indicator === "input" ? undefined : lastMessage?.work;
+	const workWords = useBotRowWords(work, lastMessage?.fromUser ? Date.parse(lastMessage.at) || 0 : 0);
 	const faceWorking = sharedFace === "working";
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	const openQuestion = useBotOpenQuestion(orchestrator?.id, project.hostId, indicator === "input" && !cloud).data ?? undefined;
@@ -2697,7 +2699,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									</span>
 									{detailed ? (
 										<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
-											{detailText}
+											{workWords ? <BotRowWords text={workWords} /> : detailText}
 										</span>
 									) : null}
 								</span>
@@ -4660,43 +4662,6 @@ function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; o
 			</DropdownMenuItem>
 		</DropdownMenuContent>
 	);
-}
-
-/**
- * Sign out of Orchestrator Cloud after a confirmation, as logging out of an
- * agent asks first. The dialog sits in the account menu's root, not its
- * content: the content unmounts as soon as the menu closes.
- */
-function useConfirmedCloudSignOut() {
-	const { t } = useTranslation();
-	const { signOut } = useCloudSession();
-	const [open, setOpen] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const confirm = () => {
-		setBusy(true);
-		setError(null);
-		void signOut()
-			.then(() => setOpen(false), (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
-			.finally(() => setBusy(false));
-	};
-	const dialog = (
-		<ConfirmDialog
-			open={open}
-			title={t("shell.signOutConfirmTitle")}
-			description={t("shell.signOutConfirmDescription")}
-			confirmLabel={t("shell.signOut")}
-			destructive
-			busy={busy}
-			error={error}
-			onConfirm={confirm}
-			onOpenChange={(next) => {
-				setOpen(next);
-				if (!next) setError(null);
-			}}
-		/>
-	);
-	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
 }
 
 /** The signed-in person's name, falling back to their email. */

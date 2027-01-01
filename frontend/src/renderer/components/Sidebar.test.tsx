@@ -66,6 +66,7 @@ const {
 	dragEnds,
 	dragOvers,
 	dragStarts,
+	deleteMock,
 	downloadUpdateMock,
 	getMock,
 	navigateMock,
@@ -83,7 +84,7 @@ const {
 		cloudGateState: { cloudEnabled: true, localEnabled: true, client: "" },
 		cloudSessionState: {
 			configured: false,
-			session: null as null | { user: { email: string; displayName?: string; avatarUrl?: string } },
+			session: null as null | { user: { id?: string; email: string; displayName?: string; avatarUrl?: string } },
 			status: "unauthenticated" as "authenticated" | "loading" | "unauthenticated",
 			signIn: vi.fn(),
 			signOut: vi.fn().mockResolvedValue(undefined),
@@ -92,6 +93,7 @@ const {
 		dragOvers: new Map<string, (event: DragOverTestEvent) => void>(),
 		dragStarts: new Map<string, (event: { active: { id: string } }) => void>(),
 		getMock: vi.fn(),
+		deleteMock: vi.fn(),
 		postMock: vi.fn(),
 		navigateMock: vi.fn(),
 		mockLocation: { pathname: "/" },
@@ -242,7 +244,7 @@ vi.mock("../hooks/useSettings", () => ({
 }));
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: getMock, POST: postMock },
+	apiClient: { DELETE: deleteMock, GET: getMock, POST: postMock },
 	hasTrustedApiBaseUrl: () => trustedApi.current,
 	apiErrorCode: (error: unknown) =>
 		typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string"
@@ -593,6 +595,7 @@ beforeEach(() => {
 		updateInstallPromptOpen: false,
 	});
 	resetPRTabs();
+	deleteMock.mockReset().mockResolvedValue({});
 	getMock.mockReset();
 	getMock.mockResolvedValue({
 		data: {
@@ -873,21 +876,50 @@ describe("Sidebar", () => {
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
 	});
 
-	it("signs out once the sign-out is confirmed", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park" } };
-		renderSidebar();
+	describe("confirming the Cloud sign-out", () => {
+		const linked = "Devices on your account can't open this computer until you sign in again.";
+		const requestSignOut = async (mobile: object) => {
+			const user = userEvent.setup();
+			cloudSessionState.configured = true;
+			cloudSessionState.status = "authenticated";
+			cloudSessionState.session = { user: { id: "user_01", email: "ada@example.com", displayName: "Ada Park" } };
+			const get = getMock.getMockImplementation();
+			getMock.mockImplementation(async (path: string, ...rest: unknown[]) => path === "/api/v1/mobile/status" ? { data: { enabled: true, ...mobile } } : get?.(path, ...rest));
+			renderSidebar();
+			await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
+			await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
+			const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
+			return { dialog, confirm: () => user.click(within(dialog).getByRole("button", { name: "Sign out" })) };
+		};
 
-		await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
-		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
-		const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
-		expect(dialog).toHaveTextContent("Cached cloud previews on this computer will be cleared");
-		await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
+		it("unlinks this computer from the account, then signs out", async () => {
+			deleteMock.mockImplementation(async () => {
+				expect(cloudSessionState.signOut).not.toHaveBeenCalled();
+				return {};
+			});
+			const { dialog, confirm } = await requestSignOut({ accountLinked: true, accountOwner: "user_01" });
+			await waitFor(() => expect(dialog).toHaveTextContent(linked));
+			await confirm();
+			await waitFor(() => expect(cloudSessionState.signOut).toHaveBeenCalledOnce());
+			expect(deleteMock).toHaveBeenCalledWith("/api/v1/mobile/devices/{id}", { params: { path: { id: "account" } } });
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		});
 
-		expect(cloudSessionState.signOut).toHaveBeenCalledOnce();
-		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		it("leaves another account's link alone", async () => {
+			const { dialog, confirm } = await requestSignOut({ accountLinked: true, accountOwner: "user_other" });
+			await confirm();
+			await waitFor(() => expect(cloudSessionState.signOut).toHaveBeenCalledOnce());
+			expect(dialog).not.toHaveTextContent(linked);
+			expect(deleteMock).not.toHaveBeenCalled();
+		});
+
+		it("stays signed in when this computer cannot be unlinked", async () => {
+			deleteMock.mockResolvedValue({ error: { message: "disk full" } });
+			const { dialog, confirm } = await requestSignOut({ accountLinked: true, accountOwner: "user_01" });
+			await confirm();
+			await waitFor(() => expect(dialog).toHaveTextContent("disk full"));
+			expect(cloudSessionState.signOut).not.toHaveBeenCalled();
+		});
 	});
 
 	it("asks before signing out from the collapsed rail's account menu too", async () => {

@@ -183,7 +183,7 @@ The desktop app writes settings through the daemon API; it does not directly edi
 
 - **General**: name, default branch, issue intake, **Auto review PRs**, **Workers request a built-in review**, **Add Orchestrator as a commit co-author**, the browser a new session starts in, and **Earlier chats** to import.
 - **Agents**: the agent, model, effort, and approval mode for the worker, orchestrator, and reviewer roles.
-- **Instructions**: standing rules added to the worker and orchestrator prompts.
+- **Instructions**: standing rules added to the worker and orchestrator prompts. In Orchestrator V2 yours to the orchestrator are on General and the workers' are on Agents.
 - **Scripts** and **Environment**: setup and cleanup steps and environment variables for each new workspace.
 
 Cloud projects add pages such as **Repositories** and **Sharing**. For a project on this computer or a remote host, you can also set worker and orchestrator rules with [`ao project set-config`](/configuration/projects#update-from-the-cli). GitHub and GitLab provide pull-request and issue data.

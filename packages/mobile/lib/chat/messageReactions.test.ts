@@ -22,8 +22,11 @@ describe("reactions and replies shared with the desktop", () => {
 	});
 
 	it("reads a reaction steered into a running turn", () => {
-		const activity = { kind: "activity", id: "s", sequence: 4, revision: 1, activityKind: "system", status: "completed", summary: "Steered: 🎉", detail: { event: "steer", text: "🎉", content: [{ excerpt: { reference: targetExcerpt(target, "reaction", "c") } }] }, createdAt: "" } as unknown as ConversationActivity;
-		expect(reactionsIn([activity]).get(reactionKey(target))).toEqual({ id: "bot-reaction:c", emoji: "🎉" });
+		const excerpt = targetExcerpt(target, "reaction", "c");
+		for (const block of [{ excerpt: { reference: excerpt } }, recorded(excerpt)]) {
+			const activity = { kind: "activity", id: "s", sequence: 4, revision: 1, activityKind: "system", status: "completed", summary: "Steered: 🎉", detail: { event: "steer", text: "🎉", content: [block] }, createdAt: "" } as unknown as ConversationActivity;
+			expect(reactionsIn([activity]).get(reactionKey(target))).toEqual({ id: "bot-reaction:c", emoji: "🎉" });
+		}
 	});
 
 	it("never takes a reply or a quote for a reaction, which would hide what was typed", () => {

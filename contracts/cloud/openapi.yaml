@@ -6389,6 +6389,18 @@ paths:
             request's comment. The control plane does not take it as only the
             sender's own words. Not for a continuation (422). A control plane
             that does not know it ignores it.
+        - name: keepQuestionsOpen
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: >-
+            Questions the agent asked without waiting stay open and can still
+            be answered after this message. Without it, a person's message
+            closes the ones its sender may answer. While the running turn
+            waits on a question that is not async or on an approval, the
+            message stays queued: steering it into that turn would cancel the
+            request. A control plane that does not know it ignores it.
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/UserTimezone"
       requestBody:
@@ -8035,6 +8047,16 @@ paths:
         message is never both steered and run. Offered when offering.features
         lists queued-steer.
       parameters:
+        - name: keepQuestionsOpen
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: >-
+            A running turn that waits on a question that is not async or on
+            an approval is not steered, which would cancel the request
+            (TURN_NOT_STEERABLE; the message stays queued). A control plane
+            that does not know it ignores it.
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: false
@@ -10041,6 +10063,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkerRenderResult"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/quick-replies:
+    post:
+      operationId: suggestWorkerQuickReplies
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Offers one-click replies with the message of the turn an Orchestrator
+        V2 orchestrator is running, which is what the suggest_replies tool of
+        `ao mcp` calls in a Cloud sandbox. It returns at once: the turn is not
+        paused and nobody is notified. The control plane appends a
+        chat.activity event for the running turn whose activity is
+        {id: "quick-replies", kind: "quick_replies", status: "completed",
+        summary: "", detail: {replies: [{label, text, recommended}]}}. The
+        newest one of a turn wins. A client shows them under the
+        orchestrator's latest message until the user sends anything, and
+        sends a picked reply's text as an ordinary user message; a client
+        that does not know the kind ignores it. 400 quick_replies_invalid
+        without 2 different replies; 409 quick_replies_not_orchestrator from
+        a session that is not an orchestrator's; 409 quick_replies_no_active_turn when no turn of
+        the session is running on this worker. Requires `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkerQuickRepliesInput"
+      responses:
+        "204":
+          description: The replies are on the running turn.
         "401":
           $ref: "#/components/responses/WorkerUnauthorized"
         "403":
@@ -13962,7 +14020,7 @@ components:
             (getSessionForkOptions, forkSession); without it a client offers
             no Fork. orchestrator.objectives when createOrchestrator takes
             objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
-            prWatch, prWatchLimit and morningBrief; without it a client sends
+            prWatch and morningBrief; without it a client sends
             none of them. orchestrator.objective-template when
             setOrchestratorIdentity also takes objectiveTemplate; without it a
             client sends none. orchestrator.follow-ups when
@@ -16591,14 +16649,16 @@ components:
         objectiveRules:
           type: string
           description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
+        objectiveRulesStale:
+          type: boolean
+          description: True while objectiveRules are still the ones of the objective before this one. They stay in force until the orchestrator saves new ones.
         prWatch:
           type: boolean
           description: Whether the orchestrator has the PR watch tool.
         prWatchLimit:
           type: integer
-          minimum: 1
-          maximum: 50
-          description: How many different PRs it may watch at once. Absent means the default, 5.
+          deprecated: true
+          description: Ignored. Any number of PRs can be watched. Older control planes return their limit here.
         setUp:
           type: boolean
           description: Whether its first-open setup (look and name) is done.
@@ -16615,9 +16675,7 @@ components:
         servers' saves. Limits shared with local orchestrators: name up to 64
         characters with no control characters or '@' and no leading or
         trailing spaces; color "colour" or "colour.character", up to 32
-        characters; objective up to 16 KB; objectiveRules up to 8 KB;
-        prWatchLimit 1 to 50. A changed objective clears objectiveTemplate,
-        objectiveRules, prWatch and prWatchLimit.
+        characters; objective up to 16 KB; objectiveRules up to 8 KB.
       properties:
         name:
           type: string
@@ -16640,8 +16698,8 @@ components:
           type: boolean
         prWatchLimit:
           type: integer
-          minimum: 1
-          maximum: 50
+          deprecated: true
+          description: Ignored.
         setUp:
           type: boolean
     CreateOrchestratorInput:
@@ -16872,12 +16930,17 @@ components:
         Omitted or null fields keep their stored value. Name, color and
         objective are trimmed, then held to OrchestratorIdentity's limits; a
         value that breaks them is refused with 422 validation_error.
-        objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to
+        objectiveRules, prWatch and morningBrief are sent only to
         a control plane whose offering lists orchestrator.objectives. They
-        need an objective: objectiveRules that are not empty, prWatch true,
-        a prWatchLimit or morningBrief true without one are refused with 422
-        validation_error. An empty objectiveRules clears them. prWatchLimit is
-        1 to 50 (50 is "all"). morningBrief true adds the objective-managed
+        need an objective: objectiveRules that are not empty, prWatch true
+        or morningBrief true without one are refused with 422
+        validation_error. An empty objectiveRules clears them. A changed
+        objective keeps objectiveRules, prWatch, the orchestrator's PR
+        watches and its routines until the orchestrator replaces them, and
+        has it look at them again. An empty objective removes the ones that
+        came with it, and keeps what the user made or asked for. Saving the
+        previous objective again brings its setup back. prWatchLimit is
+        accepted from older clients and ignored. morningBrief true adds the objective-managed
         daily 9 am brief and false removes it. objectiveTemplate, sent only
         with an objective and only to a control plane whose offering lists
         orchestrator.objective-template, makes that objective the ready one it
@@ -16899,8 +16962,8 @@ components:
           type: [boolean, "null"]
         prWatchLimit:
           type: [integer, "null"]
-          minimum: 1
-          maximum: 50
+          deprecated: true
+          description: Ignored. Any number of PRs can be watched.
         morningBrief:
           type: [boolean, "null"]
         setUp:
@@ -20389,6 +20452,14 @@ components:
         ownerName:
           type: string
           description: The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it.
+        parentSessionId:
+          type: string
+          format: uuid
+          description: >-
+            The orchestrator session this one belongs to, always in the same
+            project: the one that started it, or the project's orchestrator
+            that adopted it when it was created. Omitted for a session
+            without one, and by older control planes.
         outputType:
           $ref: "#/components/schemas/SessionOutputType"
         artifactCount:
@@ -20758,6 +20829,31 @@ components:
         expiresAt:
           type: string
           format: date-time
+    WorkerQuickRepliesInput:
+      type: object
+      additionalProperties: false
+      required: [replies]
+      properties:
+        replies:
+          type: array
+          minItems: 2
+          description: The replies offered; repeats are dropped, and the first 4 are kept.
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, text]
+            properties:
+              label:
+                type: string
+                minLength: 1
+                description: The button's words; cut at 60 characters.
+              text:
+                type: string
+                maxLength: 200
+                description: The user message it sends, not starting with /; the label when empty.
+              recommended:
+                type: boolean
+                description: The one reply the orchestrator recommends; it is shown first.
     WorkerRenderInput:
       type: object
       additionalProperties: false

@@ -220,9 +220,9 @@ function useSettingsLayer(
 				normalizeWorkingDirectory(projectConfigText(cloudSettingsProject.config, "workingDirectory")) !== "");
 		// Not offered until the project has loaded, so it never shows and then goes.
 		if (cloudSettingsProject && (!orchestratorWorkspace || workingFolder)) projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
-		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
+		if (!asOrchestrator) projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 		projectSections.push({ id: "sandbox", label: t("settings.project.sandbox.title"), icon: Box });
-	} else {
+	} else if (!asOrchestrator) {
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 	}
 	// Orchestrator V2 moves pull request settings off General onto their own page.
@@ -242,6 +242,11 @@ function useSettingsLayer(
 	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded && (cloudSettingsProject !== undefined || cloudProjectRecord.isError)));
 	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
+		const nothingSaved = !projectSaveState.requestPending && (projectSaveState.blocked || (projectSaveState.phase === "idle" && !projectSaveState.dirty));
+		if (pendingProjectSection && (nothingSaved || (projectSaveState.phase === "failed" && projectSaveState.shownInline))) {
+			setPendingProjectSection(null);
+			return;
+		}
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
 			pendingProjectSection.navigate();
 			setPendingProjectSection(null);
@@ -274,6 +279,10 @@ function useSettingsLayer(
 				finish();
 				return;
 			}
+			if (projectSaveState.blocked) {
+				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
+				return;
+			}
 			if (projectSaveState.dirty) {
 				const form = document.getElementById("project-settings-form") as HTMLFormElement | null;
 				if (form) {
@@ -299,6 +308,12 @@ function useSettingsLayer(
 			return;
 		}
 		if (projectSaveState.requestPending) return;
+		if (projectSaveState.blocked) {
+			closeWhenSavedRef.current = null;
+			submitAfterRequestRef.current = false;
+			(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
+			return;
+		}
 		if (submitAfterRequestRef.current) {
 			submitAfterRequestRef.current = false;
 			if (projectSaveState.dirty && !projectSaveState.unsaveable) {
@@ -383,7 +398,7 @@ function useSettingsLayer(
 			navigate();
 		};
 		if (projectSaveState.dirty && !projectSaveState.unsaveable && id !== activeProjectSection) {
-			setPendingProjectSection({ navigate: run });
+			if (!projectSaveState.blocked) setPendingProjectSection({ navigate: run });
 			(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
 		} else {
 			run();
@@ -427,7 +442,7 @@ function useSettingsLayer(
 			else if (!isProjectSettings && globalHistory.next !== undefined) { noteSettingsNavigation(); globalHistory.forward(); setFocusAgentId(undefined); }
 		},
 	};
-	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing" && activeProjectSection !== "sandbox" &&
+	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing" && activeProjectSection !== "sandbox" && !projectSaveState.shownInline &&
 		(projectSaveState.phase === "failed" ||
 			(projectSaveState.phase === "pending" && !projectSaveState.unsaveable) ||
 			projectSaveState.phase === "saving" ||
@@ -894,7 +909,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 				<SwipeNavigation containerRef={contentRef} navigation={layer.navigation} />
 				<div className="flex h-full min-h-0">
 					<aside className="flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header)">
-						<p className="px-3 pb-1 pt-1.5 text-caption font-medium tracking-normal text-passive">{layer.orchestratorTitle ? t("shell.orchestratorSettings") : t("shell.projectSettings")}</p>
+						<p className="mt-1.5 flex h-11 items-center px-4.5 text-control font-medium leading-4 tracking-normal text-passive">{layer.orchestratorTitle ? t("shell.orchestratorSettings") : t("shell.projectSettings")}</p>
 						<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5 p-2 pt-0">
 							{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
 								<Pressable
