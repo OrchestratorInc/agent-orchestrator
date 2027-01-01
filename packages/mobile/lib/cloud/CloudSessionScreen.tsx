@@ -213,7 +213,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	// (the desktop's composer lease); nothing at all while this person is alone.
 	const { scheme } = useThemeState();
 	const mayWrite = !readOnly && conversation.session?.isTerminated !== true;
-	const together = useSharedComposer({ client, orgId, sessionId, me, live, canWrite: mayWrite, active: focused, scheme });
+	const together = useSharedComposer({ client, orgId, sessionId, live, canWrite: mayWrite, active: focused, scheme });
 	const collaboration = together.collaboration;
 	const lease = useComposerLease({ client, orgId, sessionId, userId: me, live, canWrite: mayWrite && !collaboration });
 	const leaseRef = useRef(lease);
@@ -236,12 +236,12 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	// Who else is here, as a chip of their circles over the composer, beside
 	// the session's other chips: the header keeps to the title.
 	// The strip above the composer names them where people write in together.
-	const presence = useMemo(() => others.length && !collaboration ? {
+	const presence = useMemo(() => others.length && !together.shared ? {
 		accessibilityLabel: sessionPeopleLabel(present, me),
 		onPress: () => showSessionPeople(present, me),
 		// Ringed in the page's colour, as on a Workers row, so overlapping circles part.
 		content: <SessionPeopleStack people={others} list={present} me={me} size={CHIP_PERSON_SIZE} interactive={false} />,
-	} : undefined, [collaboration, me, others, present]);
+	} : undefined, [me, others, present, together.shared]);
 	const session = conversation.session ?? listed ?? null;
 	// The minutes left in the bar while the hour runs, on a sandbox the plan
 	// bills (not the organization's own Coder), and why the session is paused
@@ -714,11 +714,13 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const ownTurns = useMemo(() => new Set(collaboration ? snapshot?.items.flatMap((item) => item.kind === "message" && item.role === "user" && item.origin === "human" && item.turnId && !item.authorName ? [item.turnId] : []) : []), [collaboration, snapshot?.items]);
 	const directsEveryTurn = !collaboration || collaboration.steer === "any";
 	const steerable = Boolean(turnLifecycle?.runningTurnId) && Boolean(snapshot?.capabilities?.includes("steer"));
-	const waitingInChat = Boolean(collaboration) && (together.people.length > 0 || Boolean(snapshot?.turns.some((turn) => turn.state === "queued" && !ownTurns.has(turn.id))));
+	const waitingInChat = together.shared;
+	const besideComposer = collaboration && !waitingInChat ? { steer: mayWrite && collaboration.steer !== "none", delete: mayWrite } : queuedActions;
+	const directsQueued = useCallback((turnId: string) => directsEveryTurn || ownTurns.has(turnId), [directsEveryTurn, ownTurns]);
 	const sentTurnId = startup?.openingTurnId ?? turnLifecycle?.nextTurnId;
 	const waitingTurns = JSON.stringify(waitingInChat ? snapshot?.turns.flatMap((turn) => {
 		if (turn.state !== "queued" || turn.id === sentTurnId) return [];
-		const mine = !readOnly && (directsEveryTurn || ownTurns.has(turn.id));
+		const mine = !readOnly && directsQueued(turn.id);
 		return [[turn.id, { steering: Boolean(turn.steering), steer: mine && steerable && collaboration?.steer !== "none", delete: mine }]];
 	}) : undefined);
 	// Read back from its own text, so a reply streaming in leaves the rows alone.
@@ -1341,7 +1343,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					onDraftChange={(text, caret, restored) => {
 						// Noted before it is known whether others are here too, so that what was written until then stays private.
 						together.draft.noteDraft(text, caret, restored);
-						if (!collaboration) lease.noteDraft(text, caret);
+						lease.noteDraft(text, caret, restored);
 					}}
 					onSendStart={noteSendStart}
 					quoteRequest={quoteRequest?.composerKey === sessionId ? quoteRequest : undefined}
@@ -1355,8 +1357,9 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					onSteer={steer}
 					// Steer acts on a turn a worker took; a waiting message has none to steer.
 					steerUnavailable={!turnLifecycle?.runningTurnId || collaboration?.steer === "none"}
-					onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}
-					onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}
+					directsQueuedTurn={directsQueued}
+					onPromoteQueuedTurn={besideComposer.steer ? promoteQueuedTurn : undefined}
+					onCancelQueuedTurn={besideComposer.delete ? cancelQueuedTurn : undefined}
 					// Only a turn a worker took can be stopped: cancelling a queued one
 					// would withdraw the message, so a waiting message offers no Stop.
 					onInterrupt={turnLifecycle?.runningTurnId && !readOnly && directsTurn(turnLifecycle.runningTurnId) ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}
@@ -1407,9 +1410,9 @@ function refuseAmbiguousMention(text: string, bots: readonly ComposerBot[] | und
 	if (name) throw new AoError("BOT_MENTION_AMBIGUOUS", `It isn't clear which orchestrator @${name} is. Pick it again from the @ list.`);
 }
 
-/** What a send or steer presents in a session someone else has open: the lease's grant while holding it. */
-function leaseGrant(lease: { shared: boolean; holding: boolean; epoch?: number }): { composerEpoch?: number } {
-	return lease.shared && lease.holding && lease.epoch !== undefined ? { composerEpoch: lease.epoch } : {};
+/** What a send or steer presents: the lease's grant while holding it, which the server asks for even once a guest has left. */
+function leaseGrant(lease: { epoch?: number }): { composerEpoch?: number } {
+	return lease.epoch !== undefined ? { composerEpoch: lease.epoch } : {};
 }
 const NO_IDS: string[] = [];
 const NO_PATHS: string[] = [];

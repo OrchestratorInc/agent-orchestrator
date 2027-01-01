@@ -122,3 +122,20 @@ it("says that a draft it restored is not being typed now", async () => {
 	act(() => field().props.onChangeText("4821 ok"));
 	expect(onDraftChange.mock.calls.map(([text, , restored]) => [text, restored])).toEqual([["", false], ["4821", true], ["4821 ok", false]]);
 });
+
+it("says that text a failed send gave back is not being typed now", async () => {
+	const onDraftChange = vi.fn();
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} machine="phone" onDraftChange={onDraftChange} onSend={vi.fn(async () => { throw new Error("refused"); })} />); });
+	act(() => field().props.onChangeText("4821"));
+	await act(async () => { renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress(); });
+	expect(onDraftChange.mock.calls.map(([text, , restored]) => [text, restored])).toEqual([["", false], ["4821", false], ["", false], ["4821", true]]);
+});
+
+it("offers no Steer or Delete on a queued message only someone else may direct", async () => {
+	const queued = (id: string) => ({ kind: "message", role: "user", id, turnId: id, sequence: id === "own" ? 2 : 3, text: id, origin: "human" });
+	const given = props("running");
+	const snapshot = { ...given.snapshot, capabilities: ["steer"], turns: [...given.snapshot.turns, { id: "own", state: "queued" }, { id: "other", state: "queued" }], items: [queued("own"), queued("other")] };
+	await act(async () => { renderer = create(<ChatComposer {...given} snapshot={snapshot as never} onPromoteQueuedTurn={vi.fn()} onCancelQueuedTurn={vi.fn()} directsQueuedTurn={(id) => id === "own"} />); });
+	const actions = renderer.root.findAll((node) => (node.type as unknown) === "Pressable").map((node) => String(node.props.accessibilityLabel)).filter((label) => label.includes("queued message"));
+	expect(actions).toEqual(["Steer queued message: own", "Delete queued message: own"]);
+});

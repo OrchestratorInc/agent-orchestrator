@@ -1,5 +1,5 @@
 import { botColorHex, isBotColor, type BotScheme } from "../../../shared/orchestrator/bot-look";
-import { SOMEONE } from "./sessionPeople";
+import { hasLiveShare, SOMEONE } from "./sessionPeople";
 import type { CloudCollaboration, CloudSessionLive } from "./types";
 
 // The people in a session everyone writes in together, as the desktop's
@@ -16,11 +16,12 @@ export type SharedPerson = {
 	draft?: "visible" | "hidden";
 };
 
-/** Everyone else here, whoever is typing first. */
-export function sharedPeople(live: CloudSessionLive | undefined, me: string, scheme: BotScheme): SharedPerson[] {
-	const people = new Map(live?.collaboration?.people.map((person) => [person.userId, person]));
-	return (live?.viewers ?? [])
-		.filter((viewer) => viewer.userId !== me)
+/** Everyone else here while the session is shared live, whoever is typing first. */
+export function sharedPeople(live: CloudSessionLive | undefined, scheme: BotScheme): SharedPerson[] {
+	if (!live || !hasLiveShare(live)) return [];
+	const people = new Map(live.collaboration?.people.map((person) => [person.userId, person]));
+	return live.viewers
+		.filter((viewer) => viewer.userId && viewer.userId !== live.you)
 		.map((viewer) => {
 			const person = people.get(viewer.userId);
 			return {

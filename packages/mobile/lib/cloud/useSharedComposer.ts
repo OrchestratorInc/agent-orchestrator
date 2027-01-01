@@ -160,7 +160,6 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 
 	useEffect(() => {
 		void publish();
-		if (!active) return;
 		const keep = setInterval(() => void publish(), DRAFT_KEEP_MS);
 		return () => clearInterval(keep);
 	}, [active, hidden, publish]);
@@ -235,6 +234,8 @@ function useReadDraft({ client, orgId, sessionId, userId }: Where & { userId: st
 export type SharedComposer = {
 	/** Set in a session people write in together; the last one known while its live stream reconnects. */
 	collaboration?: CloudCollaboration;
+	/** A guest is here with someone else: drafts are shared and messages wait in the chat. */
+	shared: boolean;
 	people: SharedPerson[];
 	draft: SharedDraftState;
 	lookingAt?: SharedPerson;
@@ -247,8 +248,7 @@ export type SharedComposer = {
 	error?: string;
 };
 
-export function useSharedComposer({ client, orgId, sessionId, me, live, canWrite, active, scheme }: Where & {
-	me: string;
+export function useSharedComposer({ client, orgId, sessionId, live, canWrite, active, scheme }: Where & {
 	live: CloudSessionLive | undefined;
 	canWrite: boolean;
 	/** The session is on screen. */
@@ -256,13 +256,18 @@ export function useSharedComposer({ client, orgId, sessionId, me, live, canWrite
 	scheme: "light" | "dark";
 }): SharedComposer {
 	const [known, setKnown] = useState<{ sessionId: string; collaboration?: CloudCollaboration }>({ sessionId });
-	const people = useMemo(() => sharedPeople(live, me, scheme), [live, me, scheme]);
+	const people = useMemo(() => sharedPeople(live, scheme), [live, scheme]);
 	const collaboration = live ? live.collaboration : known.sessionId === sessionId ? known.collaboration : undefined;
 	useEffect(() => setKnown({ sessionId, collaboration }), [collaboration, sessionId]);
 
-	const draft = useSharedDraft({ client, orgId, sessionId, active: active && Boolean(collaboration) && canWrite && people.length > 0 });
+	const shared = Boolean(collaboration) && people.length > 0;
+	const draft = useSharedDraft({ client, orgId, sessionId, active: active && shared && canWrite });
 	const [looking, setLooking] = useState<{ sessionId: string; userId: string }>();
 	const lookingAt = active && canWrite && collaboration && looking?.sessionId === sessionId ? people.find((person) => person.userId === looking.userId) : undefined;
+	const lookedAtLeft = Boolean(live && looking && !people.some((person) => person.userId === looking.userId));
+	useEffect(() => {
+		if (lookedAtLeft) setLooking(undefined);
+	}, [lookedAtLeft]);
 	const readDraft = useReadDraft({ client, orgId, sessionId, userId: lookingAt?.userId });
 	const lookAt = useCallback((userId: string | undefined) => setLooking(userId ? { sessionId, userId } : undefined), [sessionId]);
 
@@ -278,7 +283,7 @@ export function useSharedComposer({ client, orgId, sessionId, me, live, canWrite
 		}
 	};
 	return {
-		...(collaboration ? { collaboration } : {}), people, draft, ...(lookingAt ? { lookingAt } : {}), lookAt, ...(readDraft ? { readDraft } : {}),
+		...(collaboration ? { collaboration } : {}), shared, people, draft, ...(lookingAt ? { lookingAt } : {}), lookAt, ...(readDraft ? { readDraft } : {}),
 		asking, ...(decidingId ? { decidingId } : {}),
 		askToWrite: () => {
 			if (!orgId || asking) return;

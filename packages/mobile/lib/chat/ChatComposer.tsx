@@ -207,6 +207,7 @@ function Composer({
 	onSendStart,
 	onSteer,
 	onPromoteQueuedTurn,
+	directsQueuedTurn,
 	onCancelQueuedTurn,
 	onInterrupt,
 	onSettings,
@@ -335,6 +336,8 @@ function Composer({
 	onSteer(text: string, typed?: string, orSend?: boolean): Promise<string>;
 	/** Steers with a queued message. Left out where the host can't, which puts Steer on the draft instead. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
+	/** False for a queued message only someone else may steer or delete. */
+	directsQueuedTurn?(turnId: string): boolean;
 	/** Deletes a queued message. Left out where the host can't, which hides the action. */
 	onCancelQueuedTurn?(turnId: string): Promise<void>;
 	/**
@@ -649,6 +652,7 @@ function Composer({
 			if (latestText.current) return;
 			pickedReferences.current = references;
 			latestText.current = sent;
+			restoredText.current = sent;
 			setText(sent);
 		};
 		const listeners = failedSendListeners.get(draftKey) ?? new Set();
@@ -714,6 +718,7 @@ function Composer({
 		if (latestText.current || latestQuotes.current.length) return;
 		pickedReferences.current = sentReferences.current;
 		latestText.current = discardedSend.text;
+		restoredText.current = discardedSend.text;
 		setText(discardedSend.text);
 	}, [discardedSend]);
 
@@ -851,6 +856,7 @@ function Composer({
 			} else if (clearedAtSend && latestText.current === "") {
 				pickedReferences.current = references;
 				latestText.current = text;
+				restoredText.current = text;
 				setText(text);
 			}
 			// A send that left the field is held by its banner, with Retry and
@@ -1431,10 +1437,11 @@ function Composer({
 					const promoting = promotingQueuedTurnId === entry.turnId;
 					const cancelling = cancellingQueuedTurnId === entry.turnId;
 					const queueActionPending = Boolean(promotingQueuedTurnId || cancellingQueuedTurnId);
+					const directs = directsQueuedTurn?.(entry.turnId) ?? true;
 					return <View key={entry.turnId} style={[styles.queueRow, index > 0 && styles.queueRowDivider]}>
 						<AppSymbol name={queued} size={iconSize.sm} color={t.textTertiary} />
 						<Text numberOfLines={1} style={styles.queueText}>{entry.message.text}</Text>
-						{canSteer && onPromoteQueuedTurn ? <Pressable
+						{directs && canSteer && onPromoteQueuedTurn ? <Pressable
 							accessibilityRole="button"
 							accessibilityLabel={`Steer queued message: ${entry.message.text}`}
 							accessibilityState={{ busy: promoting, disabled: queueActionPending }}
@@ -1459,7 +1466,7 @@ function Composer({
 						>
 							{promoting ? <ActivityIndicator size="small" color={t.accent} /> : <AppSymbol name={steer} size={iconSize.sm} color={t.accent} />}
 						</Pressable> : null}
-						{onCancelQueuedTurn ? <Pressable
+						{directs && onCancelQueuedTurn ? <Pressable
 							accessibilityRole="button"
 							accessibilityLabel={`Delete queued message: ${entry.message.text}`}
 							accessibilityState={{ busy: cancelling, disabled: queueActionPending }}

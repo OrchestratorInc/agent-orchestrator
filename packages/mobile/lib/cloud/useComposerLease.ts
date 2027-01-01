@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import type { CloudClient } from "./client";
 import { cloudErrorMessage } from "./errors";
+import { hasLiveShare } from "./sessionPeople";
 import type { CloudComposerAnswer, CloudComposerParticipant, CloudSessionLive } from "./types";
 
 // A shared Cloud session's composer lease, as the desktop drives it
 // (frontend/src/renderer/hooks/useComposerLease.ts): the lock on talking to
-// the agent while someone else has the session open. Solo use costs nothing:
+// the agent while a guest and someone else have the session open. Solo use costs nothing:
 // the server takes a send without a grant while the lease is free and nobody
 // waits. The phone also lets go when it leaves the session or goes to the
 // background, so the others don't wait out the server's idle release.
@@ -17,7 +18,7 @@ export const COMPOSER_RENEW_MS = 3_000;
 export const COMPOSER_DRAFT_PUBLISH_MS = 120;
 
 export type ComposerLeaseView = {
-	/** Someone else has the session open, so the lease applies and the holder's draft is shared. */
+	/** A guest and someone else have the session open, so the lease applies and the holder's draft is shared. */
 	shared: boolean;
 	/** This person holds the lease. */
 	holding: boolean;
@@ -36,8 +37,8 @@ export type ComposerLeaseView = {
 
 export type ComposerLeaseState = ComposerLeaseView & {
 	error?: string;
-	/** Report a draft edit or caret move: takes the lease on the first keystroke, shares the draft while holding, releases when cleared. */
-	noteDraft(text: string, caret?: number): void;
+	/** Report a draft edit or caret move: takes the lease on the first keystroke, shares the draft while holding, releases when cleared. Text written while nobody shared the session, or `restored` by the field, stays private until cleared. */
+	noteDraft(text: string, caret?: number, restored?: boolean): void;
 	/**
 	 * A send or steer is starting: the field it clears is not the person letting
 	 * go, since the server releases the lease when it accepts the send. Until the
@@ -56,15 +57,13 @@ export function composerLeaseView(live: CloudSessionLive | undefined, userId: st
 	const composer = live?.composer;
 	const liveHolder = composer?.holder ?? undefined;
 	const holdingLive = Boolean(liveHolder && liveHolder.userId === userId);
-	// Anyone else here, a viewer too, watches the holder's draft, so the lease
-	// (which carries the draft) applies as soon as someone else has it open.
-	const othersHere = (live?.viewers ?? []).some((viewer) => viewer.userId !== userId);
-	const shared = canWrite && Boolean(live) && (othersHere || Boolean(liveHolder && !holdingLive) || (composer?.waitlist.length ?? 0) > 0);
+	const liveShare = Boolean(live && hasLiveShare(live));
+	const shared = canWrite && liveShare;
 	const holding = holdingLive || (grant !== undefined && !(liveHolder && !holdingLive));
 	const epoch = holdingLive ? composer!.epoch : grant;
 	const position = composer ? composer.waitlist.findIndex((waiter) => waiter.userId === userId) + 1 : 0;
 	const aheadInLine = Boolean(composer?.waitlist.length) && position !== 1;
-	const locked = shared && !holding && (Boolean(liveHolder) || aheadInLine);
+	const locked = canWrite && !holding && (Boolean(liveHolder) || aheadInLine);
 	const holder = liveHolder && !holdingLive ? liveHolder : undefined;
 	return {
 		shared,
@@ -74,13 +73,13 @@ export function composerLeaseView(live: CloudSessionLive | undefined, userId: st
 		...(position > 0 ? { position } : {}),
 		canTakeOver: Boolean(live?.canTakeOver),
 		...(holding && epoch !== undefined ? { epoch } : {}),
-		...(holder && composer?.draft?.text ? { remoteDraft: { holder, text: composer.draft.text, cursor: composer.draft.cursor } } : {}),
+		...(liveShare && holder && composer?.draft?.text ? { remoteDraft: { holder, text: composer.draft.text, cursor: composer.draft.cursor } } : {}),
 	};
 }
 
 type ComposerClient = Pick<CloudClient, "acquireComposer" | "renewComposer" | "releaseComposer" | "requestComposerTurn" | "leaveComposerQueue" | "takeOverComposer" | "publishComposerDraft">;
 
-/** Drives a shared Cloud session's composer lease from its live state; does nothing while nobody else has it open. */
+/** Drives a shared Cloud session's composer lease from its live state; does nothing while it is not shared live. */
 export function useComposerLease({ client, orgId, sessionId, userId, live, canWrite }: {
 	client: ComposerClient;
 	orgId: string | undefined;
@@ -90,17 +89,30 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	/** False for a read-only participant, who never takes the lease. */
 	canWrite: boolean;
 }): ComposerLeaseState {
-	const [grant, setGrant] = useState<number>();
-	const [error, setError] = useState<string>();
+	const [granted, setGrant] = useState<{ sessionId: string; epoch: number }>();
+	const grant = granted?.sessionId === sessionId ? granted.epoch : undefined;
+	const [failure, setFailure] = useState<{ sessionId: string; message: string }>();
 	const draftRef = useRef("");
 	const caretRef = useRef<number | undefined>(undefined);
+	const privateRef = useRef(false);
 	const typedRef = useRef(false);
-	const pendingRef = useRef(false);
+	const pendingRef = useRef(new Set<string>());
 	const publishTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const publishingRef = useRef(false);
-	const publishAgainRef = useRef(false);
+	const publishAgainRef = useRef<(() => void) | undefined>(undefined);
 	const epochRef = useRef<number | undefined>(undefined);
 	const sendingRef = useRef(false);
+	const shownRef = useRef(sessionId);
+	if (shownRef.current !== sessionId) {
+		shownRef.current = sessionId;
+		draftRef.current = "";
+		caretRef.current = undefined;
+		privateRef.current = false;
+		typedRef.current = false;
+		sendingRef.current = false;
+		clearTimeout(publishTimerRef.current);
+		publishTimerRef.current = undefined;
+	}
 
 	const view = composerLeaseView(live, userId, canWrite, grant);
 	const { shared, holding, locked, epoch } = view;
@@ -115,7 +127,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	const confirmedRef = useRef<number | undefined>(undefined);
 
 	// A new session starts with no grant.
-	useEffect(() => { setGrant(undefined); setError(undefined); confirmedRef.current = undefined; }, [orgId, sessionId]);
+	useEffect(() => { setGrant(undefined); setFailure(undefined); confirmedRef.current = undefined; }, [orgId, sessionId]);
 
 	// The live state is the authority: a grant it no longer shows (taken over,
 	// lapsed) is gone, and one it shows passed to this person is theirs.
@@ -123,30 +135,31 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		if (!composer) return;
 		if (holdingLive) {
 			confirmedRef.current = composer.epoch;
-			setGrant(composer.epoch);
+			setGrant({ sessionId, epoch: composer.epoch });
 			return;
 		}
 		const confirmed = confirmedRef.current;
 		confirmedRef.current = undefined;
 		if (liveHolder) setGrant(undefined);
-		else if (confirmed !== undefined) setGrant((current) => (current === confirmed ? undefined : current));
-	}, [composer, holdingLive, liveHolder]);
+		else if (confirmed !== undefined) setGrant((current) => (current?.epoch === confirmed ? undefined : current));
+	}, [composer, holdingLive, liveHolder, sessionId]);
 
 	// Automatic calls (taking the lease on a keystroke, renewing) skip while
 	// another is in flight; a person's own tap always goes through.
 	const run = useCallback(async (call: () => Promise<CloudComposerAnswer>, automatic = false) => {
-		if (!orgId || (automatic && pendingRef.current)) return;
-		if (automatic) pendingRef.current = true;
+		if (!orgId || (automatic && pendingRef.current.has(sessionId))) return;
+		if (automatic) pendingRef.current.add(sessionId);
 		try {
 			const answer = await call();
-			setGrant(answer.granted ? answer.composer.epoch : undefined);
-			setError(undefined);
+			if (shownRef.current !== sessionId) return;
+			setGrant(answer.granted ? { sessionId, epoch: answer.composer.epoch } : undefined);
+			setFailure(undefined);
 		} catch (cause) {
-			setError(cloudErrorMessage(cause));
+			if (shownRef.current === sessionId) setFailure({ sessionId, message: cloudErrorMessage(cause) });
 		} finally {
-			if (automatic) pendingRef.current = false;
+			if (automatic) pendingRef.current.delete(sessionId);
 		}
-	}, [orgId]);
+	}, [orgId, sessionId]);
 
 	const acquire = useCallback(() => {
 		if (!orgId) return;
@@ -156,9 +169,10 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	// Share the newest draft; one typed while the last was on its way goes next.
 	const publishDraft = useCallback(async () => {
 		const grantEpoch = epochRef.current;
+		if (shownRef.current !== sessionId || privateRef.current) return;
 		if (!orgId || grantEpoch === undefined || draftRef.current.trim() === "") return;
 		if (publishingRef.current) {
-			publishAgainRef.current = true;
+			publishAgainRef.current = () => void publishDraft();
 			return;
 		}
 		publishingRef.current = true;
@@ -166,16 +180,16 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 			const text = draftRef.current;
 			const cursor = Math.min(Math.max(caretRef.current ?? text.length, 0), text.length);
 			const answer = await client.publishComposerDraft(orgId, sessionId, grantEpoch, text, cursor);
+			if (shownRef.current !== sessionId) return;
 			typedRef.current = false;
 			if (!answer.granted) setGrant(undefined);
 		} catch (cause) {
-			setError(cloudErrorMessage(cause));
+			if (shownRef.current === sessionId) setFailure({ sessionId, message: cloudErrorMessage(cause) });
 		} finally {
 			publishingRef.current = false;
-			if (publishAgainRef.current) {
-				publishAgainRef.current = false;
-				void publishDraft();
-			}
+			const next = publishAgainRef.current;
+			publishAgainRef.current = undefined;
+			next?.();
 		}
 	}, [client, orgId, sessionId]);
 	// Throttled, not debounced: steady typing still reaches the others.
@@ -188,10 +202,13 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	}, [publishDraft]);
 	useEffect(() => () => {
 		if (publishTimerRef.current !== undefined) clearTimeout(publishTimerRef.current);
+		publishAgainRef.current = undefined;
 	}, []);
 
-	const noteDraft = useCallback((text: string, caret?: number) => {
+	const noteDraft = useCallback((text: string, caret?: number, restored = false) => {
 		const edited = text !== draftRef.current;
+		if (text === "") privateRef.current = false;
+		else if (edited && (restored || !shared)) privateRef.current = true;
 		draftRef.current = text;
 		caretRef.current = caret;
 		// Let go even once everyone else has left: the lease keeps its draft
@@ -199,7 +216,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		if (text.trim() === "") {
 			// Released here, it could pass to the next in line before the send
 			// lands, which the server would then refuse as from a stale grant.
-			if (!sendingRef.current && holding && epoch !== undefined && orgId) void run(() => client.releaseComposer(orgId, sessionId, epoch));
+			if (!sendingRef.current && canWrite && holding && epoch !== undefined && orgId) void run(() => client.releaseComposer(orgId, sessionId, epoch));
 			return;
 		}
 		if (!shared) return;
@@ -207,7 +224,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		if (edited) typedRef.current = true;
 		if (holding) scheduleDraft();
 		else if (!locked && edited) acquire();
-	}, [acquire, client, epoch, holding, locked, orgId, run, scheduleDraft, sessionId, shared]);
+	}, [acquire, canWrite, client, epoch, holding, locked, orgId, run, scheduleDraft, sessionId, shared]);
 
 	// A grant just arrived for a draft already written: share it.
 	useEffect(() => {
@@ -234,9 +251,12 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	// Let go on leaving the session or going to the background: a phone put
 	// away mid-draft shouldn't hold everyone else off until the idle release.
 	const releaseRef = useRef<() => void>(() => {});
-	releaseRef.current = () => {
-		if (shared && holding && epoch !== undefined && orgId) void client.releaseComposer(orgId, sessionId, epoch).catch(() => undefined);
-	};
+	// Set in an effect, so that changing session still lets go of the one left.
+	useEffect(() => {
+		releaseRef.current = () => {
+			if (canWrite && holding && epoch !== undefined && orgId) void client.releaseComposer(orgId, sessionId, epoch).catch(() => undefined);
+		};
+	});
 	useEffect(() => {
 		const subscription = AppState.addEventListener("change", (state) => {
 			if (state === "background") {
@@ -250,7 +270,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 
 	return {
 		...view,
-		...(error ? { error } : {}),
+		...(failure?.sessionId === sessionId ? { error: failure.message } : {}),
 		noteDraft,
 		beginSend: () => { sendingRef.current = true; },
 		requestTurn: () => { if (orgId) void run(() => client.requestComposerTurn(orgId, sessionId)); },

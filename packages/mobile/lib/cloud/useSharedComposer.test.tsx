@@ -2,10 +2,13 @@ import { act, createElement } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PASTED_MARK } from "../../../shared/chat/shared-draft";
+import type { CloudSessionLive, CloudSessionViewer } from "./types";
 
 const store = vi.hoisted(() => ({ hidden: null as string | null }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => store.hidden, setItem: async (_: string, value: string) => { store.hidden = value; } } }));
-const { DRAFT_KEEP_MS, DRAFT_PUBLISH_MS, useSharedDraft } = await import("./useSharedComposer");
+vi.mock("react-native", () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }));
+const { DRAFT_KEEP_MS, DRAFT_PUBLISH_MS, useSharedComposer, useSharedDraft } = await import("./useSharedComposer");
+const { sharedStripShows } = await import("./sharedPeople");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let draft: ReturnType<typeof useSharedDraft>;
@@ -108,4 +111,95 @@ it("removes a deleted draft again after the server could not be reached", async 
 	await type("");
 	await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
 	expect(shared()).toEqual(["no", "", ""]);
+});
+
+let together: ReturnType<typeof useSharedComposer>;
+const [me, mate, guest, watcher]: CloudSessionViewer[] = [
+	{ userId: "me", name: "Me", role: "member" }, { userId: "mate", name: "Mate", role: "member" },
+	{ userId: "guest", name: "Guest", role: "editor" }, { userId: "watcher", name: "Watcher", role: "viewer" },
+];
+const live = (viewers: CloudSessionViewer[], you = "me"): CloudSessionLive => ({
+	type: "session.live", viewers, you, composer: { holder: null, epoch: 0, waitlist: [] } as unknown as CloudSessionLive["composer"], canTakeOver: false, chatSettings: {}, canConfigure: false,
+	collaboration: { steer: "own", people: viewers.map(({ userId, role }) => ({ userId, color: "blue", canWrite: role !== "viewer", typing: false })), writeRequests: [{ id: "ask", status: "pending", requestedBy: { userId: "watcher", name: "Watcher" } }] } as unknown as CloudSessionLive["collaboration"],
+});
+const sharedClient = { publishSessionDraft, readSessionDraft: () => new Promise(() => {}) } as unknown as Parameters<typeof useSharedComposer>[0]["client"];
+function Room({ sessionId, state }: { sessionId: string; state: CloudSessionLive | undefined }) {
+	together = useSharedComposer({ client: sharedClient, orgId: "o", sessionId, live: state, canWrite: true, active: true, scheme: "light" });
+	draft = together.draft;
+	return null;
+}
+async function enter(sessionId: string, state: CloudSessionLive | undefined) {
+	await act(async () => {
+		if (rooms.has(renderer)) renderer.update(createElement(Room, { sessionId, state }));
+		else rooms.add(renderer = create(createElement(Room, { sessionId, state })));
+	});
+}
+const rooms = new WeakSet<ReactTestRenderer>();
+
+it.each([
+	["only teammates are here", live([me, mate])],
+	["the reader is not seen here", live([mate, guest])],
+	["the server names no reader", live([me, guest], "")],
+	["the only other person has no account", live([me, { ...guest, userId: "" }])],
+	["a guest is here alone", live([{ ...me, role: "editor" }])],
+])("shares nothing while %s, and still shows who asks to write", async (name, state) => {
+	rooms.delete(renderer);
+	await enter(name, state);
+	await type("s", "se");
+	expect(publishSessionDraft).not.toHaveBeenCalled();
+	expect(together).toMatchObject({ people: [], shared: false });
+	expect(sharedStripShows({ people: together.people, collaboration: together.collaboration!, canWrite: true })).toBe(true);
+});
+
+it.each([
+	["a guest who writes joins a teammate", live([me, guest])],
+	["a guest who watches joins a teammate", live([me, watcher])],
+	["the reader is the guest", live([{ ...me, role: "editor" }, mate])],
+])("shares once %s", async (name, state) => {
+	rooms.delete(renderer);
+	await enter(name, state);
+	await type("h", "hi");
+	expect(shared()).toEqual(["hi"]);
+	expect(together.shared).toBe(true);
+});
+
+it.each([["the guest left", live([me, mate]), undefined], ["the stream was reconnecting", undefined, "guest"]])("never shares what was written while %s", async (name, apart, read) => {
+	rooms.delete(renderer);
+	await enter(name, live([me, mate, guest]));
+	await type("h", "hi");
+	act(() => together.lookAt("guest"));
+	expect(together.lookingAt?.userId).toBe("guest");
+	await enter(name, apart);
+	expect(together.lookingAt).toBeUndefined();
+	await type("hi p", "hi pin 4821");
+	expect(shared()).toEqual(["hi", ""]);
+	await enter(name, live([me, mate, guest]));
+	expect(together.lookingAt?.userId).toBe(read);
+	await type("hi pin 4821 ok");
+	expect(shared().slice(2)).toEqual([PASTED_MARK, `${PASTED_MARK} ok`]);
+});
+
+it("takes back an update that was on its way when the guest left, until the server has it", async () => {
+	rooms.delete(renderer);
+	let finish = () => {};
+	publishSessionDraft.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve(undefined); }));
+	await enter("in flight", live([me, mate, guest]));
+	await type("o", "on");
+	await enter("in flight", live([me, mate]));
+	publishSessionDraft.mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { finish(); await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+	expect(shared()).toEqual(["on", "", ""]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+	expect(shared()).toHaveLength(3);
+});
+
+it("keeps what was written alone private after another session was on screen", async () => {
+	rooms.delete(renderer);
+	await enter("solo", live([me, mate]));
+	await type("p", "pin 4821");
+	await enter("other", live([me, guest]));
+	await type("h", "hi");
+	await enter("solo", live([me, mate, guest]));
+	await type("pin 4821 ok");
+	expect(publishSessionDraft.mock.calls.filter(([, session]) => session === "solo").map(([, , { text }]) => text)).toEqual([PASTED_MARK, `${PASTED_MARK} ok`]);
 });
