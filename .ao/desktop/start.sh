@@ -53,9 +53,24 @@ export AO_DEV_SKIP_INTRO=1
 export AO_WRAPPED_DB=$HOME/.ao/dev/data/ao.db
 # The app signs in with an email and a password only when its Cloud is at 127.0.0.1.
 for forward in ${AO_DESKTOP_FORWARD:-}; do socat "TCP-LISTEN:${forward%%=*},bind=127.0.0.1,fork,reuseaddr" "TCP:${forward#*=}" & done
+settings=${AO_DESKTOP_SETTINGS:-}; unset AO_DESKTOP_SETTINGS
 env > /tmp/desk.env
 desk() { node /src/.ao/desktop/desk.mjs "$@"; }
 step "start the app"; desk start
+
+# A project to work with. Nobody's real one is in the video.
+mkdir -p ~/sample-shop; cd ~/sample-shop
+echo '# Sample shop' > README.md
+echo '<!doctype html><title>Sample shop</title><h1>Sample shop</h1><ul id="cart"></ul><script src="cart.js"></script>' > index.html
+printf '%s\n' 'const prices = [12, 30];' 'const total = (items) => items.reduce((sum, item) => sum + item, 0);' 'document.querySelector("#cart").innerHTML = `<li>Total: ${total(prices)}</li>`;' > cart.js
+git init -q -b main; git add -A; git -c user.name=Sample -c user.email=sample@localhost commit -q -m "Sample shop"
+ao() { AO_RUN_FILE=$HOME/.ao/dev/running.json /src/frontend/daemon/ao "$@"; }
+ao project add --path "$PWD" --name "Sample shop" --default-branch main >/dev/null
+if [ -n "$settings" ]; then
+  step "copy the settings of this computer's Orchestrator"
+  printf '%s' "$settings" | ao config import - || step "not all settings were copied"
+fi
+desk reload
 mkdir -p /tmp/page; cp /src/.ao/desktop/screen.html /tmp/page/index.html; ln -sfn /usr/share/novnc/core /tmp/page/core; ln -sfn /usr/share/novnc/vendor /tmp/page/vendor
 step "ready"
 exec websockify --web /tmp/page 6080 127.0.0.1:5900 >/tmp/websockify.log 2>&1

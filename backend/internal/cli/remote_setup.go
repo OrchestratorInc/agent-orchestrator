@@ -70,6 +70,7 @@ type remoteSetup struct {
 	terminal bool
 	out      io.Writer
 	result   remoteSetupResult
+	updated  bool
 }
 
 func newRemoteSetupCommand(ctx *commandContext) *cobra.Command {
@@ -219,6 +220,7 @@ func (s *remoteSetup) run(ctx context.Context, projects []remoteSetupProject) er
 	if strings.Contains(Version, "-nightly.") {
 		channel = []string{"--nightly"}
 	}
+	s.update(ctx, channel)
 	if err := s.install(ctx, "orchestrator", "Orchestrator", "installing it, which takes a few minutes", channel...); err != nil {
 		return err
 	}
@@ -245,7 +247,11 @@ func (s *remoteSetup) run(ctx context.Context, projects []remoteSetupProject) er
 // install runs a step that needs sudo, unless the machine already has what it brings.
 func (s *remoteSetup) install(ctx context.Context, step, title, doing string, args ...string) error {
 	if detail, err := s.script(ctx, "check", step); err == nil {
-		s.report(step, setupOK, title+": "+detail)
+		status := setupOK
+		if s.updated && step == "orchestrator" {
+			status = setupFixed
+		}
+		s.report(step, status, title+": "+detail)
 		return nil
 	}
 	_, err := s.script(ctx, "check", "sudo")
@@ -274,6 +280,21 @@ func (s *remoteSetup) install(ctx context.Context, step, title, doing string, ar
 		err = checkErr
 	}
 	return s.failed(step, title, err)
+}
+
+// update brings an older Orchestrator on the machine to the newest release. One
+// that cannot be updated still works, so a problem is only said.
+func (s *remoteSetup) update(ctx context.Context, channel []string) {
+	newest, err := s.script(ctx, "check", "update", channel...)
+	if err == nil && newest != "" {
+		s.say("Orchestrator: updating it to " + newest + "; its sessions keep running")
+		if _, err = s.script(ctx, "do", "update", channel...); err == nil {
+			s.updated = true
+		}
+	}
+	if err != nil && ctx.Err() == nil {
+		s.result.ToDo = append(s.result.ToDo, "Update Orchestrator there, in Settings > Remote hosts. This time it did not work: "+err.Error())
+	}
 }
 
 // signIns starts the account's and GitHub's sign-in together, so that a person approves both in one go.

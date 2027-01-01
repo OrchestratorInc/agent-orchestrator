@@ -64,26 +64,15 @@ func Combine(ctx context.Context, root string, changes []With) (dir string, remo
 // checkOut is Combine from the newest commit of base on origin, or from root's
 // current commit when base is empty.
 func checkOut(ctx context.Context, root, base string, changes []With) (dir string, remove func(), err error) {
-	parent, err := os.MkdirTemp("", "ao-verify-")
+	dir, discard, err := throwaway(ctx, root)
 	if err != nil {
 		return "", nil, err
-	}
-	dir = filepath.Join(parent, "checkout")
-	// Named apart from the result, which an early return sets to nil.
-	discard := func() {
-		cleanup := context.WithoutCancel(ctx)
-		_, _ = Git(cleanup, root, "worktree", "remove", "--force", dir)
-		_ = os.RemoveAll(parent)
-		_, _ = Git(cleanup, root, "worktree", "prune")
 	}
 	defer func() {
 		if err != nil {
 			discard()
 		}
 	}()
-	if _, err = Git(ctx, root, "worktree", "add", "--no-checkout", "--detach", dir, "HEAD"); err != nil {
-		return "", nil, err
-	}
 	commit := "HEAD"
 	if base != "" {
 		if commit, err = fetch(ctx, dir, base); err != nil {
@@ -98,18 +87,53 @@ func checkOut(ctx context.Context, root, base string, changes []With) (dir strin
 		if commit, err = resolve(ctx, dir, change); err != nil {
 			return "", nil, err
 		}
-		if _, mergeErr := Git(ctx, dir, "merge", "--no-ff", "--no-edit", "--no-verify", "--no-gpg-sign", "-m", "Merge "+change.Name, commit); mergeErr != nil {
-			files, _ := Git(ctx, dir, "diff", "--name-only", "--diff-filter=U")
-			if files == "" {
-				err = fmt.Errorf("%s does not merge: %w", change.Name, mergeErr)
-			} else {
-				err = fmt.Errorf("%s does not merge with the changes before it: both change %s",
-					change.Name, strings.ReplaceAll(files, "\n", ", "))
+		if err = mergeInto(ctx, dir, change.Name, commit); err != nil {
+			var conflict *conflictError
+			if errors.As(err, &conflict) {
+				err = fmt.Errorf("%s does not merge with the changes before it: both change %s", change.Name, conflict.files)
 			}
 			return "", nil, err
 		}
 	}
 	return dir, discard, nil
+}
+
+// throwaway makes an empty checkout of root's repository, in a folder with
+// root's name. remove deletes it.
+func throwaway(ctx context.Context, root string) (dir string, remove func(), err error) {
+	parent, err := os.MkdirTemp("", "ao-verify-")
+	if err != nil {
+		return "", nil, err
+	}
+	dir = filepath.Join(parent, strings.TrimSuffix(filepath.Base(root), ".git"))
+	remove = func() {
+		cleanup := context.WithoutCancel(ctx)
+		_, _ = Git(cleanup, root, "worktree", "remove", "--force", dir)
+		_ = os.RemoveAll(parent)
+		_, _ = Git(cleanup, root, "worktree", "prune")
+	}
+	if _, err = Git(ctx, root, "worktree", "add", "--no-checkout", "--detach", dir, "HEAD"); err != nil {
+		remove()
+		return "", nil, err
+	}
+	return dir, remove, nil
+}
+
+// conflictError names the files that a merge leaves for a person.
+type conflictError struct{ files string }
+
+func (e *conflictError) Error() string { return "both change " + e.files }
+
+// mergeInto merges commit, which the person knows as name, into the checkout at dir.
+func mergeInto(ctx context.Context, dir, name, commit string) error {
+	_, err := Git(ctx, dir, "merge", "--no-ff", "--no-edit", "--no-verify", "--no-gpg-sign", "-m", "Merge "+name, commit)
+	if err == nil {
+		return nil
+	}
+	if files, _ := Git(ctx, dir, "diff", "--name-only", "--diff-filter=U"); files != "" {
+		return &conflictError{files: strings.ReplaceAll(files, "\n", ", ")}
+	}
+	return fmt.Errorf("%s does not merge: %w", name, err)
 }
 
 // fetch is the newest commit of ref on origin. FETCH_HEAD is dir's own, so runs

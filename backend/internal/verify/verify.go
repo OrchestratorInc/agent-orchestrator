@@ -151,6 +151,9 @@ type Options struct {
 // WithPersonEnv is set for a test that can ask a person to do a step.
 const WithPersonEnv = "AO_VERIFY_WITH_ME"
 
+// StartStep is the step that starts the app.
+const StartStep = "Start the app"
+
 // Step is one part of a run.
 type Step struct {
 	Name    string        `json:"name"`
@@ -168,7 +171,9 @@ type Result struct {
 	Branch string `json:"branch,omitempty"`
 	With   []With `json:"with,omitempty"`
 	Dirty  bool   `json:"dirty,omitempty"`
-	Repos  []Repo `json:"repos,omitempty"`
+	// Base is the newest default branch that was merged in for the test.
+	Base  *Base  `json:"base,omitempty"`
+	Repos []Repo `json:"repos,omitempty"`
 	// Machine is the one it ran on, when that is not the computer it was asked
 	// for on.
 	Machine string `json:"machine,omitempty"`
@@ -287,7 +292,7 @@ func (o *Options) launch(ctx context.Context, appLog io.Writer, logName string, 
 		nextOnPort()
 		nextInCheckout()
 	}
-	app.ready = result.Step(o.Log, "Start the app", func() (string, error) {
+	app.ready = result.Step(o.Log, StartStep, func() (string, error) {
 		// Else an app left running earlier would be the one that is tested.
 		if answers(ctx, &http.Client{Timeout: 5 * time.Second}, o.Recipe.URL) {
 			return "", fmt.Errorf("something already answers at %s; stop it first", o.Recipe.URL)
@@ -505,7 +510,7 @@ func (o *Options) demo(ctx context.Context, result *Result, video, recording, sh
 	err := os.Rename(video, recording)
 	if err == nil {
 		result.Recording = filepath.Base(recording)
-		if err = makeDemo(demoCtx, recording, video, sheet, parts); err == nil {
+		if err = makeDemo(demoCtx, recording, video, sheet, result.Label(), parts); err == nil {
 			return
 		}
 	}

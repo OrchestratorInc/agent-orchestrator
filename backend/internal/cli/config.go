@@ -44,6 +44,7 @@ type copiedSettings struct {
 	SkillSharing              *bool                            `json:"skillSharing,omitempty"`
 	BackgroundCI              *bool                            `json:"backgroundCi,omitempty"`
 	ArchiveOnMerge            *bool                            `json:"archiveOnMerge,omitempty"`
+	MoreArtifacts             *bool                            `json:"moreArtifacts,omitempty"`
 	StandaloneDefault         standaloneDefaultDTO             `json:"standaloneDefault,omitzero"`
 	HarnessDefaults           map[string]copiedHarnessDefault  `json:"harnessDefaults,omitempty"`
 }
@@ -90,6 +91,7 @@ var settingRoutes = []struct{ key, method, path, field string }{
 	{"skillSharing", http.MethodPatch, "settings/skill-sharing", "enabled"},
 	{"backgroundCi", http.MethodPatch, "settings/background-ci", "enabled"},
 	{"archiveOnMerge", http.MethodPatch, "settings/archive-on-merge", "enabled"},
+	{"moreArtifacts", http.MethodPatch, "settings/more-artifacts", "enabled"},
 	{"standaloneDefault", http.MethodPut, "settings/standalone-default", ""},
 }
 

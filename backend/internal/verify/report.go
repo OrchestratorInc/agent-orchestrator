@@ -68,6 +68,7 @@ func tail(path string, limit int64) string {
 }
 
 var reportPage = template.Must(template.New("report").Parse(`{{define "with"}}{{range .}} + {{.Name}} at {{printf "%.10s" .Commit}}{{if .Local}} (not on origin){{end}}{{end}}{{end -}}
+{{define "base"}}{{with .}}{{if .Problem}}, without the newest {{.Branch}} ({{.Problem}}){{else}} + {{.Branch}} at {{printf "%.10s" .Commit}}{{with .Day}} of {{.}}{{end}}{{end}}{{end}}{{end -}}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}}</title>
@@ -83,8 +84,8 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
 </style></head><body><main>
 <h1>{{.Title}}</h1>
 <div class="state {{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}Passed{{else}}Failed{{end}}</div>
-<div class="dim">{{if .Branch}}{{.Branch}} at {{end}}{{.ShortCommit}}{{template "with" .With}}{{if .Dirty}}, with changes that are not committed{{end}}. {{if .Machine}}On another machine. {{end}}{{if .WithPerson}}Interactive mode enabled (--with-me). {{end}}{{.Finished}}</div>
-{{range .Repos}}<div class="dim">With {{or .Repository .Name}} at {{printf "%.10s" .Commit}}{{template "with" .With}}{{if .Dirty}}, with changes that are not committed{{end}}</div>
+<div class="dim">{{if .Branch}}{{.Branch}} at {{end}}{{.ShortCommit}}{{template "base" .Base}}{{template "with" .With}}{{if .Dirty}}, with changes that are not committed{{end}}. {{if .Machine}}On another machine. {{end}}{{if .WithPerson}}Interactive mode enabled (--with-me). {{end}}{{.Finished}}</div>
+{{range .Repos}}<div class="dim">With {{or .Repository .Name}}{{with .Branch}} {{.}}{{end}} at {{printf "%.10s" .Commit}}{{template "base" .Base}}{{template "with" .With}}{{if .Dirty}}, with changes that are not committed{{end}}</div>
 {{end}}<h2>Steps</h2>
 <table>{{range .Steps}}<tr><td><span class="{{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}&#10003;{{else}}&#10007;{{end}}</span> {{.Name}}{{if .Detail}}<br><span class="dim">{{.Detail}}</span>{{end}}</td><td class="dim">{{printf "%.1f" .Seconds}} s</td></tr>{{end}}</table>
 {{if .OpenPorts}}<p class="bad">Other computers could reach port {{range $i, $port := .OpenPorts}}{{if $i}}, {{end}}{{$port}}{{end}} of the app while it ran.</p>

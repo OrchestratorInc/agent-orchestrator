@@ -178,6 +178,42 @@ do_orchestrator() {
 	bash "$dir/bootstrap.sh" "$@" | sed -u -e '/^Pairing code:/d' -e '/^Password:/d'
 }
 
+# Nightly stays nightly. $1 is --nightly when the person's own computer has one: both use the same channel.
+nightly() { [[ "${1:-}" == --nightly || "$("$ao" version)" == *-nightly.* ]]; }
+
+# Prints the newest release when the Orchestrator here is older. One that was built after that release is not, such as a
+# build from source. An Orchestrator that did not come with the setup script, such as an app, updates itself.
+check_update() {
+	local releases=releases/latest
+	[[ -L "$HOME/.ao/host/current" && -f "$HOME/.config/systemd/user/ao-self-hosted.service" ]] || return 0
+	! nightly "$@" || releases='releases?per_page=40'
+	curl -fsSL --retry 2 --max-time 60 "https://api.github.com/repos/OrchestratorInc/agent-orchestrator/$releases" -o "$dir/releases.json"
+	python3 - "$("$ao" version)" "$dir/releases.json" <<'PY'
+import json, re, sys
+from datetime import datetime
+found = json.load(open(sys.argv[2]))
+if isinstance(found, list):
+    found = max((r for r in found if r['prerelease'] and not r['draft'] and re.match(r'v[\d.]+-nightly\.', r['tag_name'])),
+                key=lambda r: r['published_at'], default=None)
+version, built = sys.argv[1].split()[0], re.search(r' built (\S+)', sys.argv[1])
+def when(text): return datetime.fromisoformat(text.replace('Z', '+00:00'))
+if found and built and found['tag_name'] != 'v' + version and when(built[1]) < when(found['published_at']):
+    print(found['tag_name'][1:])
+PY
+}
+
+do_update() {
+	local channel=() unit=ao-self-hosted-update.service
+	! nightly "$@" || channel=(--nightly)
+	curl -fsSL --retry 3 https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/setup-self-hosted.sh -o "$dir/update.sh"
+	# The unit of the app's own Update button: the two never run at once, and a lost connection does not stop it halfway.
+	systemctl --user reset-failed "$unit" 2>/dev/null || true
+	rm -f -- "$dir/updater.log"
+	systemd-run --user --quiet --collect --wait --unit="$unit" /bin/bash -c 'exec bash "$1" "${@:3}" >"$2" 2>&1' update \
+		"$dir/update.sh" "$dir/updater.log" --upgrade "${channel[@]}" ||
+		refuse "$(tail -n 1 "$dir/updater.log" 2>/dev/null || echo 'another update is running')"
+}
+
 check_account() {
 	local status
 	status="$("$ao" remote --json)" || return 1

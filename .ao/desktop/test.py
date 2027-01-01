@@ -13,6 +13,9 @@ def healthy():
 def _():
     healthy(); say("The real desktop app, on a test machine"); shot("1-started"); time.sleep(2)
 
+@check("The sample project is there")
+def _(): until("the project", lambda: "Sample shop" in text())
+
 @check("Settings open")
 def _():
     say("Settings open with one click"); button("Settings"); until("settings", lambda: find("button", "Back")); shot("2-settings"); time.sleep(2); button("Back")

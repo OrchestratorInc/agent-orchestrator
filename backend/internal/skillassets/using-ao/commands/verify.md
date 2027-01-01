@@ -11,21 +11,54 @@ ao verify --with feature/cart --with '#12'             # several branches or pul
 ao verify --with '#12' --with acme/shop-app#34         # with a change of another repository
 ao verify --url http://127.0.0.1:41234/                # an app that already runs elsewhere
 ao verify --on here                                    # on this computer, whatever is chosen
+ao verify --base release-2                             # the pull request goes to another branch
+ao verify --as-is                                      # this folder itself, without the newest main
 ao verify --with-me -- ./approve.sh                    # a person does some of the steps
 ```
+
+## What it tests
+
+The change as it would land: a throwaway copy of this checkout, also what is not
+committed, with the newest default branch of `origin` merged in. The same goes for a
+folder of `--repo`. Your branches and files stay as they are. The report and the
+bottom line of the video name the commits.
+
+- **They conflict**: the run fails and names the files. Merge that branch into yours,
+  then run again.
+- **`--base <branch>`** when the pull request goes to another branch than the default
+  one. A base branch chosen for the project is used by itself.
+- **The copy lacks what Git ignores**, such as `.env` and installed packages, and
+  submodules. So the recipe's `start` must work in a fresh clone.
+- **`--as-is`** tests this folder itself, without the newest default branch. It is
+  faster while you work on a fix; before you open the pull request, run without it.
+- When `origin` cannot be reached, the run goes on without the newest branch and says so.
+
+## Choose what to test
+
+Nobody gives you a list. Read the change and decide:
+
+- **Test** what it changes for a person, each way in which it can fail, and what else
+  uses the code it touches. A change to stored data or to what two versions say to each
+  other also has to work with what the last release left there.
+- **Leave out** what the change cannot break, and what an automated test already proves.
+- The app must start, whatever you test. `ao verify` checks that.
+- The recipe's own test runs when you give no steps. Steps after `--` replace it: add a
+  step of it only when your change could break that.
+- **Say it in the pull request**, in two short lists: what you tested, and what you did
+  not test and why. A reviewer then sees what is missing.
 
 ## Where it runs
 
 It runs on the machine that the person chose for new agents in the app (Settings
 > Remote hosts > New agents start on). When that is a remote host, `ao verify`
-sends this checkout there, also what is not committed, and brings the report,
+sends that copy there and brings the report,
 the video and the logs back to this computer. The host needs no copy of the
 project. `--on <machine>` and `--on here` choose for one run.
 
 - A remote host first installs what it lacks: Docker with Compose, what the
   recipe `needs`, and the programs that record the video. That takes a few
   minutes, once. A person's own computer never gets anything installed.
-- Files that Git ignores stay behind, so `start` has to make what it needs. A
+- A
   test script must be in the checkout and not ignored; it need not be committed.
 - Of this shell's variables only `AO_VERIFY_...` go along. Do not put a secret
   in one: the test's output is in the report.

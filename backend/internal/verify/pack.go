@@ -130,32 +130,38 @@ func snapshot(ctx context.Context, root, scratch string) (commit string, env []s
 	if !ok {
 		return "", nil, errors.New("git does not say where its objects are")
 	}
-	mine := filepath.Join(scratch, "index")
-	// With the person's own index, git reads only the files that changed.
-	if data, readErr := os.ReadFile(index); readErr == nil {
-		if err := os.WriteFile(mine, data, 0o600); err != nil {
-			return "", nil, err
-		}
-	}
 	if err := os.Mkdir(filepath.Join(scratch, "objects"), 0o700); err != nil {
 		return "", nil, err
 	}
+	mine := filepath.Join(scratch, "index")
 	env = []string{"GIT_INDEX_FILE=" + mine, "GIT_OBJECT_DIRECTORY=" + filepath.Join(scratch, "objects"),
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + objects}
+	commit, err = commitFiles(ctx, root, index, mine, env)
+	return commit, env, err
+}
+
+// commitFiles makes a commit with root's files as they are, on top of the
+// current one. It works on mine, a copy of the person's index.
+func commitFiles(ctx context.Context, root, index, mine string, env []string) (commit string, err error) {
+	// With the person's own index, git reads only the files that changed.
+	if data, readErr := os.ReadFile(index); readErr == nil {
+		if err := os.WriteFile(mine, data, 0o600); err != nil {
+			return "", err
+		}
+	}
 	run := func(args ...string) (string, error) {
 		cmd := gitCommand(ctx, root, args...)
-		cmd.Env = append(cmd.Env, env...)
+		cmd.Env = append(append(cmd.Env, env...), "GIT_INDEX_FILE="+mine)
 		return gitOutput(args[0], cmd)
 	}
 	if _, err := run("add", "--all"); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	tree, err := run("write-tree")
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	commit, err = run("commit-tree", tree, "-p", "HEAD", "-m", "Not committed")
-	return commit, env, err
+	return run("commit-tree", tree, "-p", "HEAD", "-m", "Not committed")
 }
 
 // TakeCheckout waits until no other run holds the checkout called key.

@@ -28,7 +28,10 @@ It connects with your system's `ssh`, then:
    `ao verify` can record its tests there. Without them the tests still run.
    When this is the machine that new agents start on, `ao verify` on your own
    computer sends its tests there too, and brings back the report and the video.
-4. installs Orchestrator as a service, stable or nightly like yours
+4. installs Orchestrator as a service, stable or nightly like yours, or updates
+   it when a newer release of that channel is out. It never goes back to an older
+   version. Sessions keep running. If the new version does not start, the old one
+   comes back with its database as it was; setup then goes on with the old one.
 5. links the machine to your account and signs in the GitHub CLI there. It shows
    a link and a code for each; approve both in a browser.
 6. clones and adds the project; `--project PATH`, once per repository, chooses

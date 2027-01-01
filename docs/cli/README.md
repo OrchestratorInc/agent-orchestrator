@@ -755,7 +755,7 @@ the report. Re-running skips rows that already exist.
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
 | `ao preview forward <session> [--host <name>]` | `GET /api/v1/sessions/{id}`; with `--host` then one `GET /api/v1/loopback-tunnel?port=` WebSocket on that machine for each connection to the printed address, until interrupted |
-| `ao verify [--with <branch or pull request>] [--repo <name>=<folder>] [--url <address>] [--on <machine>] [--size <width>x<height>] [--with-me] [-- <test>]` | `GET /settings` for the chosen machine; runs locally, or on a remote host over one `/verify-run` WebSocket; adds its report to the session's artifacts |
+| `ao verify [--base <branch>] [--as-is] [--with <branch or pull request>] [--repo <name>=<folder>] [--url <address>] [--on <machine>] [--size <width>x<height>] [--with-me] [-- <test>]` | `GET /settings` for the chosen machine and, in a session, `GET /projects/{id}` for its base branch; merges the newest base branch into a copy; runs locally, or on a remote host over one `/verify-run` WebSocket; adds its report to the session's artifacts |
 | `ao verify say <subtitle>` | runs locally, in the test of `ao verify`: starts a scene of its video |
 | `ao verify cut` | runs locally, in the test of `ao verify`: leaves out what follows |
 | `ao verify ask <step>` | runs locally, in the test of `ao verify --with-me`: hands a step to the person who takes part |

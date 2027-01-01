@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"cmp"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -55,6 +57,7 @@ systemd-run)
 		[[ "$1" == -p ]] && { shift; out="${1#*append:}"; }
 		shift
 	done
+	[[ "$args" != *" --wait "* ]] || exec "$@"
 	"$@" >>"$out" 2>&1 </dev/null 3>&- 4>&- 9>&- &
 	echo $! >"$MACHINE/$unit.pid" ;;
 docker) has docker-installed || exit 127; [[ "$1" == info ]] && say 29.1.3 || say 5.8.1 ;;
@@ -63,6 +66,9 @@ curl)
 	out="${*: -1}"
 	case "$args" in
 	*get.docker.com*) say 'touch "$MACHINE/docker-installed"' >"$out" ;;
+	*api.github.com*) cat "$MACHINE/releases" >"$out"; say "$args" >>"$MACHINE/asked" ;;
+	*setup-self-hosted*) say 'echo "$@" >"$MACHINE/update-args"; [[ ! -e "$MACHINE/update-fails" ]] || { echo "No space left" >&2; exit 1; }
+		cp "$MACHINE/new-version" "$MACHINE/version"' >"$out" ;;
 	*bootstrap-self-hosted*) say 'mkdir -p "$HOME/.ao/host/current/resources/daemon"; ln -s "$MACHINE/bin/ssh" "$HOME/.ao/host/current/resources/daemon/ao"
 		echo "Pairing code: PAIR-SECRET"; echo "Password: pass-secret"' >"$out" ;;
 	esac ;;
@@ -83,7 +89,7 @@ gh)
 ao)
 	case "$args" in
 	" status --json ") say '{ "state": "ready" }' ;;
-	" version ") say 1.2.3 ;;
+	" version ") has version && cat "$MACHINE/version" || say 1.2.3 ;;
 	" session ls --json ") has idle && say '{"data": [], "meta": {"hiddenOrchestratorCount": 0}}' || say '{"data": [{"id": "calc-1"}], "meta": {"hiddenOrchestratorCount": 0}}' ;;
 	" remote --json ") has account && say '{ "enabled": true, "accountLinked": true }' || say '{ "enabled": true, "accountLinked": false }' ;;
 	" remote on --no-qr ")
@@ -249,6 +255,65 @@ func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
 	m.wants(out, `"machine": "dev@machine"`, "Settings: the same")
 	if commands := m.read("commands"); strings.Contains(commands, "'do'") {
 		t.Errorf("a finished machine was changed:\n%s", commands)
+	}
+}
+
+func TestRemoteSetupUpdatesAnOlderOrchestrator(t *testing.T) {
+	const stable = `{"tag_name":"v0.16.3","prerelease":false,"draft":false,"published_at":"2026-12-28T21:32:33Z"}`
+	const nightlies = `[{"tag_name":"v0.16.4-pr9.1","prerelease":true,"draft":false,"published_at":"2027-01-01T20:00:00Z"},` +
+		`{"tag_name":"v0.16.4-nightly.20270101","prerelease":true,"draft":false,"published_at":"2027-01-01T13:58:10Z"},` +
+		`{"tag_name":"v0.16.4-nightly.20261231","prerelease":true,"draft":false,"published_at":"2026-12-31T14:01:56Z"},` + stable + `]`
+	for name, test := range map[string]struct {
+		here, there, releases string
+		fails                 bool
+		args, says            string
+	}{
+		"an older release":               {there: "0.16.2 commit a built 2026-12-19T14:00:00Z", releases: stable, args: "--upgrade", says: "updating it to 0.16.3"},
+		"the newest release":             {there: "0.16.3 commit a built 2026-12-28T21:00:00Z", releases: stable},
+		"a newer build from source":      {there: "0.16.2 commit a built 2026-12-30T10:34:39Z", releases: stable},
+		"an older nightly":               {there: "0.16.4-nightly.20261231 commit a built 2026-12-31T13:30:00Z", releases: nightlies, args: "--upgrade --nightly", says: "updating it to 0.16.4-nightly.20270101"},
+		"the newest nightly":             {there: "0.16.4-nightly.20270101 commit a built 2027-01-01T13:31:00Z", releases: nightlies},
+		"a release beside a nightly":     {here: "0.16.4-nightly.20261231", there: "0.16.3 commit a built 2026-12-28T21:00:00Z", releases: nightlies, args: "--upgrade --nightly", says: "updating it to 0.16.4-nightly.20270101"},
+		"an update that does not work":   {there: "0.16.2 commit a built 2026-12-19T14:00:00Z", releases: stable, fails: true, args: "--upgrade", says: "No space left"},
+		"releases that cannot be listed": {there: "0.16.2 commit a built 2026-12-19T14:00:00Z", releases: "rate limit", says: "Update Orchestrator there"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newRemoteMachine(t)
+			previous := Version
+			Version = cmp.Or(test.here, "0.16.3")
+			t.Cleanup(func() { Version = previous })
+			for _, state := range []string{"docker-installed", "docker-group", "manager-restarted", "account", "github", "project", "settings"} {
+				m.set(state, "")
+			}
+			m.set("version", test.there+"\n")
+			m.set("new-version", "9.9.9\n")
+			m.set("releases", test.releases)
+			if test.fails {
+				m.set("update-fails", "")
+			}
+			host := filepath.Join(m.dir, "home", ".ao", "host")
+			unit := filepath.Join(m.dir, "home", ".config", "systemd", "user", "ao-self-hosted.service")
+			for _, dir := range []string{filepath.Join(host, "releases", "one", "resources", "daemon"), filepath.Dir(unit)} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := errors.Join(os.Symlink(filepath.Join(host, "releases", "one"), filepath.Join(host, "current")), os.WriteFile(unit, nil, 0o600),
+				os.Symlink(filepath.Join(m.dir, "bin", "ssh"), filepath.Join(host, "current", "resources", "daemon", "ao"))); err != nil {
+				t.Fatal(err)
+			}
+			out, err := m.setup()
+			if err != nil {
+				t.Fatalf("setup: %v\n%s", err, out)
+			}
+			if got := strings.TrimSpace(m.read("update-args")); got != test.args {
+				t.Errorf("the update ran with %q, want %q\n%s", got, test.args, out)
+			}
+			m.wants(out, test.says)
+			if updated := test.args != "" && !test.fails; strings.Contains(out, "Orchestrator: 9.9.9") != updated {
+				t.Errorf("updated = %v\n%s", updated, out)
+			}
+		})
 	}
 }
 

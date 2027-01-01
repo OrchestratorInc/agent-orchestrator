@@ -37,6 +37,8 @@ type Repo struct {
 	// Repository is "owner/name", or empty for a folder the person gave.
 	Repository string `json:"repository,omitempty"`
 	Commit     string `json:"commit,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	Base       *Base  `json:"base,omitempty"`
 	With       []With `json:"with,omitempty"`
 	Dirty      bool   `json:"dirty,omitempty"`
 	Dir        string `json:"-"`

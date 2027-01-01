@@ -8,6 +8,11 @@ modules="$(cat "$here/../../frontend/package-lock.json" "$here/../../packages/pr
 export AO_DESKTOP_MODULES="ao-desktop-modules-$modules"
 files=(-f "$here/compose.yaml")
 [[ -z "${AO_DESKTOP_COMPOSE:-}" ]] || files+=(-f "$AO_DESKTOP_COMPOSE")
+if [[ "$1" == up && -z "${AO_DESKTOP_SETTINGS+set}" ]]; then
+	# The tested app gets the settings of this computer's Orchestrator. Its projects stay out: the video can be public.
+	AO_DESKTOP_SETTINGS="$(ao config export 2>/dev/null | python3 -c 'import json, sys; d = json.load(sys.stdin); print(json.dumps({**d, "projects": [], "notCopied": []}))' 2>/dev/null || true)"
+	export AO_DESKTOP_SETTINGS
+fi
 docker compose "${files[@]}" "$@"
 if [[ "$1" == down ]]; then
 	# The packages of older versions, about 2 GB each. Docker keeps what a run still uses.

@@ -49,15 +49,27 @@ const (
 	verifySilence   = 2 * time.Minute
 )
 
+// verifyProtocol is this version's way to talk to the other machine. Raise it
+// when one that only knows the older way would test something else or send a
+// report that is refused, and oldestVerifyProtocol when this one stops
+// understanding the older way. Each side says its own before the test starts.
+const (
+	verifyProtocol       = 1
+	oldestVerifyProtocol = 1
+)
+
 type verifyOrder struct {
+	Protocol int `json:"protocol"`
 	// Key is the same for each run of a checkout, so that its images and
 	// volumes there are used again.
 	Key string `json:"key"`
 	// Checkouts are the tested one, and then the folders of --repo.
 	Checkouts []verify.Packed `json:"checkouts"`
-	With      []verify.With   `json:"with,omitempty"`
-	Size      image.Point     `json:"size"`
-	Test      string          `json:"test,omitempty"`
+	// Sources are what they were made from, by the name in Checkouts.
+	Sources map[string]verify.Source `json:"sources,omitempty"`
+	With    []verify.With            `json:"with,omitempty"`
+	Size    image.Point              `json:"size"`
+	Test    string                   `json:"test,omitempty"`
 	// WithMe is a run with a person at this computer, who gets the app's address.
 	WithMe bool `json:"withMe,omitempty"`
 	// Env are this computer's AO_VERIFY_ variables: a recipe can have options.
@@ -65,9 +77,9 @@ type verifyOrder struct {
 }
 
 type verifyFrame struct {
-	Log string `json:"log,omitempty"`
-	// WithMe comes first when the order has it: the test there can wait for a person.
-	WithMe bool `json:"withMe,omitempty"`
+	// Protocol comes first.
+	Protocol int    `json:"protocol,omitempty"`
+	Log      string `json:"log,omitempty"`
 	// App is the address there of the running app, for the person who takes part.
 	// The test starts once this computer answers with a verifyShown.
 	App string `json:"app,omitempty"`
@@ -109,7 +121,7 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	if os.Getenv(agentTokenEnv) != "" {
 		return nil, exitError{code: exitRefused, err: errors.New("a test on another machine is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
 	}
-	order := verifyOrder{Key: checkoutKey(root), With: slices.Clone(run.with), Size: run.size, Test: run.test, WithMe: run.show != nil}
+	order := verifyOrder{Protocol: verifyProtocol, Key: checkoutKey(cmp.Or(run.checkout, root)), Sources: run.sources, With: slices.Clone(run.with), Size: run.size, Test: run.test, WithMe: run.show != nil}
 	for _, variable := range os.Environ() {
 		if strings.HasPrefix(variable, "AO_VERIFY_") {
 			order.Env = append(order.Env, variable)
@@ -124,9 +136,6 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 		}
 	}
 	if err != nil {
-		return nil, usageError{err}
-	}
-	if err := staysHere(ctx, root, run.test); err != nil {
 		return nil, usageError{err}
 	}
 	there := &commandContext{deps: c.deps, host: run.machine}
@@ -248,7 +257,7 @@ func (c *commandContext) forwardApp(ctx context.Context, app string, log io.Writ
 // test has ended, before its files arrive.
 func receiveVerify(conn net.Conn, log io.Writer, outDir string, show func(app string), tested func()) (*verify.Result, error) {
 	in := bufio.NewReader(&watchedConn{conn})
-	waits := show == nil
+	known := false
 	for {
 		line, err := in.ReadBytes('\n')
 		if err != nil {
@@ -263,12 +272,14 @@ func receiveVerify(conn net.Conn, log io.Writer, outDir string, show func(app st
 			return nil, notTestedError{reason: frame.NotTested}
 		case frame.Error != "":
 			return nil, errors.New(frame.Error)
-		case frame.WithMe || frame == verifyFrame{}:
-			waits = waits || frame.WithMe
+		case frame.Protocol >= oldestVerifyProtocol:
+			known = true
 			continue
-		case !waits:
-			// An older one tests without the person, and nobody would know.
-			return nil, notTestedError{reason: "its Orchestrator is too old for a test with a person; update it there"}
+		case frame == verifyFrame{}:
+			continue
+		case !known:
+			// It would test for minutes first, and its report would then be refused.
+			return nil, notTestedError{reason: "its Orchestrator is too old for this one; update it there (Settings > Remote hosts, or `ao remote setup` again)"}
 		}
 		_, _ = io.WriteString(log, frame.Log)
 		if frame.App != "" && show != nil {
@@ -304,7 +315,7 @@ func (c *watchedConn) Read(p []byte) (int, error) {
 
 // machineProblem is why no test can run on the chosen machine.
 func machineProblem(machine string, err error) notTestedError {
-	hint := "Bring it back, choose another machine with `ao verify --on <machine>`, or test on this computer with `ao verify --on here`."
+	hint := "Choose another machine with `ao verify --on <machine>`, or test on this computer with `ao verify --on here`."
 	if errors.Is(err, errNotSignedIn) || errors.Is(err, errSignInExpired) {
 		return notTestedError{"this computer's ao command cannot reach your other machines yet: " + err.Error(),
 			"A person runs `ao login` here once. `ao verify --on here` tests on this computer instead."}
@@ -333,9 +344,13 @@ func checkoutKey(root string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// staysHere is what is wrong with a test command that names a file which the
-// other machine does not get.
-func staysHere(ctx context.Context, root, test string) error {
+// testCommandArrives is what is wrong with a test command that names a file
+// which the tested copy does not get. there is a test on another machine, and
+// asIs one of the folder itself.
+func testCommandArrives(ctx context.Context, root, test string, there, asIs bool) error {
+	if asIs && !there {
+		return nil
+	}
 	for _, word := range strings.Fields(test) {
 		word = strings.Trim(word, `'"`)
 		path := word
@@ -346,13 +361,19 @@ func staysHere(ctx context.Context, root, test string) error {
 			continue
 		}
 		if !inFolder(root, path) {
+			if !there {
+				continue
+			}
 			return fmt.Errorf("%s is not in this checkout, and only the checkout goes to the other machine; put it in the checkout, it need not be committed", word)
 		}
 		if filepath.IsAbs(word) {
+			if !there {
+				continue
+			}
 			return fmt.Errorf("%s is somewhere else on the other machine; name it from the repository's root", word)
 		}
 		if _, err := verify.Git(ctx, root, "check-ignore", "--quiet", "--", word); err == nil {
-			return fmt.Errorf("%s is ignored by Git, so it does not go to the other machine; put it where Git sees it", word)
+			return fmt.Errorf("%s is ignored by Git, so the tested copy of this checkout does not have it; put it where Git sees it", word)
 		}
 	}
 	return nil
@@ -427,11 +448,12 @@ func (c *commandContext) verifyOrdered(ctx context.Context, dataDir string, in *
 	if err := json.Unmarshal(line, &order); err != nil {
 		return "", remove, nil, err
 	}
+	if order.Protocol < oldestVerifyProtocol {
+		return "", remove, nil, notTestedError{reason: "the Orchestrator of the computer that asks is too old for this one; update it there"}
+	}
+	log.send(verifyFrame{Protocol: verifyProtocol})
 	if !verifyKey.MatchString(order.Key) || len(order.Checkouts) == 0 {
 		return "", remove, nil, errors.New("this Orchestrator does not know what to test; update both computers to the same release")
-	}
-	if order.WithMe {
-		log.send(verifyFrame{WithMe: true})
 	}
 	lockDir := verify.LockDir(dataDir)
 	release, err := verify.TakeCheckout(ctx, lockDir, order.Key, log)
@@ -441,7 +463,10 @@ func (c *commandContext) verifyOrdered(ctx context.Context, dataDir string, in *
 	removes = append(removes, release)
 	place := filepath.Join(lockDir, "checkouts", order.Key)
 	run := verifyRun{with: order.With, folders: map[string]string{}, size: order.Size, test: order.Test,
-		outDir: filepath.Join(place, "report"), branch: order.Checkouts[0].Branch}
+		outDir: filepath.Join(place, "report"), sources: order.Sources}
+	if _, known := run.sources[""]; !known {
+		run.sources = map[string]verify.Source{"": {Branch: order.Checkouts[0].Branch, Commit: order.Checkouts[0].Commit, Dirty: order.Checkouts[0].Tree != ""}}
+	}
 	shown := make(chan verifyShown, 1)
 	if order.WithMe {
 		run.show = func(_ io.Writer, address string) (func(), error) {

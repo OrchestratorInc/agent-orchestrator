@@ -14,6 +14,8 @@ services:
       AO_DESKTOP_FORWARD: ${AO_DESKTOP_FORWARD:-}
       # A file with one more certificate authority that the browser trusts.
       AO_DESKTOP_CA: ${AO_DESKTOP_CA:-}
+      # What `ao config export` wrote, without projects. Empty starts the app with its defaults.
+      AO_DESKTOP_SETTINGS: ${AO_DESKTOP_SETTINGS:-}
       # The size of the video: 1280x720 at its density.
       AO_DESKTOP_SCREEN: ${AO_DESKTOP_SCREEN:-1920x1080}
       AO_DESKTOP_SCALE: ${AO_DESKTOP_SCALE:-1.5}

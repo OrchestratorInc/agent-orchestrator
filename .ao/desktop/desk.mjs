@@ -1,4 +1,4 @@
-// Looks at the running desktop app (never clicks in it): `desk text | find <css> [text] | eval <js> | health | start | closed`.
+// Looks at the running desktop app (never clicks in it): `desk text | find <css> [text] | eval <js> | health | start | reload | closed`.
 // `desk browser text | find | eval` looks at the page in the web browser beside it.
 import { spawn } from "node:child_process";
 import { existsSync, openSync, readFileSync } from "node:fs";
@@ -35,6 +35,9 @@ async function start() {
 	// Not through npm or npx: they put node_modules/.bin on the PATH, where the app would find tools it takes for agents.
 	// The container has no user namespaces for Chromium's own sandbox.
 	spawn("node", ["node_modules/@electron-forge/cli/dist/electron-forge.js", "start", "--", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=9222", `--force-device-scale-factor=${env.AO_DESKTOP_SCALE || 1}`], { cwd: "/src/frontend", env, detached: true, stdio: ["ignore", log, log] }).unref();
+	await shown();
+}
+async function shown() {
 	const end = Date.now() + 240_000;
 	for (let last; ; await sleep(500)) {
 		try { const h = await health(); last = h.readyz.status; if (last === 200 && (await evaluate("return document.querySelector('#root')?.innerText.length ?? 0")) > 20) return; } catch (e) { last = e.message; }
@@ -57,6 +60,7 @@ const commands = {
 			return { x: (window.screenX + x * z) * s, y: (window.screenY + window.outerHeight - window.innerHeight * z + y * z) * s, disabled: !!e.disabled, on: e.getAttribute("aria-checked") === "true", visible: !!r.width && !!top && (e.contains(top) || top.contains(e) && top !== document.body && top !== document.documentElement) };
 		});
 		return all.find((e) => e.visible) ?? all[0] ?? null`),
+	reload: async () => { await evaluate("setTimeout(() => location.reload())"); await sleep(1000); await shown(); },
 	health, start, closed: waitClosed,
 };
 const value = await commands[command]();

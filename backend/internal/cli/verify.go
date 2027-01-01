@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,18 +48,21 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			"Several sessions can test on one machine at once. A recipe whose url has\n" +
 			"${AO_VERIFY_PORT} gets a free port for each run; runs on a fixed port take turns.\n" +
 			"Each checkout has its own Docker Compose project.\n\n" +
-			"--with merges other branches or pull requests into a throwaway checkout of the current\n" +
-			"commit and tests them together. It changes no branch and no file of this checkout. Changes\n" +
-			"that are not committed are left out.\n\n" +
+			"The change is tested as it would land: in a throwaway copy of this checkout with the\n" +
+			"newest default branch of origin merged in. The copy also has what is not committed, but\n" +
+			"not what Git ignores. No branch and no file of this checkout changes. --base names the\n" +
+			"branch that the pull request goes to when it is another one. --as-is tests this folder\n" +
+			"itself, without that branch.\n\n" +
+			"--with also merges other branches or pull requests into the copy, to test them together.\n\n" +
 			"A recipe can name other repositories the app needs, such as a server's client, in repos.\n" +
 			"The run checks out their newest default branch, with the changes of --with that are\n" +
-			"theirs (owner/name#12) merged in. --repo uses a folder instead, as it is.\n\n" +
+			"theirs (owner/name#12) merged in. --repo tests a folder instead, in a copy like this one's.\n\n" +
 			"The run is on the machine that new agents start on (Settings, Remote hosts), or on this\n" +
-			"computer when none is chosen. --on names another one. The machine gets this checkout as it\n" +
-			"is, also what is not committed but not what Git ignores, and the report and the video come\n" +
-			"back here. A remote host installs Docker, a recording browser and other programs of the\n" +
-			"recipe's needs first when it lacks them; this computer never does. When the test cannot run\n" +
-			"at all, the command says why and exits 77: nothing was tested, and nothing failed.\n\n" +
+			"computer when none is chosen. --on names another one. That machine gets the copy, and the\n" +
+			"report and the video come back here. A remote host installs Docker, a recording browser and\n" +
+			"other programs of the recipe's needs first when it lacks them; this computer never does.\n" +
+			"When the test cannot run at all, the command says why and exits 77: nothing was tested, and\n" +
+			"nothing failed.\n\n" +
 			"--with-me is for a run in which a person does some steps, such as a sign-in or an\n" +
 			"approval. It opens the running app in the session's Browser tab, or prints its address,\n" +
 			"and the test hands over with `ao verify ask`.\n\n" +
@@ -74,6 +79,8 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
   ao verify --repo app=../shop-app
   ao verify --on build-box
   ao verify --with-me -- ./e2e/approve.sh
+  ao verify --base release-2
+  ao verify --as-is
   ao verify --url http://127.0.0.1:41234/`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 && cmd.ArgsLenAtDash() != 0 {
@@ -106,6 +113,8 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringArrayVar(&with, "with", nil, "also merge this branch or pull request before testing: a branch, #12 or owner/name#12 (repeatable)")
 	cmd.Flags().StringArrayVar(&repos, "repo", nil, "use this folder for a repository of the recipe, as name=folder (repeatable)")
+	cmd.Flags().StringVar(&run.base, "base", "", "merge this branch of origin in, instead of its default one")
+	cmd.Flags().BoolVar(&run.asIs, "as-is", false, "test this folder itself, without the newest default branch")
 	cmd.Flags().StringVar(&run.outDir, "out", "", "folder for the report, video and logs (default: the session's artifacts, or a temporary folder)")
 	cmd.Flags().StringVar(&run.url, "url", "", "test the app that already runs at this address")
 	cmd.Flags().StringVar(&size, "size", "", "the browser page's size, such as 390x844 for a phone (default: 1280x720 in a browser of the run's own)")
@@ -114,6 +123,8 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 	cmd.MarkFlagsMutuallyExclusive("url", "on")
 	cmd.MarkFlagsMutuallyExclusive("url", "with")
 	cmd.MarkFlagsMutuallyExclusive("url", "repo")
+	cmd.MarkFlagsMutuallyExclusive("url", "as-is", "base")
+	cmd.MarkFlagsMutuallyExclusive("as-is", "with")
 	cmd.AddCommand(newVerifySayCommand(), newVerifyCutCommand(), newVerifyAskCommand())
 	return markJSON(cmd)
 }
@@ -245,8 +256,15 @@ type verifyRun struct {
 	// machine is the one to test on: "" for the person's choice, hereMachine
 	// for this one.
 	machine string
-	// branch is the checkout's, which a copy on another machine does not know.
-	branch string
+	// base is the branch of origin to merge in, or "" for its default one. asIs
+	// is a test of the folder itself.
+	base string
+	asIs bool
+	// checkout is the person's own one when the test runs in a copy of it.
+	checkout string
+	// sources are what the copies were made from: the tested one's has no name,
+	// and the ones of --repo have the recipe's.
+	sources map[string]verify.Source
 	// show shows the app to the person who takes part, and returns how to take it
 	// away. It is nil when nobody does.
 	show func(log io.Writer, address string) (hide func(), err error)
@@ -292,11 +310,23 @@ func (c *commandContext) verify(ctx context.Context, cmd *cobra.Command, run ver
 	if err := os.MkdirAll(run.outDir, 0o755); err != nil { //nolint:gosec // the session's deliverables
 		return err
 	}
+	there := run.machine != "" && run.machine != hereMachine
+	if err := testCommandArrives(ctx, root, run.test, there, run.asIs || run.url != ""); err != nil {
+		return usageError{err}
+	}
+	run.checkout = root
 	var result *verify.Result
-	if run.machine == "" || run.machine == hereMachine {
-		result, err = c.verifyHere(ctx, log, root, dataDir, run)
-	} else {
+	if run.url == "" && !run.asIs {
+		var remove func()
+		root, remove, result, err = c.withNewest(ctx, log, root, &run)
+		defer remove()
+	}
+	switch {
+	case result != nil || err != nil:
+	case there:
 		result, err = c.verifyThere(ctx, log, root, run)
+	default:
+		result, err = c.verifyHere(ctx, log, root, dataDir, run)
 	}
 	var impossible notTestedError
 	if errors.As(err, &impossible) {
@@ -314,25 +344,16 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 	if err != nil {
 		return nil, usageError{err}
 	}
-	result := &verify.Result{Branch: run.branch, With: own}
-	if result.Commit, err = verify.Git(ctx, root, "rev-parse", "HEAD"); err != nil {
-		return nil, err
+	source, known := run.sources[""]
+	if !known {
+		if source, err = verify.SourceOf(ctx, root); err != nil {
+			return nil, err
+		}
 	}
-	if result.Branch == "" {
-		result.Branch, _ = verify.Git(ctx, root, "branch", "--show-current")
-	}
-	uncommitted, err := verify.Git(ctx, root, "status", "--porcelain")
-	if err != nil {
-		return nil, err
-	}
+	result := &verify.Result{Branch: source.Branch, Commit: source.Commit, Dirty: source.Dirty, Base: source.Base, With: own}
 	title, checkout := "Test of "+filepath.Base(root), root
 	if len(run.with) > 0 {
 		title = "Combined test of " + filepath.Base(root)
-	}
-	if len(own) == 0 {
-		result.Dirty = uncommitted != ""
-	} else if uncommitted != "" {
-		_, _ = fmt.Fprintln(log, "Changes that are not committed are left out of a combined test.")
 	}
 	var recipe verify.Recipe
 	report := func() (*verify.Result, error) {
@@ -373,13 +394,18 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 		remove := func() {}
 		if !result.Step(log, "Check out the other repositories", func() (_ string, err error) {
 			result.Repos, remove, err = verify.CheckOutRepos(ctx, root, verify.LockDir(dataDir), recipe.Repos, run.folders, others)
+			for i, repo := range result.Repos {
+				if source, ok := run.sources[repo.Name]; ok {
+					result.Repos[i].Branch, result.Repos[i].Commit, result.Repos[i].Dirty, result.Repos[i].Base = source.Branch, source.Commit, source.Dirty, source.Base
+				}
+			}
 			return "", err
 		}) {
 			return report()
 		}
 		defer remove()
 	}
-	opts := verify.Options{Root: checkout, Checkout: root, OutDir: run.outDir, LockDir: verify.LockDir(dataDir),
+	opts := verify.Options{Root: checkout, Checkout: cmp.Or(run.checkout, root), OutDir: run.outDir, LockDir: verify.LockDir(dataDir),
 		Recipe: recipe, Repos: result.Repos, Size: run.size, Browser: c.verifyBrowser(), Log: log}
 	if run.show != nil {
 		opts.Show = func(address string) (func(), error) { return run.show(log, address) }
@@ -392,6 +418,9 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 	}
 	if err := verify.Run(ctx, opts, result); err != nil {
 		return nil, err
+	}
+	if known && slices.ContainsFunc(result.Steps, func(step verify.Step) bool { return step.Name == verify.StartStep && !step.OK }) {
+		_, _ = fmt.Fprintln(log, "The app starts from a copy without submodules and the files that Git ignores, such as .env and installed packages: the recipe's start makes what it needs. --as-is tests this folder itself.")
 	}
 	return report()
 }

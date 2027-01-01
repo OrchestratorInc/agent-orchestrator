@@ -1,4 +1,7 @@
-"""Helpers for a test of the real desktop app: real clicks on its screen through `ao browser`, looks through desk.mjs."""
+"""Helpers for a test of the real desktop app: real clicks on its screen through `ao browser`, looks through desk.mjs.
+
+The app has the settings of the person's own one, so a test must pass with both sidebars (orchestratorMode v1 and v2).
+AO_DESKTOP_SETTINGS sets others, as `ao config export` writes them; empty starts with the defaults."""
 import json, os, subprocess, sys, time
 
 URL, OUT = os.environ["AO_VERIFY_URL"], os.environ["AO_VERIFY_DIR"]

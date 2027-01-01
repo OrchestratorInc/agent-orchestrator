@@ -68,7 +68,7 @@ func TestTheFailureSceneIsBlankAfterACut(t *testing.T) {
 	}
 	reds := func(blank bool) int {
 		part := scene{from: 1900 * time.Millisecond, to: 2 * time.Second, text: failedLine, failed: true, blank: blank}
-		if err := makeDemo(t.Context(), recording, video, filepath.Join(dir, "sheet.png"), []scene{part}); err != nil {
+		if err := makeDemo(t.Context(), recording, video, filepath.Join(dir, "sheet.png"), "", []scene{part}); err != nil {
 			t.Fatal(err)
 		}
 		frame := filepath.Join(dir, "frame.png")
@@ -136,7 +136,7 @@ func TestNoSceneCrossesACut(t *testing.T) {
 				t.Fatal(err)
 			}
 			parts := slices.DeleteFunc(got, func(part scene) bool { return part.to <= tc.seen[0] })
-			if err := makeDemo(t.Context(), recording, video, sheet, parts); err != nil {
+			if err := makeDemo(t.Context(), recording, video, sheet, "", parts); err != nil {
 				t.Fatal(err)
 			}
 			if err := ffmpeg(t.Context(), "-i", video, filepath.Join(dir, "frame-%04d.png")); err != nil {
@@ -192,10 +192,15 @@ func TestASubtitleFitsItsStrip(t *testing.T) {
 	}
 	for _, size := range []image.Point{{X: 1920, Y: 1080}, {X: 585, Y: 1266}} {
 		path := filepath.Join(t.TempDir(), "strip.png")
-		height, err := drawStrip(path, size, scene{text: strings.Repeat("remove everything ", 12)})
+		height, err := drawStrip(path, size, scene{text: strings.Repeat("remove everything ", 12)}, "")
 		if err != nil || height%2 != 0 || height > size.Y/6 {
 			t.Fatalf("height %d for %v, err %v", height, size, err)
 		}
+		labelled, err := drawStrip(path, size, scene{text: strings.Repeat("remove everything ", 12)}, strings.Repeat("cart 0123456789 + main ", 20))
+		if err != nil || labelled%2 != 0 || labelled <= height || labelled > size.Y/5 {
+			t.Fatalf("height %d with a label for %v, err %v", labelled, size, err)
+		}
+		height = labelled
 		data, _ := os.ReadFile(path)
 		if strip, err := png.Decode(bytes.NewReader(data)); err != nil || strip.Bounds().Max != image.Pt(size.X, height) {
 			t.Fatalf("strip %v, err %v", strip.Bounds(), err)
@@ -231,7 +236,7 @@ func TestADemoCutsWaitingAndHoldsItsSubtitles(t *testing.T) {
 		t.Fatal(err)
 	}
 	parts := []scene{{from: 0, to: 8 * time.Second, text: "One"}, {from: 7900 * time.Millisecond, to: 8 * time.Second, text: failedLine, failed: true}}
-	if err := makeDemo(t.Context(), recording, video, sheet, parts); err != nil {
+	if err := makeDemo(t.Context(), recording, video, sheet, "", parts); err != nil {
 		t.Fatal(err)
 	}
 	// Two scenes of at least readAtLeast and holdResult; the first also has two seconds of movement and one still.
@@ -248,6 +253,22 @@ func TestADemoCutsWaitingAndHoldsItsSubtitles(t *testing.T) {
 	files, _ := os.ReadDir(dir)
 	if len(files) != 3 {
 		t.Errorf("files = %v, want the recording, the demo and its picture", files)
+	}
+}
+
+// A test can fail right after it said something, and a recording can end early.
+func TestASceneWithoutTimeIsStillInTheDemo(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("needs ffmpeg")
+	}
+	dir := t.TempDir()
+	recording := filepath.Join(dir, recordingFile)
+	if err := ffmpeg(t.Context(), "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=1", "-pix_fmt", "yuv420p", recording); err != nil {
+		t.Fatal(err)
+	}
+	parts := []scene{{from: time.Second / 2, to: time.Second / 2, text: "One"}, {from: 3 * time.Second, to: 3 * time.Second, text: failedLine, failed: true}}
+	if err := makeDemo(t.Context(), recording, filepath.Join(dir, "video.mp4"), filepath.Join(dir, "sheet.png"), "", parts); err != nil {
+		t.Fatal(err)
 	}
 }
 

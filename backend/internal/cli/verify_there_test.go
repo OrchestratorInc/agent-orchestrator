@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -318,20 +319,37 @@ func aPeer(t *testing.T, answer chan<- string, frames ...verifyFrame) func(conte
 	}
 }
 
-func TestATestWithAPersonNeedsAMachineThatWaits(t *testing.T) {
+// An older machine would test for minutes, and then its report is refused.
+func TestVersionsAreComparedBeforeTheTest(t *testing.T) {
 	passed := verifyFrame{Result: &verify.Result{OK: true}}
 	answer := make(chan string, 2)
-	stop := aRemoteHostThat(t, aPeer(t, answer, verifyFrame{}, verifyFrame{Log: "Getting the code...\n"}, passed), nil)
-	shopCheckout(t, runningApp(t))
-	out, errOut, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--out", t.TempDir(), "--", "true")
-	if ExitCode(err) != exitNotTested || !strings.Contains(err.Error()+out+errOut, "too old for a test with a person") {
-		t.Errorf("an older machine: err = %v\n%s%s", err, out, errOut)
+	for _, args := range [][]string{{}, {"--with-me"}} {
+		stop := aRemoteHostThat(t, aPeer(t, answer, verifyFrame{}, verifyFrame{Log: "Getting the code...\n"}, passed), nil)
+		shopCheckout(t, runningApp(t))
+		out, errOut, err := executeCLI(t, noBrowserProgram, slices.Concat([]string{"verify", "--out", t.TempDir()}, args, []string{"--", "true"})...)
+		if ExitCode(err) != exitNotTested || !strings.Contains(err.Error()+out+errOut, "Build Box: its Orchestrator is too old for this one; update it there") || strings.Contains(out, "Getting the code") {
+			t.Errorf("%v: an older machine: err = %v\n%s%s", args, err, out, errOut)
+		}
+		stop()
 	}
-	stop()
+	var out bytes.Buffer
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	cmd := NewRootCommand(Deps{In: strings.NewReader(fmt.Sprintf(`{"key":%q,"checkouts":[{"folder":"shop"}]}`+"\n", strings.Repeat("a1", 8))), Out: &out, Err: io.Discard})
+	cmd.SetArgs([]string{"verify-host"})
+	if err := cmd.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if said := out.String(); !strings.Contains(said, `"notTested":"the Orchestrator of the computer that asks is too old`) || strings.Contains(said, "Getting the code") {
+		t.Errorf("an older computer that asks hears %s", said)
+	}
+}
 
+func TestATestWithAPersonHearsThatTheAppIsNotShown(t *testing.T) {
+	answer := make(chan string, 2)
+	shopCheckout(t, runningApp(t))
 	// Nothing listens there. The machine hears it, and so does not start the test.
 	for _, app := range []string{"http://127.0.0.1:9/", "http://localhost/"} {
-		aRemoteHostThat(t, aPeer(t, answer, verifyFrame{WithMe: true}, verifyFrame{App: app}), nil)
+		aRemoteHostThat(t, aPeer(t, answer, verifyFrame{Protocol: verifyProtocol}, verifyFrame{App: app}), nil)
 		for len(answer) > 0 {
 			<-answer
 		}
@@ -351,7 +369,7 @@ func TestTheAppIsNotForwardedWhileTheReportArrives(t *testing.T) {
 	shown, after := "", ""
 	gone := false
 	aRemoteHostThat(t, func(ctx context.Context, conn io.ReadWriter) error {
-		if err := aPeer(t, make(chan string, 1), verifyFrame{WithMe: true}, verifyFrame{App: app.URL + "/"})(ctx, conn); err != nil {
+		if err := aPeer(t, make(chan string, 1), verifyFrame{Protocol: verifyProtocol}, verifyFrame{App: app.URL + "/"})(ctx, conn); err != nil {
 			return err
 		}
 		if err := json.NewEncoder(conn).Encode(verifyFrame{Result: &verify.Result{OK: true}}); err != nil {
@@ -407,12 +425,15 @@ func TestATestDoesNotStartWithoutItsPerson(t *testing.T) {
 func deliver(t *testing.T, folder, outDir string, result verify.Result, after int) (string, error) {
 	t.Helper()
 	var sent, log bytes.Buffer
-	if err := (&verifyAnswer{out: &sent}).finish(&result, folder); err != nil {
+	answer := &verifyAnswer{out: &sent}
+	answer.send(verifyFrame{Protocol: verifyProtocol})
+	hello := sent.Len()
+	if err := answer.finish(&result, folder); err != nil {
 		t.Fatal(err)
 	}
 	data := sent.Bytes()
 	if after > 0 {
-		data = data[:bytes.IndexByte(data, '\n')+1+after]
+		data = data[:hello+bytes.IndexByte(data[hello:], '\n')+1+after]
 	}
 	here, there := net.Pipe()
 	go func() { _, _ = there.Write(data); _ = there.Close() }()
@@ -553,6 +574,10 @@ func TestVerifySaysWhatDoesNotGoToAnotherMachine(t *testing.T) {
 			t.Errorf("%s: err = %v", test, err)
 		}
 	}
+	// A copy on this computer lacks it just the same.
+	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", "here", "--out", t.TempDir(), "--", "cat my.env"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "ignored by Git") {
+		t.Errorf("here: err = %v", err)
+	}
 	t.Setenv(agentTokenEnv, "agent")
 	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", t.TempDir()); ExitCode(err) != exitRefused {
 		t.Errorf("with an agent's token: err = %v", err)
@@ -596,4 +621,80 @@ func TestVerifySaysWhenNothingCanBeTested(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	verify("Docker is not installed on this machine")
 	verify("New agents start on", "--on", "here")
+}
+
+// The test is of the change as it would land, here and on another machine.
+func TestVerifyTestsTheChangeWithTheNewestMain(t *testing.T) {
+	aRemoteHost(t, true, nil)
+	root := shopCheckout(t, runningApp(t))
+	origin := filepath.Join(filepath.Dir(root), "acme", "shop")
+	land := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(origin, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "-m", name}} {
+			if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", origin}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+	}
+	land("landed.txt", "meanwhile")
+	for _, machine := range []string{"build box", hereMachine} {
+		dir := t.TempDir()
+		out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", machine, "--out", dir, "--", "cat landed.txt && ./flow.sh")
+		if err != nil {
+			t.Fatalf("%s: err = %v\n%s", machine, err, out)
+		}
+		page, _ := os.ReadFile(filepath.Join(dir, "report.html"))
+		for _, want := range []string{"Test of my-shop", " + ", " of ", "with changes that are not committed"} {
+			if !strings.Contains(string(page), want) {
+				t.Errorf("%s: the report lacks %q", machine, want)
+			}
+		}
+		if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", machine, "--as-is", "--out", dir, "--", "test ! -e landed.txt && ./flow.sh"); err != nil {
+			t.Errorf("%s: --as-is: err = %v\n%s", machine, err, out)
+		}
+	}
+	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--base", "typo", "--out", t.TempDir()); ExitCode(err) != 2 || !strings.Contains(err.Error(), "origin's typo") {
+		t.Errorf("a base that is not there: err = %v", err)
+	}
+	land("committed.txt", "main's own")
+	dir := t.TempDir()
+	out, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", dir, "--", "./flow.sh")
+	if ExitCode(err) != 1 || !strings.Contains(out, "both change committed.txt") || strings.Contains(out, "Testing on") {
+		t.Errorf("a conflict: err = %v\n%s", err, out)
+	}
+	if page, _ := os.ReadFile(filepath.Join(dir, "report.html")); !strings.Contains(string(page), "both change committed.txt") {
+		t.Error("the report does not name the conflict")
+	}
+}
+
+func TestTheProjectsOwnBaseIsMerged(t *testing.T) {
+	cfg := setConfigEnv(t)
+	root := shopCheckout(t, `{"version":1,"start":"exit 3","url":"http://127.0.0.1:9/"}`)
+	origin, _ := exec.CommandContext(t.Context(), "git", "-C", root, "config", "remote.origin.url").Output()
+	repo := strings.TrimSpace(string(origin))
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/projects/shop" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"status":"ok","project":{"id":"shop","repo":%q,"defaultBranch":"main","config":{"defaultBranch":"release"}}}`, repo)
+	}))
+	defer daemon.Close()
+	writeRunFileFor(t, cfg, daemon)
+	c := &commandContext{deps: Deps{}.withDefaults()}
+	base := func() string { return c.projectBase(t.Context(), root) }
+	if got := base(); got != "" {
+		t.Errorf("outside a session it is %q", got)
+	}
+	t.Setenv("AO_PROJECT_ID", "shop")
+	if got := base(); got != "release" {
+		t.Errorf("it is %q", got)
+	}
+	repo = "https://github.com/acme/other"
+	if got := base(); got != "" {
+		t.Errorf("for another repository it is %q", got)
+	}
 }
