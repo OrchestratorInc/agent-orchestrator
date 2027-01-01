@@ -704,7 +704,7 @@ func TestTinyASRInstallsAndTranscribes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for chunk := range slices.Chunk(audio, 16000) {
+	for chunk := range slices.Chunk(audio, 3200) {
 		if err := session.Audio(chunk); err != nil {
 			t.Fatal(err)
 		}

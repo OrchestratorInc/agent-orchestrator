@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const UPSTREAM = "https://github.com/dkaraush/tinyasr.git";
-const REVISION = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84";
+const REVISION = "82df8aaa266baacd80f54f80459028dd24e55b31";
 
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const crate = path.join(frontend, "native", "tinyasr-runner");

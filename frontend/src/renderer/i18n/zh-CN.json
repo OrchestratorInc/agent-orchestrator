@@ -7821,7 +7821,7 @@
 	"settings.orchestratorModeHint": "实验性功能。将每个项目显示为一个编排器。可随时切回 V1,不会丢失任何内容。",
 	"settings.orchestratorModeSaveFailed": "无法切换 Orchestrator 模式,请重试。",
 	"dictation.language": "Language",
-	"dictation.languageDescription": "默认选项保持自动识别。选择任一具体语言都会强制识别器使用该语言。",
+	"dictation.languageDescription": "默认选项保持自动识别，但 TinyASR 会使用其名称中的第一种语言。选择任一具体语言都会强制识别器使用该语言。",
 	"dictation.systemLanguage": "与应用相同",
 	"dictation.mode": "Dictation mode",
 	"dictation.modeDescription": "How the microphone starts and stops.",
