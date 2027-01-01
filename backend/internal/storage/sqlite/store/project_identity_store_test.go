@@ -44,7 +44,7 @@ func TestOrchestratorIDIsSetOnceAndNeverChanges(t *testing.T) {
 		t.Fatalf("second ensure = %q, %v; want %q", again, err, first)
 	}
 
-	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Objective: "Ship"}, nil); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops"), Objective: new("Ship")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UpdateProjectSettings(ctx, "web", "Renamed", domain.ProjectConfig{AgentRules: "be brief"}); err != nil {
@@ -81,19 +81,19 @@ func TestIdentityRevisionCountsNameObjectiveAndRepoChangesOnly(t *testing.T) {
 		bump bool
 	}{
 		{"name set", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"}, nil)
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops")})
 			return err
 		}, true},
 		{"same name, new color and set-up", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true}, nil)
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("green.drummer"), SetUp: new(true)})
 			return err
 		}, false},
 		{"objective", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"}, nil)
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("green.drummer"), SetUp: new(true), Objective: new("Keep CI green")})
 			return err
 		}, true},
 		{"rename", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"}, nil)
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Release"), Color: new("green.drummer"), SetUp: new(true), Objective: new("Keep CI green")})
 			return err
 		}, true},
 		{"repo added", func() error {
@@ -185,7 +185,7 @@ func TestConfigSavesKeepFieldsThisVersionDoesNotKnow(t *testing.T) {
 		}
 	}
 
-	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Objective: "Ship"}, nil); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Release"), Objective: new("Ship")}); err != nil {
 		t.Fatal(err)
 	}
 	keepsUnknown("an identity edit")
@@ -215,7 +215,7 @@ func TestUnreadableConfigIsRefusedAndLeftAlone(t *testing.T) {
 			}
 			writes := map[string]func() error{
 				"identity edit": func() error {
-					_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"}, nil)
+					_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops")})
 					return err
 				},
 				"V1 settings save": func() error {
@@ -299,7 +299,7 @@ func TestProjectDefaultColorsStayPutWhenOthersAreRemovedOrRecolored(t *testing.T
 	if _, err := s.ArchiveProject(ctx, "web", at.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentity{Color: "violet.drummer"}, nil); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentityEdit{Color: new("violet.drummer")}); err != nil {
 		t.Fatal(err)
 	}
 	delete(want, "web")
@@ -347,7 +347,7 @@ func TestSaveProjectDefaultColorsKeepsTheColorsShownBeforeUpgrade(t *testing.T) 
 		t.Fatalf("api identity = %+v, want its chosen color and set-up state kept", row.Config.Identity)
 	}
 
-	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentity{Color: "teal"}, nil); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentityEdit{Color: new("teal")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveProjectDefaultColors(ctx); err != nil {

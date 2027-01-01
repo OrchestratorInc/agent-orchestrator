@@ -128,7 +128,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 		Long: "With --state done or blocked the text is your instruction, and any such report from the worker fires the watch.\n" +
 			"With --state checkpoint or any the text is a condition. The worker is asked to confirm it with ao report --follow-up,\n" +
 			"and only that report fires the watch. If it has not fired by --timeout (default 2h), you are woken anyway.\n\n" +
-			"With --pr, Orchestrator looks at a GitHub pull request about every 5 minutes, and --state is one of:\n" +
+			"With --pr, Orchestrator looks at a GitHub pull request about every 5 minutes, less often when you follow many, and --state is one of:\n" +
 			"  addressed         every review comment of the user is replied to, resolved or outdated, or their review is requested again\n" +
 			"  review_requested  the user's review is requested\n" +
 			"  new_commits       new commits were pushed\n" +

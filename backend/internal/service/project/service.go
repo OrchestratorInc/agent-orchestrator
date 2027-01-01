@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -109,8 +110,10 @@ type Service struct {
 	dataDir        string
 	projectFiles   FilesWriter
 	greeter        OrchestratorGreeter
-	supportsChat   func(domain.AgentHarness) bool
-	mode           func(context.Context) (domain.OrchestratorMode, error)
+	// objectiveChanged has the health loop look for orchestrators to tell of a new objective.
+	objectiveChanged atomic.Pointer[func()]
+	supportsChat     func(domain.AgentHarness) bool
+	mode             func(context.Context) (domain.OrchestratorMode, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -1040,6 +1043,7 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
 	m.refreshProjectFiles(ctx, fresh)
+	m.tellObjective(fresh)
 	return m.projectFromRow(ctx, fresh), nil
 }
 

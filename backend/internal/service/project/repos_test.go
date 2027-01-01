@@ -717,7 +717,7 @@ func TestNewOrchestratorStartsWithItsTemplateRulesAndAMorningBrief(t *testing.T)
 	}
 }
 
-func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
+func TestObjectiveChangeKeepsItsSetupAndClearingRemovesIt(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)
 	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web")}); err != nil {
@@ -744,21 +744,30 @@ func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
 	}
 	// General's settings, read before the objective changes and saved after.
 	stale := row.Config
-	if got := set(project.SetIdentityInput{Objective: ptr("B")}); got.PRWatch || got.ObjectiveRules != "" {
-		t.Fatalf("after an objective edit = %+v", got)
+	told := 0
+	f.mgr.OnObjectiveChange(func() { told++ })
+	if got := set(project.SetIdentityInput{Objective: ptr("B")}); !got.PRWatch || got.ObjectiveRules != "- a" || got.ObjectiveRulesFor != "A" || told != 1 {
+		t.Fatalf("after an objective edit = %+v, told %d times", got, told)
+	}
+	view, _, err := f.mgr.Identity(ctx, "web")
+	if err != nil || !view.ObjectiveRulesStale {
+		t.Fatalf("view after an objective edit = %+v, %v", view, err)
+	}
+	if got := set(project.SetIdentityInput{Objective: ptr("")}); got.PRWatch || got.ObjectiveRules != "" || told != 1 {
+		t.Fatalf("after the objective was cleared = %+v, told %d times", got, told)
 	}
 	row, _, err = f.store.GetProject(ctx, "web")
 	if err != nil || len(row.Config.Routines) != 0 {
-		t.Fatalf("old brief = %+v, %v", row.Config.Routines, err)
+		t.Fatalf("brief after clearing = %+v, %v", row.Config.Routines, err)
 	}
 	if _, err := f.mgr.UpdateSettings(ctx, "web", project.UpdateSettingsInput{DisplayName: row.DisplayName, Config: stale}); err != nil {
 		t.Fatal(err)
 	}
 	row, _, err = f.store.GetProject(ctx, "web")
 	if err != nil || len(row.Config.Routines) != 0 {
-		t.Fatalf("a settings save prepared before the objective changed brought back = %+v, %v", row.Config.Routines, err)
+		t.Fatalf("a settings save prepared before the objective was cleared brought back = %+v, %v", row.Config.Routines, err)
 	}
-	if got := set(project.SetIdentityInput{ObjectiveRules: ptr("- b")}); got.ObjectiveRules != "- b" {
+	if got := set(project.SetIdentityInput{Objective: ptr("B"), ObjectiveRules: ptr("- b")}); got.ObjectiveRules != "- b" {
 		t.Fatalf("after the rules were rewritten = %+v", got)
 	}
 	if got := set(project.SetIdentityInput{Objective: ptr("")}); got.ObjectiveRules != "" {
@@ -766,30 +775,17 @@ func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
 	}
 }
 
-func TestPRWatchLimitIsSetOnAskAndResetWithTheObjective(t *testing.T) {
+func TestAPRWatchLimitFromAnOlderClientIsIgnored(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)
 	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web"), Name: ptr("Web")}); err != nil {
 		t.Fatal(err)
 	}
-	limit := func(n int) *int { return &n }
-	if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{PRWatchLimit: limit(10)}); err == nil {
-		t.Fatal("a limit was set without an objective")
-	}
-	p, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Test my PRs."), PRWatch: boolPtr(true)})
-	if err != nil || p.Identity.PRWatchLimit != domain.DefaultPRWatchLimit {
-		t.Fatalf("default limit = %+v, %v", p.Identity, err)
-	}
-	for _, bad := range []int{0, -1, domain.MaxWatchedPRs + 1} {
-		if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{PRWatchLimit: limit(bad)}); err == nil {
-			t.Fatalf("limit %d was accepted", bad)
+	for _, limit := range []int{-1, 12, 51} {
+		p, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Test my PRs."), PRWatch: new(true), PRWatchLimit: &limit})
+		if err != nil || !p.Identity.PRWatch || p.Identity.PRWatchLimit != 0 {
+			t.Fatalf("limit %d: %+v, %v", limit, p.Identity, err)
 		}
-	}
-	if p, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{PRWatchLimit: limit(domain.MaxWatchedPRs)}); err != nil || p.Identity.PRWatchLimit != domain.MaxWatchedPRs {
-		t.Fatalf("raised limit = %+v, %v", p.Identity, err)
-	}
-	if p, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Review PRs."), PRWatch: boolPtr(true)}); err != nil || p.Identity.PRWatchLimit != domain.DefaultPRWatchLimit {
-		t.Fatalf("a new objective should start from the default limit: %+v, %v", p.Identity, err)
 	}
 }
 

@@ -46,12 +46,12 @@ const ROWS_COLLAPSED = 10;
 /**
  * What a chat host gives the timeline so it can show subagents in the inspector.
  * `container` is the tab's body while the tab is showing, `reveal` brings the tab up,
- * and `onAvailableChange` says whether the chat has any subagents to list at all.
+ * and `onAvailableChange` says whether the chat has any subagents to list at all, or undefined while that is not known.
  */
 export type SubagentPanelHost = {
 	container: HTMLElement | null;
 	reveal: () => void;
-	onAvailableChange: (available: boolean) => void;
+	onAvailableChange: (available: boolean | undefined) => void;
 	/** Set where each subagent opens in a tab of its own, as an orchestrator's workers do; `container` is then the open tab's body. */
 	tabs?: SubagentTabsHost;
 	/** The chat's model catalog, so the read-only composer draws the side chat's model control. */

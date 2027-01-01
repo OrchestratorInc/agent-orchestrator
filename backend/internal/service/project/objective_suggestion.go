@@ -61,6 +61,7 @@ func (m *Service) AcceptObjectiveSuggestion(ctx context.Context, id domain.Proje
 		return err
 	}
 	m.refreshProjectFiles(ctx, row)
+	m.tellObjective(row)
 	return nil
 }
 

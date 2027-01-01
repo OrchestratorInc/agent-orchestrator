@@ -872,10 +872,10 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 		}
 		out.Meta.HiddenTerminatedCount = hiddenTerminatedCount
 		out.Meta.HiddenOrchestratorCount = hiddenOrchestratorCount
-		out.Meta.Hint = hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount)
+		out.Meta.Hint = c.onHost(hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount))
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
-	return writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now())
+	return c.writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now())
 }
 
 // listSessionPRSummaries fetches rich PR facts concurrently from the daemon.
@@ -1565,7 +1565,7 @@ func cleanupLabel(sess sessionDTO, scopedProject string) string {
 	return sess.ID
 }
 
-func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount int, now time.Time) error {
+func (c *commandContext) writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount int, now time.Time) error {
 	out := cmd.OutOrStdout()
 	if len(sessions) == 0 {
 		// An orchestrator that was just spawned is active but hidden by default;
@@ -1606,7 +1606,7 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 		}
 	}
 	if hint := hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount); hint != "" {
-		_, err := fmt.Fprintln(out, hint)
+		_, err := fmt.Fprintln(out, c.onHost(hint))
 		return err
 	}
 	return nil

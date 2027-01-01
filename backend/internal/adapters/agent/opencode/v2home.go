@@ -251,6 +251,11 @@ func PrepareV2DataHome(ctx context.Context) (string, error) {
 // into; the migration leaves it behind.
 const legacyToolCacheDir = "bin"
 
+// legacyWorktreeDir is the data-store subdirectory holding the git worktrees
+// opencode creates. The migration leaves it behind: the database records their
+// original absolute paths, so a copy would never be used.
+const legacyWorktreeDir = "worktree"
+
 // legacyStoreMigrationError explains an aborted copy in terms a user can act
 // on. The legacy store is only ever read, so retrying is always safe.
 func legacyStoreMigrationError(ctx context.Context, source string, err error) error {
@@ -292,6 +297,10 @@ func copyTree(ctx context.Context, source, destination string) error {
 			}
 			// Full of node_modules/.bin symlinks, and OpenCode 2 downloads it again.
 			if relative == legacyToolCacheDir {
+				return filepath.SkipDir
+			}
+			// Project checkouts, which can hold any number of symlinks and dependencies.
+			if relative == legacyWorktreeDir {
 				return filepath.SkipDir
 			}
 			return destinationRoot.Mkdir(relative, info.Mode().Perm())

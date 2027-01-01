@@ -41,15 +41,17 @@ var builtInV2PromptHash = sync.OnceValue(func() string {
 		},
 	}
 	withRules := buildSystemPromptText(cfg)
+	cfg.ObjectiveRulesFor = user
+	staleRules := objectiveV2Prompt(cfg)
 	cfg.ObjectiveRules = ""
-	sum := sha256.Sum256([]byte(withRules + "\n" + objectiveV2Prompt(cfg)))
+	sum := sha256.Sum256([]byte(withRules + "\n" + staleRules + "\n" + objectiveV2Prompt(cfg)))
 	return hex.EncodeToString(sum[:])
 })
 
 func objectiveV2Prompt(cfg systemPromptConfig) string {
 	return orchestratorv2.ObjectiveSection(orchestratorv2.ObjectiveInput{
 		ID: cfg.Project.ID, Objective: cfg.Objective, File: cfg.ObjectiveFile,
-		Rules: cfg.ObjectiveRules, PRWatch: cfg.PRWatch, PRWatchLimit: cfg.PRWatchLimit,
+		Rules: cfg.ObjectiveRules, RulesFor: cfg.ObjectiveRulesFor, PRWatch: cfg.PRWatch,
 	})
 }
 

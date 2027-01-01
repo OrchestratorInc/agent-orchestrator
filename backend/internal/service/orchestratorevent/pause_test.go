@@ -414,8 +414,8 @@ func TestPRWatchWakesOnceAndIsHeldWhilePaused(t *testing.T) {
 				t.Errorf("paused %v: wake is missing %q:\n%s", paused, want, f.delivery.sent[0].message)
 			}
 		}
-		if got := f.followUp(watch.ID); got.Status != domain.FollowUpFired {
-			t.Errorf("paused %v: status = %s, want fired", paused, got.Status)
+		if got := f.followUp(watch.ID); got.Status != domain.FollowUpOpen || !got.DueAt.IsZero() || got.FiredTurnID == "" {
+			t.Errorf("paused %v: watch = %+v, want it waiting for what happens next", paused, got)
 		}
 	}
 }
@@ -423,14 +423,18 @@ func TestPRWatchWakesOnceAndIsHeldWhilePaused(t *testing.T) {
 type watchedPRs struct{ pr ports.WatchedPR }
 
 func (p *watchedPRs) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchRef, _ func(ports.WatchAllowance) bool) (ports.WatchedPRs, error) {
-	return ports.WatchedPRs{refs[0].Key(): p.pr}, nil
+	prs := ports.WatchedPRs{}
+	for _, ref := range refs {
+		prs[ref.Key()] = p.pr
+	}
+	return prs, nil
 }
 
 func (p *watchedPRs) FetchWatchedThreads(context.Context, []domain.PRWatchRef, string) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
 	return nil, ports.WatchAllowance{}, nil
 }
 
-func TestACIWatchSetAgainReportsOnlyANewResult(t *testing.T) {
+func TestACIWatchReportsEachNewResultOnce(t *testing.T) {
 	f := newFlow(t)
 	f.editConfig(func(c *domain.ProjectConfig) {
 		c.Identity = &domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
@@ -455,131 +459,122 @@ func TestACIWatchSetAgainReportsOnlyANewResult(t *testing.T) {
 			t.Fatalf("%s: %d wakes, want %d", when, len(f.delivery.sent), wantWakes)
 		}
 	}
-	watch := func() {
+	watch := func() string {
 		t.Helper()
-		if _, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#42", State: "ci_finished", Instruction: "check CI"}); err != nil {
+		created, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#42", State: "ci_finished", Instruction: "check CI"})
+		if err != nil {
 			t.Fatal(err)
 		}
+		return created.ID
+	}
+	id := watch()
+	look(1, "first result")
+	look(1, "same result again")
+	if _, err := svc.Cancel(f.ctx, f.orchestratorID(), id); err != nil {
+		t.Fatal(err)
 	}
 	watch()
-	look(1, "first result")
-	watch()
-	look(1, "same result again")
+	look(1, "same result after the watch was set again")
 	github.pr.CI, github.pr.CIRun = ports.WatchedCIPending, ""
 	look(1, "a rerun that started")
 	github.pr.CI = ports.WatchedCIFailed
 	look(1, "a rerun with another check still running")
 	github.pr.CIRun = "2"
 	look(2, "a rerun that failed again")
-	watch()
 	look(2, "same failed rerun again")
 	github.pr.CI, github.pr.CIRun = ports.WatchedCIPassed, ""
 	look(3, "a rerun that passed")
-	watch()
 	look(3, "same pass again")
 	github.pr.HeadSHA = "two"
 	look(4, "a new commit that passed")
 }
 
-func TestPRWatchConcurrentAdmission(t *testing.T) {
+func TestAnyNumberOfPRsCanBeWatched(t *testing.T) {
 	f := newFlow(t)
 	f.editConfig(func(c *domain.ProjectConfig) {
-		c.Identity = &domain.OrchestratorIdentity{PRWatch: true, PRWatchLimit: domain.MaxWatchedPRs}
+		c.Identity = &domain.OrchestratorIdentity{PRWatch: true, PRWatchLimit: 5}
 	})
+	github := &watchedPRs{pr: ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one"}}
+	watcher := prwatch.New(prwatch.Deps{Provider: github, Store: f.store, Now: func() time.Time { return f.now }})
 	svc := f.followUps()
-	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
-	in := CreateFollowUpInput{SessionID: f.orchestratorID(), State: "closed", Instruction: "Check merge"}
-	create := func(pr string) error { req := in; req.PR = pr; _, err := svc.Create(f.ctx, req); return err }
-	race := func(a, b, code string) {
-		t.Helper()
-		results := make(chan error, 2)
-		go func() { results <- create(a) }()
-		go func() { results <- create(b) }()
-		first, second := <-results, <-results
-		if first == nil {
-			first, second = second, first
-		}
-		var api *apierr.Error
-		if second != nil || !errors.As(first, &api) || api.Code != code {
-			t.Fatalf("expected one success and %s, got %v and %v", code, first, second)
-		}
-	}
-	race("acme/web#1", "Acme/Web#1", "PR_ALREADY_WATCHED")
-	for i := 2; i < domain.MaxWatchedPRs; i++ {
-		if err := create(fmt.Sprintf("acme/web#%d", i)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	race("acme/web#100", "acme/web#101", "TOO_MANY_PR_WATCHES")
-}
-
-func TestPRWatchOrchestratorLimit(t *testing.T) {
-	f := newFlow(t)
-	f.editConfig(func(c *domain.ProjectConfig) { c.Identity = &domain.OrchestratorIdentity{PRWatch: true} })
-	svc := f.followUps()
-	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
-	create := func(pr, state string) error {
-		_, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: pr, State: state, Instruction: "Check it"})
+	svc.SetPRWatching(watcher.Baseline)
+	create := func(pr string) error {
+		_, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: pr, State: "new_commits", Instruction: "Check it", RequestedBy: domain.FollowUpRequestedByUser})
 		return err
 	}
-	for i := 1; i < domain.DefaultPRWatchLimit; i++ {
-		if err := create(fmt.Sprintf("acme/web#%d", i), "closed"); err != nil {
-			t.Fatal(err)
+	const prs = 120
+	for i := range prs {
+		if err := create(fmt.Sprintf("acme/web#%d", i+1)); err != nil {
+			t.Fatalf("PR %d: %v", i+1, err)
 		}
 	}
-	// Two asks race for the last slot: one gets it, the other is told the limit.
+	// The same PR asked for twice at once is still watched once.
 	results := make(chan error, 2)
-	go func() { results <- create("acme/web#90", "closed") }()
-	go func() { results <- create("acme/web#91", "closed") }()
+	go func() { results <- create("acme/web#500") }()
+	go func() { results <- create("Acme/Web#500") }()
 	first, second := <-results, <-results
 	if first == nil {
 		first, second = second, first
 	}
 	var api *apierr.Error
-	if second != nil || !errors.As(first, &api) || api.Code != "PR_WATCH_LIMIT_REACHED" {
-		t.Fatalf("expected one success and PR_WATCH_LIMIT_REACHED, got %v and %v", first, second)
+	if second != nil || !errors.As(first, &api) || api.Code != "PR_ALREADY_WATCHED" {
+		t.Fatalf("expected one success and PR_ALREADY_WATCHED, got %v and %v", first, second)
 	}
-	if !strings.Contains(api.Message, "up to 5 PRs") || !strings.Contains(api.Message, "--pr-watch-limit") {
-		t.Fatalf("limit message = %q", api.Message)
+	github.pr.HeadSHA = "two"
+	for range prs/ports.MaxWatchedPRBatch + 1 {
+		f.now = f.now.Add(30 * time.Second)
+		if err := watcher.Pass(f.ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// Another event on a PR it already watches is not a new PR.
-	if err := create("acme/web#1", "new_commits"); err != nil {
-		t.Fatalf("second event on a watched PR: %v", err)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	for range 3 {
+		f.now = f.now.Add(time.Minute)
+		f.settle(h)
 	}
-	f.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatchLimit = 6 })
-	if err := create("acme/web#92", "closed"); err != nil {
-		t.Fatalf("after the user raised the limit: %v", err)
-	}
-	if err := create("acme/web#93", "closed"); !errors.As(err, &api) || api.Code != "PR_WATCH_LIMIT_REACHED" {
-		t.Fatalf("over the raised limit: %v", err)
+	if len(f.delivery.sent) != 1 || strings.Count(f.delivery.sent[0].message, "New commits were pushed") != prs+1 {
+		t.Fatalf("%d wakes; want one that names all %d PRs", len(f.delivery.sent), prs+1)
 	}
 }
 
-func TestPRWatchLimitsCountWatchesThatFiredButAreNotDelivered(t *testing.T) {
-	f := newFlow(t)
-	f.editConfig(func(c *domain.ProjectConfig) {
-		c.Identity = &domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true, PRWatchLimit: 1}
-	})
-	svc := f.followUps()
-	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
-	in := CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge"}
-	watch, err := svc.Create(f.ctx, in)
-	if err != nil {
-		t.Fatal(err)
+func TestAPRWatchKeepsFiringUntilThePRCloses(t *testing.T) {
+	r := newPRRig(t)
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+	r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one"}
+	watch := r.watch(domain.PRWatchNewCommits, domain.FollowUpRequestedByUser, "test it again")
+	r.look(time.Hour, 0, "nothing new")
+	for i, head := range []string{"two", "three", "four"} {
+		r.github.pr.HeadSHA = head
+		r.look(time.Hour, i+1, "pushed "+head)
+		r.lastWakeHas("the latest is " + head)
+		r.look(time.Hour, i+1, "nothing after "+head)
 	}
-	// It matched while the orchestrator could not be woken, so it is due but still open.
-	if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "It was merged.", watch.PRSeen, f.now); err != nil || !ok {
-		t.Fatalf("match = %v, %v", ok, err)
+	r.github.pr.Merged = true
+	r.look(time.Hour, 3, "merged")
+	if got := r.followUp(watch.ID).Status; got != domain.FollowUpSatisfied {
+		t.Fatalf("watch is %s after the merge, want satisfied", got)
 	}
-	var api *apierr.Error
-	if _, err := svc.Create(f.ctx, in); !errors.As(err, &api) || api.Code != "PR_ALREADY_WATCHED" {
-		t.Fatalf("same watch again: %v", err)
+}
+
+func TestAReviewWatchKeepsFiring(t *testing.T) {
+	r := newPRRig(t)
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+	look := func(updated string, threads ports.WatchedThreads, request string, wakes int, when string) {
+		t.Helper()
+		threads.Read, threads.Total = threads.Mine, threads.Mine
+		r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", UpdatedAt: updated, ReviewRequestID: request}
+		r.github.threads = &threads
+		r.look(time.Hour, wakes, when)
 	}
-	other := in
-	other.PR = "acme/web#2"
-	if _, err := svc.Create(f.ctx, other); !errors.As(err, &api) || api.Code != "PR_WATCH_LIMIT_REACHED" {
-		t.Fatalf("second PR over a limit of 1: %v", err)
-	}
+	r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", UpdatedAt: "1"}
+	r.github.threads = &ports.WatchedThreads{Mine: 1, Read: 1, Total: 1}
+	r.watch(domain.PRWatchAddressed, domain.FollowUpRequestedByUser, "review it again")
+	look("2", ports.WatchedThreads{Mine: 1, Replied: 1}, "", 1, "the comment is answered")
+	look("3", ports.WatchedThreads{Mine: 1, Replied: 1}, "", 1, "answered already")
+	look("4", ports.WatchedThreads{Mine: 2, Replied: 1}, "", 1, "another comment of the user")
+	look("5", ports.WatchedThreads{Mine: 2, Replied: 2}, "", 2, "that one is answered too")
+	look("6", ports.WatchedThreads{Mine: 2, Replied: 2}, "r1", 3, "the review is requested again")
+	look("7", ports.WatchedThreads{Mine: 2, Replied: 2}, "r1", 3, "the same request")
 }
 
 func TestTurningPRWatchOffStopsItsWatches(t *testing.T) {
@@ -588,7 +583,11 @@ func TestTurningPRWatchOffStopsItsWatches(t *testing.T) {
 	f.editConfig(func(c *domain.ProjectConfig) { c.Identity = &identity })
 	svc := f.followUps()
 	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
-	watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge"})
+	watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge", RequestedBy: domain.FollowUpRequestedByOrchestrator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#2", State: "closed", Instruction: "Tell the user", RequestedBy: domain.FollowUpRequestedByUser})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,50 +599,88 @@ func TestTurningPRWatchOffStopsItsWatches(t *testing.T) {
 		}
 		return len(watches)
 	}
-	if open() != 1 {
-		t.Fatal("the watch is not polled")
+	if open() != 2 {
+		t.Fatal("the watches are not polled")
 	}
-	// A config written without the identity service still stops the polling.
-	f.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatch = false })
-	if open() != 0 {
-		t.Fatal("a watch is polled for an orchestrator without PR Watch")
-	}
-	f.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatch = true })
-	identity.PRWatch = false
-	if _, err := f.store.SetProjectIdentity(f.ctx, "proj", identity, nil); err != nil {
+	if _, err := f.store.SetProjectIdentity(f.ctx, "proj", domain.OrchestratorIdentityEdit{PRWatch: new(false)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.followUp(watch.ID); got.Status != domain.FollowUpCanceled {
 		t.Fatalf("watch = %s after PR Watch was turned off, want canceled", got.Status)
 	}
+	if open() != 1 || f.followUp(users.ID).Status != domain.FollowUpOpen {
+		t.Fatal("the watch the user asked for did not stay")
+	}
 }
 
-func TestANewObjectiveOrArchivingEndsTheWatches(t *testing.T) {
-	for _, how := range []string{"new objective", "archive"} {
-		t.Run(how, func(t *testing.T) {
-			f := newFlow(t)
-			identity := domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
-			f.editConfig(func(c *domain.ProjectConfig) { c.Identity = &identity })
-			svc := f.followUps()
-			svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
-			watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if how == "archive" {
-				if ok, err := f.store.ArchiveProject(f.ctx, "proj", f.now); err != nil || !ok {
-					t.Fatalf("archive = %v, %v", ok, err)
-				}
-			} else {
-				// One change that keeps PR Watch on but is for another objective.
-				identity.Objective = "Cut cloud costs"
-				if _, err := f.store.SetProjectIdentity(f.ctx, "proj", identity, nil); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if got := f.followUp(watch.ID); got.Status != domain.FollowUpCanceled {
-				t.Fatalf("watch = %s, want canceled", got.Status)
-			}
-		})
+func TestAnObjectivesWatchesEndWithItAndComeBack(t *testing.T) {
+	f := newFlow(t)
+	f.editConfig(func(c *domain.ProjectConfig) {
+		c.Identity = &domain.OrchestratorIdentity{SetUp: true, Objective: "Review PRs", ObjectiveRules: "- review", PRWatch: true}
+	})
+	svc := f.followUps()
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
+	watch := func(pr, event string, by domain.FollowUpRequester) string {
+		t.Helper()
+		created, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: pr, State: event, Instruction: "Check merge", RequestedBy: by})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.ID
+	}
+	own, users := watch("acme/web#1", "closed", domain.FollowUpRequestedByOrchestrator), watch("acme/web#2", "closed", domain.FollowUpRequestedByUser)
+	needs := watch("acme/web#3", "needs_user", domain.FollowUpRequestedByOrchestrator)
+	set := func(objective string, want domain.FollowUpStatus) {
+		t.Helper()
+		if _, err := f.store.SetProjectIdentity(f.ctx, "proj", domain.OrchestratorIdentityEdit{Objective: &objective}); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.followUp(own).Status; got != want {
+			t.Fatalf("objective %q: its own watch is %s, want %s", objective, got, want)
+		}
+		if got := f.followUp(users).Status; got != domain.FollowUpOpen {
+			t.Fatalf("objective %q: the user's watch is %s", objective, got)
+		}
+	}
+	set("Cut cloud costs", domain.FollowUpOpen)
+	merged := watch("acme/web#4", "closed", domain.FollowUpRequestedByOrchestrator)
+	if ok, err := f.store.MatchPRWatch(f.ctx, merged, "It was merged.", "", f.now); err != nil || !ok {
+		t.Fatalf("match = %v, %v", ok, err)
+	}
+	set("", domain.FollowUpCanceled)
+	if open, err := f.store.ListOpenPRWatches(f.ctx); err != nil || len(open) != 1 || open[0].ID != users {
+		t.Fatalf("looked at without an objective: %+v, %v; want the user's watch", open, err)
+	}
+	// The user asking about a PR meanwhile does not stand for the orchestrator's own follow-up on it.
+	set("Cut costs", domain.FollowUpCanceled)
+	if _, err := f.store.SetProjectIdentity(f.ctx, "proj", domain.OrchestratorIdentityEdit{PRWatch: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	watch("acme/web#3", "needs_user", domain.FollowUpRequestedByUser)
+	set("Review PRs", domain.FollowUpOpen)
+	if got := f.followUp(needs).Status; got != domain.FollowUpOpen {
+		t.Fatalf("its own follow-up on a PR the user asked about is %s", got)
+	}
+	if got := f.followUp(merged); got.Status != domain.FollowUpOpen || got.Outcome == "" || got.DueAt.IsZero() {
+		t.Fatalf("news that waited when the objective was cleared is lost: %+v", got)
+	}
+}
+
+func TestArchivingEndsTheWatches(t *testing.T) {
+	f := newFlow(t)
+	f.editConfig(func(c *domain.ProjectConfig) {
+		c.Identity = &domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
+	})
+	svc := f.followUps()
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
+	watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge", RequestedBy: domain.FollowUpRequestedByOrchestrator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.store.ArchiveProject(f.ctx, "proj", f.now); err != nil || !ok {
+		t.Fatalf("archive = %v, %v", ok, err)
+	}
+	if got := f.followUp(watch.ID); got.Status != domain.FollowUpCanceled {
+		t.Fatalf("watch = %s, want canceled", got.Status)
 	}
 }

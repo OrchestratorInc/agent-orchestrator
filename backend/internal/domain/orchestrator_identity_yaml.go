@@ -53,6 +53,11 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 		r.ResumedAt = time.Time{}
 		settings.Routines[i] = r
 	}
+	if settings.Identity != nil {
+		identity := *settings.Identity
+		identity.PRWatchLimit, identity.ObjectiveReview, identity.PreviousSetup = 0, nil, nil
+		settings.Identity = &identity
+	}
 	config, err := jsonAsYAML(settings)
 	if err != nil {
 		return nil, errors.Errorf("render project config: %w", err)

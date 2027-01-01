@@ -53,13 +53,18 @@ type OrchestratorIdentity struct {
 	Objective string `json:"objective,omitempty"`
 	// ObjectiveTemplate is the ready objective it was made from, empty for one the user wrote.
 	ObjectiveTemplate string `json:"objectiveTemplate,omitempty"`
+	// ObjectiveRulesFor is the earlier objective the rules were written for; empty when they are for this one.
+	ObjectiveRulesFor string `json:"objectiveRulesFor,omitempty"`
+	// ObjectiveReview is a change of objective the orchestrator still has to be told of. Only the store writes it.
+	ObjectiveReview *ObjectiveReview `json:"objectiveReview,omitempty"`
+	// PreviousSetup is the setup for the objective it had before. Only the store writes it.
+	PreviousSetup *ObjectiveSetup `json:"previousSetup,omitempty"`
 	// ObjectiveRules is how the orchestrator works toward the objective: its template's rules, or ones it wrote itself.
 	// They are separate from orchestratorRules, which are the user's and win over these.
 	ObjectiveRules string `json:"objectiveRules,omitempty"`
 	// PRWatch attaches the PR watch tool. Only an orchestrator whose objective needs it has it.
 	PRWatch bool `json:"prWatch,omitempty"`
-	// PRWatchLimit is how many different PRs this orchestrator may watch at once. Zero means DefaultPRWatchLimit; only
-	// the user's ask raises it, up to MaxWatchedPRs.
+	// PRWatchLimit is deprecated and ignored: any number of PRs can be watched. Older configs still carry it.
 	PRWatchLimit int `json:"prWatchLimit,omitempty"`
 	// SetUp records that the user saved or skipped the first-open setup.
 	SetUp bool `json:"setUp,omitempty"`
@@ -132,40 +137,10 @@ func (i OrchestratorIdentity) Validate() error {
 	if len(i.Objective) > MaxOrchestratorObjectiveBytes {
 		return errors.Errorf("orchestrator objective must be %d KB or less", MaxOrchestratorObjectiveBytes>>10)
 	}
-	if i.PRWatchLimit < 0 || i.PRWatchLimit > MaxWatchedPRs {
-		return errors.Errorf("PR watch limit must be between 1 and %d", MaxWatchedPRs)
-	}
 	if len(i.ObjectiveRules) > MaxOrchestratorObjectiveRules {
 		return errors.Errorf("orchestrator objective rules must be %d KB or less", MaxOrchestratorObjectiveRules>>10)
 	}
 	return nil
-}
-
-// SetObjective changes the objective. Clear settings derived from the old objective.
-func (i *OrchestratorIdentity) SetObjective(objective string) {
-	if objective == i.Objective {
-		return
-	}
-	i.Objective = objective
-	i.ObjectiveTemplate, i.ObjectiveRules, i.PRWatch, i.PRWatchLimit = "", "", false, 0
-}
-
-// SetObjectiveTemplate makes the objective a ready one: its template's rules and PR watch replace the current ones.
-// An unknown template, or one with no objective, leaves the identity as it is.
-func (i *OrchestratorIdentity) SetObjectiveTemplate(template string) {
-	rules, ok := OrchestratorObjectiveTemplateRules(template)
-	if !ok || i.Objective == "" {
-		return
-	}
-	i.ObjectiveTemplate, i.ObjectiveRules, i.PRWatch = template, rules, OrchestratorObjectiveTemplateNeedsPRWatch(template)
-}
-
-// PRWatchMax is how many different PRs the orchestrator may watch at once.
-func (i OrchestratorIdentity) PRWatchMax() int {
-	if i.PRWatchLimit <= 0 {
-		return DefaultPRWatchLimit
-	}
-	return min(i.PRWatchLimit, MaxWatchedPRs)
 }
 
 // ProjectObjectivePath is where Orchestrator keeps a project's OBJECTIVE.md for a V1 orchestrator.
@@ -243,6 +218,9 @@ func OrchestratorNames(projects []ProjectRecord) map[string]string {
 	}
 	return names
 }
+
+// ErrNoteTurnFailed means a hidden note reached the chat and its turn failed.
+var ErrNoteTurnFailed = errors.New("the turn of the note failed")
 
 // OpeningQuestion is where a note that has an orchestrator ask the user something stands.
 type OpeningQuestion struct {
