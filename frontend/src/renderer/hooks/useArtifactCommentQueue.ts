@@ -12,7 +12,7 @@ import { publishedThreadAsLocal, publishedThreadFor, publishedThreadShown } from
 import { sendFileNotes } from "../components/artifact-comments/send-file-notes";
 import { isPendingId, useArtifactComments } from "../components/artifact-comments/useArtifactComments";
 import { heldArtifactNoteIds } from "../components/chat/ArtifactNotesCards";
-import { ARTIFACT_COMMENTS_POLL_INTERVAL_MS, editArtifactBodyQuote, type ArtifactCommentThread } from "../../shared/artifact-comments";
+import { ARTIFACT_COMMENTS_POLL_INTERVAL_MS, editArtifactBodyQuote, readArtifactBodyQuote, type ArtifactCommentThread } from "../../shared/artifact-comments";
 import { onPublishedPage, shownRevision, type PublishedFile } from "../lib/published-revision";
 import { artifactCommentsKey, deliveredThreads, forgetDelivered, forgetLinkThreads, markDelivered, noteThreadId, threadNoteText, useArtifactCommentsStore, useArtifactThreads, withKeptText, type LocalArtifactThread, type PendingArtifactComment } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
@@ -330,9 +330,10 @@ export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessage
 	const editShown = useCallback<typeof edit>((commentId, body, expectedBody) => {
 		const thread = snapshot?.threads.find((item) => item.comments[0]?.id === commentId);
 		const nextBody = thread ? editArtifactBodyQuote(thread.anchor, thread.comments[0]!.body, body) : body;
-		const expected = expectedBody !== undefined
-			? (thread ? editArtifactBodyQuote(thread.anchor, thread.comments[0]!.body, expectedBody) : expectedBody)
-			: undefined;
+		const storedBody = thread?.comments[0]?.body;
+		const expected = expectedBody !== undefined && thread && storedBody !== undefined
+			? (readArtifactBodyQuote(thread.anchor, storedBody)?.comment === expectedBody ? storedBody : editArtifactBodyQuote(thread.anchor, storedBody, expectedBody))
+			: expectedBody;
 		return edit(commentId, nextBody, expected);
 	}, [edit, snapshot]);
 	const removeShown = useCallback<typeof remove>(async (commentId) => {
