@@ -142,6 +142,7 @@ vi.mock("./frost", () => ({
 }));
 // As the real hook places the title's accessory: back to the page on iOS,
 // pinned under the bar (inside the edge) on Android.
+vi.mock("./inlineLargeTitle", () => ({ TitleRow: "TitleRow", inlineTitleCollapsed: () => false }));
 vi.mock("./largeTitle", async () => {
 	const React = await import("react");
 	return {
@@ -646,12 +647,12 @@ describe("Workers spawn action", () => {
 		fixtures.cloud = { hostId: "orchestrator-cloud", name: "Cloud", appearance: { symbol: "cloud" }, connection: "open", projects: [{ id: "site", name: "Site" }] as never, sessions: [], orchestrators: [] };
 		fixtures.stripOrderLoaded = false;
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(fixtures.navigation.setOptions).toHaveBeenLastCalledWith(expect.objectContaining({ headerLargeTitleEnabled: true }));
+		expect(renderer.root.findAllByType("TitleRow" as never)).toHaveLength(1);
 		fixtures.stripOrderLoaded = true;
 		act(() => renderer.update(<FleetScreen />));
 		const strip = renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string; hostId: string } }[] };
 		expect(strip.rows.map((row) => [row.project.hostId, row.project.id])).toEqual([["orchestrator-cloud", "site"]]);
-		expect(fixtures.navigation.setOptions).toHaveBeenLastCalledWith(expect.objectContaining({ headerLargeTitleEnabled: false }));
+		expect(renderer.root.findAllByType("TitleRow" as never)).toHaveLength(0);
 	});
 
 	it("carries the project filter into the spawn sheet", () => {

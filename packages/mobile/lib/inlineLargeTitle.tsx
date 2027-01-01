@@ -88,7 +88,7 @@ export function useInlineLargeTitle(title: string, { action, onScroll, accessory
 }
 
 /** The page's large title and its action, on one line at the top of the list. */
-function TitleRow({ title, action }: { title: string; action?: ReactNode }) {
+export function TitleRow({ title, action }: { title: string; action?: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={styles.row}>

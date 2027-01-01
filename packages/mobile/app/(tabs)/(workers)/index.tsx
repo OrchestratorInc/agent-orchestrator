@@ -21,6 +21,7 @@ import { UnpairedState } from "../../../lib/UnpairedState";
 import { AccountExpiredBanner } from "../../../lib/AccountExpiredBanner";
 import type { Theme } from "../../../lib/theme";
 import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
+import { inlineTitleCollapsed, TitleRow } from "../../../lib/inlineLargeTitle";
 import { useHeaderOverlap } from "../../../lib/useHeaderOverlap";
 import { SYSTEM_GLASS_HEADER } from "../../../lib/stackScreenOptions";
 import { setNewTaskHandler } from "../../../lib/newTaskAction";
@@ -377,27 +378,29 @@ export default function FleetScreen() {
 		});
 	}, [headerOverlap]);
 	const onBoardScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-		if (Platform.OS !== "ios" || !stripShown || stripEnd === 0) return;
+		if (Platform.OS !== "ios" || (stripShown && stripEnd === 0)) return;
 		// Under the clear glass bar (iOS 26) the list is inset by the bar, so its
 		// top is at -headerOverlap; under an opaque one it starts below the bar, at 0.
 		const listTop = SYSTEM_GLASS_HEADER ? headerOverlap : 0;
-		const past = event.nativeEvent.contentOffset.y + listTop > stripEnd;
+		const offset = event.nativeEvent.contentOffset.y;
+		const past = stripShown ? offset + listTop > stripEnd : inlineTitleCollapsed(offset, -listTop);
 		setPastStrip((previous) => (previous === past ? previous : past));
 	}, [headerOverlap, stripEnd, stripShown]);
 	useLayoutEffect(() => {
 		if (Platform.OS !== "ios") return;
 		// An empty title view: the native bar ignores an empty `title` and keeps
 		// the one it had.
-		// Without the large title the bar is the clear glass one other pages use
-		// on iOS 26, not an opaque band over the strip.
-		// A search folds the large title, as the system's own search does, so the
-		// bar keeps one height and the pinned field one place under it.
+		// Never the system's large title, even with no strip: iOS puts the pull's
+		// spinner in that bar and keeps it there once the title is turned off, and a
+		// pull then left the bar stretched over the machine chips, taking their taps.
 		navigation.setOptions({
-			headerLargeTitleEnabled: !stripShown && !searchOpen,
-			headerTransparent: (stripShown || searchOpen) && SYSTEM_GLASS_HEADER,
-			headerTitle: stripShown && !pastStrip && !searchOpen ? emptyTitle : undefined,
+			headerLargeTitleEnabled: false,
+			headerTransparent: SYSTEM_GLASS_HEADER,
+			headerTitle: !pastStrip && !searchOpen ? emptyTitle : undefined,
 		});
-	}, [navigation, pastStrip, stripShown, searchOpen]);
+	}, [navigation, pastStrip, searchOpen]);
+	// With no strip to head the page, its title does, as on Projects.
+	const titleRow = Platform.OS === "ios" && !stripShown && !searchOpen ? <TitleRow title={boardTitle("(workers)")} /> : null;
 	// The title's accessory: under the large title on iOS, pinned under the bar
 	// on Android.
 	const largeTitle = useLargeTitle(boardTitle("(workers)"), onBoardScroll, {
@@ -414,9 +417,10 @@ export default function FleetScreen() {
 	const searchPinTop = Platform.OS === "ios" ? (SYSTEM_GLASS_HEADER ? headerOverlap : 0) : largeTitle.topInset;
 	// The expired-session banner shows on the unpaired board too: an account
 	// that only used Cloud has no machine left to keep the board paired.
-	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /></> : (
+	const listHeader = unpaired ? <>{largeTitle.header}{titleRow}<AccountExpiredBanner /></> : (
 		<>
 			{largeTitle.header}
+			{titleRow}
 			<WorkerSearchSpacer search={search} onShown={revealSearch} />
 			{largeTitle.accessory}
 			<AccountExpiredBanner />
@@ -443,9 +447,7 @@ export default function FleetScreen() {
 	return (
 		<View style={styles.screen}>
 			{/* The board is the page's one scroll view in every state, unpaired and
-			    loading included: the large title binds to the first scroll view the
-			    page shows, and a placeholder swapped out for the list left the title
-			    tracking a view that was gone, so it stayed expanded over the rows. */}
+			    loading included, so the bar never tracks a view that is gone. */}
 			<WorkerBoardList
 				onScroll={largeTitle.onScroll}
 				onScrollEnd={onBoardScroll}
