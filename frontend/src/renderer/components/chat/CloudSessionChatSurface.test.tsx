@@ -1050,6 +1050,15 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(snapshot().items).toHaveLength(2));
 		await waitFor(() => expect(disk.size).toBe(1), { timeout: 2500 });
 		first.unmount();
+		cloudMocks.listChatEvents.mockReset().mockResolvedValueOnce({
+			...page, events: [{ ...events[0], type: "scm.updated", payload: {}, sequence: 3 }], hasOlder: true, nextBefore: 3, nextAfter: 3,
+		}).mockRejectedValue(new Error("Offline"));
+		const partial = open();
+		await waitFor(() => expect(cloudMocks.listChatEvents.mock.calls.length).toBeGreaterThan(1));
+		await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
+		expect(snapshot().items).toMatchObject([{ text: "Old prompt" }, { text: "Old answer" }]);
+		expect(disk.size).toBe(1);
+		partial.unmount();
 		let answer!: (result: typeof page) => void;
 		cloudMocks.listChatEvents.mockReset().mockImplementation(() => new Promise(resolve => { answer = resolve; }));
 		open();

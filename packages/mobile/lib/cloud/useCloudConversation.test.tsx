@@ -1906,6 +1906,16 @@ it("reads the encrypted page offline after losing memory and replaces it on refr
 	await conversationSaver.flush();
 	expect(disk.size).toBe(1);
 	forgetCloudAccountCaches();
+	client.listChatEvents.mockResolvedValueOnce(page([{ ...event(4), type: "scm.updated", payload: {} }], { hasOlder: true, nextBefore: 4 }))
+		.mockRejectedValue(new CloudError("Offline", { status: 0 }));
+	act(() => { renderer = create(<Screen viewer="viewer" />); });
+	await settle();
+	expect(chat.saved).toBe(true);
+	expect(chat.snapshot?.items).toMatchObject([{ text: "Prompt t1" }, { streaming: false }]);
+	close();
+	await conversationSaver.flush();
+	expect(disk.size).toBe(1);
+	forgetCloudAccountCaches();
 	client.listChatEvents.mockRejectedValue(new CloudError("Offline", { status: 0 }));
 	act(() => { renderer = create(<Screen viewer="other" />); });
 	await settle();

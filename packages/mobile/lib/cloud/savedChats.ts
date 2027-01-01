@@ -40,7 +40,7 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, li
 			if (!current) return;
 			const page = savedChatPage(live);
 			if (page.items.length) conversationSaver.schedule(key, page);
-			else return conversationSaver.removeWhere(candidate => candidate === key);
+			else if (!live.hasMoreBefore) return conversationSaver.removeWhere(candidate => candidate === key);
 		}).catch(() => {});
 		return () => { current = false; };
 	}, [key, live, blocked]);

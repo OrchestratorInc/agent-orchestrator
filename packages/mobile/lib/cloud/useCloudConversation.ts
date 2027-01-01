@@ -835,7 +835,7 @@ export function useCloudConversation(input: {
 		})().finally(() => setReadBack((current) => current === started ? { ...started, running: false } : current));
 	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
 	const snapshot = readingBack || loadedKey !== chatKey ? null : conversation;
-	const saved = useSavedCloudChat(pageKey, sessionId, confirmed ? snapshot : null);
+	const saved = useSavedCloudChat(pageKey, sessionId, confirmed && !quietPage ? snapshot : null);
 
 	// What a message sent now goes with, read again once a wait for the live settings ends.
 	const latest = useRef({ key: "", ready: false, kept, models, session, settings, sentApproval });
@@ -1196,8 +1196,8 @@ export function useCloudConversation(input: {
 
 	return {
 		session,
-		snapshot: snapshot ?? saved ?? null,
-		saved: !snapshot && Boolean(saved),
+		snapshot: quietPage && saved ? saved : snapshot ?? saved ?? null,
+		saved: (!snapshot || quietPage) && Boolean(saved),
 		loading: !snapshot && !saved && !error && !branchesError,
 		error: error ?? (snapshot ? null : branchesError ?? null),
 		wake,

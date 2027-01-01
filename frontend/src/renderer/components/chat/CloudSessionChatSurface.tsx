@@ -2603,9 +2603,10 @@ export function CloudSessionChatSurface({
 		return shownItems === snapshot.items ? steerable : { ...steerable, items: shownItems };
 	}, [arrival, queuedSteerOffered, shownItems, snapshot]);
 	const pageKey = userId && cloud && !session.isTerminated && !arrival && !mentionFocus ? chatPageKey(baseUrl, userId, cloud.orgId, session.id, Boolean(cloud.shared)) : undefined;
+	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
 	const saved = useSavedCloudChat(pageKey, session.id,
-		eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && !chatControls.branchesUnknown && !sends.length ? shownSnapshot : undefined,
-		eventsQuery.data === undefined || chatControls.branchesUnknown);
+		!quietPage && eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && !chatControls.branchesUnknown && !sends.length ? shownSnapshot : undefined,
+		quietPage || eventsQuery.data === undefined || chatControls.branchesUnknown);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
 	const failedLogin = latestFailedTurn && ownLogin && ready
 		? JSON.stringify([baseUrl, userId, cloud?.orgId, session.id, session.provider, latestFailedTurn, agentAccounts]) : undefined;
@@ -2627,7 +2628,6 @@ export function CloudSessionChatSurface({
 	// bounded number of pages per list, until some of it shows or nothing older
 	// remains; "Load earlier messages" reads on from there. Until the read back
 	// ends the history reads as pending, never as a new chat's.
-	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
 	const readingBack = history?.readBack === "running" || (quietPage && !history?.readBack);
 	const readBackReady = quietPage && !history?.readBack && !recentPending && !history?.recentPending && !olderInFlight;
 	const historyPending = (Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown;

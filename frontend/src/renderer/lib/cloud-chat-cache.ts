@@ -47,7 +47,7 @@ async function write(key: string, page: ConversationSnapshot) {
 	const store = await pages();
 	const data = savedChatPage(page);
 	if (!data.items.length) {
-		store.delete(key);
+		if (!page.hasMoreBefore) store.delete(key);
 		return;
 	}
 	const at = Date.now();
