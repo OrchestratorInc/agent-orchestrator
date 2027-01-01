@@ -4524,6 +4524,7 @@ func (s *Store) ResolveApproval(
 	return nil
 }
 
+// ResolveHeldInput closes the question and records the user answer in the same transaction.
 func (s *Store) ResolveHeldInput(ctx context.Context, conversationID, requestID, detailJSON string, answer domain.ConversationActivity, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

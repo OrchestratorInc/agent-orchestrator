@@ -8212,7 +8212,7 @@ func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T)
 	}
 	later, fourth := addWorker(4, false)
 	again := ask(fourth, false)
-	card = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 2 }).Activities[1]
+	card = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 3 }).Activities[2]
 	if offer := offeredReviewOf(t, card); !offer.Remember || offer.ReviewerHarness != "codex" || offer.ReviewerConfig.Model != "gpt-6.3-astra" {
 		t.Fatalf("next card = %+v, want the remember question with the last reviewer", offer)
 	}
@@ -8258,7 +8258,7 @@ func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T)
 		t.Fatalf("project config = %+v, %v", project.Config, err)
 	}
 	last := ask(declinedPR, false)
-	card = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 3 }).Activities[2]
+	card = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 5 }).Activities[4]
 	if offer := offeredReviewOf(t, card); offer.Remember || len(offer.PRs) != 1 || offer.PRs[0].URL != declinedPR {
 		t.Fatalf("card for a PR the user did not agree to = %+v, want a question of its own", offer)
 	}
