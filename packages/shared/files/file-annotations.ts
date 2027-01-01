@@ -88,7 +88,7 @@ export function formatFileAnnotationMessages(comments: FileAnnotationComment[]):
 	});
 }
 
-const WORKING_TREE_SCOPES = new Set(["combined", "uncommitted", "committed", "staged", "unstaged", "untracked"]);
+const WORKING_TREE_SCOPES = new Set(["combined", "uncommitted", "unstaged", "untracked"]);
 
 function commentLines(target: FileAnnotationTarget, feedback: string): string[] {
 	const location =
@@ -114,7 +114,7 @@ function commentLines(target: FileAnnotationTarget, feedback: string): string[] 
 		target.lineKind ? `- Diff line type: ${target.lineKind}` : null,
 		target.lineText != null ? `- Code: ${compactText(target.lineText, MAX_LINE_TEXT_LENGTH) || "(blank line)"}` : null,
 		target.quote != null ? `- Selected text: ${compactText(target.quote, MAX_QUOTE_LENGTH)}` : null,
-		target.scope && !WORKING_TREE_SCOPES.has(target.scope) ? `- Comparison scope: ${compactText(target.scope, 40)}` : null,
+		target.scope && (target.side === "old" || !WORKING_TREE_SCOPES.has(target.scope)) ? `- Comparison scope: ${compactText(target.scope, 40)}` : null,
 	].filter((line): line is string => line !== null);
 }
 
