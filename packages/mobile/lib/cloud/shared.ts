@@ -216,6 +216,7 @@ export async function loadSharedProjects(
 		try {
 			({ sessions } = await client.listSharedProjectSessions(project.orgId, project.id));
 		} catch (cause) {
+			if (cause instanceof CloudError && cause.status === 403) return { key, orgId: project.orgId, project, share: cloudShareOf(group), sessions: [] };
 			const known = previous.get(key);
 			if (!known) throw cause;
 			sessions = known.sessions;

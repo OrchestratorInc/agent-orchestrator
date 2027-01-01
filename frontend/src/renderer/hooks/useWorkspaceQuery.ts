@@ -1284,7 +1284,10 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			const reads: Promise<CloudCpSession>[] = [];
 			const workspaces = await Promise.all([...byProject.values()].map(async (items) => {
 				const item = items[0]!;
-				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id);
+				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id).catch((error: unknown) => {
+					if (error instanceof CloudCpError && error.status === 403) return { sessions: [] };
+					throw error;
+				});
 				const files = sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, session));
 				if (first) reads.push(...files.filter((_, index) => (sessions[index]?.artifactCount ?? 0) > 0));
 				const withFiles = first ? sessions : await Promise.all(files);

@@ -116,6 +116,14 @@ describe("loadSharedProjects", () => {
 		expect(read.access.s1?.role).toBe("editor");
 	});
 
+	it("drops previous sessions when a shared project denies access", async () => {
+		const previous = await loadSharedProjects(client(), { activeOrgId: "org-a", userId: "me" });
+		const api = client({ listSharedProjectSessions: vi.fn(async () => { throw new CloudError("Denied", { status: 403 }); }) });
+		const read = await loadSharedProjects(api, { activeOrgId: "org-a", userId: "me", previous });
+		expect(read.projects.flatMap(project => project.sessions)).toEqual([]);
+		expect(read.access).toEqual({});
+	});
+
 	it("fails when a project it never read fails", async () => {
 		const api = client({ listSharedProjectSessions: vi.fn(async () => { throw new CloudError("busy", { status: 503 }); }) });
 		await expect(loadSharedProjects(api, { activeOrgId: "org-a", userId: "me" })).rejects.toThrow("busy");

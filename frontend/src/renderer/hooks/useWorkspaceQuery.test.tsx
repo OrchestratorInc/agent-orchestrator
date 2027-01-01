@@ -143,6 +143,12 @@ describe("cloud sessions shared with this person", () => {
 		await waitFor(() => expect(result.current.data![0]!.sessions[0]!.artifactFiles).toHaveLength(1));
 	});
 
+	it("removes shared sessions when a project denies access", async () => {
+		listSharedProjectSessionsMock.mockRejectedValue(new CloudCpError("Denied", { status: 403 }));
+		const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data?.flatMap(project => project.sessions)).toEqual([]));
+	});
+
 	it("reads a missing shared list as nothing shared, but one project's 404 as a failure", async () => {
 		const missing = new CloudCpError("Not found", { status: 404, code: "not_found" });
 		listSharedProjectsMock.mockRejectedValueOnce(missing);
