@@ -14,7 +14,7 @@ const (
 	providerEventRetentionDelay = time.Minute
 	providerEventPruneWindow    = 50
 	storageMaintenanceRestRatio = 9
-	reclaimPagesPerStep         = 32
+	reclaimPagesPerStep         = 8
 	providerEventRewalkPasses   = 24
 )
 

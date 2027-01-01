@@ -25,10 +25,6 @@ func (shutdownLocalStore) PruneTelemetryEventsBefore(context.Context, time.Time,
 	return 0, nil
 }
 
-func (shutdownLocalStore) FreelistCount(context.Context) (int64, error) { return 0, nil }
-
-func (shutdownLocalStore) IncrementalVacuum(context.Context, int64) error { return nil }
-
 func newShutdownTestSink(t *testing.T, kind string, consume func(context.Context) error) (ports.EventSink, int) {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

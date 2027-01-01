@@ -18,8 +18,6 @@ const (
 	localPruneEvery      = time.Hour
 	localPruneBatchLimit = int64(5000)
 	localPruneBatchPause = 50 * time.Millisecond
-	localVacuumThreshold = int64(256)
-	localVacuumPages     = int64(256)
 )
 
 // DefaultRetention is the default local telemetry retention period.
@@ -31,8 +29,6 @@ const MinRetention = 24 * time.Hour
 type localStore interface {
 	CreateTelemetryEvent(ctx context.Context, rec sqlitestore.TelemetryEventRecord) error
 	PruneTelemetryEventsBefore(ctx context.Context, before time.Time, limit int64) (int64, error)
-	FreelistCount(ctx context.Context) (int64, error)
-	IncrementalVacuum(ctx context.Context, pages int64) error
 }
 
 // LocalSQLiteSink persists telemetry events into the daemon's SQLite database
@@ -170,34 +166,5 @@ func (s *LocalSQLiteSink) maybePrune() {
 
 	if totalDeleted > 0 {
 		s.log.Debug("telemetry pruned", "rows", totalDeleted)
-	}
-
-	s.maybeVacuum()
-}
-
-func (s *LocalSQLiteSink) maybeVacuum() {
-	free, err := s.store.FreelistCount(context.Background())
-	if err != nil {
-		s.log.Warn("telemetry freelist check failed", "error", err)
-		return
-	}
-	for free >= localVacuumThreshold {
-		if err := s.store.IncrementalVacuum(context.Background(), localVacuumPages); err != nil {
-			s.log.Warn("telemetry vacuum failed", "error", err)
-			return
-		}
-		remaining, err := s.store.FreelistCount(context.Background())
-		if err != nil {
-			s.log.Warn("telemetry freelist check failed", "error", err)
-			return
-		}
-		// Stop if SQLite made no progress, rather than spinning indefinitely.
-		if remaining >= free {
-			return
-		}
-		free = remaining
-		if free >= localVacuumThreshold {
-			s.sleep(localPruneBatchPause)
-		}
 	}
 }
