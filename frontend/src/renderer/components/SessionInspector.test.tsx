@@ -7821,6 +7821,7 @@ describe("SessionInspector Cloud reviews", () => {
     expect(await block.findByText(/Loading reviews/)).toBeInTheDocument();
     expect(block.queryByText(/Couldn't load/)).not.toBeInTheDocument();
     pending.reject(new Error("unavailable"));
+    expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledWith("org-1", "sess-1", 7, listed.htmlUrl, expect.objectContaining({ allowPartial: true }));
     expect(await block.findByText(/Couldn't load this PR's details/)).toBeInTheDocument();
     expect(block.queryByText(/No comments yet/)).not.toBeInTheDocument();
     expect(block.getByText("Open on GitHub")).toBeInTheDocument();

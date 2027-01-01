@@ -204,7 +204,7 @@ function PRTabMergeAction({ access, hostId, pr, session }: { access: { writes: b
 	);
 }
 
-function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sidebar = false }: { detailsFailed: boolean; detailsUnsupported: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession; sidebar?: boolean }) {
+function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, refreshing, session, sidebar = false }: { detailsFailed: boolean; detailsUnsupported: boolean; hostId?: string; pr: SessionPRSummary; refreshing: boolean; session: WorkspaceSession; sidebar?: boolean }) {
 	const { t } = useTranslation();
 	const stackRead = usePRStack(pr, hostId, !session.cloud).data;
 	const stack = session.cloud ? undefined : stackRead;
@@ -304,7 +304,7 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 							) : null}
 							{listed.complete ? null : <span className="text-xs text-passive" data-testid="pr-tab-checks-failing-only">{t("pr.checks.failingOnly")}</span>}
 						</div>
-					) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
+					) : loaded && !refreshing ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
 				</SideGroup>}
 				{merge ? (
 					<SideGroup>
@@ -603,7 +603,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 					</header>
 					{/* The files take the whole width, as a provider's Files tab does. */}
-					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />}
+					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} pr={pr} refreshing={cloudDetails.refreshing} session={session} sidebar={sidebar} />}
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
 						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">

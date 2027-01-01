@@ -111,7 +111,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useSharedSelections } from "../hooks/useSharedSelections";
 import { SharedSelectionsContext } from "./SharedArtifactSelection";
 import { useCachedQueryData } from "../hooks/useCloudScriptRuns";
-import { cloudPRDetailsQueryKey, cloudPRDetailsRecovery, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails, useCloudPRDetailsOptions } from "../hooks/useCloudPRDetails";
+import { cloudPRDetailsQueryKey, cloudPRDetailsRecovery, cloudPRForDisplay, useCloudPRAccess, useCloudPRDetails, useCloudPRDetailsOptions } from "../hooks/useCloudPRDetails";
 import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
@@ -3577,7 +3577,7 @@ function CloudReviewsSection({
 		const query = openPRDetails[index];
 		if (!reads[index].enabled) return [];
 		const read = query.data;
-		const merged = read?.details && mergeCloudPRDetails(pr, read.details, read.accepted?.restriction);
+		const merged = read && cloudPRForDisplay(pr, read, query.isPlaceholderData);
 		if (!merged?.detailsObservedAt || merged.unavailableSections?.length) {
 			cloudDetails.set(canonicalPRUrl(pr.url) ?? pr.url, {
 				pr: merged ?? pr, recovery: read || query.isError ? cloudPRDetailsRecovery(reads[index].enabled, query) : undefined,

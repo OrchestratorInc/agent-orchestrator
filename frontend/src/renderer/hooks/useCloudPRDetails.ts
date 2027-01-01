@@ -1,11 +1,11 @@
-import { hashKey, useQuery, type QueryClient, type QueryFunctionContext, type UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryClient, type QueryFunctionContext, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { CloudCpError, type CloudCpPullRequestDetails } from "../lib/cloud-cp";
+import { CloudCpAuthError, CloudCpError, type CloudCpPullRequestDetails } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
 import { PULL_REQUEST_ACTIONS_FEATURE } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
-import { canonicalPRUrl, newerPRState, prMergeRoute, samePRUrl } from "../lib/pr-display";
+import { canonicalPRUrl, newerPRState, prCanMerge, prMergeRoute, samePRUrl } from "../lib/pr-display";
 import { cloudPRSummaryToSessionPRSummary, type SessionPRSummary } from "./useSessionScmSummary";
 
 export const cloudPRDetailsQueryKey = (orgId: string | undefined, sessionId: string | undefined, url?: string) =>
@@ -53,7 +53,6 @@ function currentDetails(pr: PRObservation, details: CloudCpPullRequestDetails): 
 /** An AO Cloud PR with the details the control plane read, as local AO's daemon stores them. */
 export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRequestDetails, priorRestriction?: SessionPRSummary["mergeAccess"]): SessionPRSummary {
 	const live = details.summary;
-	const missing = details.unavailableSections ?? [];
 	if (!currentDetails(pr, details)) return pr;
 	let summary = pr;
 	if (live) {
@@ -68,7 +67,11 @@ export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRe
 			openedBy: fresh.openedBy ?? pr.openedBy,
 		};
 	}
-	const mergeAccess = live?.mergeAccess ?? priorRestriction ?? pr.mergeAccess;
+	return attachDetails(pr, summary, details, live?.mergeAccess ?? priorRestriction ?? pr.mergeAccess);
+}
+
+function attachDetails(pr: SessionPRSummary, summary: SessionPRSummary, details: CloudCpPullRequestDetails, mergeAccess: SessionPRSummary["mergeAccess"]): SessionPRSummary {
+	const missing = details.unavailableSections ?? [];
 	const route = prMergeRoute(pr);
 	const keepListedAccess = mergeAccess?.via !== "none"
 		&& (route === "maintainer" || (route === "github" && prMergeRoute({ mergeAccess }) === "ao"));
@@ -97,7 +100,7 @@ export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRe
 }
 
 type DetailsRead = {
-	accepted?: PRObservation & { restriction?: SessionPRSummary["mergeAccess"] };
+	accepted?: PRObservation & { restriction?: SessionPRSummary["mergeAccess"]; canMerge: boolean };
 	details?: CloudCpPullRequestDetails;
 	githubLimited?: boolean;
 	retryAt?: number;
@@ -105,21 +108,71 @@ type DetailsRead = {
 type Cooldown = { githubLimited: boolean; retryAt: number };
 const cooldowns = new WeakMap<QueryClient, Map<string, Cooldown>>();
 
+function transientReadError(error: unknown): boolean {
+	if (error instanceof CloudCpError) {
+		if (error instanceof CloudCpAuthError || error.retryAfterMs !== undefined || error.details?.retryAfterSeconds !== undefined) return false;
+		if (/auth|permission|forbidden|denied|quota|limit|exhausted/i.test(error.code ?? "")) return false;
+		return error.status === 0 || [500, 502, 503, 504].includes(error.status);
+	}
+	return error instanceof Error && (error.name === "TimeoutError" || /failed to fetch|fetch failed|network error|connection reset/i.test(error.message));
+}
+
+async function readDetails(load: () => Promise<CloudCpPullRequestDetails>, signal: AbortSignal) {
+	for (let attempt = 0; ; attempt++) {
+		signal.throwIfAborted();
+		try {
+			return await load();
+		} catch (error) {
+			if (attempt >= 2 || !transientReadError(error)) throw error;
+		}
+	}
+}
+
+function previousRead(cache: QueryClient, revision: QueryKey, pr: SessionPRSummary): DetailsRead | undefined {
+	if (!pr.headSha) return undefined;
+	const before = Date.parse(pr.updatedAt);
+	let previous: DetailsRead | undefined;
+	let latest = -Infinity;
+	for (const [key, read] of cache.getQueriesData<DetailsRead>({ queryKey: revision })) {
+		const updatedAt = Date.parse(String(key.at(-1)));
+		if (read && updatedAt < before && updatedAt > latest) {
+			previous = read;
+			latest = updatedAt;
+		}
+	}
+	return previous;
+}
+
+export function cloudPRForDisplay(pr: SessionPRSummary, read: DetailsRead, refreshing: boolean): SessionPRSummary {
+	if (!read.details) return pr;
+	if (!refreshing) return mergeCloudPRDetails(pr, read.details, read.accepted?.restriction);
+	const current = attachDetails(pr, pr, { ...read.details, checks: pr.ci.checks ?? [] }, read.accepted?.restriction ?? pr.mergeAccess);
+	if (current.mergeability.state !== "mergeable" || (read.accepted?.canMerge && prCanMerge(pr))) return current;
+	return { ...current, mergeability: { ...current.mergeability, state: "unknown" } };
+}
+
 export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) {
+	const queryClient = useQueryClient();
 	const orgId = session?.cloud?.orgId;
 	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId), { bindAccount: true });
 	const access = useCloudPRAccess(session);
 	return (pr: SessionPRSummary | undefined) => {
 		const identity = [...cloudPRDetailsQueryKey(orgId, session?.id, canonicalPRUrl(pr?.url ?? "") ?? pr?.url), baseUrl, userId, pr?.number];
+		const revision = [...identity, pr?.repo?.toLowerCase(), pr?.headSha, pr?.state, session?.cloud?.shared === true];
 		const enabled = Boolean(orgId && session && ready && access.details && pr?.url && pr.provider === "github");
 		return {
-			queryKey: [...identity, pr?.headSha, pr?.updatedAt, pr?.state],
+			queryKey: [...revision, pr?.updatedAt],
+			placeholderData: () => {
+				if (!enabled || !pr?.headSha) return undefined;
+				const previous = previousRead(queryClient, revision, pr);
+				return previous?.details && previous.accepted?.headSha === pr.headSha && previous.accepted.state === pr.state ? previous : undefined;
+			},
 			enabled,
 			staleTime: Infinity,
 			retry: false,
 			refetchOnWindowFocus: false,
 			refetchOnReconnect: false,
-			queryFn: async ({ client: cache, queryKey }: QueryFunctionContext): Promise<DetailsRead> => {
+			queryFn: async ({ client: cache, queryKey, signal }: QueryFunctionContext): Promise<DetailsRead> => {
 				const key = hashKey(identity);
 				let waits = cooldowns.get(cache);
 				if (!waits) {
@@ -129,10 +182,10 @@ export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) 
 				for (const [id, wait] of waits) if (wait.retryAt <= Date.now()) waits.delete(id);
 				const pending = waits.get(key);
 				const previous = cache.getQueryData<DetailsRead>(queryKey);
-				const accepted = previous?.accepted;
+				const accepted = previous?.accepted ?? previousRead(cache, revision, pr!)?.accepted;
 				if (pending) return { ...pending, accepted };
 				try {
-					const details = await client.getPullRequestDetails(orgId!, session!.id, pr!.number, pr!.url);
+					const details = await readDetails(() => client.getPullRequestDetails(orgId!, session!.id, pr!.number, pr!.url, { allowPartial: true, signal }), signal);
 					const next = mergeCloudPRDetails(pr!, details, accepted?.restriction);
 					if (next === pr) return { accepted };
 					const conflictsWithAccepted = !details.summary && accepted && (accepted.headSha !== next.headSha || accepted.state !== next.state);
@@ -152,7 +205,7 @@ export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) 
 					return {
 						details,
 						accepted: {
-							headSha, state, updatedAt, observedAt, detailsObservedAt, restriction,
+							headSha, state, updatedAt, observedAt, detailsObservedAt, restriction, canMerge: prCanMerge(next),
 							ciObservedAt: sectionTime("checks"),
 							reviewObservedAt: sectionTime("reviews"),
 						},
@@ -160,7 +213,7 @@ export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) 
 				} catch (error) {
 					if (!(error instanceof CloudCpError)) return { accepted };
 					const seconds = error.details?.retryAfterSeconds;
-					const delay = error.retryAfterMs ?? (typeof seconds === "number" ? seconds * 1000 : 0);
+					const delay = Math.max(error.retryAfterMs ?? 0, typeof seconds === "number" && Number.isFinite(seconds) ? seconds * 1000 : 0);
 					const githubLimited = error.status === 429 && error.code === "github_rate_limited";
 					if (!Number.isFinite(delay) || delay <= 0) return { githubLimited, accepted };
 					const failure = { githubLimited, retryAt: Date.now() + delay };
@@ -185,11 +238,12 @@ export function useCloudPRDetails(pr: SessionPRSummary | undefined, session: Wor
 	const options = detailsOptions(pr);
 	const query = useQuery(options);
 	const read = options.enabled ? query.data : undefined;
-	const merged = useMemo(() => pr && read?.details ? mergeCloudPRDetails(pr, read.details, read.accepted?.restriction) : pr, [pr, read]);
+	const refreshing = query.isPlaceholderData;
+	const merged = useMemo(() => pr && read ? cloudPRForDisplay(pr, read, refreshing) : pr, [pr, read, refreshing]);
 	const failed = Boolean(read && merged === pr);
 	const unverified = options.enabled && merged === pr;
 	return {
 		pr: pr && unverified ? { ...pr, mergeability: { ...pr.mergeability, state: "unknown" as const } } : merged,
-		failed, ...cloudPRDetailsRecovery(options.enabled, query),
+		failed, refreshing, ...cloudPRDetailsRecovery(options.enabled, query),
 	};
 }
