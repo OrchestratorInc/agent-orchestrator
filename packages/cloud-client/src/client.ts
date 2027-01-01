@@ -83,7 +83,6 @@ import type {
   SavedTerminal,
   Session,
   SessionArtifactAccess,
-  SessionRenderAccess,
   SessionArtifactList,
   SessionInterfaceTransition,
   SessionInterfaceTransitionStatus,
@@ -729,23 +728,21 @@ export class CloudClient {
     );
   }
 
-  /**
-   * Returns a short-lived path that serves one of the session's chat renders
-   * without a bearer header, for a sandboxed frame.
-   */
-  getRenderAccess(
+  async getSessionRender(
     orgId: string,
     sessionId: string,
     renderId: string,
-    options: RequestOptions = {},
-  ): Promise<SessionRenderAccess> {
-    return this.request(
+    options: RequestOptions & { source?: boolean } = {},
+  ): Promise<string> {
+    const response = await this.authorizedFetch(
       this.orgPath(
         orgId,
-        `/sessions/${encodeURIComponent(sessionId)}/renders/${encodeURIComponent(renderId)}/access`,
+        `/sessions/${encodeURIComponent(sessionId)}/renders/${encodeURIComponent(renderId)}${options.source ? "?source=1" : ""}`,
       ),
-      { method: "POST", signal: options.signal },
+      { method: "GET", signal: options.signal },
     );
+    await this.throwIfError(response);
+    return response.text();
   }
 
   /** Saves an edit of one artifact file; 409 artifact_changed when the file changed since it was read. */

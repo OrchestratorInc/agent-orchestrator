@@ -18,6 +18,7 @@ import {
 	REPORT_SETTLE_LIMIT_MS,
 	clampRenderHeight,
 	initialRenderHeight,
+	cloudRenderDocument,
 	isRenderPageLoad,
 	readRenderBridgeMessage,
 	rememberRenderHeight,
@@ -33,7 +34,7 @@ import {
 	type RenderTheme,
 } from "./renderFrameModel";
 import { RenderSkeleton } from "./RenderSkeleton";
-import { useCloudRenderUrl } from "./cloudRenderSource";
+import { useCloudRenderHtml } from "./cloudRenderSource";
 import { startRenderHeightStore } from "./renderHeightStore";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { ARTIFACT_MEDIA_PLAYBACK } from "../artifactMediaPlayback";
@@ -62,39 +63,26 @@ export function useRenderTheme(): RenderTheme {
 	return useMemo(() => renderTheme(t, scheme === "light" ? "light" : "dark"), [t, scheme]);
 }
 
-/**
- * Where a page loads from and with what headers: this machine's daemon, with
- * its credential, or a cloud session's control plane, through a short-lived
- * path that names only the page and needs no header. `available` is false
- * when it cannot load at all (no machine connected, or Cloud refused);
- * `cloud` says which of the two it is.
- */
-export function useRenderSource(path: string, attempt = 0): { uri?: string; headers?: Record<string, string>; available: boolean; cloud: boolean } {
+type RenderSource = { uri?: string; headers?: Record<string, string>; html?: string; available: boolean; cloud: boolean };
+
+export function useRenderSource(path: string, attempt = 0, active = true): RenderSource {
 	const verified = useAppSelector((state) => state.config);
 	const machine = useAppSelector((state) => state.machine);
 	// A page on screen keeps what it loaded with through an app switch, so it
 	// does not reload; one mounted while the connection is away waits for it to
 	// be verified (see useLastVerifiedConfig).
 	const config = useLastVerifiedConfig(verified, machine);
-	const cloud = useCloudRenderUrl(path, attempt);
+	const cloud = useCloudRenderHtml(path, attempt, active);
 	// Keyed on the headers' content: the connection verified again after an app
 	// switch is a new object for the same credential, and must not reload the page.
 	const headers = config ? JSON.stringify(authHeaders(config)) : null;
 	const local = useMemo(() => (headers ? JSON.parse(headers) as Record<string, string> : undefined), [headers]);
-	if (cloud) return { uri: cloud.url, headers: NO_HEADERS, available: !cloud.failed, cloud: true };
+	if (cloud) return { html: cloud.html, available: !cloud.failed, cloud: true };
 	return { uri: config ? `${httpBase(config)}${path}` : undefined, headers: local, available: Boolean(config), cloud: false };
 }
 
-const NO_HEADERS: Record<string, string> = {};
-
-/**
- * The page in a WebView. The daemon (or a cloud session's control plane)
- * serves it with its images inlined, so the one request is all it needs; its
- * CSP sandbox keeps it on an opaque origin. Theme rides in the fragment for
- * first paint and is posted after, so the page never reloads.
- */
-export function RenderDocument({ path, displayMode, onHeight, onReady, onGone, onFailed }: {
-	path: string;
+export function RenderDocument({ pageSource, displayMode, onHeight, onReady, onGone, onFailed }: {
+	pageSource: RenderSource;
 	displayMode: RenderDisplayMode;
 	onHeight?: (height: number) => void;
 	onReady: () => void;
@@ -103,7 +91,7 @@ export function RenderDocument({ path, displayMode, onHeight, onReady, onGone, o
 	onFailed: () => void;
 }) {
 	const styles = useThemedStyles(makeStyles);
-	const { uri: pageUrl, headers } = useRenderSource(path);
+	const { uri: pageUrl, headers, html, cloud } = pageSource;
 	const web = useRef<WebView>(null);
 	const lastTouch = useRef(0);
 	const loaded = useRef(false);
@@ -114,13 +102,16 @@ export function RenderDocument({ path, displayMode, onHeight, onReady, onGone, o
 	const uri = useMemo(() => pageUrl && `${pageUrl}${renderThemeFragment(themeRef.current, displayMode)}`, [pageUrl, displayMode]);
 	const fullscreen = displayMode === "fullscreen";
 	// A stable source: a new object each render would make the WebView re-check it.
-	const source = useMemo(() => uri && headers ? { uri, headers } : undefined, [uri, headers]);
+	const source = useMemo(() => {
+		if (html !== undefined) return { html: cloudRenderDocument(html, themeRef.current, displayMode, space.xl) };
+		return uri && headers ? { uri, headers } : undefined;
+	}, [uri, headers, html, displayMode]);
 
 	useEffect(() => {
 		if (loaded.current) web.current?.injectJavaScript(renderThemeScript(theme));
 	}, [theme]);
 
-	if (!source || !uri) return null;
+	if (!source) return null;
 	return <View style={styles.document} onTouchStart={() => { lastTouch.current = Date.now(); }} onTouchEnd={() => { lastTouch.current = Date.now(); }}>
 		<WebView
 			// Inline, a frame stays live off screen and a tap opens the viewer
@@ -128,15 +119,18 @@ export function RenderDocument({ path, displayMode, onHeight, onReady, onGone, o
 			{...(fullscreen ? ARTIFACT_MEDIA_PLAYBACK : undefined)}
 			ref={web}
 			source={source}
-			injectedJavaScriptBeforeContentLoaded={fullscreen ? VIEWER_STYLE_SCRIPT : undefined}
-			injectedJavaScript={fullscreen ? `${RENDER_ZOOM_SCRIPT}\n${RENDER_BRIDGE_SCRIPT}` : RENDER_BRIDGE_SCRIPT}
+			injectedJavaScriptBeforeContentLoaded={fullscreen && !cloud ? VIEWER_STYLE_SCRIPT : undefined}
+			injectedJavaScript={cloud ? undefined : fullscreen ? `${RENDER_ZOOM_SCRIPT}\n${RENDER_BRIDGE_SCRIPT}` : RENDER_BRIDGE_SCRIPT}
 			onMessage={(event) => {
 				const message = readRenderBridgeMessage(event.nativeEvent.data);
 				if (message?.type === "height") onHeight?.(message.height);
 				else if (message?.type === "link" && fullscreen && Date.now() - lastTouch.current < LINK_TAP_WINDOW_MS) void Linking.openURL(message.url);
 			}}
 			// Only the page itself loads in the frame; a frame inside the page may load its own.
-			onShouldStartLoadWithRequest={(request) => request.isTopFrame === false || isRenderPageLoad(request.url, uri)}
+			originWhitelist={["*"]}
+			onShouldStartLoadWithRequest={(request) => cloud
+				? request.url === "about:blank" || request.url === "about:srcdoc"
+				: request.isTopFrame === false || (!!uri && isRenderPageLoad(request.url, uri))}
 			onLoadEnd={() => {
 				loaded.current = true;
 				web.current?.injectJavaScript(renderThemeScript(themeRef.current));
@@ -204,12 +198,13 @@ export const RenderFrame = memo(function RenderFrame({ render }: { render: Rende
 	const [attempt, setAttempt] = useState(0);
 	// Held through an app switch: the frame stays as it is instead of folding to
 	// its title and loading its page again on return.
-	const { available, cloud } = useRenderSource(render.path, attempt);
+	const [live, setLive] = useState(false);
+	const pageSource = useRenderSource(render.path, attempt, live);
+	const { available, cloud } = pageSource;
 	const frame = useRef<ViewInstance>(null);
 	const { height: viewportHeight } = useWindowDimensions();
 	const [width, setWidth] = useState<number>();
 	const [contentHeight, setContentHeight] = useState<number>();
-	const [live, setLive] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const page = useRenderPage();
 	// Sized on this device already: by a report this mount, or one saved earlier.
@@ -285,7 +280,7 @@ export const RenderFrame = memo(function RenderFrame({ render }: { render: Rende
 
 	const height = clampRenderHeight(contentHeight ?? rememberedRenderHeight(render.path, width) ?? initialRenderHeight(render, width));
 	return <View ref={frame} onLayout={(event) => { setWidth(Math.round(event.nativeEvent.layout.width)); measure(); }} style={[styles.frame, { height }]}>
-		{width && live ? <RenderDocument key={page.mount} path={render.path} displayMode="inline" onHeight={onHeight} onReady={onLoaded} onGone={() => page.gone(() => setFailed(true))} onFailed={() => setFailed(true)} /> : null}
+		{width && live ? <RenderDocument key={page.mount} pageSource={pageSource} displayMode="inline" onHeight={onHeight} onReady={onLoaded} onGone={() => page.gone(() => setFailed(true))} onFailed={() => setFailed(true)} /> : null}
 		{/* Over the frame until the page has loaded, and in its place while it is out of range. */}
 		{!live || page.loading ? <RenderSkeleton height={height} label={render.title} style={StyleSheet.absoluteFill} delayMs={measured ? SKELETON_DELAY_MS : 0} /> : null}
 		{/* Inline, a tap means "show me this larger"; links and zoom live in the viewer. */}

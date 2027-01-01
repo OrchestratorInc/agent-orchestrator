@@ -4607,7 +4607,6 @@
 	"chat.render.saveAsArtifact": "Çıktı olarak kaydet",
 	"chat.render.savedAsArtifact": "Çıktılara kaydedildi: {{name}}",
 	"chat.render.saveArtifactError": "Sayfa çıktılara kaydedilemedi.",
-	"chat.render.openInBrowser": "Harici tarayıcıda aç",
 	"chat.render.sourceError": "Sayfanın kaynağı yüklenemedi.",
 	"chat.render.remoteHost": "Sayfayı görmek için bu oturumu barındırıldığı makinede açın.",
 	"chat.media.expand": "Medyayı büyüt",

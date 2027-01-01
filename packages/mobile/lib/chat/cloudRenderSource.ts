@@ -1,12 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { cloudRenderTarget, isKnownCloudRenderPath, type CloudRenderTarget } from "./renderFrameModel";
 
-/**
- * Resolves a cloud session's render to the absolute URL its page loads from
- * with no header: a short-lived path that names only that page. Provided by
- * CloudRenderAccessRoot (lib/cloud/renderAccess.tsx) while Cloud is signed in.
- */
-export type CloudRenderAccess = (target: CloudRenderTarget) => Promise<string>;
+export type CloudRenderAccess = (target: CloudRenderTarget, signal: AbortSignal) => Promise<string>;
 
 const CloudRenderAccessContext = createContext<CloudRenderAccess | undefined>(undefined);
 
@@ -22,32 +17,24 @@ export function useCloudChat(): boolean {
 	return useContext(CloudChatContext);
 }
 
-/** A cloud render's page URL once known, or failed when this phone cannot get one. */
-export type CloudRenderUrl = { url?: string; failed: boolean };
-
-/**
- * Where a cloud render's page loads from, or undefined for a machine's render.
- * `attempt` asks again after a failure (a retry tap).
- */
-export function useCloudRenderUrl(path: string, attempt = 0): CloudRenderUrl | undefined {
+export function useCloudRenderHtml(path: string, attempt: number, active: boolean) {
 	const access = useContext(CloudRenderAccessContext);
 	const target = useMemo(() => cloudRenderTarget(path), [path]);
-	const key = `${path}\n${attempt}`;
-	const [result, setResult] = useState<{ key: string; url?: string; failed: boolean }>();
+	const [result, setResult] = useState<{ target: CloudRenderTarget; access: CloudRenderAccess; attempt: number; html: string | null }>();
+	const allowed = isKnownCloudRenderPath(path);
 	useEffect(() => {
-		if (!target) return;
-		// Only a page a cloud session's own conversation named is asked of Cloud.
-		if (!access || !isKnownCloudRenderPath(path)) {
-			setResult({ key, failed: true });
+		if (!target || !access || !allowed || !active) {
+			setResult(undefined);
 			return;
 		}
-		let live = true;
-		access(target).then(
-			(url) => { if (live) setResult({ key, url, failed: false }); },
-			() => { if (live) setResult({ key, failed: true }); },
+		const controller = new AbortController();
+		access(target, controller.signal).then(
+			(html) => { if (!controller.signal.aborted) setResult({ target, access, attempt, html }); },
+			() => { if (!controller.signal.aborted) setResult({ target, access, attempt, html: null }); },
 		);
-		return () => { live = false; };
-	}, [access, target, key, path]);
+		return () => controller.abort();
+	}, [access, target, attempt, allowed, active]);
 	if (!target) return undefined;
-	return result?.key === key ? { url: result.url, failed: result.failed } : { failed: false };
+	const html = result?.target === target && result.access === access && result.attempt === attempt ? result.html : undefined;
+	return { html: html ?? undefined, failed: !access || !allowed || html === null };
 }

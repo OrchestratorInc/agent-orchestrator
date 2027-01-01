@@ -4699,7 +4699,6 @@
 	"chat.render.saveAsArtifact": "Save as artifact",
 	"chat.render.savedAsArtifact": "Saved to artifacts: {{name}}",
 	"chat.render.saveArtifactError": "Could not save the page to artifacts.",
-	"chat.render.openInBrowser": "Open in external browser",
 	"chat.render.sourceError": "Could not load the page source.",
 	"chat.render.remoteHost": "Open this session on its host to see the page.",
 	"chat.media.expand": "Expand media",

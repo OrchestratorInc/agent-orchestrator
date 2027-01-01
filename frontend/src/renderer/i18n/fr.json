@@ -4760,7 +4760,6 @@
 	"chat.render.saveAsArtifact": "Enregistrer comme artefact",
 	"chat.render.savedAsArtifact": "Enregistré dans les artefacts : {{name}}",
 	"chat.render.saveArtifactError": "Impossible d’enregistrer la page dans les artefacts.",
-	"chat.render.openInBrowser": "Ouvrir dans le navigateur externe",
 	"chat.render.sourceError": "Impossible de charger la source de la page.",
 	"chat.render.remoteHost": "Ouvrez cette session sur son hôte pour voir la page.",
 	"chat.media.expand": "Agrandir le média",

@@ -4,8 +4,7 @@
 
 const PAGE_ROUTE = /^\/api\/v1\/sessions\/[^/]+\/(renders\/[^/]+$|artifact-files\/)/;
 const LOOPBACK_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
-// A cloud session's render on its control plane, under any mount path.
-const CLOUD_RENDER_PAGE_ROUTE = /\/api\/cloud\/v1\/render-pages\/[^/]+$/;
+export const CHAT_RENDER_FRAME = "/chat-render.html";
 
 function parse(url: string | URL): URL | undefined {
 	if (url instanceof URL) return url;
@@ -26,23 +25,20 @@ export function isInlineArtifactUrl(url: string | URL): boolean {
 	return parsed?.protocol === "http:" && parsed.hostname.startsWith("ao-inline-artifact.") && parsed.hostname.endsWith(".localhost");
 }
 
-/** Whether a frame URL is an agent page: a render or an HTML artifact framed in the chat. */
-export function isAgentPageUrl(url: string | URL): boolean {
+export function isDaemonPageUrl(url: string | URL): boolean {
 	const parsed = parse(url);
 	if (parsed?.protocol !== "http:") return false;
 	return isInlineArtifactUrl(parsed) || (LOOPBACK_NAMES.has(parsed.hostname) && PAGE_ROUTE.test(parsed.pathname));
 }
 
-/**
- * Whether a frame URL is a cloud session's render page: an agent's page from
- * its sandbox, framed in the chat from the control plane by a short-lived
- * access path. Matched by its route on any origin: the main process only
- * ever adds its guards to such a frame, never lifts one, so a page elsewhere
- * that merely looks like one loses nothing it should have.
- */
-export function isCloudRenderPageUrl(url: string | URL): boolean {
+/** Whether a frame URL is an agent page: a render or an HTML artifact framed in the chat. */
+export function isAgentPageUrl(url: string | URL): boolean {
 	const parsed = parse(url);
-	return (parsed?.protocol === "https:" || parsed?.protocol === "http:") && CLOUD_RENDER_PAGE_ROUTE.test(parsed.pathname);
+	if (!parsed) return false;
+	return isDaemonPageUrl(parsed) || (parsed.pathname === CHAT_RENDER_FRAME && (
+		(parsed.protocol === "app:" && parsed.host === "renderer") ||
+		(parsed.protocol === "http:" && LOOPBACK_NAMES.has(parsed.hostname))
+	));
 }
 
 /**
@@ -52,9 +48,6 @@ export function isCloudRenderPageUrl(url: string | URL): boolean {
  * other sessions' origins and every other local port are not the page's.
  */
 export function isOwnPageRequest(page: URL, request: URL): boolean {
-	// A cloud render is one document, on its control plane (on this computer
-	// only for a local control plane): nothing here but itself is its own.
-	if (isCloudRenderPageUrl(page)) return request.origin === page.origin && request.pathname === page.pathname;
 	if (request.protocol !== "http:") return false;
 	if (isInlineArtifactUrl(page)) return request.host === page.host;
 	const scope = PAGE_ROUTE.exec(page.pathname)?.[0];

@@ -13,7 +13,7 @@ export type RenderRef = { id: string; title: string; height: number; path: strin
 export const RENDER_MIN_HEIGHT = 80;
 export const RENDER_MAX_HEIGHT = 2000;
 const RENDER_PATH = /^\/api\/v1\/sessions\/[^/]+\/renders\/[^/]+$/;
-const CLOUD_RENDER_PATH = /^\/api\/cloud\/v1\/orgs\/([^/]+)\/sessions\/([^/]+)\/renders\/([^/]+)$/;
+const CLOUD_RENDER_PATH = /^\/api\/cloud\/v1\/orgs\/([a-zA-Z0-9_-]+)\/sessions\/([a-zA-Z0-9_-]+)\/renders\/([a-zA-Z0-9_-]+)$/;
 const MAX_MEASURED_WIDTHS = 16;
 
 /** A path to one of a machine session's rendered pages. */
@@ -44,12 +44,7 @@ export type CloudRenderTarget = { orgId: string; sessionId: string; renderId: st
 /** The cloud render a path names, or undefined for a machine's render or anything else. */
 export function cloudRenderTarget(path: string): CloudRenderTarget | undefined {
 	const match = CLOUD_RENDER_PATH.exec(path);
-	if (!match) return undefined;
-	try {
-		return { orgId: decodeURIComponent(match[1]), sessionId: decodeURIComponent(match[2]), renderId: decodeURIComponent(match[3]) };
-	} catch {
-		return undefined;
-	}
+	return match ? { orgId: match[1]!, sessionId: match[2]!, renderId: match[3]! } : undefined;
 }
 
 /**
@@ -491,4 +486,28 @@ function canonicalPageUrl(value: string): string {
 	const scheme = match[1].toLowerCase();
 	const port = match[3] && match[3] !== DEFAULT_PORTS[scheme] ? `:${match[3]}` : "";
 	return `${scheme}://${match[2].toLowerCase()}${port}${match[4] ?? ""}`;
+}
+
+export function cloudRenderDocument(html: string, theme: RenderTheme, displayMode: RenderDisplayMode, gutter: number): string {
+	const page = withRenderTheme(html, theme).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+	const inset = displayMode === "fullscreen" ? gutter : 0;
+	return `<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="worker-src 'none'; object-src 'none'">
+<style>body{margin:0 ${inset}px}iframe{display:block;width:100%;height:100vh;border:0}</style>
+<script>
+addEventListener("message", function(event) {
+  const frame = document.querySelector("iframe");
+  if (!frame || !event.data || event.data.jsonrpc !== "2.0") return;
+  const { method, params } = event.data;
+  if (event.source === window && method === "ui/notifications/host-context-changed") {
+    frame.contentWindow.postMessage({ ...event.data, params: { ...params, displayMode: "${displayMode}" } }, "*");
+  }
+  if (event.source !== frame.contentWindow || !params || !window.ReactNativeWebView) return;
+  if (method === "ui/notifications/size-changed") window.ReactNativeWebView.postMessage(JSON.stringify({ type: "height", height: params.height }));
+  if (method === "ui/open-link") window.ReactNativeWebView.postMessage(JSON.stringify({ type: "link", url: params.url }));
+});
+</script>
+<iframe sandbox="allow-scripts allow-forms" srcdoc="${page}"></iframe>`;
 }

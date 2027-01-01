@@ -315,7 +315,7 @@
 		"src/renderer/components/chat/DictationProgress.tsx": 1,
 		"src/renderer/components/chat/HumanMessageEditor.tsx": 1,
 		"src/renderer/components/chat/InlineMedia.tsx": 1,
-		"src/renderer/components/chat/RenderFrame.tsx": 3,
+		"src/renderer/components/chat/RenderFrame.tsx": 2,
 		"src/renderer/components/cloud-suggestions/ContinueHereButton.tsx": 1,
 		"src/renderer/components/cloud-suggestions/ContinueInCloudButton.tsx": 1,
 		"src/renderer/components/diffs/ReviewSummaryBar.tsx": 1,

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { isAgentPageUrl, isCloudRenderPageUrl } from "../shared/agent-page-url";
+import { isAgentPageUrl, isDaemonPageUrl } from "../shared/agent-page-url";
 import { agentPageRequestAllowed, nearestAgentPage } from "./render-frame-network";
 
 const render = "http://127.0.0.1:3042/api/v1/sessions/p-1/renders/r1";
@@ -73,19 +73,14 @@ describe("agentPageRequestAllowed", () => {
 	});
 });
 
-describe("a cloud session's render page", () => {
-	const cloud = "https://cloud.example/api/cloud/v1/render-pages/token-1";
+describe("a private chat render", () => {
+	const cloud = "app://renderer/chat-render.html#ao-theme=x";
 
-	it("is an agent page the request guard judges, from its own frame or one inside it", () => {
-		expect(isCloudRenderPageUrl(cloud)).toBe(true);
-		expect(isCloudRenderPageUrl("https://example.test/cp/api/cloud/v1/render-pages/t")).toBe(true);
-		for (const other of [
-			"https://cloud.example/api/cloud/v1/render-pages/",
-			"https://cloud.example/api/cloud/v1/render-pages/t/x",
-			"https://cloud.example/api/cloud/v1/orgs/o/sessions/s/renders/r",
-			"https://cloud.example/api/cloud/v1/artifact-files/t/a.html",
-			"app://renderer/api/cloud/v1/render-pages/t",
-		]) expect(isCloudRenderPageUrl(other), other).toBe(false);
+	it("guards the packaged and development frames and their children", () => {
+		expect(isAgentPageUrl(cloud)).toBe(true);
+		expect(isAgentPageUrl("http://localhost:5173/chat-render.html")).toBe(true);
+		expect(isDaemonPageUrl("http://localhost:5173/chat-render.html")).toBe(false);
+		expect(isAgentPageUrl("https://example.test/chat-render.html")).toBe(false);
 		const app = { url: "app://renderer/index.html", parent: null };
 		const page = { url: cloud, parent: app };
 		expect(nearestAgentPage({ url: "about:blank", parent: page })).toBe(cloud);
@@ -100,12 +95,5 @@ describe("a cloud session's render page", () => {
 		expect(await agentPageRequestAllowed("http://localhost:8080/", cloud)).toBe(false);
 		expect(await agentPageRequestAllowed("http://192.168.1.1/admin", cloud)).toBe(false);
 		expect(await agentPageRequestAllowed("http://router.lan/", cloud, resolveTo("10.0.0.1"))).toBe(false);
-	});
-
-	it("on a control plane on this computer, reaches only its own document there", async () => {
-		const local = "http://localhost:8080/api/cloud/v1/render-pages/token-1";
-		expect(await agentPageRequestAllowed(local, local)).toBe(true);
-		expect(await agentPageRequestAllowed("http://localhost:8080/api/cloud/v1/me", local)).toBe(false);
-		expect(await agentPageRequestAllowed("http://localhost:3042/api/v1/sessions", local)).toBe(false);
 	});
 });

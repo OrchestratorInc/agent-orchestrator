@@ -36,8 +36,12 @@ vi.mock("../ThemeProvider", () => {
 vi.mock("./RenderSkeleton", () => ({ RenderSkeleton: "RenderSkeleton" }));
 vi.mock("./renderHeightStore", () => ({ startRenderHeightStore: () => {} }));
 
-import { RenderDocument, RenderFrame } from "./RenderFrame";
+import { RenderDocument, RenderFrame, useRenderSource } from "./RenderFrame";
 import { notifyRenderViewport } from "./renderFrameModel";
+
+function Expanded({ path }: { path: string }) {
+	return <RenderDocument pageSource={useRenderSource(path)} displayMode="fullscreen" onReady={() => {}} onGone={() => {}} onFailed={() => {}} />;
+}
 
 const render = { id: "page", title: "Page", height: 300, path: "/api/v1/sessions/s/renders/page" };
 // Where the frame sits in the window; measureInWindow reads it.
@@ -161,35 +165,37 @@ it("plays media unprompted only in the viewer, never in an inline frame", () => 
 	expect(inline.mediaPlaybackRequiresUserAction).toBeUndefined();
 	let viewer: ReactTestRenderer | undefined;
 	act(() => {
-		viewer = create(<RenderDocument path={render.path} displayMode="fullscreen" onReady={() => {}} onGone={() => {}} onFailed={() => {}} />, { createNodeMock: () => ({ injectJavaScript: () => {} }) });
+		viewer = create(<Expanded path={render.path} />, { createNodeMock: () => ({ injectJavaScript: () => {} }) });
 	});
 	const fullscreen = viewer!.root.findAll((node) => node.type === ("WebView" as never))[0].props;
 	expect(fullscreen).toMatchObject({ allowsInlineMediaPlayback: true, mediaPlaybackRequiresUserAction: false });
 	act(() => viewer?.unmount());
 });
 
-// A cloud session's page loads from its control plane through a path that
-// names only it, with no header: never from the machine, never with its credential.
-it("loads a cloud session's page from its control plane, with no machine credential", async () => {
+it("keeps cloud HTML inside the sandbox and credentials outside the WebView", async () => {
 	const { CloudRenderAccessProvider } = await import("./cloudRenderSource");
 	const { readCloudRenderRef } = await import("./renderFrameModel");
 	const cloudPath = "/api/cloud/v1/orgs/o/sessions/s/renders/r1";
 	// The session's own conversation named it.
 	readCloudRenderRef({ event: "render", render: { id: "r1", title: "Chart", height: 300, path: cloudPath } }, "o", "s");
-	const access = vi.fn(async () => "https://cloud.example/api/cloud/v1/render-pages/token-1");
+	const access = vi.fn(async () => '<p title="sample">Chart</p></iframe><script>window.test = true</script>');
 	let cloud: ReactTestRenderer | undefined;
 	await act(async () => {
 		cloud = create(
 			<CloudRenderAccessProvider value={access}>
-				<RenderDocument path={cloudPath} displayMode="fullscreen" onReady={() => {}} onGone={() => {}} onFailed={() => {}} />
+				<Expanded path={cloudPath} />
 			</CloudRenderAccessProvider>,
 			{ createNodeMock: () => ({ injectJavaScript: () => {} }) },
 		);
 	});
-	expect(access).toHaveBeenCalledWith({ orgId: "o", sessionId: "s", renderId: "r1" });
-	const source = cloud!.root.findAll((node) => node.type === ("WebView" as never))[0].props.source;
-	expect(source.uri).toMatch(/^https:\/\/cloud\.example\/api\/cloud\/v1\/render-pages\/token-1#ao-theme=/);
-	expect(source.headers).toEqual({});
+	expect(access).toHaveBeenCalledWith({ orgId: "o", sessionId: "s", renderId: "r1" }, expect.any(AbortSignal));
+	const { source, onShouldStartLoadWithRequest } = cloud!.root.findAll((node) => node.type === ("WebView" as never))[0].props;
+	expect(Object.keys(source)).toEqual(["html"]);
+	expect(source.html).toContain('<iframe sandbox="allow-scripts allow-forms" srcdoc="&lt;p title=&quot;sample&quot;');
+	expect(source.html).not.toContain("<script>window.test");
+	expect(source.html).not.toContain("Bearer");
+	expect(onShouldStartLoadWithRequest({ url: "https://example.test/" })).toBe(false);
+	expect(onShouldStartLoadWithRequest({ url: "about:srcdoc" })).toBe(true);
 	act(() => cloud?.unmount());
 });
 
@@ -198,9 +204,18 @@ it("offers a retry for a cloud page this phone could not get, instead of loading
 	const { readCloudRenderRef } = await import("./renderFrameModel");
 	const cloudRender = readCloudRenderRef({ event: "render", render: { id: "r1", title: "Chart", height: 300, path: "/api/cloud/v1/orgs/o/sessions/s/renders/r1" } }, "o", "s")!;
 	const access = vi.fn(async () => { throw new Error("refused"); });
+	frameTop = 10_000;
 	let cloud: ReactTestRenderer | undefined;
 	await act(async () => {
-		cloud = create(<CloudRenderAccessProvider value={access}><RenderFrame render={cloudRender} /></CloudRenderAccessProvider>);
+		cloud = create(<CloudRenderAccessProvider value={access}><RenderFrame render={cloudRender} /></CloudRenderAccessProvider>, {
+			createNodeMock: () => ({ measureInWindow: (cb: (...args: number[]) => void) => cb(0, frameTop, 350, 300) }),
+		});
+	});
+	expect(access).not.toHaveBeenCalled();
+	await act(async () => {
+		frameTop = 100;
+		const row = cloud!.root.findAll((node) => typeof node.props.onLayout === "function")[0];
+		row.props.onLayout({ nativeEvent: { layout: { width: 350 } } });
 	});
 	expect(cloud!.root.findAll((node) => node.type === ("WebView" as never))).toHaveLength(0);
 	const retry = cloud!.root.findAll((node) => node.type === ("Pressable" as never) && node.props.accessibilityLabel === "Retry loading Chart")[0];
@@ -215,12 +230,12 @@ it("offers a retry for a cloud page this phone could not get, instead of loading
 it("never asks Cloud for a cloud page its own conversation did not name", async () => {
 	const { CloudRenderAccessProvider } = await import("./cloudRenderSource");
 	const elsewhere = { id: "r9", title: "Elsewhere", height: 300, path: "/api/cloud/v1/orgs/o/sessions/other/renders/r9" };
-	const access = vi.fn(async () => "https://cloud.example/api/cloud/v1/render-pages/token-9");
+	const access = vi.fn(async () => "<p>Other session</p>");
 	let cloud: ReactTestRenderer | undefined;
 	await act(async () => {
 		cloud = create(
 			<CloudRenderAccessProvider value={access}>
-				<RenderDocument path={elsewhere.path} displayMode="fullscreen" onReady={() => {}} onGone={() => {}} onFailed={() => {}} />
+				<Expanded path={elsewhere.path} />
 				<RenderFrame render={elsewhere} />
 			</CloudRenderAccessProvider>,
 			{ createNodeMock: () => ({ injectJavaScript: () => {}, measureInWindow: () => {} }) },
