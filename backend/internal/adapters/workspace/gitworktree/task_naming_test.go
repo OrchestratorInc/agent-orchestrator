@@ -134,6 +134,27 @@ func TestRenameTaskBranchRetriesConcurrentBranchConflict(t *testing.T) {
 	}
 }
 
+func TestLockReposStopsWaitingAndReleasesWhenCanceled(t *testing.T) {
+	first, second := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	unlock, err := repoTeardownLock(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := lockRepos(ctx, []ports.WorkspaceRepoInfo{{RepoPath: second}, {RepoPath: first}}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lock = %v, want the deadline", err)
+	}
+	free, cancelFree := context.WithTimeout(t.Context(), time.Second)
+	defer cancelFree()
+	release, err := lockRepos(free, []ports.WorkspaceRepoInfo{{RepoPath: first}})
+	if err != nil {
+		t.Fatalf("the first lock was not released: %v", err)
+	}
+	release()
+}
+
 func TestProjectsSharingARepositoryNeverShareABranch(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()

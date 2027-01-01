@@ -310,6 +310,7 @@ func TestAddUsedFolderMakesIndependentOrchestratorInV2Only(t *testing.T) {
 	if err := os.Symlink(shop, alias); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
+	routines := []domain.OrchestratorRoutine{{ID: "rt_brief", Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}
 	for _, want := range []struct {
 		in         project.AddInput
 		id         domain.ProjectID
@@ -317,6 +318,7 @@ func TestAddUsedFolderMakesIndependentOrchestratorInV2Only(t *testing.T) {
 	}{
 		{again, "shop-2", "shop 2", ""},
 		{project.AddInput{Path: alias, NewOrchestrator: true, Config: &domain.ProjectConfig{DefaultBranch: "develop"}}, "shop-3", "shop 3", "develop"},
+		{project.AddInput{Path: shop, NewOrchestrator: true, Config: &domain.ProjectConfig{DefaultBranch: domain.DefaultBranchAuto, Routines: routines}}, "shop-4", "shop 4", ""},
 	} {
 		got, err := f.mgr.Add(ctx, want.in)
 		if err != nil {
@@ -330,6 +332,21 @@ func TestAddUsedFolderMakesIndependentOrchestratorInV2Only(t *testing.T) {
 			t.Fatalf("repos = %+v, %v; want base %s", repos, err, want.base)
 		}
 	}
+	_, err = f.mgr.Add(ctx, project.AddInput{Path: shop, NewOrchestrator: true, Config: &domain.ProjectConfig{Routines: routines}})
+	wantCode(t, err, "INVALID_PROJECT_CONFIG")
+
+	// A workspace root and its child can have one folder name.
+	suite := f.repo(t, "suite")
+	child := gitRepoWithCommit(t, filepath.Join(suite, "suite"))
+	gitIn(t, child, "remote", "set-url", "origin", "https://example.com/child.git")
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: suite, AsWorkspace: true}); err != nil {
+		t.Fatal(err)
+	}
+	both, err := f.mgr.Add(ctx, project.AddInput{Path: suite, NewOrchestrator: true})
+	if err != nil || len(both.WorkspaceRepos) != 2 {
+		t.Fatalf("shared workspace = %+v, %v; want both repos", both.WorkspaceRepos, err)
+	}
+
 	if first, err := f.mgr.Get(ctx, "shop"); err != nil || first.Project.Path != shop || first.Project.RootManaged {
 		t.Fatalf("the first orchestrator changed: %+v, %v", first.Project, err)
 	}

@@ -192,18 +192,21 @@ func (m *Service) addOwned(ctx context.Context, in AddInput) (Project, error) {
 // existing already uses. A name taken from the folder gets a number when
 // another orchestrator has it; a name the caller chose does not.
 func (m *Service) addSharedFolder(ctx context.Context, in AddInput, path, name string, existing domain.ProjectRecord, activeProjects []domain.ProjectRecord) (Project, error) {
-	folderRepo := AddRepoInput{Path: path, Name: convertedRepoName(path, nil)}
+	var children []domain.WorkspaceRepoRecord
+	if existing.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		var err error
+		if children, err = m.store.ListWorkspaceRepos(ctx, existing.ID); err != nil {
+			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load workspace repositories")
+		}
+	}
+	folderRepo := AddRepoInput{Path: path, Name: convertedRepoName(path, children)}
 	if in.Config != nil && in.Config.DefaultBranch != "" {
 		cfg := *in.Config
-		folderRepo.defaultBranch, cfg.DefaultBranch = cfg.DefaultBranch, ""
+		folderRepo.defaultBranch, cfg.DefaultBranch = cfg.WorktreeBaseBranch(), ""
 		in.Config = &cfg
 	}
 	in.Repos = []AddRepoInput{folderRepo}
 	if existing.Kind.WithDefault() == domain.ProjectKindWorkspace {
-		children, err := m.store.ListWorkspaceRepos(ctx, existing.ID)
-		if err != nil {
-			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load workspace repositories")
-		}
 		if resolveGitOriginURL(path) == "" {
 			in.Repos = nil
 		}
@@ -246,6 +249,9 @@ func (m *Service) addOwnedLocked(ctx context.Context, in AddInput, name string) 
 			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 		}
 		cfg = *in.Config
+	}
+	if err := m.routineIDsFree(ctx, string(id), cfg.Routines); err != nil {
+		return Project{}, err
 	}
 	activeProjects, err := m.store.ListProjects(ctx)
 	if err != nil {

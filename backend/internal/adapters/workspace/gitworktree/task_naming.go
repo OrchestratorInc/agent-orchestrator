@@ -25,7 +25,7 @@ func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspacePr
 	if err := w.validateBranch(ctx, repos[0].RepoPath, branch); err != nil {
 		return info, err
 	}
-	unlock, err := lockRepos(repos)
+	unlock, err := lockRepos(ctx, repos)
 	if err != nil {
 		return info, err
 	}
@@ -88,7 +88,7 @@ func (w *Workspace) RevertTaskBranch(ctx context.Context, renamed, original port
 	if err != nil || len(to) != len(from) {
 		return renamed, errors.Join(err, errors.New("gitworktree: task repositories changed during naming"))
 	}
-	unlock, err := lockRepos(from)
+	unlock, err := lockRepos(ctx, from)
 	if err != nil {
 		return renamed, err
 	}
@@ -104,7 +104,7 @@ func (w *Workspace) RevertTaskBranch(ctx context.Context, renamed, original port
 // lockRepos holds the lock of every repository a rename touches. Projects can
 // share a repository, and two simultaneous `git branch -m` to one name can both
 // succeed. Sorted, so two renames over the same repositories cannot deadlock.
-func lockRepos(repos []ports.WorkspaceRepoInfo) (func(), error) {
+func lockRepos(ctx context.Context, repos []ports.WorkspaceRepoInfo) (func(), error) {
 	keys := make([]string, 0, len(repos))
 	for _, repo := range repos {
 		key, err := physicalAbs(repo.RepoPath)
@@ -121,7 +121,7 @@ func lockRepos(repos []ports.WorkspaceRepoInfo) (func(), error) {
 		}
 	}
 	for _, key := range slices.Compact(keys) {
-		unlock, err := repoTeardownLock(key)
+		unlock, err := repoLock(ctx, key)
 		if err != nil {
 			release()
 			return nil, err
