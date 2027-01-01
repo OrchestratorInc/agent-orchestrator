@@ -20,8 +20,8 @@ export function useBotRowWords(work: BotRowWork | undefined, sentAt: number): st
 		const timer = window.setTimeout(() => setTick((tick) => tick + 1), Math.max(0, holdUntil - Date.now()) + 20);
 		return () => window.clearTimeout(timer);
 	}, [held, holdUntil]);
+	if (work?.compacting) return t("chat.compaction.running");
 	if (!work || held) return undefined;
-	if (work.compacting) return t("chat.compaction.running");
 	const finishedWait = call && !stepInProgress(call) && activityWorkingPhrase(call) === "waiting";
 	const step = finishedWait ? live : (call ?? live);
 	const phrase = step && activityWorkingPhrase(step);

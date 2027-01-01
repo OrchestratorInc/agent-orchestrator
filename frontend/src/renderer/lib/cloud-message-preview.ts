@@ -8,7 +8,7 @@ import type { CloudCpClientEvent } from "./cloud-cp";
 export const CLOUD_PREVIEW_EVENT_TYPES = [
 	"chat.user_message", "chat.user_message_edited", "chat.turn_steered", "chat.assistant_delta", "chat.activity",
 	"chat.approval_requested", "chat.approval_decided", "chat.input_requested", "chat.input_resolved",
-	"chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted",
+	"chat.turn_started", "chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted",
 ];
 /** The events that say what started a turn, and whether it was taken back. */
 export const CLOUD_PROMPT_EVENT_TYPES = ["chat.user_message", "chat.turn_interrupted"];

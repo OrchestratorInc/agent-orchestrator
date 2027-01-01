@@ -10,13 +10,16 @@ export type BotRowWork = {
 const NOT_WORK = new Set(["plan", "approval", "user_input"]);
 const STEPS_KEPT = 3;
 
+const unfinished = (step: ConversationActivity | undefined) => step?.status === "running" || step?.status === "pending";
+
 /**
  * The work a chat's row says is under way, or none: not while the turn waits on
  * the user, and in Orchestrator V2 (`hideWakes`) only in a turn the user waits
  * for, as the chat's own working row does.
  */
 export function botRowWork(page: Pick<ConversationSnapshot, "items" | "turns">, hideWakes: boolean): BotRowWork | undefined {
-	const turn = page.turns.findLast((candidate) => candidate.state === "running" && !candidate.rolledBack);
+	const childTurns = new Set(page.items.flatMap((item) => (item.kind === "activity" && item.detail?.childTurn === true ? [item.turnId] : [])));
+	const turn = page.turns.findLast((candidate) => candidate.state === "running" && !candidate.rolledBack && !childTurns.has(candidate.id));
 	if (!turn) return undefined;
 	const items = page.items.filter((item) => item.turnId === turn.id);
 	if (items.some((item) => item.kind === "activity" && (item.activityKind === "approval" || item.activityKind === "user_input") && item.status === "pending")) return undefined;
@@ -26,7 +29,8 @@ export function botRowWork(page: Pick<ConversationSnapshot, "items" | "turns">, 
 		if (!userAwaits(items, daemon || (!opens && !turnFacts([turn]).prompted.has(turn.id)))) return undefined;
 	}
 	const steps = items.filter((item): item is ConversationActivity =>
-		item.kind === "activity" && !NOT_WORK.has(item.activityKind) && !isCompaction(item) && !item.detail?.parentProviderItemId && item.detail?.event !== "provider.failure");
+		item.kind === "activity" && !NOT_WORK.has(item.activityKind) && !isCompaction(item) && !item.detail?.parentProviderItemId && item.detail?.event !== "provider.failure")
+		.filter((step, index, all) => step.status !== "pending" || !unfinished(all[index - 1]));
 	const planStep = ownTurnPlans(page).get(turn.id)?.steps.find((step) => step.status === "in_progress")?.text?.trim();
 	return {
 		steps: steps.slice(-STEPS_KEPT),

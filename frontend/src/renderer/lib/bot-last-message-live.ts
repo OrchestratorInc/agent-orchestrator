@@ -33,9 +33,11 @@ export function heldBotChat(queryClient: QueryClient, sessionId: string, hostId?
 	const query = queryClient.getQueryCache().get<InfiniteData<ConversationSnapshot>>(hashKey(conversationQueryKey(sessionId, hostId)));
 	const page = query?.state.data?.pages[0];
 	if (!query || !page || isSeededConversationSnapshot(page)) return undefined;
+	const { status, isInvalidated, fetchStatus } = query.state;
+	if (status === "error" || (isInvalidated && fetchStatus === "idle")) return undefined;
 	if (query.isActive()) return page;
 	const events = rowEvents.get(queryClient);
-	return !query.state.isInvalidated && events?.delivering(hostId) && events.pushesChat(sessionId, hostId) ? page : undefined;
+	return !isInvalidated && events?.delivering(hostId) && events.pushesChat(sessionId, hostId) ? page : undefined;
 }
 
 /** The events an open Cloud chat holds. */
