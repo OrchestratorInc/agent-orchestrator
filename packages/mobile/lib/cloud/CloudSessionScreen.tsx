@@ -984,7 +984,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			).then((found) => setBareFiles((known) => ({ ...known, [name]: found })));
 		},
 	}), [bareFiles, fileOpenStillHere, filesBackend, router, sessionId, title, workspaceLive]);
-	const changeSummary = useBackendChangeSummary(workspaceLive ? filesBackend : null, sessionId, changeSignal);
+	const changeSummary = useBackendChangeSummary(workspaceLive && snapshot ? filesBackend : null, sessionId, changeSignal);
 	const nameOfSession = useCallback((id: string) => {
 		const named = sessions.find((item) => item.id === id) ?? sharedProject?.sessions.find((item) => item.id === id);
 		return named?.displayName?.trim() || (named ? cloudAgentLabel(named.harness) : undefined);
