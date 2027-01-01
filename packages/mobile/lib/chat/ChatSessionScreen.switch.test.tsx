@@ -1035,12 +1035,12 @@ describe("Chat while it switches account", () => {
 		fixtures.agentAccounts = { ...fixtures.agentAccounts, accounts, current: "a" };
 	});
 
-	it("offers the composer the agent's accounts, and none with a single login", async () => {
+	it("offers the composer the agent's accounts, or its only one", async () => {
 		await mount();
 		expect(composer().props.accounts).toMatchObject({ agent: "claude-code", current: { id: "a" } });
 		fixtures.agentAccounts = { ...fixtures.agentAccounts, accounts: accounts.slice(0, 1) };
 		await rerender();
-		expect(composer().props.accounts).toBeUndefined();
+		expect(composer().props.accounts).toMatchObject({ options: [{ id: "a" }], current: { id: "a" } });
 	});
 
 	it("moves an idle chat at once and names the account from the tap on", async () => {

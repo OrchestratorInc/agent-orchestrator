@@ -37,7 +37,8 @@ vi.mock("./model-list", () => ({ ModelList: "ModelList", LIST_ROW: 46, LIST_ROWS
 
 import type { AgentAccount } from "./agentAccounts";
 import { useChatModelWheel, type WheelAgent } from "./chat/useChatModelWheel";
-import { wheelAccounts, type WheelAccounts } from "./model-wheel-accounts";
+import { agentLogin } from "./agentLogins";
+import { wheelAccounts, wheelLogins, type WheelAccounts, type WheelLogins } from "./model-wheel-accounts";
 import { ModelWheelHost, SEARCH_PAGE_GONE_MS } from "./model-wheel";
 import { createEffortSliderSwitch } from "./useEffortSlider";
 
@@ -56,7 +57,7 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 	const slider = createEffortSliderSwitch();
 	const choose = vi.fn();
 	const browse = vi.fn();
-	const element = (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean; active?: boolean; accounts?: WheelAccounts }) => (
+	const element = (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean; active?: boolean; accounts?: WheelAccounts; logins?: WheelLogins }) => (
 		<ModelWheelHost
 			slider={slider}
 			busy={false}
@@ -73,6 +74,7 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 			toggleSetting={() => {}}
 			onBrowse={browse}
 			accounts={props.accounts}
+			logins={props.logins}
 		/>
 	);
 	act(() => { renderer = create(element(over)); });
@@ -87,7 +89,7 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 		pickAgent: (id: string) => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === `model-wheel-agent-${id}`)[0].props.onPress()),
 		modelsWheel: () => wheel("model-wheel-models"),
 		pick: (index: number) => act(() => wheel("model-wheel-models").props.onPick(index)),
-		rerender: (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean; active?: boolean; accounts?: WheelAccounts }) => act(() => renderer!.update(element(props))),
+		rerender: (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean; active?: boolean; accounts?: WheelAccounts; logins?: WheelLogins }) => act(() => renderer!.update(element(props))),
 		openSearch: () => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === "model-wheel-search")[0].props.onPress()),
 		accountButton: () => pressable("model-wheel-account"),
 		openAccounts: () => act(() => pressable("model-wheel-account").props.onPress()),
@@ -357,11 +359,13 @@ describe("model wheel accounts", () => {
 		return { onPick, onOpen, ...render({ ...over, accounts }) };
 	};
 
-	it("offers accounts only where there are two logins to choose from", () => {
+	it("offers a single login, listed once, unless it is signed out", () => {
 		const twin: AgentAccount = { id: "device-claude", provider: "claude", email: "alex@example.com", device: true, sameLoginAs: "a", signedIn: true, default: false };
 		const of = (accounts: AgentAccount[]) => wheelAccounts({ agent: "claude-code", accounts, selected: "a", onPick: () => {} });
-		expect(of([claudeAccounts[0]])).toBeUndefined();
-		expect(of([claudeAccounts[0], twin])).toBeUndefined();
+		expect(of([claudeAccounts[0]])?.options.map((option) => option.id)).toEqual(["a"]);
+		expect(of([claudeAccounts[0], twin])?.options.map((option) => option.id)).toEqual(["a"]);
+		expect(of([claudeAccounts[2]])).toBeUndefined();
+		expect(of([])).toBeUndefined();
 		expect(of(claudeAccounts)?.options.map((option) => option.id)).toEqual(["a", "w", "o"]);
 	});
 
@@ -418,6 +422,24 @@ describe("model wheel accounts", () => {
 		pickAgent("codex");
 		expect(modelsWheel().props.items[0].key).toBe("gpt-old");
 		expect(accountButton()).toBeUndefined();
+	});
+
+	it("shows who another agent is signed in as, with nothing to pick, and leaves several accounts to the agent in use", () => {
+		const login = agentLogin({ id: "codex", authentication: { state: "authorized", account: { email: "sam@example.com", plan: "pro", method: "account" } } });
+		const read = vi.fn();
+		const one = wheelLogins({ accountsOf: () => [], loginOf: (agent) => agent === "codex" ? login : undefined, read });
+		const { slider, choose, onPick, rerender, pickAgent, openAccounts, accountButton, accountRow } = setup();
+		rerender({ logins: one });
+		pickAgent("codex");
+		expect(accountButton().props.accessibilityLabel).toBe("Account, sam@example.com");
+		openAccounts();
+		expect(read).toHaveBeenLastCalledWith(true);
+		expect(accountRow("login:codex").props).toMatchObject({ accessibilityState: { checked: true }, accessibilityLabel: "sam@example.com, Pro" });
+		act(() => accountRow("login:codex").props.onPress());
+		expect(slider.isOpen()).toBe(false);
+		expect(onPick).not.toHaveBeenCalled();
+		expect(choose).not.toHaveBeenCalled();
+		expect(wheelLogins({ accountsOf: () => claudeAccounts, loginOf: () => undefined, read }).of("codex")).toBeUndefined();
 	});
 
 	it("returns to the models when the accounts go away while they show", () => {

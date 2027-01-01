@@ -62,10 +62,11 @@ import { iconSize, radius, space, type } from "../lib/tokens";
 import { approvalOptions, isApprovalMode, resolveApprovalMode, type ApprovalMode } from "../lib/spawnApproval";
 import { modelSheetRoute } from "../lib/sheetResult";
 import { agentAccountOptions, useAgentAccounts } from "../lib/agentAccounts";
+import { useAgentLogins } from "../lib/agentLogins";
 import { AccountUsageAvatar } from "../lib/AccountUsageAvatar";
 import { chatSheetRoute, type AccountPickerState } from "../lib/chat/chatSheetRegistry";
 import { useValueFeed } from "../lib/useValueFeed";
-import { wheelAccounts } from "../lib/model-wheel-accounts";
+import { agentLoginOption, wheelAccounts, wheelLogins } from "../lib/model-wheel-accounts";
 import { SpawnAccountButton } from "../lib/SpawnAccountButton";
 import { useComposerDockRise } from "../lib/chat/composerDock";
 import { FloatingComposerLayout } from "../lib/chat/FloatingComposerLayout";
@@ -297,6 +298,11 @@ function SpawnPage() {
 	const [approvalChoice, setApprovalChoice] = useState<ApprovalMode>();
 	const [accountPick, setAccountPick] = useState<string>();
 	const spawnAccounts = useAgentAccounts(config, cloudSelected ? undefined : harness);
+	const agentLogins = useAgentLogins(cloudSelected ? undefined : config);
+	const readAgentLogins = agentLogins.read;
+	useEffect(() => readAgentLogins(), [readAgentLogins]);
+	const pickerLogins = useMemo(() => wheelLogins(agentLogins), [agentLogins]);
+	const ownLogin = agentLogins.loginOf(harness);
 	// The agent account a restored draft's Start used, put back once the page is
 	// on the draft's machine and agent: each of those, picked as the page sets
 	// up, starts the account over below. Kept with the draft until then.
@@ -1314,21 +1320,23 @@ function SpawnPage() {
 	// its usage. Read through a ref so the bar's button stays the same one.
 	// The sheet follows the accounts while it is up, so the reload it starts
 	// (fresh usage, an account signed out) reaches the rows it shows.
-	const accountPicker = useMemo<AccountPickerState>(() => ({
+	const accountPicker = useMemo<AccountPickerState>(() => ownLogin ? { options: [agentLoginOption(ownLogin, 28)], selected: ownLogin.account.id } : ({
 		options: agentAccountOptions(spawnAccounts.accounts, shownAccountId, (account) => <AccountUsageAvatar account={account} size={28} />),
 		selected: shownAccountId ?? "",
-	}), [shownAccountId, spawnAccounts.accounts]);
+	}), [ownLogin, shownAccountId, spawnAccounts.accounts]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const openAccountsRef = useRef<() => void>(() => {});
 	openAccountsRef.current = () => {
 		const machine = hostOptions.find((host) => host.id === selectedHostId)?.label;
-		void spawnAccounts.reload().catch(() => undefined);
+		if (ownLogin) readAgentLogins(true);
+		else void spawnAccounts.reload().catch(() => undefined);
 		router.push(chatSheetRoute({
 			kind: "account-picker",
 			subtitle: [harnessLabel, machine].filter(Boolean).join(" on "),
 			...accountPicker,
 			subscribe: subscribeAccountPicker,
 			onSelect: edited(setAccountPick),
+			...(ownLogin && { onSelect: () => undefined }),
 		}));
 	};
 	const openAccounts = useCallback(() => openAccountsRef.current(), []);
@@ -1357,7 +1365,7 @@ function SpawnPage() {
 			// will become. A tap there puts the keyboard away, as it does over a
 			// conversation.
 			content={<>
-				<SpawnAccountButton account={shownAccount} accounts={spawnAccounts.accounts} onPress={openAccounts} />
+				<SpawnAccountButton account={ownLogin?.account ?? shownAccount} accounts={ownLogin ? [ownLogin.account] : spawnAccounts.accounts} name={ownLogin?.title} onPress={openAccounts} />
 				<Pressable accessible={false} style={styles.room} onPress={Keyboard.dismiss} />
 			</>}
 			composer={<SpawnSuggestionHost.Provider value={setSuggestionOverlay}>
@@ -1410,6 +1418,7 @@ function SpawnPage() {
 					fast={fastToggle}
 					settingsTemplate={settingsTemplate}
 					accounts={pickerAccounts}
+					logins={pickerLogins}
 					focused={pageFocused}
 					ultracode={ultracodeToggle}
 					onChoosePhoto={edited(() => { void pickPhotos(); })}

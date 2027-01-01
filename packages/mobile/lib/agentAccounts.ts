@@ -147,13 +147,21 @@ export function accountUsageAccessibilityLabel(name: string | undefined, account
 // so its sessions read nothing, until the answer is older than the daemon's own
 // readings (it lists agy only once agy is installed, say).
 const HARNESS_MEMORY_MS = 5 * 60_000;
-const machineHarnesses = new Map<string, { at: number; providers: ReadonlyMap<string, AgentAccountProvider> }>();
+const machineHarnesses = new Map<string, { at: number; providers: ReadonlyMap<string, AgentAccountProvider>; accounts: readonly AgentAccount[] }>();
+const listing = new Map<string, Promise<AgentAccount[]>>();
 
 const machineKey = (cfg: ServerConfig) => JSON.stringify(cfg);
 
 /** Forgets what every machine listed. For tests. */
 export function forgetAgentAccountHarnesses(): void {
 	machineHarnesses.clear();
+	listing.clear();
+}
+
+/** What the machine's last account list said, while it is recent. */
+export function recentAgentAccounts(cfg: ServerConfig, nowMs = Date.now()): readonly AgentAccount[] | undefined {
+	const listed = machineHarnesses.get(machineKey(cfg));
+	return listed && nowMs - listed.at < HARNESS_MEMORY_MS ? listed.accounts : undefined;
 }
 
 /**
@@ -167,8 +175,21 @@ export function agentAccountProviderFor(cfg: ServerConfig, harness: string, nowM
 	return Object.keys(LEGACY_PROVIDER_HARNESS).find((provider) => LEGACY_PROVIDER_HARNESS[provider] === harness);
 }
 
-/** Every account on the machine. Remembers which harnesses they run (see `agentAccountProviderFor`). */
-export async function listAgentAccounts(cfg: ServerConfig): Promise<AgentAccount[]> {
+/** The account list being read right now, for a caller that needs none newer. */
+export function agentAccountsUnderWay(cfg: ServerConfig): Promise<AgentAccount[]> | undefined {
+	return listing.get(machineKey(cfg));
+}
+
+/** Every account on the machine. */
+export function listAgentAccounts(cfg: ServerConfig): Promise<AgentAccount[]> {
+	const key = machineKey(cfg);
+	const read = readAgentAccounts(cfg).finally(() => { if (listing.get(key) === read) listing.delete(key); });
+	listing.set(key, read);
+	return read;
+}
+
+/** Remembers which harnesses the accounts run (see `agentAccountProviderFor`). */
+async function readAgentAccounts(cfg: ServerConfig): Promise<AgentAccount[]> {
 	const res = await apiRequest(cfg, API, undefined, READ_TIMEOUT_MS);
 	const accounts = ((await res.json())?.accounts ?? []) as AgentAccount[];
 	const providers = new Map<string, AgentAccountProvider>();
@@ -176,7 +197,7 @@ export async function listAgentAccounts(cfg: ServerConfig): Promise<AgentAccount
 		const harness = agentAccountHarness(account);
 		if (harness && !providers.has(harness)) providers.set(harness, account.provider);
 	}
-	machineHarnesses.set(machineKey(cfg), { at: Date.now(), providers });
+	machineHarnesses.set(machineKey(cfg), { at: Date.now(), providers, accounts });
 	return accounts;
 }
 

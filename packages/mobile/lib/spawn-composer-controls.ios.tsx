@@ -63,6 +63,7 @@ export function SpawnComposerControls({
 	ultracode,
 	settingsTemplate,
 	accounts,
+	logins,
 	focused,
 	onChoosePhoto,
 	onChooseFile,
@@ -138,7 +139,7 @@ export function SpawnComposerControls({
 			{/* The chat's pickers, over the keyboard in a window of their own. */}
 			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
 			<PermissionPickerHost slider={pickers.permissions.slider} choices={pickers.permissions.choices} busy={busy} onChoose={pickers.permissions.choose} />
-			<ModelWheelHost {...pickers.model} busy={busy} accounts={accounts} />
+			<ModelWheelHost {...pickers.model} busy={busy} accounts={accounts} logins={logins} />
 
 			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
 				<SpawnComposer

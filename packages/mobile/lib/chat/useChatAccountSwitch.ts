@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { agentAccountLabel, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "../agentAccounts";
+import { useAgentLogins } from "../agentLogins";
 import type { ServerConfig } from "../config";
 import type { SessionInterfaceTransition } from "./api";
 import { haptics } from "../haptics";
-import { wheelAccounts } from "../model-wheel-accounts";
+import { wheelAccounts, wheelLogins } from "../model-wheel-accounts";
 import { isUnreachableError, userFacingError } from "../connectionError";
 import type { InterfaceTransitionRecheck } from "../session/useInterfaceTransition";
 import { agentName } from "./useChatModelWheel";
@@ -141,6 +142,8 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 		() => wheelAccounts({ agent: harness, accounts, selected: current, onPick: choose, onOpen: readAgain }),
 		[accounts, choose, current, harness, readAgain],
 	);
+	const agentLogins = useAgentLogins(cfg);
+	const logins = useMemo(() => wheelLogins(agentLogins), [agentLogins]);
 
 	return {
 		accounts,
@@ -148,6 +151,7 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 		reload,
 		choose,
 		wheel,
+		logins,
 		/** The account being switched to, by name, from the tap until the move settles. */
 		switching,
 		name: nameOf(current),

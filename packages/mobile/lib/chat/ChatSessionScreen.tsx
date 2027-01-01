@@ -1632,6 +1632,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					steerUnavailable={steerUnsupported || accountRestarting}
 					disabled={(!accountMoveQueues && (switchingToTerminal || accountSwitching)) || Boolean(failedStart)}
 					accounts={accountSwitch.wheel}
+					logins={accountSwitch.logins}
 					switchingAccount={accountSwitch.switching}
 					settingsLocked={accountSwitching}
 					resolvingSend={Boolean(conversation.resolvingSendId)}
