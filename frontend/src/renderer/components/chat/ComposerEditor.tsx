@@ -1605,6 +1605,7 @@ const EditorBridge = forwardRef<
 			},
 			appendText: (text) => {
 				editor.update(() => {
+					if (document.activeElement !== editor.getRootElement()) $addUpdateTag(SKIP_DOM_SELECTION_TAG);
 					$getRoot().selectEnd();
 					const selection = $getSelection();
 					if ($isRangeSelection(selection)) selection.insertRawText(text);

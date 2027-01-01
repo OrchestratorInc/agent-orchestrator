@@ -585,6 +585,14 @@ describe("send keys", () => {
 		act(() => end());
 		expect(document.activeElement).toBe(child);
 		expect([composerWireText(parent), composerWireText(child)]).toEqual(["draft ", "draft hel"]);
+
+		const other = document.body.appendChild(document.createElement("input"));
+		other.focus();
+		act(() => end());
+		expect(document.activeElement).toBe(other);
+		expect(child.contains(window.getSelection()!.anchorNode)).toBe(false);
+		expect(composerWireText(child)).toBe("draft helhel");
+		other.remove();
 		vi.restoreAllMocks();
 	});
 
