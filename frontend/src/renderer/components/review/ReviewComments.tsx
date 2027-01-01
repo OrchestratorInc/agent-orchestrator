@@ -125,7 +125,13 @@ export function ReviewCommentsSection({
 							incomplete={incomplete(block)}
 							hostId={hostId}
 							key={block.key}
-							onResolved={(comment) => setResolvedHere((current) => new Set(current).add(resolvedKey(block, comment)))}
+							onResolved={(comment, resolved) => setResolvedHere((current) => {
+								const next = new Set(current);
+								const key = resolvedKey(block, comment);
+								if (resolved) next.add(key);
+								else next.delete(key);
+								return next;
+							})}
 							resolvedHere={resolvedHere}
 							sessionId={sessionId}
 						/>
@@ -158,12 +164,13 @@ function ReviewPRBlockView({
 	cloudRead?: CloudReviewRead;
 	hostId?: string;
 	incomplete: boolean;
-	onResolved: (comment: ReviewComment) => void;
+	onResolved: (comment: ReviewComment, resolved: boolean) => void;
 	resolvedHere: ReadonlySet<string>;
 	sessionId: string;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(true);
+	const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
 	const [view, setView] = useState<"open" | "resolved">("open");
 	// A row the person opened or folded keeps that; otherwise an open comment not yet
 	// sent to the worker starts open, so its Send to agent is in reach, and the rest fold.
@@ -362,7 +369,16 @@ function ReviewPRBlockView({
 											expanded={isExpanded(comment)}
 											key={comment.key}
 											onExpandedChange={(next) => setExpandedHere((current) => new Map(current).set(comment.key, next))}
-											onResolved={() => onResolved(comment)}
+											resolveFailed={failed.has(comment.key)}
+											onResolved={(resolved) => {
+												onResolved(comment, resolved);
+												setFailed(current => {
+													const next = new Set(current);
+													if (resolved) next.delete(comment.key);
+													else next.add(comment.key);
+													return next;
+												});
+											}}
 											onSend={() => sendOne(comment)}
 											sending={sending.current.has(comment.sentKey)}
 											sent={isSent(comment)}
@@ -501,6 +517,7 @@ function ReviewCommentRow({
 	comment,
 	expanded,
 	onExpandedChange,
+	resolveFailed,
 	onResolved,
 	onSend,
 	sending,
@@ -511,7 +528,8 @@ function ReviewCommentRow({
 	comment: ReviewComment;
 	expanded: boolean;
 	onExpandedChange: (expanded: boolean) => void;
-	onResolved: () => void;
+	resolveFailed: boolean;
+	onResolved: (resolved: boolean) => void;
 	/** Sends through the card, which keeps a row send and Send all from sending it twice. */
 	onSend: () => Promise<void>;
 	/** On its way to the worker, from this row or Send all. */
@@ -521,7 +539,7 @@ function ReviewCommentRow({
 	const { t } = useTranslation();
 	const bodyId = useId();
 	const [sendState, setSendState] = useState<Busy>("idle");
-	const [resolveState, setResolveState] = useState<Busy>("idle");
+	const [resolving, setResolving] = useState(false);
 	const [rerequestState, setRerequestState] = useState<Busy>("idle");
 	const [replying, setReplying] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -566,15 +584,16 @@ function ReviewCommentRow({
 		}
 	};
 	const resolve = async () => {
-		if (!actions.onResolve || resolveState === "busy") return;
-		setResolveState("busy");
+		if (!actions.onResolve || resolving) return;
+		setResolving(true);
+		if (!replying) onResolved(true);
 		try {
 			await actions.onResolve(comment, block);
-			setResolveState("idle");
-			onResolved();
+			if (replying) onResolved(true);
 			onExpandedChange(false);
 		} catch {
-			setResolveState("error");
+			setResolving(false);
+			onResolved(false);
 		}
 	};
 	const reply = async (body: string, files: File[]) => {
@@ -610,7 +629,7 @@ function ReviewCommentRow({
 
 	const menuItems: ReactNode[] = [];
 	if (canSend && !sent) menuItems.push(<DropdownMenuItem disabled={sendBusy} key="send" onSelect={() => void send()}>{t("pr.comments.sendToAgent")}</DropdownMenuItem>);
-	if (canResolve) menuItems.push(<DropdownMenuItem disabled={resolveState === "busy"} key="resolve" onSelect={() => void resolve()}>{t("pr.comments.resolve")}</DropdownMenuItem>);
+	if (canResolve) menuItems.push(<DropdownMenuItem disabled={resolving} key="resolve" onSelect={() => void resolve()}>{t("pr.comments.resolve")}</DropdownMenuItem>);
 	if (comment.file && actions.onViewInFile) menuItems.push(<DropdownMenuItem key="file" onSelect={() => actions.onViewInFile?.(comment, block)}>{t("inspector.viewInFile")}</DropdownMenuItem>);
 	if (replyOffered && !comment.resolved) menuItems.push(<DropdownMenuItem key="reply" onSelect={() => { onExpandedChange(true); setReplying(true); }}>{t("pr.comments.reply")}</DropdownMenuItem>);
 	if (comment.rerequestReviewerId && actions.onRerequest) {
@@ -659,7 +678,7 @@ function ReviewCommentRow({
 					{/* The agent logo says which agent reviewed; its name is on hover. */}
 					<span className="truncate font-medium text-foreground" title={orchestrator && comment.harness ? `${name} · ${agentLabel(comment.harness)}` : undefined}>{name}</span>
 					{!orchestrator && comment.isBot ? <span className="shrink-0 text-caption text-passive">{t("pr.comments.bot")}</span> : null}
-					{comment.resolved ? <span className="shrink-0 text-caption text-success">{t("pr.comments.resolvedTag")}</span> : null}
+					{comment.resolved || resolving ? <span className="shrink-0 text-caption text-success">{t("pr.comments.resolvedTag")}</span> : null}
 					{comment.earlier ? <span className="shrink-0 text-caption text-passive">{t("inspector.review.earlier")}</span> : null}
 					{comment.requestedByAgent ? <span className="min-w-0 truncate text-caption text-passive">{t("inspector.review.requestedByAgent")}</span> : null}
 				</Pressable>
@@ -727,7 +746,7 @@ function ReviewCommentRow({
 						/>
 					) : null}
 					{sendState === "error" ? <p className="m-0 text-caption font-medium text-error" role="status">{t("pr.comments.sendFailed")}</p> : null}
-					{resolveState === "error" ? <p className="m-0 text-caption font-medium text-error" role="status">{t("pr.comments.resolveFailed")}</p> : null}
+					{resolveFailed ? <p className="m-0 text-caption font-medium text-error" role="status">{t("pr.comments.resolveFailed")}</p> : null}
 					{rerequestState === "error" ? <p className="m-0 text-caption font-medium text-error" role="status">{t("inspector.rereviewRequestFailed")}</p> : null}
 				</div>
 			) : (
@@ -736,9 +755,9 @@ function ReviewCommentRow({
 					<span className="min-w-0 truncate">{preview}</span>
 				</div>
 			)}
-			{!expanded && (sendState === "error" || resolveState === "error" || rerequestState === "error") ? (
+			{!expanded && (sendState === "error" || resolveFailed || rerequestState === "error") ? (
 				<p className="m-0 pt-1 pl-5.5 text-caption font-medium text-error" role="status">
-					{sendState === "error" ? t("pr.comments.sendFailed") : resolveState === "error" ? t("pr.comments.resolveFailed") : t("inspector.rereviewRequestFailed")}
+					{sendState === "error" ? t("pr.comments.sendFailed") : resolveFailed ? t("pr.comments.resolveFailed") : t("inspector.rereviewRequestFailed")}
 				</p>
 			) : null}
 		</div>

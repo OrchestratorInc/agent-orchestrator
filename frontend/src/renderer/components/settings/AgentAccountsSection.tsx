@@ -566,7 +566,7 @@ export function AccountProblemNote({ account }: { account: AgentAccount }) {
 function AccountHandoffRow() {
 	const { t } = useTranslation();
 	const { settings, isLoading } = useSettings();
-	const { update, saving, error } = useUpdateAccountHandoff();
+	const { update, pending, saving, error } = useUpdateAccountHandoff();
 	return <>
 		<HarnessDetailRow label={<span className="inline-flex items-center gap-1.5">
 			{t("settings.agentAccounts.handoff")}
@@ -581,7 +581,7 @@ function AccountHandoffRow() {
 		</span>}>
 			<Switch
 				aria-label={t("settings.agentAccounts.handoff")}
-				checked={settings?.accountHandoff ?? false}
+				checked={pending ?? settings?.accountHandoff ?? false}
 				disabled={isLoading || saving || !settings}
 				onCheckedChange={update}
 			/>

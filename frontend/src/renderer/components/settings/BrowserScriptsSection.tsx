@@ -8,7 +8,7 @@ import { SettingsSection } from "./SettingsSection";
 export function BrowserScriptsSection() {
 	const { t } = useTranslation();
 	const { settings } = useSettings();
-	const { update, saving, error } = useUpdateBrowserScripts();
+	const { update, pending, saving, error } = useUpdateBrowserScripts();
 	if (settings?.browserScripts === undefined) return null;
 	return (
 		<SettingsSection title={t("settings.browserScripts.label")} sectionId="browserScripts" titleHidden grouped>
@@ -22,7 +22,7 @@ export function BrowserScriptsSection() {
 			>
 				<Switch
 					aria-label={t("settings.browserScripts.label")}
-					checked={settings.browserScripts}
+					checked={pending ?? settings.browserScripts}
 					disabled={saving}
 					onCheckedChange={update}
 				/>

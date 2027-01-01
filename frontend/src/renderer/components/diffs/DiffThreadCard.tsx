@@ -62,7 +62,6 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 	const first = thread.comments[0];
 	const author = first?.author ?? "";
 	const location = threadLocation(thread);
-	const resolved = thread.resolved || state.resolvedHere.has(key);
 	const added = state.added.has(key);
 	const draft = state.replies.get(key);
 	// Folding keeps a reply draft; reopening the thread brings it back.
@@ -86,6 +85,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 		onSuccess: async () => { focusNext.current = "row"; state.markResolved(key); await refresh(); },
 		onError: (reason) => { focusNext.current = "resolve"; fail(reason, t("pr.comments.resolveFailed")); },
 	});
+	const resolved = thread.resolved || state.resolvedHere.has(key) || resolve.isPending;
 	const replyMutation = { mutationKey: ["diff-thread-reply", hostId ?? "local", session.id, key], exact: true };
 	const postingReply = useIsMutating(replyMutation) > 0;
 	const post = useMutation({

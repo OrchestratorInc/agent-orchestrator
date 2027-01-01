@@ -551,7 +551,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, incomple
 	const items: Item[] = [
 		...(pr.conversation ?? []).map((comment): Item => ({ kind: "comment", key: `c:${comment.id}`, at: time(comment.createdAt), comment })),
 		...(pr.review.reviews ?? []).filter((review) => review.body?.trim()).map((review): Item => ({ kind: "review", key: `r:${review.reviewUrl ?? review.reviewerId + review.submittedAt}`, at: time(review.submittedAt), review })),
-		...(pr.threads ?? []).filter((thread) => thread.comments.length > 0).map((thread): Item => ({ kind: "thread", key: `t:${thread.id}`, at: time(thread.comments.at(-1)?.createdAt), thread: resolvedHere.has(thread.id) ? { ...thread, resolved: true } : thread })),
+		...(pr.threads ?? []).filter((thread) => thread.comments.length > 0).map((thread): Item => ({ kind: "thread", key: `t:${thread.id}`, at: time(thread.comments.at(-1)?.createdAt), thread: resolvedHere.has(thread.id) || (resolve.isPending && resolve.variables.id === thread.id && replying !== `t:${thread.id}`) ? { ...thread, resolved: true } : thread })),
 	// Newest on top, so what just arrived (or what you just posted) is the first card; a thread sorts by its latest reply.
 	].sort((a, b) => b.at - a.at);
 	// GitHub's conversation has no threads; a Quote reply opens by quoting what
@@ -666,7 +666,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, incomple
 						reply={replyFor(item, thread.id)}
 						roomy
 						sent={sent.has(item.key)}
-						status={thread.resolved ? <span className="shrink-0 text-caption text-success">{t("pr.comments.resolvedTag")}</span> : null}
+						status={thread.resolved || (resolve.isPending && resolve.variables.id === thread.id) ? <span className="shrink-0 text-caption text-success">{t("pr.comments.resolvedTag")}</span> : null}
 					>
 						{replyList(thread.comments.slice(1))}
 					</PRCommentCard>
