@@ -438,10 +438,6 @@ export function useCloudConversation(input: {
 		setTaken(undefined);
 		setUnshared(undefined);
 		setSettingsShareError(undefined);
-		return () => {
-			generation.current++;
-			sessionApplied.current = ++sessionRead.current;
-		};
 		// Only the identity of the session resets the view.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [orgId, sessionId]);
@@ -482,13 +478,16 @@ export function useCloudConversation(input: {
 	// reads slower than the poll still land.
 	const sessionRead = useRef(0);
 	const sessionApplied = useRef(0);
+	const invalidatePendingChat = useCallback(() => {
+		generation.current++;
+		sessionApplied.current = ++sessionRead.current;
+	}, []);
 	useEffect(() => {
 		const discard = (key: string, message: string) => {
 			if (key !== chatKey) return;
-			sessionApplied.current = ++sessionRead.current;
+			invalidatePendingChat();
 			if (needsSession.current) return;
 			needsSession.current = true;
-			generation.current++;
 			eventsRef.current = [];
 			historyRef.current = undefined;
 			setEvents(eventsRef.current);
@@ -499,8 +498,11 @@ export function useCloudConversation(input: {
 			setDenied(message);
 		};
 		chatRefusals.add(discard);
-		return () => { chatRefusals.delete(discard); };
-	}, [chatKey]);
+		return () => {
+			chatRefusals.delete(discard);
+			invalidatePendingChat();
+		};
+	}, [chatKey, invalidatePendingChat]);
 	const refused = useCallback((cause: unknown) => {
 		if (!chatKey || !(cause instanceof CloudError) || (cause.status !== 403 && cause.status !== 404)) return false;
 		forgetCloudChat(chatKey);
