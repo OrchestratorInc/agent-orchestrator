@@ -2383,7 +2383,7 @@ describe("Orchestrator V2 chat", () => {
 		const typed = (turnId: string, text: string): ConversationMessage => ({ ...reply(turnId, 4, text), id: `${turnId}-typing`, streaming: true });
 		const workingRows = () => [...screen.queryAllByTestId("bot-working-bubble"), ...screen.queryAllByTestId("live-working-label")];
 		const cloudSession = {
-			id: "session-1", workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Orchestrator", provider: "claude-code", kind: "orchestrator",
+			id: chatFixtureEmpty.sessionId, workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Orchestrator", provider: "claude-code", kind: "orchestrator",
 			mode: "chat", status: "working", updatedAt: at(4), activity: { state: "active", lastActivityAt: at(4) }, prs: [], cloud: { orgId: "org-1" },
 		} satisfies WorkspaceSession;
 
@@ -2511,16 +2511,19 @@ describe("Orchestrator V2 chat", () => {
 			for (const spy of [heights, range, scrolled, tops]) spy.mockRestore();
 		});
 
-		it.each([true, false])("only labels waiting messages in a confirmed shared chat on every commit (bubbles %s)", (bubbles) => {
+		it.each([true, false])("only shows inline waiting messages with another guest or host present on every commit (bubbles %s)", (bubbles) => {
 			const hello = human("t3", 3, "hello");
 			const hi = { ...human("local:hi", 4, "hi"), id: "local:hi", delivery: "sending" as const };
 			const again = { ...hi, id: "local:again", turnId: "local:again", text: "again", sequence: 50 };
 			const history = { ...human("t4", 4, "hi"), delivery: "queued" as const };
 			const client = new QueryClient();
 			client.setQueryData(workspaceQueryKey, []);
-			const frames: number[] = [];
+			const frames: { pills: number; inline: number }[] = [];
 			const capture = () => {
-				frames.push(document.querySelectorAll("[data-after-this-turn]").length);
+				frames.push({
+					pills: document.querySelectorAll("[data-after-this-turn]").length,
+					inline: document.querySelectorAll("[data-queued]").length,
+				});
 			};
 			const chat = (messages: ConversationMessage[], id = cloudSession.id, shared?: boolean, liveShare = false) => (
 				<QueryClientProvider client={client}>
@@ -2542,17 +2545,20 @@ describe("Orchestrator V2 chat", () => {
 			const view = render(chat([]));
 			const check = (next: ReactNode, count: number) => {
 				view.rerender(next);
-				expect(screen.getByText("hi").closest("[data-queued]")).not.toBeNull();
+				expect(screen.getByText("hi").closest(count ? "[data-queued]" : '[data-testid="queued-message-dock"]')).not.toBeNull();
 				expect(screen.queryAllByText("after this turn")).toHaveLength(count);
 				expect(frames.length).toBeGreaterThan(0);
-				expect(new Set(frames.splice(0))).toEqual(new Set([count]));
+				for (const frame of frames.splice(0)) expect(frame).toEqual({ pills: count, inline: count });
 			};
 			check(chat([hi]), 0);
 			check(chat([hi, again]), 0);
 			check(chat([history], cloudSession.id, false), 0);
 			check(chat([history], cloudSession.id, false, true), 1);
 			check(chat([history]), 0);
-			check(chat([hi, again], "guest", true), 2);
+			check(chat([hi, again], "guest", true), 0);
+			check(chat([hi, again], "guest", true, true), 2);
+			check(chat([history], "guest", true), 0);
+			check(chat([history], "guest", true, true), 1);
 			check(chat([history], "private"), 0);
 		});
 
@@ -2563,39 +2569,40 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
 			waiting.unmount();
 
-			const cloud = show(running("t3", [wake, busy, ask], ["t4"]), { session: cloudSession });
+			const together = { session: cloudSession, liveShare: true };
+			const cloud = show(running("t3", [wake, busy, ask], ["t4"]), together);
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
 			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
-			expect(screen.queryByText("after this turn")).toBeNull();
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
 			expect(workingRows()).toHaveLength(1);
 			cloud.unmount();
-			const own = show(running("t3", [human("t3", 3, "Check CI"), busy, typed("t3", "Reading the log."), ask], ["t4"]), { session: cloudSession });
-			expect(screen.queryByText("after this turn")).toBeNull();
+			const own = show(running("t3", [human("t3", 3, "Check CI"), busy, typed("t3", "Reading the log."), ask], ["t4"]), together);
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
 			expect(workingRows()).toHaveLength(1);
 			own.unmount();
-			const quiet = show(running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]), { session: cloudSession });
+			const quiet = show(running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]), together);
 			expect(workingRows()).toHaveLength(1);
 			quiet.unmount();
-			const joined = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), { ...typed("t3", "One more thing."), sequence: 70 }, later(80, ask)], ["t4"]), { session: cloudSession });
+			const joined = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), { ...typed("t3", "One more thing."), sequence: 70 }, later(80, ask)], ["t4"]), together);
 			expect(workingRows()).toHaveLength(1);
 			joined.unmount();
-			const hidden = show(running("t3", [wake, busy, typed("t3", "Noted privately."), later(80, ask)], ["t4"]), { session: cloudSession });
+			const hidden = show(running("t3", [wake, busy, typed("t3", "Noted privately."), later(80, ask)], ["t4"]), together);
 			expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
 			expect(workingRows()).toHaveLength(1);
 			hidden.unmount();
 			const sending = { ...human("local:ask-2", 9, "And the open PRs?"), id: "local:ask-2", delivery: "sending" as const };
-			const unsent = show(running("t3", [human("t3", 3, "Check CI"), busy, sending], ["local:ask-2"]), { session: cloudSession });
-			expect(screen.queryByText("after this turn")).toBeNull();
+			const unsent = show(running("t3", [human("t3", 3, "Check CI"), busy, sending], ["local:ask-2"]), together);
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
 			expect(workingRows()).toHaveLength(1);
 			unsent.unmount();
-			const twice = show(running("t3", [wake, busy, sending, { ...sending, ...human("local:ask-3", 10, "And the failing ones?"), id: "local:ask-3" }], ["local:ask-2", "local:ask-3"]), { session: cloudSession });
+			const twice = show(running("t3", [wake, busy, sending, { ...sending, ...human("local:ask-3", 10, "And the failing ones?"), id: "local:ask-3" }], ["local:ask-2", "local:ask-3"]), together);
 			expect(workingRows()).toHaveLength(1);
 			twice.unmount();
 			const retry: ConversationActivity = { ...busy, id: "t3-retry", activityKind: "system", summary: "Reconnecting", detail: { event: "provider.failure" } };
-			const retrying = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession });
+			const retrying = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(70, retry), later(80, ask)], ["t4"]), together);
 			expect(workingRows()).toHaveLength(1);
 			retrying.unmount();
-			const unjoined = show(running("t3", [wake, busy, later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession });
+			const unjoined = show(running("t3", [wake, busy, later(70, retry), later(80, ask)], ["t4"]), together);
 			expect(workingRows()).toHaveLength(1);
 			unjoined.unmount();
 

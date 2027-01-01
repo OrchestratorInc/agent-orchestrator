@@ -1685,8 +1685,8 @@ function ChatWorkspaceContent({
 		[backgroundWakeQueuedTurnIds, localEchos, snapshot.items, snapshot.latestSequence],
 	);
 	const steerInQueue = steeringQueuedTurnIds !== undefined;
-	const sharedChat = session?.id === snapshot.sessionId && (session.cloud?.shared === true || liveShare);
-	const waitsInChat = queuedInChat || (quietWork && Boolean(session?.cloud) && turn?.state === "running");
+	const sharedChat = liveShare && Boolean(session?.cloud) && session?.id === snapshot.sessionId;
+	const waitsInChat = sharedChat && (queuedInChat || (quietWork && turn?.state === "running"));
 	// The daemon sends the user's message ahead of background work, so it waits in the chat, not the
 	// dock, unless a failed turn they started or joined holds the queue.
 	const queuedInline = quietWork && !session?.cloud && !(sendResumesQueue &&

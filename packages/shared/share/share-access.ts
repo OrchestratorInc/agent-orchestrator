@@ -12,6 +12,12 @@ export type ShareModeCap = "read-only" | "standard" | "trusted";
 export type LinkCap = Extract<ShareModeCap, "read-only" | "standard">;
 export type ShareExpiry = "24" | "168" | "720" | "never";
 
+export function hasLiveShare(live: { you: string; viewers: readonly { userId: string; role: "member" | ShareRole }[] }): boolean {
+	return Boolean(live.you && live.viewers.some((viewer) => viewer.userId === live.you)
+		&& live.viewers.some((viewer) => viewer.userId && viewer.userId !== live.you)
+		&& live.viewers.some((viewer) => viewer.userId && (viewer.role === "editor" || viewer.role === "viewer")));
+}
+
 export const EXPIRY_HOURS: Record<ShareExpiry, number | undefined> = { "24": 24, "168": 168, "720": 720, never: undefined };
 export const DEFAULT_EXPIRY: ShareExpiry = "168";
 

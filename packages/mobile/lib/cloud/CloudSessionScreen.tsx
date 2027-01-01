@@ -84,6 +84,7 @@ import { useCloudPlan } from "./planStore";
 import { useCloudPlanWatch } from "./useCloudPlanWatch";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
 import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "./interfaceSwitchCopy";
+import { hasLiveShare } from "../../../shared/share/share-access";
 import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
@@ -221,11 +222,6 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	// Fresh on every visit, and there for a session opened from a link before
 	// any list read it; only a shared session has people to read.
 	const peopleShared = isShared || listedPeople !== undefined;
-	const sharedChat = Boolean(
-		(sharedProject && sharedProject.orgId === orgId) ||
-		listedPeople?.some((person) => person.role === "viewer" || person.role === "editor") ||
-		(liveRole && live?.viewers.some((person) => person.userId && (person.role === "viewer" || person.role === "editor"))),
-	);
 	useEffect(() => {
 		if (!focused || status !== "ready" || !orgId || !peopleShared) return;
 		void readSessionPeople(client, new Map([[orgId, [sessionId]]]));
@@ -1203,7 +1199,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 						<MessageFileSourceContext.Provider value={fileSource}>
 							<TurnRecoveryContext.Provider value={turnRecovery}>
 							<MessageActionsContext.Provider value={messageActions}>
-							<SharedChat.Provider value={snapshot.sessionId === sessionId && sharedChat}>
+							<SharedChat.Provider value={snapshot.sessionId === sessionId && Boolean(live && hasLiveShare(live))}>
 							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}

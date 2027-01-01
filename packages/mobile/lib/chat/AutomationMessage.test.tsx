@@ -30,6 +30,7 @@ vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown", ChatLinkProvide
 vi.mock("../ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 
 import { useState } from "react";
+import { hasLiveShare } from "../../../shared/share/share-access";
 import { ConversationHarness, OpeningBrief, PullRequestFeedbackLine, SharedChat, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import type { WorkerUpdate } from "./automationMessages";
 import type { ConversationMessage } from "./types";
@@ -217,9 +218,16 @@ it("draws a PR's queued comments as one line: counts, reviewers people first, an
 it("changes the visible and spoken queue label only while sharing is confirmed", async () => {
 	const messages = [ci];
 	await drawLine(messages, true);
-	for (const shared of [false, true, false]) {
+	const owner = { userId: "owner", role: "member" } as const;
+	const guest = { userId: "guest", role: "viewer" } as const;
+	for (const [viewers, state] of [
+		[[guest, guest], "Queued"],
+		[[guest, owner], "after this turn"],
+		[[guest], "Queued"],
+		[[owner], "Queued"],
+	] as const) {
+		const shared = hasLiveShare({ you: guest.userId, viewers });
 		await act(async () => renderer!.update(<SharedChat.Provider value={shared}><PullRequestFeedbackLine messages={messages} queued /></SharedChat.Provider>));
-		const state = shared ? "after this turn" : "Queued";
 		expect(textOf(line())).toContain(`#9342·${state}`);
 		expect(pressables()[0]!.props.accessibilityLabel).toContain(`#9342, ${state}`);
 	}

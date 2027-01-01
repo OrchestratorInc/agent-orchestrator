@@ -182,11 +182,12 @@ describe("shared session chat", () => {
 		mocks.live = { ...liveState({}, [me, viewer], false, alice.userId), collaboration: { steer: "none", people: [] } };
 		const view = renderSurface(guest);
 		await waitFor(() => expect(lastProps().queuedInChat).toBe(true));
+		expect(lastProps().liveShare).toBe(true);
 		expect(lastProps().composerLockedPlaceholder).toBeTruthy();
 		mocks.live = { ...mocks.live, viewers: [viewer, viewer] };
 		view.rerender(<QueryClientProvider client={view.queryClient}><CloudSessionChatSurface session={guest} /></QueryClientProvider>);
 		expect(lastProps().queuedInChat).toBe(false);
-		expect(lastProps().liveShare).toBe(true);
+		expect(lastProps().liveShare).toBe(false);
 		expect(lastProps().composerLockedPlaceholder).toBeTruthy();
 		expect(lastProps().onSteer).toBeUndefined();
 	});

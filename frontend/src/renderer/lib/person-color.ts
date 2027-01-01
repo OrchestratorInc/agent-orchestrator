@@ -1,4 +1,7 @@
+import { hasLiveShare } from "../../../../packages/shared/share/share-access";
 import type { CloudCpArtifactSelection, CloudCpSessionLive } from "./cloud-cp";
+
+export { hasLiveShare };
 
 const PERSON_COLORS = new Set(["orange", "amber", "green", "teal", "blue", "violet", "pink"]);
 
@@ -17,12 +20,6 @@ export interface SharedPerson {
 	draft?: "visible" | "hidden";
 	/** What they have selected in one of the session's artifacts. */
 	selection?: CloudCpArtifactSelection;
-}
-
-export function hasLiveShare(live: CloudCpSessionLive): boolean {
-	return Boolean(live.you && live.viewers.some((viewer) => viewer.userId === live.you)
-		&& live.viewers.some((viewer) => viewer.userId && viewer.userId !== live.you)
-		&& live.viewers.some((viewer) => viewer.userId && (viewer.role === "editor" || viewer.role === "viewer")));
 }
 
 /** Everyone else in a session people write in together, whoever is typing first. */

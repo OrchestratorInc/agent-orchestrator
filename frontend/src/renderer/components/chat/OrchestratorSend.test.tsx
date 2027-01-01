@@ -143,11 +143,20 @@ describe("a message sent to a Cloud V2 orchestrator", () => {
 		expect(places).toEqual(["sent in chat"]);
 	});
 
-	it("waits in the chat behind a running turn", async () => {
-		const { places, accept, deliver } = await sendTo(connected, [...settled, event(5, "chat.user_message", { turnId: "now", text: "Build it", authorUserId: "me" }), event(6, "chat.turn_started", { turnId: "now" })]);
+	it.each([false, true])("waits behind a running turn from the keypress through acknowledgment (guest present %s)", async (together) => {
+		const alone = fake.live as CloudCpSessionLive;
+		if (together) fake.live = { ...alone, viewers: [me, { userId: "guest", name: "Ana", role: "viewer" }] };
+		const { places, accept, deliver, show } = await sendTo(connected, [...settled, event(5, "chat.user_message", { turnId: "now", text: "Build it", authorUserId: "me" }), event(6, "chat.turn_started", { turnId: "now" })]);
+		const expected = together ? "waiting in chat" : "dock";
+		expect(places).toEqual([expected]);
 		await accept();
 		await deliver(sent);
-		expect(places).toEqual(["waiting in chat"]);
+		expect(places).toEqual([expected]);
+		expect(screen.queryAllByText("after this turn")).toHaveLength(together ? 1 : 0);
+		fake.live = alone;
+		await show(home(connected));
+		expect(places.at(-1)).toBe("dock");
+		expect(screen.queryByText("after this turn")).toBeNull();
 	});
 
 	it("queues in the dock on a session parked after a failed start", async () => {

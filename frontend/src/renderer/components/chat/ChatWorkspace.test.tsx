@@ -11167,7 +11167,9 @@ describe("durable queued edits", () => {
 	});
 
 	it("moves a message waiting in the chat out of the timeline while the composer edits it", async () => {
-		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} onEditQueuedTurn={vi.fn()} queuedInChat />);
+		const snapshot = queuedSnapshot();
+		const session = { ...chatSession, id: snapshot.sessionId, cloud: { orgId: "org-1" } };
+		render(<ChatWorkspace session={session} snapshot={snapshot} onSend={vi.fn()} onEditQueuedTurn={vi.fn()} queuedInChat liveShare />);
 		const inChat = () => screen.queryByText("queued text", { selector: ":not([contenteditable] *)" });
 		expect(inChat()).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
