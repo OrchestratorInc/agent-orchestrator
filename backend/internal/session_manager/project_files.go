@@ -173,7 +173,7 @@ func (m *Manager) sessionProjectView(ctx context.Context, project domain.Project
 		return view, nil
 	}
 	if rec.Metadata.WorkspaceRepoPath == "" {
-		return domain.ProjectRecord{}, errors.Errorf("session %s was checked out from a single repo before project %s moved onto its own root, and no repo in the project is that one", rec.ID, project.ID)
+		return domain.ProjectRecord{}, errors.Errorf("session %s was checked out from a single repo before project %s moved onto its own root, and no repo in the project is that one: %w", rec.ID, project.ID, ports.ErrWorkspaceRepoUnavailable)
 	}
 	view.Path = rec.Metadata.WorkspaceRepoPath
 	return view, nil

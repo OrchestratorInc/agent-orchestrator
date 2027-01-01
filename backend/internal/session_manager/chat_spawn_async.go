@@ -202,7 +202,18 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	}
 	if reusePublishedWorkspace {
 		ws, err = m.workspaceFor(ctx, in.record)
-		if err == nil && in.projectKind == domain.ProjectKindWorkspace {
+		if err != nil {
+			fail(wrapSpawnStage(id, ErrWorkspaceCreate, err))
+			if in.preparation != nil {
+				in.preparation.cancel()
+				<-in.preparation.done
+				if in.preparation.workspace.Path != "" {
+					m.cleanupAsyncChatWorkspace(ctx, id, in.preparation.workspace, in.preparation.workspaceProject)
+				}
+			}
+			return
+		}
+		if in.projectKind == domain.ProjectKindWorkspace {
 			var rows []ports.WorkspaceRepoInfo
 			rows, _, err = m.workspaceProjectRows(ctx, in.record)
 			if err == nil {

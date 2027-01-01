@@ -689,7 +689,10 @@ func (m *Manager) cleanupBeforeDelete(ctx context.Context, id domain.SessionID) 
 	// The session is going away, so nothing will restore its agent's
 	// conversation; that state no longer keeps the workspace.
 	info, err := m.workspaceFor(ctx, rec)
-	if err != nil {
+	if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		refusal := cleanupRefusalFor(err)
+		return &CleanupRefusedError{Code: refusal.code, Reason: refusal.reason}
+	} else if err != nil {
 		return err
 	}
 	info.ReleaseAgentState = true

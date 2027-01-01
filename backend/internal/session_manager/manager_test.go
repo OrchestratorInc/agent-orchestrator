@@ -15159,6 +15159,33 @@ func TestRestoresAnOldSingleRepoSessionFromItsOwnRepoAfterTheMove(t *testing.T) 
 	}
 }
 
+// Killing an old single-repo session whose repo left the project still ends
+// it, and keeps its worktree instead of guessing another repo to remove it from.
+func TestKillEndsAnOldSingleRepoSessionWhoseRepoIsGone(t *testing.T) {
+	m, st, _, ws := newManager()
+	created := time.Now().Add(-time.Hour)
+	project := st.projects["mer"]
+	project.Path, project.Kind, project.RootManaged = "/data/projects/mer", domain.ProjectKindWorkspace, true
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{
+		{Name: "landing", RelativePath: "landing", SourcePath: "/code/landing", Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+	}
+	rec := mkLive("mer-1")
+	rec.CreatedAt, rec.WorkspaceLayout = created, domain.SessionWorkspaceLayoutSingle
+	rec.Metadata.Branch = "ao/mer-1"
+	st.sessions[rec.ID] = rec
+
+	if _, err := m.Kill(ctx, rec.ID); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if !st.sessions[rec.ID].IsTerminated {
+		t.Fatal("session is still live")
+	}
+	if ws.destroyed != 0 || slices.Contains(ws.calls, "ForceDestroy:mer-1") {
+		t.Fatalf("worktree was torn down without its repo: destroyed=%d calls=%v", ws.destroyed, ws.calls)
+	}
+}
+
 type settledChat struct {
 	ChatLauncher
 	settled map[domain.SessionID]bool

@@ -4295,14 +4295,16 @@ func (m *Manager) kill(
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
+	var removedRepoErr error
 	ws, err := m.workspaceFor(ctx, rec)
-	if err != nil {
+	if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		ws, removedRepoErr = workspaceInfo(rec), err
+	} else if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
 
 	var workspaceProjectRows []ports.WorkspaceRepoInfo
 	workspaceProject := false
-	var removedRepoErr error
 	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); errors.Is(rowErr, ports.ErrWorkspaceRepoUnavailable) {
 		removedRepoErr = rowErr
 		workspaceProject = true
@@ -8242,7 +8244,8 @@ func (m *Manager) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 		ws, err := m.workspaceFor(ctx, rec)
 		if err != nil {
 			m.logger.Error("cleanup: resolve session repo", "sessionID", rec.ID, "error", err)
-			result.Skipped = append(result.Skipped, CleanupSkip{SessionID: rec.ID, Code: refusedTeardownFailed.code, Reason: refusedTeardownFailed.reason})
+			refusal := cleanupRefusalFor(err)
+			result.Skipped = append(result.Skipped, CleanupSkip{SessionID: rec.ID, Code: refusal.code, Reason: refusal.reason})
 			continue
 		}
 		if ws.Path == "" {
