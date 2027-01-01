@@ -108,7 +108,7 @@ ao doctor --json
 	<Accordion title="Review findings were not sent to the worker">
 		Check **RUN** in `ao review ls <worker-session-id>`. With `--json`, check `status` and `failureReason` under the PR's `latestRun`.
 
-		**No verdict.** `failed (turn_ended_without_submit)` means the Chat reviewer stopped before submitting a verdict. The run's `body` may be empty or show a one-line hint (up to about 200 characters) from a turn error or the reviewer's last message. Never treat it as approval. If a finding is cut off, `--json` can't show the rest. A retry requires permission and starts a new review. It can't recover the original message.
+		**No verdict.** `failed (turn_ended_without_submit)` means the reviewer submitted no verdict. This can happen when a Chat turn ends or Claude Code goes idle in Terminal UI. Never treat it as approval. In Chat, the run's `body` may be empty or show a one-line hint (up to about 200 characters) from a turn error or the reviewer's last message. If a finding is cut off, `--json` can't show the rest. A retry requires permission and starts a new review. It can't recover the original message.
 
 		**Verdict submitted.** For a `completed` run, expand the finding under **Reviews → Comments** in the worker's inspector. Use **Send to agent** if available. For [GitHub feedback](/guides/review-loop#github-feedback), check that the worker owns the PR and the thread is still open.
 	</Accordion>
