@@ -10273,6 +10273,8 @@ export interface components {
             /** Format: int64 */
             size: number;
             sha256: string;
+            /** @description The image is eligible for a preview but has no result yet. A batch read may return it later. The file remains available. */
+            imagePreviewPending?: boolean;
             /** @description Optional display hints for this exact revision. Only for an authorized preview listing. Treat previews as private file content. */
             imagePreview?: {
                 /** @description Display width of the source image in pixels. */

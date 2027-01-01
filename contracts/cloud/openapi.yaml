@@ -21323,6 +21323,11 @@ components:
         sha256:
           type: string
           pattern: "^[0-9a-f]{64}$"
+        imagePreviewPending:
+          type: boolean
+          description: >-
+            The image is eligible for a preview but has no result yet. A
+            batch read may return it later. The file remains available.
         imagePreview:
           type: object
           additionalProperties: false
