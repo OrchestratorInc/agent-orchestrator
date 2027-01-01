@@ -11904,6 +11904,25 @@ export interface components {
         DomainDigestConfig: {
             enabled?: boolean;
         };
+        DomainObjectiveReview: {
+            /** Format: date-time */
+            at: string;
+            from?: string;
+            /** Format: date-time */
+            sentAt?: string;
+            sentFrom?: string;
+            told?: boolean;
+        };
+        DomainObjectiveSetup: {
+            objective: string;
+            prWatch?: boolean;
+            routines?: components["schemas"]["OrchestratorRoutine"][];
+            routinesEnded?: boolean;
+            rules?: string;
+            template?: string;
+            /** Format: date-time */
+            watchesEndedAt?: string;
+        };
         DomainRetentionConfig: {
             reportsDays?: number;
         };
@@ -12945,10 +12964,13 @@ export interface components {
             firstFocus?: string;
             name?: string;
             objective?: string;
+            objectiveReview?: components["schemas"]["DomainObjectiveReview"];
             objectiveRules?: string;
+            objectiveRulesFor?: string;
             objectiveTemplate?: string;
             prWatch?: boolean;
             prWatchLimit?: number;
+            previousSetup?: components["schemas"]["DomainObjectiveSetup"];
             setUp?: boolean;
             stoppedWork?: components["schemas"]["DomainStoppedOrchestratorWork"];
             v2Marked?: boolean;
@@ -12960,9 +12982,14 @@ export interface components {
             nameSet: boolean;
             objective?: string;
             objectiveRules?: string;
+            objectiveRulesStale?: boolean;
             objectiveTemplate?: string;
             orchestratorId?: string;
             prWatch?: boolean;
+            /**
+             * @deprecated
+             * @description Deprecated and never set. Any number of PRs can be watched.
+             */
             prWatchLimit?: number;
             setUp: boolean;
         };
@@ -14737,6 +14764,10 @@ export interface components {
             objectiveRules?: null | string;
             objectiveTemplate?: null | string;
             prWatch?: null | boolean;
+            /**
+             * @deprecated
+             * @description Deprecated and ignored. Any number of PRs can be watched.
+             */
             prWatchLimit?: null | number;
             setUp?: null | boolean;
         };

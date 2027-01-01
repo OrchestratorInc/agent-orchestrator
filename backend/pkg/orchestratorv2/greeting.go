@@ -53,10 +53,14 @@ func Greeting(in GreetingInput) string {
 		return b.String()
 	}
 	if objective != "" {
-		b.WriteString("4. Then ask what to do first with your ask-the-user question tool (the ao tool server's ask_user, or your own, such as AskUserQuestion, if you do not have it), not in plain text: one question with 2 to 4 options, each a concrete first task toward your objective that you could start right away in your repos. Keep each option short.\n")
-	} else {
-		b.WriteString("4. Then ask what you should work toward with your ask-the-user question tool (the ao tool server's ask_user, or your own, such as AskUserQuestion, if you do not have it), not in plain text: one question with 2 to 4 options, each a concrete kind of work you could take on in your repos. Keep each option short.\n")
+		b.WriteString("4. If you cannot tell what the user wants from your objective, ask them one question with your ask-the-user question tool, or in plain text if you have none, and go on once they answer. " +
+			"Otherwise do not ask what to do first or offer options: start on it at once, within your rules and what they say to ask first. " +
+			"Tell the user only what you found and what you started, in plain words, and that they can tell you if they want it different. " +
+			"If nothing you can work on exists yet, such as an open PR, say so. Add that you look again every day only if one of your saved routines does that and is not paused.\n\n")
+		b.WriteString("Keep it brief and friendly.")
+		return b.String()
 	}
+	b.WriteString("4. Then ask what you should work toward with your ask-the-user question tool (the ao tool server's ask_user, or your own, such as AskUserQuestion, if you do not have it), not in plain text: one question with 2 to 4 options, each a concrete kind of work you could take on in your repos. Keep each option short.\n")
 	b.WriteString("5. If you have no question tool, or it is unavailable or fails, end your message with the options as a short numbered list instead. " +
 		"Never ask the user to pick, or say you are waiting for their pick, unless the options are shown in your question or your list.\n\n")
 	b.WriteString("Keep it brief and friendly. Do not start any work, spawn workers or change files until the user answers.")
@@ -133,9 +137,7 @@ func FirstFocus(in FirstFocusInput) string {
 	b.WriteString("5. When they answer, start on it right away. In the same turn, whatever they picked or wrote, suggest an objective from it once, worded as something you keep doing, not a task that ends (\"Keep PRs moving to merge\", not \"Merge the open PRs\"). For a one-off, such as fixing one bug, suggest the lasting direction behind it. If they skipped the question, suggest none:\n")
 	b.WriteString("   `ao orchestrator suggest-objective --objective \"<one short sentence, in the user's terms>\"`\n")
 	b.WriteString("   Add `--pr-watch` only if it is about pull requests. The app shows the user the question and saves the objective only if they say yes or write their own, so do not ask it yourself, wait for it or mention it, and say nothing if the command fails.\n")
-	b.WriteString("6. If they say yes, the objective, a daily check and any PR watch offered are already on. If they write their own instead, those words are now your objective, with a daily check, saved just as they wrote them. Either way, write 3 to 7 short rules for how you work toward it: what you look at, what you do yourself, what you ask first, what you tell the user and what you never do. " +
-		"They never allow more than the user's rules, the approval policy or Publishing Scope do. " +
-		fmt.Sprintf("Save them with `ao orchestrator set-objective-rules %s --rules \"<text>\"`, leave PR watch and the daily check as they are, and carry on. ", in.ID) +
+	b.WriteString("6. If they say yes, the objective and a daily check are already on. If they write their own instead, those words are now your objective, saved just as they wrote them. Either way, carry on with today's work: another hidden note then has you plan for the objective, so do not do that yet. " +
 		"If they say no, reply with this line, word for word, and nothing else about it: " +
 		fmt.Sprintf("%q ", ObjectiveDeclinedReply) +
 		"Then carry on with today's work. After a no, or no answer, never suggest one again.\n\n")
