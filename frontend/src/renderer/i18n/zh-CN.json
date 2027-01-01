@@ -8347,7 +8347,6 @@
 	"artifacts.slides.notes.bothKept": "你和智能体修改了相同的备注",
 	"artifacts.slides.notes.bothKeptDetail": "两个版本都保留在备注中。请删除不需要的那个。",
 	"artifacts.slides.notes.lostDetail": "你输入的部分备注未能写入文件。请复制以保留。",
-	"artifacts.slides.notes.copyText": "复制文本",
 	"artifacts.slides.show.fullscreen": "全屏",
 	"artifacts.slides.show.presenter": "演讲者视图",
 	"artifacts.slides.show.window": "在新窗口中打开演讲者视图",

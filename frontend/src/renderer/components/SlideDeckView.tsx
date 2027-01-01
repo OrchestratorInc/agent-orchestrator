@@ -526,7 +526,7 @@ const shownColor = (css: string | undefined) => (!css || /^(transparent|rgba\(0,
 /** The picked box's own tools: its text's look, or its picture and corners. A move or resize leaves them alone. */
 const PickedTools = memo(function PickedTools({ fonts, onPicture, onRevert, onStyle, picked, swatches }: {
 	fonts: readonly string[];
-	onPicture: (src: string) => void;
+	onPicture: (src: string, selector: string) => void;
 	onRevert: () => void;
 	onStyle: StyleChange;
 	picked: Picked;
@@ -605,8 +605,9 @@ const PickedTools = memo(function PickedTools({ fonts, onPicture, onRevert, onSt
 								const file = event.target.files?.[0];
 								event.target.value = "";
 								if (!file) return;
+								const { selector } = picked;
 								const reader = new FileReader();
-								reader.onload = () => { if (typeof reader.result === "string") onPicture(reader.result); };
+								reader.onload = () => { if (typeof reader.result === "string") onPicture(reader.result, selector); };
 								reader.readAsDataURL(file);
 							}}
 							ref={fileRef}
@@ -695,7 +696,7 @@ const PickedTools = memo(function PickedTools({ fonts, onPicture, onRevert, onSt
 function PickedOverlay({ fonts, frame, onPicture, onResize, onRevert, onStyle, picked, stage, swatches }: {
 	fonts: readonly string[];
 	frame: HTMLIFrameElement;
-	onPicture: (src: string) => void;
+	onPicture: (src: string, selector: string) => void;
 	onResize: (handle: Handle, dx: number, dy: number, done: boolean) => void;
 	onRevert: () => void;
 	onStyle: StyleChange;
@@ -752,6 +753,7 @@ function SlideStage({ children, count, editable, fonts, index, inset, onDeselect
 	stageRef: RefObject<HTMLDivElement | null>;
 	swatches: readonly ColorSwatch[];
 }) {
+	const { t } = useTranslation();
 	const frame = useFrameIn(stageRef);
 	const flips = useThemeFlips();
 	const commenting = useArtifactCommentsStore((state) => state.pickingFor !== null);
@@ -850,7 +852,11 @@ function SlideStage({ children, count, editable, fonts, index, inset, onDeselect
 	}, [edit, onDeselect]);
 
 	const styleBox = useCallback<StyleChange>((style, change) => restyle({ style }, change?.commit ?? true), [restyle]);
-	const replacePicture = useCallback((src: string) => restyle({ src }, true), [restyle]);
+	const replacePicture = useCallback((src: string, selector: string) => {
+		// Another element was picked while the file was read.
+		if (pickedRef.current?.selector !== selector) return useUiStore.getState().showGlobalToast(t("artifacts.slides.changed"), undefined, "error");
+		restyle({ src }, true);
+	}, [restyle, t]);
 	const resizeBox = useCallback((handle: Handle, dx: number, dy: number, done: boolean) => post({ resize: { handle, dx, dy, done } }), [post]);
 	const shown = edit ? picked : null;
 	return (

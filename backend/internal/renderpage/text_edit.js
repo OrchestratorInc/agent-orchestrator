@@ -58,6 +58,7 @@ function createTextEditMode(notify, pathOf) {
       boxes: boxes.map(function (box) { return { el: box, children: Array.prototype.slice.call(box.childNodes) }; }),
       lines: /^(pre|break-spaces)/.test(window.getComputedStyle(el).whiteSpace),
       empty: !/\S/.test(el.textContent),
+      managed: managed,
     };
     notify("ao/textEditTyping", { active: true });
     el.setAttribute(EDITING, "");
@@ -162,13 +163,17 @@ function createTextEditMode(notify, pathOf) {
     if (edit.empty) {
       if (!keep || !/\S/.test(edit.el.textContent)) edit.el.replaceChildren();
       else notify("ao/textEditFill", { id: edit.id, path: pathOf(edit.el), tag: edit.el.localName, text: filledText(edit) });
-      notify("ao/textEditTyping", { active: false });
+      ended(edit, [{ path: pathOf(edit.el), turn: 0, text: filledText(edit) }]);
       return changed();
     }
     show(edit, keep ? after : function (run) { return run.before; });
     if (keep) report(edit, after);
-    notify("ao/textEditTyping", { active: false });
+    ended(edit, edit.runs.map(function (run) { return { path: run.path, turn: run.turn, text: run.node.data }; }));
     changed();
+  }
+  // Managed, with the text it leaves: a hand-over on its way may have saved another, which nothing was reported for.
+  function ended(edit, texts) {
+    notify("ao/textEditTyping", edit.managed ? { active: false, id: edit.id, texts: texts } : { active: false });
   }
   function changed() {
     if (watcher) watcher();

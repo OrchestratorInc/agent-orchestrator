@@ -44,6 +44,8 @@ type DocViewProps = {
 	/** The file as it shows without the editor: until it is read, and when it cannot be edited here. */
 	children: ReactNode;
 	draw: DrawMarkdown;
+	/** Told when the document holds text that is not in the file, and when it no longer does. */
+	onUnsaved: (unsaved: boolean) => void;
 	/** Told when the document can be written in, and when it is gone. */
 	onWriting: (writing: boolean) => void;
 	path: string;
@@ -59,7 +61,7 @@ type DocViewProps = {
  * Each change goes into the file, and what the agent writes there meanwhile comes
  * into the open document around what the person is typing.
  */
-export function DocView({ children, draw, onWriting, path, rawUrl, revision, sessionId, settle }: DocViewProps) {
+export function DocView({ children, draw, onUnsaved, onWriting, path, rawUrl, revision, sessionId, settle }: DocViewProps) {
 	const edits = useArtifactPageEdits({ path, rawUrl, revision, sessionId });
 	const { content, hold } = edits;
 	useEffect(() => hold(), [hold]);
@@ -67,6 +69,10 @@ export function DocView({ children, draw, onWriting, path, rawUrl, revision, ses
 	const readable = useMemo(() => content !== null && readDoc(content) !== null, [content]);
 	// A version that cannot be edited here takes the place of an open one only when nothing typed there would go with it.
 	const [unsaved, setUnsaved] = useState(false);
+	useEffect(() => {
+		onUnsaved(unsaved);
+		return () => onUnsaved(false);
+	}, [onUnsaved, unsaved]);
 	if (content === null || !fontsReady || (!readable && !unsaved)) return children;
 	return <DocEditor content={content} draw={draw} edits={edits} onUnsaved={setUnsaved} onWriting={onWriting} settle={settle} />;
 }
@@ -119,6 +125,7 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 			useUiStore.getState().showGlobalToast(say("artifacts.editText.failed"), say("artifacts.docs.lostDetail"), {
 				action: { label: say("artifacts.docs.copyText"), run: () => void aoBridge.clipboard.writeText(text).then(latest.current.discardUnsaved) },
 				durationMs: 0,
+				onDismiss: latest.current.discardUnsaved,
 				tone: "error",
 			});
 		},

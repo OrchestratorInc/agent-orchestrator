@@ -8365,7 +8365,6 @@
 	"artifacts.slides.notes.bothKept": "Du und der Agent habt dieselben Notizen geändert",
 	"artifacts.slides.notes.bothKeptDetail": "Beide Fassungen stehen in den Notizen. Lösche die, die du nicht möchtest.",
 	"artifacts.slides.notes.lostDetail": "Ein Teil deiner Notizen wurde nicht in der Datei gespeichert. Kopiere ihn, um ihn zu behalten.",
-	"artifacts.slides.notes.copyText": "Text kopieren",
 	"artifacts.slides.show.fullscreen": "Vollbild",
 	"artifacts.slides.show.presenter": "Referentenansicht",
 	"artifacts.slides.show.window": "Referentenansicht in neuem Fenster",

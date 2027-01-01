@@ -8345,7 +8345,6 @@
 	"artifacts.slides.notes.bothKept": "You and the agent changed the same notes",
 	"artifacts.slides.notes.bothKeptDetail": "Both versions are in the notes. Delete the one you don't want.",
 	"artifacts.slides.notes.lostDetail": "Some of the notes you typed didn't reach the file. Copy them to keep them.",
-	"artifacts.slides.notes.copyText": "Copy text",
 	"artifacts.slides.show.fullscreen": "Full screen",
 	"artifacts.slides.show.presenter": "Presenter view",
 	"artifacts.slides.show.window": "Presenter view in a new window",

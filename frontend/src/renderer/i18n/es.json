@@ -8646,7 +8646,6 @@
 	"artifacts.slides.notes.bothKept": "Tú y el agente habéis cambiado las mismas notas",
 	"artifacts.slides.notes.bothKeptDetail": "Las dos versiones están en las notas. Elimina la que no quieras.",
 	"artifacts.slides.notes.lostDetail": "Parte de las notas que escribiste no llegó al archivo. Cópiala para conservarla.",
-	"artifacts.slides.notes.copyText": "Copiar texto",
 	"artifacts.slides.show.fullscreen": "Pantalla completa",
 	"artifacts.slides.show.presenter": "Vista del presentador",
 	"artifacts.slides.show.window": "Vista del presentador en otra ventana",

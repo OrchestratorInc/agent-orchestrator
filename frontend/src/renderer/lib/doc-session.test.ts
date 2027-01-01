@@ -77,6 +77,24 @@ describe("docEngine", () => {
 		expect(onLost).toHaveBeenCalledExactlyOnceWith("One two");
 	});
 
+	it("keeps the window asking while a closed document tries a failed save again", () => {
+		const { engine, finish, onAtRisk, session, type } = openFile("One\n");
+		type(" two");
+		engine.close(session);
+		finish(true);
+		expect(onAtRisk).toHaveBeenCalledOnce();
+	});
+
+	it("keeps only what was typed when someone else empties the file", () => {
+		const { engine, file, finish, session, type } = openFile("One\n\nTwo\n");
+		type("!");
+		file.source = "";
+		expect(engine.takeIn(session, "")).toBe(true);
+		vi.advanceTimersByTime(5000);
+		finish();
+		expect(file.source.trim()).toBe("Two!");
+	});
+
 	it("keeps the window asking for text whose save was refused", () => {
 		const source = `\`\`\`\n${"x".repeat(256 * 1024 - 20)}\n\`\`\`\n\nOne\n`;
 		const { asked, file, finish, onAtRisk, type } = openFile(source);

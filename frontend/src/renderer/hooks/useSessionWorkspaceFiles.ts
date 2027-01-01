@@ -982,28 +982,26 @@ const KEEPALIVE_BODY_BYTES = 60_000;
 /**
  * The same save as updateSessionArtifactFile, for a page about to go away:
  * the request starts before this returns, and with a body that fits
- * keepalive's limit it also outlives the page. `survives` says whether it does.
+ * keepalive's limit it also outlives the page.
  */
 export function saveSessionArtifactFileNow({ content, expectedFileFingerprint, path, sessionId }: {
 	content: string;
 	expectedFileFingerprint: string;
 	path: string;
 	sessionId: string;
-}): { saved: Promise<components["schemas"]["ArtifactFileResponse"]>; survives: boolean } {
+}): Promise<components["schemas"]["ArtifactFileResponse"]> {
 	const body = JSON.stringify({ content, expectedFileFingerprint, path });
-	const survives = new TextEncoder().encode(body).byteLength <= KEEPALIVE_BODY_BYTES;
-	const saved = fetch(`${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/artifact-files`, {
+	return fetch(`${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/artifact-files`, {
 		method: "PUT",
 		headers: { "Content-Type": "application/json" },
 		body,
-		keepalive: survives,
+		keepalive: new TextEncoder().encode(body).byteLength <= KEEPALIVE_BODY_BYTES,
 	}).then(async (response) => {
 		const data: unknown = await response.json().catch(() => null);
 		if (!response.ok) throw apiErrorException(data, "Unable to save artifact");
 		if (!data) throw new AoError("ARTIFACT_SAVE_EMPTY_RESPONSE", "Unable to save artifact");
 		return data as components["schemas"]["ArtifactFileResponse"];
 	});
-	return { saved, survives };
 }
 
 /** Deletes one listed file from the session's artifact directory. */

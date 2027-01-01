@@ -147,11 +147,14 @@ export function ArtifactFileView({
 	const moreArtifacts = useMoreArtifacts();
 	const settleDoc = useRef<(() => Promise<boolean>) | null>(null);
 	const [writingDoc, setWritingDoc] = useState(false);
+	const unsavedDoc = useRef(false);
+	const setUnsavedDoc = useCallback((unsaved: boolean) => { unsavedDoc.current = unsaved; }, []);
 	const revision = artifact?.version ?? "";
 	const documentView = useMemo<DocumentView | undefined>(() => (moreArtifacts && onThisComputer && !readOnly && !save && isMarkdownFilePath(path) ? {
-		show: (rendered, draw) => <LocalDoc draw={draw} key={`${sessionId}:${path}`} onWriting={setWritingDoc} path={path} rawUrl={rawUrl} revision={revision} sessionId={sessionId} settle={settleDoc}>{rendered}</LocalDoc>,
+		show: (rendered, draw) => <LocalDoc draw={draw} key={`${sessionId}:${path}`} onUnsaved={setUnsavedDoc} onWriting={setWritingDoc} path={path} rawUrl={rawUrl} revision={revision} sessionId={sessionId} settle={settleDoc}>{rendered}</LocalDoc>,
 		settle: async () => (await settleDoc.current?.()) ?? true,
-	} : undefined), [moreArtifacts, onThisComputer, path, rawUrl, readOnly, revision, save, sessionId]);
+		unsaved: () => unsavedDoc.current,
+	} : undefined), [moreArtifacts, onThisComputer, path, rawUrl, readOnly, revision, save, sessionId, setUnsavedDoc]);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [mediaDrawn, setMediaDrawn] = useState(false);
 	const [mediaBoxLayer, setMediaBoxLayer] = useState<HTMLElement | null>(null);

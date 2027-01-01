@@ -8919,7 +8919,6 @@
 	"artifacts.slides.notes.bothKept": "Вы и агент изменили одни и те же заметки",
 	"artifacts.slides.notes.bothKeptDetail": "В заметках остались обе версии. Удалите ненужную.",
 	"artifacts.slides.notes.lostDetail": "Часть введённых заметок не попала в файл. Скопируйте её, чтобы не потерять.",
-	"artifacts.slides.notes.copyText": "Копировать текст",
 	"artifacts.slides.show.fullscreen": "Во весь экран",
 	"artifacts.slides.show.presenter": "Режим докладчика",
 	"artifacts.slides.show.window": "Режим докладчика в новом окне",

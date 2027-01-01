@@ -143,13 +143,14 @@ export function docEngine(host: DocHost) {
 			const { doc } = session.state;
 			taken();
 			dispatch(session, session.state.tr.replaceWith(0, doc.content.size, docOf(theirs).content).setMeta("addToHistory", false));
-		} else if (!theirs.nodes.length) taken();
-		else {
+		} else {
 			const merged = mergeDoc(() => session.state.tr, session.base.nodes, theirs.nodes);
-			if (!merged) return false;
-			both = merged.both;
+			// Emptied by someone else with nothing typed in what was left: it is empty here too.
+			if (!merged && theirs.nodes.length) return false;
+			both = merged?.both ?? false;
 			taken();
-			dispatch(session, merged.tr.setMeta("addToHistory", false));
+			const { doc, tr } = session.state;
+			dispatch(session, (merged?.tr ?? tr.replaceWith(0, doc.content.size, docOf(theirs).content)).setMeta("addToHistory", false));
 		}
 		if (!session.closed) host.onTaken(theirs);
 		if (both) host.onBothKept();
@@ -237,6 +238,7 @@ export function docEngine(host: DocHost) {
 			onFailed: () => {
 				done();
 				session.failures += 1;
+				if (session.closed) host.onAtRisk();
 				if (session.closed && session.failures >= CLOSED_TRIES) lose(session);
 				else later(session, Math.min(RETRY_AT_MOST_MS, RETRY_MS * 2 ** (session.failures - 1)));
 			},

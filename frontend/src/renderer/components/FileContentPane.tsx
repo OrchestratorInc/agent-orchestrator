@@ -108,8 +108,8 @@ function wholeLines(content: string): string {
 	return content.slice(0, content.lastIndexOf("\n") + 1) || content;
 }
 
-/** `show` draws the document editor, given the rendered view and how to draw a part of the file in it; `settle` saves what is typed there, and says whether all of it is in the file. */
-export type DocumentView = { show: (rendered: React.ReactNode, drawPart: (markdown: string) => React.ReactNode) => React.ReactNode; settle: () => Promise<boolean> };
+/** `show` draws the document editor, given the rendered view and how to draw a part of the file in it; `settle` saves what is typed there, and says whether all of it is in the file; `unsaved` says whether some of it is not. */
+export type DocumentView = { show: (rendered: React.ReactNode, drawPart: (markdown: string) => React.ReactNode) => React.ReactNode; settle: () => Promise<boolean>; unsaved: () => boolean };
 
 export function FileContentPane({
 	onOpenInCenter,
@@ -635,7 +635,8 @@ export function FileContentPane({
 	);
 
 	const drawMarkdown = (content: string, presentation?: "part") => <SwitchedMarkdownFileView content={content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} presentation={presentation} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />;
-	const writesDocument = documentView !== undefined && markdownAvailable && editable;
+	// One open with text the file does not have stays, also when the file can no longer be edited.
+	const writesDocument = documentView !== undefined && markdownAvailable && (editable || documentView.unsaved());
 	const renderedView = missingText ?? (markdownAvailable
 		? writesDocument ? documentView.show(drawMarkdown(detail.content), (markdown) => drawMarkdown(markdown, "part")) : drawMarkdown(detail.content)
 		: canRenderTable(path, detail) ? <TableFileView content={detail.content} cut={detail.contentTruncated} path={path} />

@@ -8345,7 +8345,6 @@
 	"artifacts.slides.notes.bothKept": "Siz ve ajan aynı notları değiştirdiniz",
 	"artifacts.slides.notes.bothKeptDetail": "Her iki sürüm de notlarda. İstemediğinizi silin.",
 	"artifacts.slides.notes.lostDetail": "Yazdığınız notların bir kısmı dosyaya kaydedilemedi. Saklamak için kopyalayın.",
-	"artifacts.slides.notes.copyText": "Metni kopyala",
 	"artifacts.slides.show.fullscreen": "Tam ekran",
 	"artifacts.slides.show.presenter": "Sunucu görünümü",
 	"artifacts.slides.show.window": "Yeni pencerede sunucu görünümü",

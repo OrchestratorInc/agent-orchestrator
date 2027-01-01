@@ -7,7 +7,6 @@ import { SAME_ESCAPE_MS } from "../lib/artifact-escape";
 import { applyArtifactTextChanges, type ArtifactTextChange } from "../lib/artifact-text-edits";
 import { fillSourceElement } from "../lib/artifact-source-edits";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
-import { useUiStore } from "../stores/ui-store";
 import { useFrameIn } from "./artifact-comments/LocalArtifactPageComments";
 import { noteBridgeTheme } from "./artifact-comments/useCommentBridge";
 import { Button } from "./ui/button";
@@ -40,13 +39,31 @@ function after(handed: Typed | undefined, changes: ArtifactTextChange[]): Artifa
 	});
 }
 
+/** What the page reported itself is no longer for the end of the edit to settle. */
+function noteReported(handed: Typed, changes: readonly ArtifactTextChange[]): void {
+	for (const { after: text, path, turn } of changes) {
+		if (handed.fill?.path === path && turn === 0) handed.fill = { ...handed.fill, text };
+		handed.changes = handed.changes?.map((each) => each.path === path && each.turn === turn ? { ...each, after: text } : each);
+	}
+}
+
+/** What an edit that ended must still change, when the page shows another text than the one handed over and reported nothing for it. */
+function leftAfter(handed: Typed, params: Record<string, unknown>): ArtifactTextChange[] {
+	const texts = Array.isArray(params.texts) ? params.texts as Partial<Record<"path" | "text" | "turn", unknown>>[] : [];
+	const saved = handed.fill ? [{ path: handed.fill.path, turn: 0, before: "", after: handed.fill.text }] : handed.changes ?? [];
+	return saved.flatMap(({ path, turn, after: before }) => {
+		const text = texts.find((each) => each?.path === path && each.turn === turn)?.text;
+		return typeof text === "string" && text !== before ? [{ path, turn, before, after: text }] : [];
+	});
+}
+
 /** Text typed into an empty box on the page, as a design edit, or null. */
 type Fill = { path: string; tag: string; text: string };
 
 function readFill(params: Record<string, unknown>): Fill | null {
 	const { path, tag, text } = params;
 	if (typeof path !== "string" || path.length > 2048 || !/^body(>[A-Za-z][A-Za-z0-9-]*:[1-9][0-9]*)+$/.test(path)) return null;
-	if (typeof tag !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(tag) || typeof text !== "string" || text.length > 5000) return null;
+	if (typeof tag !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(tag) || typeof text !== "string") return null;
 	return { path, tag, text };
 }
 
@@ -83,7 +100,7 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 	toolbarHost?: HTMLElement | null;
 }) {
 	const { t } = useTranslation();
-	const { change, discardUnsaved, hold, registerHandover, setTyping, stepHistory } = edits;
+	const { change, discardUnsaved, hold, registerHandover, setTyping, stepHistory, tellLost } = edits;
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const frame = useFrameIn(wrapperRef);
 	const frameRef = useRef(frame);
@@ -104,6 +121,7 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 
 	// settled: a hand-over of the open edit, told whether it was saved.
 	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[], settled?: (saved: boolean) => void) => {
+		const typed = managed ? changes.map((each) => each.after).join("\n") : undefined;
 		const revert = () => page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit: { revert: id } } }, "*");
 		change({
 			apply: (source, older) => applyArtifactTextChanges(source, changes, older !== undefined),
@@ -115,28 +133,32 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 			onRefused: () => {
 				settled?.(false);
 				revert();
-				useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error");
+				tellLost(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), typed);
 			},
 			onFailed: () => {
 				settled?.(false);
 				revert();
 			},
+			typed,
 		});
-	}, [change, managed, t]);
-	const applyFill = useCallback((page: HTMLIFrameElement, fill: Fill, settled?: (saved: boolean) => void) => {
+	}, [change, managed, t, tellLost]);
+	// earlier: text of the same box handed over before, which the source may have by now.
+	const applyFill = useCallback((page: HTMLIFrameElement, fill: Fill, earlier?: string, settled?: (saved: boolean) => void) => {
 		change({
-			apply: (source, older) => fillSourceElement(source, fill, fill.text, older),
+			apply: (source, older) => fillSourceElement(source, fill, fill.text, older)
+				?? (earlier ? applyArtifactTextChanges(source, [{ path: fill.path, turn: 0, before: earlier, after: fill.text }], older !== undefined) : null),
 			shown: () => frameRef.current === page,
 			onPage: true,
 			rebase: managed ? "reload" : undefined,
 			onSaved: () => settled?.(true),
 			onRefused: () => {
 				settled?.(false);
-				useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error");
+				tellLost(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), fill.text);
 			},
 			onFailed: () => settled?.(false),
+			typed: fill.text,
 		});
-	}, [change, managed, t]);
+	}, [change, managed, t, tellLost]);
 
 	// Managed, what is typed in the open box and not reported yet (ao/textEditDraft), and edits handed over while open.
 	const draft = useRef<Typed & { id: number; page: HTMLIFrameElement } | null>(null);
@@ -146,7 +168,8 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 		if (!open) return;
 		draft.current = null;
 		// What this edit's report is measured against: every text run as it was last handed over.
-		const earlier = handed.current.get(open.id)?.changes ?? [];
+		const last = handed.current.get(open.id);
+		const earlier = last?.changes ?? [];
 		const changes = open.changes ?? [];
 		const kept = earlier.filter((each) => !changes.some((change) => change.path === each.path && change.turn === each.turn));
 		handed.current.set(open.id, open.fill ? { fill: open.fill } : { changes: [...kept, ...changes] });
@@ -157,7 +180,7 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 			open.page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit } }, "*");
 		};
 		if (open.changes) applyChanges(open.page, open.id, open.changes, settled);
-		else if (open.fill) applyFill(open.page, open.fill, settled);
+		else if (open.fill) applyFill(open.page, open.fill, last?.fill?.text, settled);
 	}, [applyChanges, applyFill]);
 	useEffect(() => (managed ? registerHandover(handOver) : undefined), [handOver, managed, registerHandover]);
 
@@ -197,13 +220,19 @@ export function ArtifactPageTextEditing({ children, edits, enabled, managed = fa
 			const id = typeof values.id === "number" ? values.id : undefined;
 			const earlier = id === undefined ? undefined : handed.current.get(id);
 			if (id !== undefined && draft.current?.id === id && (method === "ao/textEdit" || method === "ao/textEditFill")) draft.current = null;
+			if (method === "ao/textEditTyping" && values.active !== true && earlier && reported) {
+				const left = leftAfter(earlier, values);
+				if (left.length) applyChanges(frame, id, left);
+			}
 			if (method === "ao/textEdit") {
 				const changes = readChanges(values);
 				const left = changes && after(earlier, changes);
 				if (left?.length && reported) applyChanges(frame, values.id, left);
+				if (earlier && changes) noteReported(earlier, changes);
 			} else if (method === "ao/textEditFill") {
 				const fill = managed ? readFill(values) : null;
-				if (fill && reported && fill.text !== earlier?.fill?.text) applyFill(frame, fill);
+				if (fill && reported && fill.text !== earlier?.fill?.text) applyFill(frame, fill, earlier?.fill?.text);
+				if (fill && earlier?.fill) earlier.fill = fill;
 			} else if (!onRef.current) return;
 			else if (method === "ao/textEditDraft") {
 				if (!managed || id === undefined) return;

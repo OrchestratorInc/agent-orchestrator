@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { aoBridge } from "../lib/bridge";
 import { holdWindowChatDraftRisk, isChatDraftFlushForUnload, registerChatDraftFlusher } from "../lib/chat-draft-boundary";
-import { getEventsConnectionState } from "../lib/events-connection";
 import { useUiStore } from "../stores/ui-store";
 import { fetchArtifactSource, saveSessionArtifactFileNow, updateSessionArtifactFile, type ArtifactSource } from "./useSessionWorkspaceFiles";
 
@@ -66,6 +66,8 @@ export interface ArtifactPageChange {
 	onFailed?: () => void;
 	/** A failure to save is not told again: this is one more try. */
 	quiet?: boolean;
+	/** What was typed, to copy from the message when it is refused or fails and its view will not keep it. */
+	typed?: string;
 }
 
 /**
@@ -166,7 +168,6 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 
 	// This view's editors' hand-overs: with one, each change counts as unsaved for the window until it is saved or refused.
 	const mine = useRef(new Set<() => void>());
-	const failing = useRef(false);
 	/**
 	 * Lets an editor hand over text typed but not saved yet. `handover` asks for
 	 * that change now (change(), at once) and does nothing when there is none.
@@ -205,7 +206,19 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		if (!unsavedFiles.has(file)) unsavedFiles.set(file, holdWindowChatDraftRisk("unsaved-artifact-edits"));
 	}, [file]);
 
-	const change = useCallback(({ apply, shown: isShown, onPage, rebase, onSaved, onRefused, onFailed, quiet }: ArtifactPageChange) => {
+	/** Says an edit did not reach the file. With text, it can be copied from the message, and the window asks until it is copied or dismissed. */
+	const tellLost = useCallback((title: string, body?: string, text = "") => {
+		if (!text.trim()) return useUiStore.getState().showGlobalToast(title, body, "error");
+		keepUnsaved();
+		useUiStore.getState().showGlobalToast(title, body, {
+			action: { label: t("artifacts.docs.copyText"), run: () => void aoBridge.clipboard.writeText(text).then(discardUnsaved) },
+			durationMs: 0,
+			onDismiss: discardUnsaved,
+			tone: "error",
+		});
+	}, [discardUnsaved, keepUnsaved, t]);
+
+	const change = useCallback(({ apply, shown: isShown, onPage, rebase, onSaved, onRefused, onFailed, quiet, typed }: ArtifactPageChange) => {
 		const from = generation.current;
 		// What the page shows: a change made on it is made on this.
 		const older = (nextSeen.current === null ? known.current : pageContent.current) ?? "";
@@ -213,7 +226,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		let done = false;
 		const refuse = () => {
 			onFailed?.();
-			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
+			tellLost(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), typed);
 		};
 		const attempt = async (retry: boolean): Promise<void> => {
 			const outdated = () => (onPage && rebase !== "reload" && from !== generation.current) || (nextSeen.current !== null && !rebase);
@@ -259,14 +272,14 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			setContent(next);
 			if (moved || !isShown?.()) setReloads((count) => count + 1);
 			done = true;
-			failing.current = false;
 			discardUnsaved();
 			onSaved?.();
 		};
 		const failed = (error: unknown) => {
-			failing.current = true;
 			onFailed?.();
-			if (!quiet) throw error;
+			if (quiet) return;
+			if (!typed) throw error;
+			tellLost(t("artifacts.editText.failed"), error instanceof Error ? error.message : undefined, typed);
 		};
 		const opted = mine.current.size > 0;
 		// Kept before the change's own hold goes, so a waiting close never sees the window clear in between.
@@ -282,12 +295,12 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 				settle()();
 				return onRefused();
 			}
-			const sent = saveSessionArtifactFileNow({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
-			// One that outlives the page is safe to leave; a larger one, or one likely to fail, keeps the window asking.
-			const release = sent.survives && !failing.current && getEventsConnectionState() !== "disconnected" ? undefined : holdWindowChatDraftRisk("unsaved-artifact-edits");
+			const sending = saveSessionArtifactFileNow({ content: next, expectedFileFingerprint: source.fingerprint, path, sessionId });
+			// The daemon may still refuse it, as for a file just rewritten, so the window asks until it has answered.
+			const release = holdWindowChatDraftRisk("unsaved-artifact-edits");
 			const finish = async (): Promise<void> => {
 				try {
-					await write(source, next, sent.saved);
+					await write(source, next, sending);
 				} catch (error) {
 					if (isStale(error)) return attempt(false);
 					throw error;
@@ -299,7 +312,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 		}
 		const release = opted ? holdWindowChatDraftRisk("unsaved-artifact-edits") : undefined;
 		void enqueue(() => attempt(true).catch(failed)).finally(settle(release));
-	}, [discardUnsaved, enqueue, keepUnsaved, path, read, sessionId, t, write]);
+	}, [discardUnsaved, enqueue, keepUnsaved, path, read, sessionId, t, tellLost, write]);
 
 	const stepHistory = useCallback((redo: boolean) => void enqueue(async () => {
 		const [from, to] = redo ? [future, past] as const : [past, future] as const;
@@ -322,7 +335,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 	/** Resolves once every change asked for so far is saved or refused. */
 	const settled = useCallback(() => work.current, []);
 
-	return useMemo(() => ({ change, content, discardUnsaved, hold, keepUnsaved, registerHandover, setTyping, settled, shown, stepHistory, typing, unreadable }), [change, content, discardUnsaved, hold, keepUnsaved, registerHandover, settled, shown, stepHistory, typing, unreadable]);
+	return useMemo(() => ({ change, content, discardUnsaved, hold, keepUnsaved, registerHandover, setTyping, settled, shown, stepHistory, tellLost, typing, unreadable }), [change, content, discardUnsaved, hold, keepUnsaved, registerHandover, settled, shown, stepHistory, tellLost, typing, unreadable]);
 }
 
 export type ArtifactPageEdits = ReturnType<typeof useArtifactPageEdits>;

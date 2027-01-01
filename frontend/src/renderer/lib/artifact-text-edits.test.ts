@@ -129,6 +129,7 @@ describe("changeSlide", () => {
 		expect(typed(deck, "<p>A</p>", "<p>A mine</p>")).toEqual({ both: false, notes: "<p>A mine</p>" });
 		expect(typed(theirs.replace("Two", "2"), "<p>A</p><p>agent</p><p>C</p>", "<p>mine</p>").notes).toBe("<p>mine</p>");
 		expect(changeSlideNotes(deckOf(one, three), slides, 1, "", "<p>mine</p>")).toBeNull();
+		expect(changeSlideNotes(deckOf(one, three.replace("Three", "3"), two.replace("Two", "2")), slides, 1, "", "<p>mine</p>")).toBeNull();
 	});
 
 	it("lets only text, bold, italic and lists out of notes an agent wrote", () => {

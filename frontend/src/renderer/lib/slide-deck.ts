@@ -92,12 +92,11 @@ export function slideAfter(before: string, after: string, shown: readonly string
 	return at < 0 ? null : { index: at, slide: changed.slides[at]! };
 }
 
-/** Where the slide at `index` of `before` is in `now`, or -1. One rewritten where it stood, in a deck of as many slides, is still that slide. */
+/** Where the slide at `index` of `before` is in `now`, or -1. One rewritten where it stood is still that slide while every other is where it was. */
 export function placeOfSlide(now: readonly string[], before: readonly string[], index: number): number {
 	const at = findSlide({ slides: [...now] }, index, before[index]!);
 	if (at >= 0 || now.length !== before.length) return at;
-	const there = drawn(now[index]!);
-	return before.some((slide) => drawn(slide) === there) ? -1 : index;
+	return before.every((slide, i) => i === index || drawn(slide) === drawn(now[i]!)) ? index : -1;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { loadSheetLibrary, openBook, type Book } from "../lib/sheet-engine";
-import type { CellWrite } from "../lib/sheet-fill";
+import { writeTsv, type CellWrite } from "../lib/sheet-fill";
 import { SheetModel } from "../lib/sheet-model";
 import { applySheetChange, cellKey, keepsPlaces, keyColumn, keyRow, sameCell, stepCells, stepTab, type CellEdit, type CellLook, type SheetCell, type SheetChange, type SheetStep, type SheetTab } from "../lib/sheet-file";
 import { followMove, isFormula, type CellMove, type CellRange } from "../lib/sheet-formulas";
@@ -94,6 +94,19 @@ function takeStep(book: Book, step: SheetStep): SheetChange["cells"] {
 	});
 }
 
+/** The text a change puts in cells, a line for each row: the grid goes back to the file when it is not saved. */
+function typedIn({ cells }: SheetChange): string {
+	const rows = new Map<string, string[]>();
+	for (const { edits, tab } of cells) {
+		for (const { after, before, row } of edits) {
+			if (!after?.input || after.input === before?.input) continue;
+			const key = `${tab}\n${row}`;
+			rows.set(key, [...rows.get(key) ?? [], after.input]);
+		}
+	}
+	return writeTsv([...rows.values()]);
+}
+
 export interface SheetView {
 	tabs: readonly SheetTab[];
 	text: (tab: number, row: number, column: number) => string;
@@ -105,7 +118,7 @@ export interface SheetView {
  * written into the file on its own; whenever the file is not what is shown (the
  * agent wrote it, an undo, a change refused), the workbook is read from it again.
  */
-export function useSheetEditor({ change, content }: Pick<ArtifactPageEdits, "change" | "content">) {
+export function useSheetEditor({ change, content, tellLost }: Pick<ArtifactPageEdits, "change" | "content" | "tellLost">) {
 	const { t } = useTranslation();
 	const [library, setLibrary] = useState<Library | null>(null);
 	const [failed, setFailed] = useState(false);
@@ -161,6 +174,7 @@ export function useSheetEditor({ change, content }: Pick<ArtifactPageEdits, "cha
 		waiting.current += 1;
 		let saved: string | null = null;
 		let onShown = false;
+		const typed = typedIn(made);
 		const settle = (kept: boolean) => {
 			synced.current = kept && onShown ? saved : null;
 			if (kept) base.current = onShown ? saved : base.current && applySheetChange(base.current, { cells: made.cells, results: [] });
@@ -182,11 +196,12 @@ export function useSheetEditor({ change, content }: Pick<ArtifactPageEdits, "cha
 			onSaved: () => settle(true),
 			onRefused: () => {
 				settle(false);
-				useUiStore.getState().showGlobalToast(t("artifacts.sheets.changed"), undefined, "error");
+				tellLost(t("artifacts.sheets.changed"), undefined, typed);
 			},
 			onFailed: () => settle(false),
+			typed,
 		});
-	}, [change, library, t]);
+	}, [change, library, t, tellLost]);
 
 	const commit = useCallback((make: (book: Book) => Omit<SheetChange, "results"> | null): boolean => {
 		const shown = book.current;

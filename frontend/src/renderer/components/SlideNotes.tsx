@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { Bold, ChevronDown, ChevronRight, Italic, List, ListOrdered } from "@/components/app-icons";
 import type { ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { escapeText } from "../lib/artifact-text-edits";
-import { aoBridge } from "../lib/bridge";
 import { placeOfSlide } from "../lib/slide-deck";
 import { BLANK_NOTE, cleanNotes, mergeNotes, noteBlockOf, noteBlocks, notesText, slideNotes } from "../lib/slide-notes";
 import { cn } from "../lib/utils";
@@ -48,7 +47,7 @@ function readOpen(): boolean {
 }
 
 /** The shown slide's speaker notes, under the stage. Without `onSave` they are only read, and a slide with none shows nothing. */
-export function SlideNotes({ edits, index, onPick, onSave, slides }: { edits: Pick<ArtifactPageEdits, "discardUnsaved" | "registerHandover">; index: number; onPick: (index: number) => void; onSave?: SaveSlideNotes; slides: readonly string[] }) {
+export function SlideNotes({ edits, index, onPick, onSave, slides }: { edits: Pick<ArtifactPageEdits, "discardUnsaved" | "registerHandover" | "tellLost">; index: number; onPick: (index: number) => void; onSave?: SaveSlideNotes; slides: readonly string[] }) {
 	const { t } = useTranslation();
 	const bar = useArtifactBar();
 	const [open, setOpen] = useState(readOpen);
@@ -135,8 +134,8 @@ interface Sending {
 	saved: boolean;
 }
 
-function NotesField({ edits: { discardUnsaved, registerHandover }, html, index, onFollow, onFormats, onSave, slides }: {
-	edits: Pick<ArtifactPageEdits, "discardUnsaved" | "registerHandover">;
+function NotesField({ edits: { discardUnsaved, registerHandover, tellLost }, html, index, onFollow, onFormats, onSave, slides }: {
+	edits: Pick<ArtifactPageEdits, "discardUnsaved" | "registerHandover" | "tellLost">;
 	html: string;
 	index: number;
 	/** The slide being written on is at another place now. */
@@ -160,8 +159,8 @@ function NotesField({ edits: { discardUnsaved, registerHandover }, html, index, 
 	// When the text waiting to be saved began to wait.
 	const waitingSince = useRef<number | null>(null);
 	const [empty, setEmpty] = useState(!html);
-	const latest = useRef({ discardUnsaved, html, index, onFollow, onSave, slides, t });
-	latest.current = { discardUnsaved, html, index, onFollow, onSave, slides, t };
+	const latest = useRef({ discardUnsaved, html, index, onFollow, onSave, slides, t, tellLost });
+	latest.current = { discardUnsaved, html, index, onFollow, onSave, slides, t, tellLost };
 
 	const work = useMemo(() => {
 		const tell = (both: boolean) => {
@@ -169,14 +168,9 @@ function NotesField({ edits: { discardUnsaved, registerHandover }, html, index, 
 			if (both) useUiStore.getState().showGlobalToast(say("artifacts.slides.notes.bothKept"), say("artifacts.slides.notes.bothKeptDetail"));
 		};
 		const lose = (notes: string) => {
-			const { t: say } = latest.current;
+			const { t: say, tellLost: tell } = latest.current;
 			const text = notesText(notes);
-			if (!text) return;
-			useUiStore.getState().showGlobalToast(say("artifacts.editText.failed"), say("artifacts.slides.notes.lostDetail"), {
-				action: { label: say("artifacts.slides.notes.copyText"), run: () => void aoBridge.clipboard.writeText(text).then(latest.current.discardUnsaved) },
-				durationMs: 0,
-				tone: "error",
-			});
+			if (text) tell(say("artifacts.editText.failed"), say("artifacts.slides.notes.lostDetail"), text);
 		};
 		const later = (field: HTMLElement) => {
 			window.clearTimeout(timer.current);
