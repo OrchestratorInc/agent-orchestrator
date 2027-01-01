@@ -283,6 +283,8 @@ import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
 import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
 import { LOCAL_FILE_SCHEME } from "./shared/local-file";
 import { createArtifactSnapshotRenderer } from "./main/artifact-snapshot-window";
+import { registerSlidePdfIpc } from "./main/slide-pdf-ipc";
+import { guardPresenterWindows, presenterWindowResponse } from "./main/presenter-window";
 import { pruneCloudArtifactFolders, registerCloudArtifactIpc } from "./main/cloud-artifact-ipc";
 import { BrowserProfileImportService } from "./main/browser-profile-import";
 import {
@@ -1542,7 +1544,10 @@ async function createWindowInternal(): Promise<void> {
 	// Harden navigation: never let renderer/terminal content open in-app windows or
 	// navigate the privileged window away from the app origin. External links go to
 	// the OS browser. Keep this in place before exposing any daemon output to the renderer.
-	shellWebContents.setWindowOpenHandler(({ url }) => {
+	guardPresenterWindows(shellWebContents);
+	shellWebContents.setWindowOpenHandler(({ frameName, url }) => {
+		const presenter = presenterWindowResponse({ frameName, url });
+		if (presenter) return presenter;
 		if (isAllowedAppExternalURL(url)) {
 			void shell.openExternal(url);
 		}
@@ -1926,15 +1931,14 @@ async function createWindowInternal(): Promise<void> {
 		artifactZoomEngaged = false;
 		artifactEscapeArmed = false;
 	});
-	shellWebContents.on("did-start-loading", () => {
+	// Main frame only: did-start-loading also fires when an artifact's iframe
+	// loads, which would empty the tray menu and disarm Escape and the shortcuts.
+	shellWebContents.on("did-navigate", () => {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
-		trayLifecycle.clear();
-	});
-	// Main frame only: did-start-loading also fires when an artifact's iframe
-	// loads, which would disarm Escape while its viewer or preview is open.
-	shellWebContents.on("did-navigate", () => {
+		// Not trayLifecycle.clear(): a tray click waiting for this page must survive.
+		trayController?.clear();
 		artifactEscapeArmed = false;
 		chatDraftFlushGate.abort();
 	});
@@ -4853,6 +4857,15 @@ app.once("will-quit", registerArtifactMediaIpc({
 	cloudControlPlaneUrl: () => cloudControlPlaneUrl(),
 	rendererOrigin: () => rendererOriginOf(rendererUrl()),
 }));
+registerSlidePdfIpc({
+	BrowserWindow,
+	ipcMain,
+	dialog,
+	daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+	downloadsDirectory: () => app.getPath("downloads"),
+	isTrustedSender: (sender) => trustedShellWebContents.get(sender.id) === sender,
+	prefersDark: () => nativeTheme.shouldUseDarkColors,
+});
 const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,
 	preload: preloadPath(),

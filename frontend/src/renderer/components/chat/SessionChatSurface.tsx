@@ -29,7 +29,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, us
 import { createPortal } from "react-dom";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
-import { isHumanSteer } from "./background-turns";
+import { isDeliveredSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
@@ -408,7 +408,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const acceptedLocalTurnObserved = Boolean(
 		pendingAcceptedTurnId && (snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId) ||
 			// A message that joined the running turn has no turn of its own.
-			(pendingAcceptedRequestId && snapshot?.items.some((item) => isHumanSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
+			(pendingAcceptedRequestId && snapshot?.items.some((item) => isDeliveredSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
 	);
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
@@ -657,7 +657,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			),
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
-		const steeredIds = new Set(snapshot.items.flatMap((item) => isHumanSteer(item) ? item.detail?.clientMessageId ?? [] : []));
+		const steeredIds = new Set(snapshot.items.flatMap((item) => isDeliveredSteer(item) ? item.detail?.clientMessageId ?? [] : []));
 		for (const echo of localEchos) {
 			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (

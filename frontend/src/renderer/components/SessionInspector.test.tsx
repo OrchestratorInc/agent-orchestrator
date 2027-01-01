@@ -10317,6 +10317,7 @@ describe("SessionInspector modular sidebar", () => {
       const [activity, setActivityState] = useState<BrowserViewProp["agentBrowserActivity"]>(null);
       setActivity = setActivityState;
       const view = useUiStore((state) => state.inspectorSessions[key]?.view ?? "summary");
+      const visible = useUiStore((state) => state.inspectorSessions[key]?.isOpen === true);
       const [browserTabs, setBrowserTabs] = useState(initialTabs);
       const [activeId, setActiveId] = useState("t1");
       selectTab.mockImplementation(async (tabId: string) => {
@@ -10343,7 +10344,7 @@ describe("SessionInspector modular sidebar", () => {
         <SessionInspector
           browserAnnotationQueue={annotationQueue}
           browserView={{ ...makeBrowserView(browserTabs, activeId), agentBrowserActivity: activity }}
-          isInspectorVisible
+          isInspectorVisible={visible}
           onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)}
           session={session([], { outputType: "pr" })}
           view={view}
@@ -10370,6 +10371,14 @@ describe("SessionInspector modular sidebar", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Sign in - Google" }));
     expect(selectTab).toHaveBeenCalledWith("t2");
     expect(screen.getByRole("tab", { name: "Sign in - Google" })).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    act(() => useUiStore.getState().setInspectorOpen(key, false));
+    act(() => useUiStore.getState().setInspectorOpen(key, true));
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+    expect(screen.getByRole("tab", { name: "Sign in - Google" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
     await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));

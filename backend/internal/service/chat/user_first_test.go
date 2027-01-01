@@ -132,6 +132,61 @@ func TestUserMessageJoinsARunningWakeAheadOfReports(t *testing.T) {
 	}
 }
 
+func TestOnlyATappedReactionMayEndInSilence(t *testing.T) {
+	emoji := func(t *testing.T, r *userFirstRig, id string) {
+		t.Helper()
+		r.advance(time.Second)
+		if _, err := r.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+			Text: "👍", ClientMessageID: "id:" + id, Origin: domain.MessageOriginHuman,
+			Excerpts: []ports.ChatExcerptReference{{
+				ID: id, ConversationID: r.ctrl.ConversationID(), MessageID: "told", Text: "Deploying now.",
+				Snapshot: &domain.ChatExcerptSnapshot{Version: 1, ReferenceFormat: "numbered-v1", CaptureMode: "exact", RawText: "Deploying now."},
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		id              string
+		v1              bool
+		reaction, steer bool
+	}{
+		"reaction":            {"bot-reaction:1", false, true, false},
+		"typed emoji reply":   {"bot-reply:assistant:1", false, false, true},
+		"reaction id in a V1": {"bot-reaction:1", true, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newUserFirstRig(t, true)
+			r.v2.Store(!tc.v1)
+			emoji(t, r, tc.id)
+			if !tc.v1 {
+				if text := r.provider.steers()[0].msg.Text; strings.Count(text, orchestratorv2.ReactionNote) != count(tc.reaction) || strings.Contains(text, orchestratorv2.UserSteerNote) != tc.steer {
+					t.Fatalf("steered %q", text)
+				}
+			}
+			r.end(t, 1, domain.TurnStateCompleted)
+			r.awaitSent(t, 2)
+			r.started(t, 2)
+			r.end(t, 2, domain.TurnStateCompleted)
+			r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return !slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool { return !turn.State.Terminal() })
+			})
+			sent := len(r.provider.sentTexts())
+			emoji(t, r, tc.id+"-again")
+			if text := r.awaitSent(t, sent+1)[sent]; strings.Count(text, orchestratorv2.ReactionNote) != count(tc.reaction) || !strings.Contains(text, "Deploying now.") {
+				t.Fatalf("sent %q", text)
+			}
+		})
+	}
+}
+
+func count(once bool) int {
+	if once {
+		return 1
+	}
+	return 0
+}
+
 func TestUserMessageStopsAWakeThatCannotTakeItAndTheWakeRunsAgain(t *testing.T) {
 	for name, refusal := range map[string]error{
 		"unsupported":     nil,
