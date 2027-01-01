@@ -147,7 +147,7 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 								onPress={() => pick(section.agent.id, item.key)}
 								accessibilityRole="button"
 								accessibilityState={{ selected: on, disabled: section.locked || Boolean(item.unavailableReason) }}
-								accessibilityLabel={`${section.agent.label}, ${item.label}${item.starred ? ", default" : ""}${item.unavailableReason ? `, ${item.unavailableReason}` : ""}`}
+								accessibilityLabel={`${section.agent.label}, ${item.label}${item.starred ? ", default" : ""}${item.badge ? `, ${item.badge}` : ""}${item.unavailableReason ? `, ${item.unavailableReason}` : ""}`}
 								testID={`model-search-${section.agent.id}-${item.key}`}
 								style={({ pressed }) => [styles.row, on && styles.rowOn, pressed && !on && styles.rowPressed, section.locked && styles.rowLocked]}
 							>
@@ -156,6 +156,7 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 									{item.unavailableReason ? <Text style={styles.reason}>{item.unavailableReason}</Text> : null}
 								</View>
 								{item.starred ? <Star size={STAR} color={t.textTertiary} fill={t.textTertiary} strokeWidth={1.5} /> : null}
+								{item.badge ? <Text style={styles.headerNote} numberOfLines={1}>{item.badge}</Text> : null}
 								<View style={styles.spacer} />
 								{on ? <AppSymbol name="checkmark" size={iconSize.sm} color={t.textPrimary} weight="semibold" /> : null}
 							</Pressable>

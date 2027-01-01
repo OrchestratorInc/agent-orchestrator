@@ -17,6 +17,8 @@ vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({}) }));
 vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
 vi.mock("../connectionError", () => ({ userFacingError: (cause: Error) => cause.message }));
 vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => text, ChatMarkdownLine: ({ text }: { text: string }) => text }));
+const { wheel } = vi.hoisted(() => ({ wheel: { props: undefined as undefined | { picked: unknown; onPick(picked: unknown): void } } }));
+vi.mock("./ReviewerWheel", () => ({ openReviewerWheel: async (slider: { setOpen(open: boolean): void }) => slider.setOpen(true), ReviewerWheel: (props: NonNullable<typeof wheel.props>) => { wheel.props = props; return null; } }));
 vi.mock("./ReplyBubbles", () => ({ ReplyBubble: ({ children }: { children: unknown }) => children }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#888888" });
@@ -24,6 +26,7 @@ vi.mock("../ThemeProvider", () => {
 });
 
 import { OrchestratorQuestionCard, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
+import { CardPickerStage } from "./cardPicker";
 import { cardQuestions, forgetQuestionDraft, questionInChat } from "./orchestratorQuestion";
 import { answerReviewOnce, forgetReviewDraft, forgetStartedReviews, forgetStartedReviewsOf, reviewAnswer, ReviewQuestionContext, startOfferedReviews, type PickedReviewer, type ReviewOffer, type ReviewQuestionActions } from "./reviewQuestion";
 import { AnsweredReview, ReviewQuestionCard } from "./ReviewQuestionCard";
@@ -97,10 +100,9 @@ describe("a review question", () => {
 	const pr = (number: number) => ({ sessionId: `s${number}`, url: `u${number}`, number, title: `Change ${number}`, additions: 10 * number, deletions: number });
 	const offer: ReviewOffer = { projectId: "app", harness: "codex", reviewerHarness: "claude-code", reviewerConfig: { model: "claude-opus-5-6", effort: "high" }, prs: [pr(1), pr(2), pr(3)] };
 	const start = vi.fn(async (..._args: Parameters<ReviewQuestionActions["start"]>) => {});
-	const pickReviewer = vi.fn((..._args: Parameters<ReviewQuestionActions["pickReviewer"]>) => {});
 	const projectConfig = vi.fn(async (): Promise<object> => ({}));
-	const actions: ReviewQuestionActions = { hostId: "a", projectConfig, modelName: async () => "Opus 5.6", pickReviewer, start };
-	const draw = (shownOffer: ReviewOffer = offer) => act(async () => { tree = create(<ReviewQuestionContext.Provider value={actions}><ReviewQuestionCard activity={ask({}, { requestId: "r11" })} offer={shownOffer} onResolve={resolve} /></ReviewQuestionContext.Provider>); });
+	const actions: ReviewQuestionActions = { hostId: "a", projectConfig, modelName: async () => "Opus 5.6", reviewers: async () => [], models: async () => { throw new Error("unread"); }, start };
+	const draw = (shownOffer: ReviewOffer = offer) => act(async () => { tree = create(<ReviewQuestionContext.Provider value={actions}><CardPickerStage raising={{ headerBottom: 0, raise: () => {} }}><ReviewQuestionCard activity={ask({}, { requestId: "r11" })} offer={shownOffer} onResolve={resolve} /></CardPickerStage></ReviewQuestionContext.Provider>); });
 	const reviewer = { harness: "claude-code", agentConfig: { model: "claude-opus-5-6", effort: "high" } };
 	const box = (number: number) => host((props) => props.accessibilityRole === "checkbox" && String(props.accessibilityLabel).includes(`#${number}`));
 	const tick = (number: number) => act(async () => { box(number).props.onPress(); });
@@ -150,13 +152,14 @@ describe("a review question", () => {
 
 	it("starts on the reviewer picked, still picked when the chat is opened again", async () => {
 		await draw();
-		await act(async () => { host((props) => props.testID === "review-reviewer-button").props.onPress(); });
-		const [, picked, onPick] = pickReviewer.mock.calls[0];
-		expect(picked).toEqual({ harness: "claude-code", config: offer.reviewerConfig });
-		await act(async () => tree.unmount());
+		await press("Reviewer, Claude, Opus 5.6, High");
+		expect(row("Reviewer, Claude, Opus 5.6, High").props.accessibilityState.expanded).toBe(true);
+		expect(wheel.props!.picked).toEqual({ harness: "claude-code", config: offer.reviewerConfig });
 		const next: PickedReviewer = { harness: "", config: { effort: "low" } };
+		await act(async () => wheel.props!.onPick(next));
+		expect(row("Reviewer, Codex, Low").props.disabled).toBe(false);
+		await act(async () => tree.unmount());
 		projectConfig.mockResolvedValue({ reviewers: [{ harness: "codex", agentConfig: { model: "gpt-5.5", effort: "high" } }] });
-		onPick(next);
 		await draw();
 		await press("Review all 3");
 		expect(start.mock.calls[0][1]).toEqual({ harness: "codex", agentConfig: { model: "gpt-5.5", effort: "low" } });

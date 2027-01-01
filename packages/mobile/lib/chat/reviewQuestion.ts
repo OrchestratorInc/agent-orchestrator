@@ -1,5 +1,6 @@
 import { createContext } from "react";
-import type { ProjectDetail, ReviewerAgentConfig, ReviewRun } from "../api";
+import type { RankedAgent } from "../agentPicker";
+import type { AgentModelCatalog, ProjectDetail, ReviewerAgentConfig, ReviewRun } from "../api";
 import type { PickedReviewer } from "../reviewerControls";
 import { getSyncItem, removeSyncItem, setSyncItem } from "../syncStorage";
 import type { InputAnswers } from "./orchestratorQuestion";
@@ -29,8 +30,8 @@ export type ReviewQuestionActions = {
 	hostId: string;
 	projectConfig(projectId: string): Promise<NonNullable<ProjectDetail["config"]>>;
 	modelName(projectId: string, harness: string, model: string): Promise<string>;
-	/** Opens the reviewer sheet, which hands back each change as it is made. */
-	pickReviewer(offer: ReviewOffer, picked: PickedReviewer, onPick: (picked: PickedReviewer) => void): void;
+	reviewers(): Promise<RankedAgent[]>;
+	models(projectId: string, harness: string, signal: AbortSignal): Promise<AgentModelCatalog>;
 	start(pr: OfferedPR, reviewer: OfferedReviewer): Promise<void>;
 };
 

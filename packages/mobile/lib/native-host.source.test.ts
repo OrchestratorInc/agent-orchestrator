@@ -25,7 +25,6 @@ const screenHosts = [
 	"lib/files/QueuedComments.tsx",
 	"lib/localProject/LocalProjectForm.tsx",
 	"lib/review-actions-sheet.ios.tsx",
-	"lib/reviewer-choice-sheet.ios.tsx",
 ];
 
 function sources(dir: string): string[] {

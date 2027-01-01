@@ -117,8 +117,8 @@ export function overlayStages(shown: number): { veil: number; content: number } 
  * iOS picks that window as it attaches: the keyboard's once the keys start up,
  * which then rise behind the overlay; the app's, which they cover, before that.
  */
-function whenKeysCome(waitMs: number, attach: (waited: boolean, withKeys: boolean) => void): () => void {
-	if (Platform.OS !== "ios" || keysAreUp() || !keysWereAsked()) {
+function whenKeysCome(awaitKeys: boolean, waitMs: number, attach: (waited: boolean, withKeys: boolean) => void): () => void {
+	if (Platform.OS !== "ios" || !awaitKeys || keysAreUp() || !keysWereAsked()) {
 		attach(false, keysAreUp());
 		return () => {};
 	}
@@ -152,7 +152,7 @@ function whenKeysCome(waitMs: number, attach: (waited: boolean, withKeys: boolea
  * Android, which has no such swipe, skips it rather than hold up the first
  * frame.
  */
-export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KEYS_OVERLAP, veilFall = KEYS_FALL, onDismiss, lift = 0, visible = true, veilRise, fill, children }: {
+export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KEYS_OVERLAP, veilFall = KEYS_FALL, awaitKeys = true, onDismiss, lift = 0, visible = true, veilRise, fill, children }: {
 	/** Where a floating overlay sits in its container; unused over the keyboard. */
 	bottom?: DimensionValue;
 	/** Opens over the keyboard, in a window of its own (see OverKeyboardOverlay). */
@@ -161,6 +161,8 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 	keysOverlap?: number;
 	/** Over the keyboard: how far the veil fades out below the content, over the keys; longer melts it into them. */
 	veilFall?: number;
+	/** Over the keyboard: false for one opened from no field, so no keys are on their way. */
+	awaitKeys?: boolean;
 	/** Over the keyboard: a tap anywhere but on the content, which only puts the overlay away. */
 	onDismiss?: () => void;
 	/** Room left under the content, inside the veil, so the veil still reaches the composer's bottom edge below it. */
@@ -221,7 +223,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 		const keysWait = Math.max(0, (keysDeadline.current ?? 0) - Date.now());
 		if (!overKeyboard || reduceMotion) {
 			shown.value = reduceMotion ? target : withTiming(target, visible ? REVEAL_IN : REVEAL_OUT);
-			if (overKeyboard && visible) return whenKeysCome(keysWait, (_waited, withKeys) => { openedWithKeys.current = withKeys; setWindowUp(true); });
+			if (overKeyboard && visible) return whenKeysCome(awaitKeys, keysWait, (_waited, withKeys) => { openedWithKeys.current = withKeys; setWindowUp(true); });
 			if (overKeyboard) setWindowUp(false);
 			return;
 		}
@@ -238,7 +240,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 		}
 		let frame: number | undefined;
 		let fallback: ReturnType<typeof setTimeout> | undefined;
-		const stopWaiting = whenKeysCome(keysWait, (waited, withKeys) => {
+		const stopWaiting = whenKeysCome(awaitKeys, keysWait, (waited, withKeys) => {
 			openedWithKeys.current = withKeys;
 			// The veil at once: the composer is already moving up with the keys.
 			if (waited) shown.value = VEIL_LEAD;
@@ -252,7 +254,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 			if (frame !== undefined) cancelAnimationFrame(frame);
 			clearTimeout(fallback);
 		};
-	}, [visible, reduceMotion, shown, overKeyboard, reveal, takeWindowDown]);
+	}, [visible, reduceMotion, shown, overKeyboard, awaitKeys, reveal, takeWindowDown]);
 	const dismissed = useRef(onDismiss);
 	dismissed.current = onDismiss;
 	// iOS: the keyboard's window hides with it, taking the overlay off the screen
@@ -284,7 +286,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 	});
 	if (overKeyboard) {
 		return (
-			<OverKeyboardOverlay visible={visible} windowUp={windowUp} onFirstLayout={onContentLayout} onDismiss={onDismiss} fill={fill} veilStyle={veilStyle} contentStyle={contentStyle} keysOverlap={keysOverlap} veilFall={veilFall}>
+			<OverKeyboardOverlay visible={visible} windowUp={windowUp} onFirstLayout={onContentLayout} onDismiss={onDismiss} fill={fill} veilStyle={veilStyle} contentStyle={contentStyle} keysOverlap={keysOverlap} veilRise={veilRise} veilFall={veilFall}>
 				{children}
 			</OverKeyboardOverlay>
 		);
@@ -331,13 +333,14 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
  * gesture handler root, so gestures (the slider's drag) run there on the UI
  * thread as anywhere else.
  */
-function OverKeyboardOverlay({ visible, windowUp, onFirstLayout, onDismiss, fill, veilStyle, contentStyle, keysOverlap, veilFall, children }: {
+function OverKeyboardOverlay({ visible, windowUp, onFirstLayout, onDismiss, fill, veilStyle, contentStyle, keysOverlap, veilRise = KEYS_RISE, veilFall, children }: {
 	visible: boolean;
 	/** The window is up: while visible, and through the fade out after. */
 	windowUp: boolean;
 	/** The overlay is laid out in its window, so its reveal can start. */
 	onFirstLayout: (event: LayoutChangeEvent) => void;
 	keysOverlap: number;
+	veilRise?: number;
 	veilFall: number;
 	onDismiss?: () => void;
 	fill?: boolean;
@@ -396,7 +399,7 @@ function OverKeyboardOverlay({ visible, windowUp, onFirstLayout, onDismiss, fill
 						    reaches down to its foot; a tap on it closes the overlay, and the
 						    keys below it stay the keyboard's to tap. */}
 						<Animated.View pointerEvents="none" style={[styles.veil, veilStyle]}>
-							<EffortSliderVeil rise={KEYS_RISE} fall={veilFall} fallNativeID={Platform.OS === "android" ? FADE_ID : undefined} />
+							<EffortSliderVeil rise={veilRise} fall={veilFall} fallNativeID={Platform.OS === "android" ? FADE_ID : undefined} />
 						</Animated.View>
 						<Animated.View pointerEvents="box-none" style={[styles.content, fill && styles.fill, contentStyle]}>
 							{/* Its touches are its own. The window is native, but a touch in it
@@ -422,7 +425,7 @@ function OverKeyboardOverlay({ visible, windowUp, onFirstLayout, onDismiss, fill
  * above the card rather than inside it. Hidden from screen readers: the card's
  * own control names both.
  */
-export function OverlayHeading({ title, value, valueTestID, ultra = false, hidden = false }: {
+export function OverlayHeading({ title, value, valueTestID, ultra = false, hidden = false, maxFontSizeMultiplier }: {
 	title: string;
 	value: string;
 	valueTestID?: string;
@@ -430,14 +433,15 @@ export function OverlayHeading({ title, value, valueTestID, ultra = false, hidde
 	ultra?: boolean;
 	/** The overlay is hidden, kept mounted: the gradient's sweep waits. */
 	hidden?: boolean;
+	maxFontSizeMultiplier?: number;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={styles.heading} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-			<Text style={styles.title} numberOfLines={1}>{title}</Text>
+			<Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={maxFontSizeMultiplier}>{title}</Text>
 			<AppSymbol name="chevronForward" size={iconSize.xs} color={t.textTertiary} weight="semibold" />
-			{ultra ? <GradientText style={styles.value} testID={valueTestID} paused={hidden}>{value}</GradientText> : <Text style={styles.value} numberOfLines={1} testID={valueTestID}>{value}</Text>}
+			{ultra ? <GradientText style={styles.value} testID={valueTestID} paused={hidden}>{value}</GradientText> : <Text style={styles.value} numberOfLines={1} maxFontSizeMultiplier={maxFontSizeMultiplier} testID={valueTestID}>{value}</Text>}
 		</View>
 	);
 }

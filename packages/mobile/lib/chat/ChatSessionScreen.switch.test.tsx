@@ -164,6 +164,7 @@ vi.mock("./ChatTimeline", async () => {
 	return { ChatTimeline: (props: object) => createElement("ChatTimeline", { ...props, messageActions: useContext(MessageActionsContext) }) };
 });
 // The transcript's one-frame deferral is not under test here.
+vi.mock("./timelineRaise", () => ({ useTimelineRaise: (growth: unknown) => ({ growth, raising: { headerBottom: 0, raise: () => {} } }) }));
 vi.mock("../useAfterPush", () => ({ useAfterPush: () => true }));
 vi.mock("./ProviderSwitchMarker", async () => ({ ProviderSwitchLine: await host("ProviderSwitchLine") }));
 vi.mock("./useChatKeyboard", () => ({

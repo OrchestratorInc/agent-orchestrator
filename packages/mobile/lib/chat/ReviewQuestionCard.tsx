@@ -1,5 +1,5 @@
-import { useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
 import { agentModelDisplayLabel } from "../../../shared/models/agent-model-choices";
 import { withAlpha } from "../../../shared/theme/color";
 import { AgentLogo } from "../AgentLogo";
@@ -14,11 +14,14 @@ import { resolveReviewer } from "../reviewerControls";
 import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { useEffortSliderSwitch, useEffortSliderSwitchOpen, type EffortSliderSwitch } from "../useEffortSlider";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { CardPickerContext } from "./cardPicker";
 import { CARD_WIDTH, CardAction, PickBox, type Resolve } from "./OrchestratorQuestionCard";
 import { questionEnding } from "./orchestratorQuestion";
 import { ReplyBubble } from "./ReplyBubbles";
+import { openReviewerWheel, ReviewerWheel } from "./ReviewerWheel";
 import { answerReviewOnce, forgetReviewDraft, forgetStartedReviews, keepReviewDraft, pendingReviewAnswer, reviewAnswer, reviewDraft, ReviewQuestionContext, startedReviewsOf, startOfferedReviews, type OfferedPR, type OfferedReviewer, type PendingReviewAnswer, type PickedReviewer, type ReviewOffer } from "./reviewQuestion";
 import type { ConversationActivity } from "./types";
 import { agentName } from "./useChatModelWheel";
@@ -92,18 +95,23 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 		haptics.select();
 		setDraft(keepReviewDraft(requestId, { left: draft.left.includes(pr.url) ? draft.left.filter((url) => url !== pr.url) : [...draft.left, pr.url] }));
 	};
-	const pick = () => actions?.pickReviewer(offer, picked, (next) => setDraft(keepReviewDraft(requestId, { picked: next })));
+	const wheel = useEffortSliderSwitch();
+	const card = useRef<ViewInstance>(null);
+	const row = useRef<ViewInstance>(null);
+	const { show } = useContext(CardPickerContext);
+	useEffect(() => { show(project ? <ReviewerWheel wheel={wheel} offer={offer} project={project} picked={picked} onPick={(next) => setDraft(keepReviewDraft(requestId, { picked: next }))} card={card} row={row} /> : null); });
+	useEffect(() => () => show(null), [show]);
 	const review = !several || !chosen.length ? "Review" : chosen.length === offer.prs.length ? `Review all ${chosen.length}` : `Review ${chosen.length}`;
 	return (
 		<ReplyBubble fills widest={CARD_WIDTH}>
-			<View testID="review-question" style={styles.card}>
+			<View ref={card} collapsable={false} testID="review-question" style={styles.card}>
 				<ChatMarkdown text={several ? "Want these reviewed before you merge?" : activity.detail?.message ?? activity.summary} streaming={false} />
 				<View>
 					{offer.prs.map((pr) => several
 						? <PullRequestChoice key={pr.url} pr={pr} picked={chosen.includes(pr)} disabled={Boolean(sending) || isStarted(pr)} onPress={() => toggle(pr)} />
 						: <PullRequestLine key={pr.url} pr={pr} />)}
 				</View>
-				<ReviewerButton projectId={offer.projectId} reviewer={reviewer} loading={reading && Boolean(actions)} disabled={Boolean(sending) || Boolean(started) || !reviewer || !actions} onPress={pick} />
+				<ReviewerButton projectId={offer.projectId} reviewer={reviewer} loading={reading && Boolean(actions)} disabled={Boolean(sending) || Boolean(started) || !reviewer || !actions} wheel={wheel} row={row} />
 				{error ? <Text accessibilityRole="alert" maxFontSizeMultiplier={fontScaleCap.body} style={styles.error}>{error}</Text> : null}
 				<View style={styles.footer}>
 					<CardAction label="No review" disabled={Boolean(sending)} sending={sending === "no"} onPress={() => answer(false)} />
@@ -130,11 +138,12 @@ export function AnsweredReview({ activity, offer, queued = false }: { activity: 
 	);
 }
 
-function ReviewerButton({ projectId, reviewer, loading, disabled, onPress }: { projectId: string; reviewer?: OfferedReviewer; loading: boolean; disabled: boolean; onPress(): void }) {
+function ReviewerButton({ projectId, reviewer, loading, disabled, wheel, row }: { projectId: string; reviewer?: OfferedReviewer; loading: boolean; disabled: boolean; wheel: EffortSliderSwitch; row: RefObject<ViewInstance | null> }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
 	const actions = useContext(ReviewQuestionContext);
+	const open = useEffortSliderSwitchOpen(wheel);
 	const harness = reviewer?.harness;
 	const { model, mode, effort } = reviewer?.agentConfig ?? {};
 	const [named, setNamed] = useState<{ harness: string; model: string; name: string }>();
@@ -148,18 +157,19 @@ function ReviewerButton({ projectId, reviewer, loading, disabled, onPress }: { p
 	const parts = harness ? [agentName(harness), modelName, effort && effortLabel(effort)].filter(Boolean) : ["Reviewer"];
 	return (
 		<Pressable
+			ref={row}
 			testID="review-reviewer-button"
 			accessibilityRole="button"
 			accessibilityLabel={harness ? `Reviewer, ${parts.join(", ")}` : "Reviewer"}
-			accessibilityState={{ disabled, busy: loading }}
+			accessibilityState={{ disabled, busy: loading, expanded: open }}
 			disabled={disabled}
 			android_ripple={feedback.android_ripple}
-			onPress={onPress}
+			onPress={() => void openReviewerWheel(wheel)}
 			style={({ pressed }) => [styles.reviewer, pressed && feedback.pressed]}
 		>
 			{harness ? <AgentLogo harness={harness} size={iconSize.md} /> : null}
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.title, styles.grow, !harness && styles.dim]}>{parts.join(" · ")}</Text>
-			{loading ? <Spinner size={iconSize.sm} color={t.textSecondary} /> : disabled ? null : <AppSymbol name="chevronUpDown" size={iconSize.sm} color={t.textTertiary} />}
+			{loading ? <Spinner size={iconSize.sm} color={t.textSecondary} /> : disabled ? null : <AppSymbol name={open ? "chevronUp" : "chevronUpDown"} size={iconSize.sm} color={t.textTertiary} />}
 		</Pressable>
 	);
 }

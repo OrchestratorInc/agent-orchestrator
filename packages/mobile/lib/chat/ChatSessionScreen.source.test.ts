@@ -216,7 +216,6 @@ describe("the composer and the keyboard", () => {
 			expect(source).toContain("openDeficitMeasured={composerMeasured}");
 			// Lines typed lift the conversation on the UI thread instead of through its padding.
 			expect(source).toContain("fieldGrowth={composerFieldGrowth}");
-			expect(source).toContain("composerGrowth={composerFieldGrowth}");
 			// The conversation opens already padded for it (ChatTimeline's `insetsPending`). A padding
 			// settled before the composer worked out its pill is short, so it does not end the wait:
 			// taken for the padding, the measured one could land with the reveal, and the conversation
@@ -227,6 +226,10 @@ describe("the composer and the keyboard", () => {
 			expect(source).toContain("const known = composerOpens.laidOut(height, composerIsCard.current);\n\t\tif (known !== undefined) {\n\t\t\tsetComposerHeight(known);\n\t\t\tsetComposerPadded(true);\n\t\t}");
 			expect(source).toContain("composerOpens.settledAt(padding);");
 		}
+		expect(cloudScreenSource).toContain("composerGrowth={composerFieldGrowth}");
+		// A review card's picker adds its room to the same growth (useTimelineRaise).
+		expect(screenSource).toContain("useTimelineRaise(composerFieldGrowth,");
+		expect(screenSource).toContain("composerGrowth={timelineRaise.growth}");
 		// Measured once the field row has laid out (or a request card stands in), after the deficit is written.
 		expect(composerSource).toContain("if (openDeficitMeasured && !openDeficitMeasured.value && (!pillShown || pillBase.value > 0)) openDeficitMeasured.value = true;");
 	});

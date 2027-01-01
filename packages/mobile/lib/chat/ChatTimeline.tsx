@@ -114,6 +114,7 @@ import { useContentFloor } from "./contentFloor";
 import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./followGlide";
 import { createSentRoomLift } from "./sentRoomLift";
 import type { CardGlide } from "./cardGlide";
+import { CardPickerContext } from "./cardPicker";
 import { useReducedMotion } from "../useReducedMotion";
 
 /** The jump back to the newest message fades in and out rather than popping. */
@@ -1193,6 +1194,31 @@ function Timeline({
 		setFollowsTail(false);
 		setShowJump(true);
 	}, [setFollowsTail, stopGliding]);
+	const { timeline } = useContext(CardPickerContext);
+	// Android reports a scroll only every 100 ms (`scrollEventThrottle`) and can drop the last one, so the list is
+	// taken to be at its end while it follows, and a rise starts from the very place it was measured at.
+	const raisedFrom = useRef<number | undefined>(undefined);
+	const restsAt = useRef((): number => 0);
+	restsAt.current = () => {
+		if (followsTail.current) return contentEnd(contentHeight.current, viewportHeight.current - (composerGrowth?.value ?? 0), restingTop);
+		return raisedFrom.current ??= glide.position.value;
+	};
+	const listPosition = glide.position;
+	useEffect(() => {
+		timeline.current = {
+			settle: (by) => {
+				const from = restsAt.current();
+				listPosition.value = from;
+				raisedFrom.current = by ? from + by : undefined;
+			},
+			place: (view, then) => {
+				const scroll = listRef.current?.getNativeScrollRef() as (ViewInstance & { getInnerViewRef?(): ViewInstance | null }) | null | undefined;
+				const content = scroll?.getInnerViewRef?.();
+				if (scroll && content) scroll.measureInWindow((_listX, listTop) => view.measureLayout(content, (_x, top, _width, height) => then(listTop + top - restsAt.current(), height), () => {}));
+			},
+		};
+		return () => { timeline.current = undefined; };
+	}, [listPosition, timeline]);
 	// Where the list has to go for a bubble, or nothing when it is in view.
 	const placeOf = (bubble: NonNullable<ReturnType<MessageFinder["find"]>>, placed: (offset: number | undefined) => void) => {
 		const scroll = listRef.current?.getNativeScrollRef() as (ViewInstance & { getInnerViewRef?(): ViewInstance | null }) | null | undefined;
@@ -1797,7 +1823,7 @@ function RoomEnd({ height, onBlank }: { height: number; onBlank(blank: number): 
 }
 
 /**
- * The jump back to the newest message, stepping aside while `hidden` is set.
+ * The jump back to the newest message, stepping aside while `hidden` is set or a card's picker holds the conversation up.
  * It shows only while the composer is closed, so it drops by `drop` from the
  * open composer's height that `bottom` holds, following the pill as it closes.
  * The drop moves the overlay's own edge, not a transform: Android passes a tap
@@ -1811,8 +1837,9 @@ function RoomEnd({ height, onBlank }: { height: number; onBlank(blank: number): 
  */
 function JumpOverlay({ hidden, bottom, drop, rise, onPress }: { hidden?: Flag; bottom: number; drop?: SharedValue<number>; rise?: SharedValue<number>; onPress(): void }) {
 	const composerOpen = useFlagValue(hidden);
+	const raised = useFlagValue(useContext(CardPickerContext).raised);
 	const edge = useAnimatedStyle(() => ({ bottom: Math.max(0, bottom - (drop ? drop.value : 0) + (rise ? rise.value : 0)) }), [bottom, drop, rise]);
-	return composerOpen ? null : <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing pointerEvents="box-none" style={[StyleSheet.absoluteFill, edge]}>
+	return composerOpen || raised ? null : <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing pointerEvents="box-none" style={[StyleSheet.absoluteFill, edge]}>
 		<JumpToLatest onPress={onPress} />
 	</Animated.View>;
 }

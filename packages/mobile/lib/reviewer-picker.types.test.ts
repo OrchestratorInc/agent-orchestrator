@@ -1,3 +1,5 @@
+import { resolveReviewer, type PickedReviewer } from "./reviewerControls";
+import { pickReviewerAgent, pickReviewerEffort, pickReviewerModel, reviewerEfforts, reviewerModels, type ReviewerWheelState } from "./reviewerWheel";
 import { describe, expect, it } from "vitest";
 import type { AgentModelCatalog } from "./api";
 import { reviewerEffortPick, reviewerModelPick, reviewerModelView, type ReviewerModelState } from "./reviewer-picker.types";
@@ -148,5 +150,44 @@ describe("reviewerEffortPick", () => {
 
 	it("clears the session's effort", () => {
 		expect(reviewerEffortPick(state({ saved: { model: "sonnet", effort: "low" } }), "")).toEqual({ model: "sonnet", effort: "" });
+	});
+});
+
+describe("a review card's picker", () => {
+	const models = [
+		{ id: "opus", label: "Opus", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "high" },
+		{ id: "sonnet", label: "Sonnet", efforts: ["low", "medium", "high"], defaultEffort: "high" },
+		{ id: "haiku", label: "Haiku" },
+	];
+	const catalog = (list: object[]) => ({ selectionMode: "model", models: list }) as unknown as AgentModelCatalog;
+	const state: ReviewerWheelState = {
+		picked: { harness: "", config: {} },
+		workerHarness: "codex",
+		project: { reviewers: [{ harness: "claude-code", agentConfig: { model: "sonnet", effort: "medium" } }] },
+		catalogs: { "claude-code": catalog(models), kimchi: catalog([{ id: "k3", label: "K3", isDefault: true }]), crush: undefined },
+	};
+	const after = (picked: PickedReviewer) => ({ ...state, picked });
+	const runs = ({ picked }: ReviewerWheelState) => resolveReviewer(picked, "codex", state.project);
+
+	it("marks only the project's own reviewer as the default", () => {
+		expect(reviewerModels(state, "claude-code")).toEqual({ chosen: "sonnet", items: [{ key: "opus", label: "Opus" }, { key: "sonnet", label: "Sonnet", badge: "Default" }, { key: "haiku", label: "Haiku" }] });
+		expect(reviewerModels(state, "kimchi").items).toEqual([{ key: "k3", label: "K3" }]);
+		expect(reviewerModels(state, "crush")).toEqual({ chosen: "", items: [{ key: "", label: "Use agent model" }] });
+	});
+
+	it("goes back to following the project from another model, effort or agent", () => {
+		const opus = after(pickReviewerModel(state, "claude-code", "opus"));
+		expect(runs(opus)).toEqual({ harness: "claude-code", agentConfig: { model: "opus", effort: "medium" } });
+		const high = after(pickReviewerEffort(state, "high"));
+		expect(runs(high)).toEqual({ harness: "claude-code", agentConfig: { model: "sonnet", effort: "high" } });
+		const kimchi = after(pickReviewerAgent(state, "kimchi"));
+		expect(runs(kimchi)).toEqual({ harness: "kimchi", agentConfig: {} });
+		for (const from of [opus, high, kimchi]) expect(pickReviewerModel(from, "claude-code", "sonnet")).toEqual(state.picked);
+		expect(pickReviewerAgent(kimchi, "claude-code")).toEqual(state.picked);
+	});
+
+	it("offers the levels of the model in force, and none for one without", () => {
+		expect(reviewerEfforts(state).map(({ value, selected }) => [value, selected])).toEqual([["low", false], ["medium", true], ["high", false]]);
+		expect(reviewerEfforts(after(pickReviewerAgent(state, "kimchi")))).toEqual([]);
 	});
 });

@@ -11,7 +11,6 @@
 import { branchId, selectionParams, type FilesBranch, type FilesChanges, type FilesSelection } from "./files/selection";
 import type { MachineAppearance } from "./machineAppearance";
 import type { MachineNameChoice } from "./pairFlow";
-import type { PickedReviewer } from "./reviewerControls";
 
 const handlers = new Map<string, (value: unknown) => void>();
 let seq = 0;
@@ -111,20 +110,6 @@ export function orchestratorSetupSheetRoute(opts: { projectId: string; hostId: s
 	return {
 		pathname: "/sheets/orchestrator-setup" as const,
 		params: { resultKey: parkSheetResult(opts.onDone), projectId: opts.projectId, hostId: opts.hostId, name: opts.name, color: opts.color },
-	};
-}
-
-/** Who reviews the pull requests a chat's question offers; each change is handed back as it is made. */
-export function reviewerSheetRoute(opts: { hostId: string; projectId: string; workerHarness: string; picked: PickedReviewer; onSelect: (picked: PickedReviewer) => void }) {
-	return {
-		pathname: "/sheets/reviewer" as const,
-		params: {
-			resultKey: parkSheetResult(opts.onSelect),
-			hostId: opts.hostId,
-			projectId: opts.projectId,
-			workerHarness: opts.workerHarness,
-			picked: JSON.stringify(opts.picked),
-		},
 	};
 }
 
