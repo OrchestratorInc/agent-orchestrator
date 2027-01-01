@@ -1432,13 +1432,12 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, err
 		}
 	}
-	var liveRows ConversationRows
+	// Reattaching to an existing host needs ownership and outstanding questions.
+	// The transcript can be much larger than the startup check can read in time.
+	var liveTurns []domain.ConversationTurn
+	var openQuestions []domain.ConversationActivity
 	if liveReconnect {
-		if s.reader == nil {
-			_ = cleanupUnpublishedConversation(conv, false)
-			return nil, errors.Errorf("%w: durable conversation snapshot is unavailable", ports.ErrChatRecoveryInconclusive)
-		}
-		liveRows, err = s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+		liveTurns, openQuestions, err = s.store.LoadLiveReconnectState(ctx, conversation.ID, activeBranch)
 		if err != nil {
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, errors.Errorf("%w: load live conversation before reconnect: %w", ports.ErrChatRecoveryInconclusive, err)
@@ -1494,7 +1493,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// A provider may have accepted a prompt before its ID could be bound.
 		// Its replayed events will be adopted separately; leave bound live work
 		// and queued intake intact while closing the unbound visible spinner.
-		for _, turn := range liveRows.Turns {
+		for _, turn := range liveTurns {
 			if turn.State != domain.TurnStateRunning || turn.ProviderTurnID != "" || turn.RolledBackAt != nil {
 				continue
 			}
@@ -1577,8 +1576,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, errors.Errorf("settle uncertain queued batch: %w", err)
 		}
-		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
-		controller.restoreAskQuestions(liveRows.Activities)
+		providerTurnID := controller.restoreLiveTurnOwnership(liveTurns)
+		controller.restoreAskQuestions(openQuestions)
 		s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
@@ -3336,19 +3335,12 @@ func (s *Service) everyTurnRolledBack(ctx context.Context, conversationID string
 func (s *Service) branchUnanswered(ctx context.Context, session domain.SessionID, conversationID string, branch domain.ConversationBranch) bool {
 	switchBranch := branch.Strategy == domain.ConversationBranchStrategyApproximateContext && branch.HandoffNote != ""
 	ownBoundary := branch.ParentBranchID != "" && branch.SessionID == session
-	if s.reader == nil || !switchBranch && !ownBoundary {
+	if !switchBranch && !ownBoundary {
 		return false
 	}
-	rows, err := s.reader.LoadConversationSnapshot(ctx, conversationID)
-	if err != nil {
-		return false
-	}
-	for _, turn := range rows.Turns {
-		if turn.BranchID == branch.ID {
-			return false
-		}
-	}
-	return true
+	// As before, only a successful read can justify starting fresh.
+	answered, err := s.store.HasConversationBranchTurn(ctx, conversationID, branch.ID)
+	return err == nil && !answered
 }
 
 // PrewarmChat runs PreflightChat's capability probe in the background so a
