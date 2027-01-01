@@ -163,6 +163,7 @@ export const aoBridge: AoBridge =
 			},
 		},
 		artifactMedia: { save: async () => null },
+		slides: { exportPdf: async () => false },
 		// Outside the desktop app a made link is remembered for this page only.
 		sessionShareUrls: (() => {
 			const urls = new Map<string, string>();

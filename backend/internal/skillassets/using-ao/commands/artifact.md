@@ -138,6 +138,10 @@ ao artifact share proof/index.html
   run it after each change you want the link to show. Once the user has made
   the link public or shared it with someone, `share` refuses (exit 5): only the
   user can change that link, from the app. Tell them the file changed.
+- While the More Artifacts preview is on, slides (`.slides.html`) and sheets
+  (`.sheet.html`) can't be published, except from a Cloud session: `share`
+  refuses them (exit 5). When it does, do not publish a copy under another name;
+  tell the user. `unshare` still works for one published earlier.
 - `unshare` unpublishes the link: it stops opening at once. It takes the link's
   `shareId` in place of the path, also once the session is deleted.
 - `ao session delete <id> --delete-artifacts` unpublishes the session's links

@@ -26,6 +26,7 @@ const MAX_HELD_BYTES = 256 * 1024 * 1024;
 const MAX_DECODE_CHARS = 24 * 1024 * 1024;
 
 type Entry = {
+	id: string;
 	url: string;
 	bytes: number;
 	users: number;
@@ -38,6 +39,7 @@ type Entry = {
 };
 
 const entries = new Map<string, Entry>();
+let nextEntryId = 0;
 
 /**
  * A scoped entry belongs to one session's tiles. A new chat's files are named
@@ -120,7 +122,7 @@ export function rememberSentAttachments(sources: readonly SentAttachmentSource[]
 			entries.set(key, shared);
 			continue;
 		}
-		const entry: Entry = { url: URL.createObjectURL(blob), bytes: blob.size || source.bytes, users: 0, retired: false, keys: new Set([key]), blob };
+		const entry: Entry = { id: `sent-attachment-${++nextEntryId}`, url: URL.createObjectURL(blob), bytes: blob.size || source.bytes, users: 0, retired: false, keys: new Set([key]), blob };
 		entry.timer = setTimeout(() => retire(entry), HANDOUT_MS);
 		entries.set(key, entry);
 	}
@@ -146,6 +148,15 @@ function liveEntry(path: string | undefined, scope?: string): { key: string; url
 /** The local copy of a staged file, while one is handed out: this session's own first, then a shared one. */
 export function sentAttachmentPreview(path: string | undefined, scope?: string): string | undefined {
 	return liveEntry(path, scope)?.url;
+}
+
+/** The local copy this tile draws, the same under a file's upload placeholder and its staged path, so the tile keeps its node when its message names the staged file. */
+export function sentAttachmentIdentity(path: string, scope?: string): string | undefined {
+	for (const key of scope === undefined ? [path] : [entryKey(path, scope), path]) {
+		const entry = entries.get(key);
+		if (entry) return entry.id;
+	}
+	return undefined;
 }
 
 /** Count a tile as showing this URL; undefined when the URL is no longer live. */

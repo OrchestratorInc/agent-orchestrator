@@ -1,5 +1,7 @@
-import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn } from "../../types/conversation";
+import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn, type QuickReply } from "../../types/conversation";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
+import { followsReaction, isReactionSteer } from "../../../../../packages/shared/chat/reaction";
+import { mcpToolName } from "../../../../../packages/shared/chat/mcp-tool";
 import { botEras, withoutTag } from "../../lib/bot-chat";
 import { automationOf } from "./AutomationMessage";
 import { isPullRequestWatch } from "../../../../../packages/shared/chat/pull-request-automation";
@@ -23,7 +25,7 @@ export const turnUpdates = (items: readonly ConversationItem[], carried: Readonl
 
 const isYours = (item: ConversationItem) =>
 	isUserQueuePrompt(item) || relayedVia(item) !== null ||
-	(item.kind === "activity" && ((isSteer(item) && !item.detail?.senderSessionId) || item.activityKind === "approval" || item.activityKind === "user_input"));
+	(item.kind === "activity" && ((isSteer(item) && !isReactionSteer(item.detail) && !item.detail?.senderSessionId) || item.activityKind === "approval" || item.activityKind === "user_input"));
 
 /**
  * Whether a turn the orchestrator settled stays in view or folds into the
@@ -96,7 +98,9 @@ export function drawnText(item: ConversationItem): string | undefined {
 function withoutRepeatedQuestion(items: readonly ConversationItem[], answered: boolean): readonly ConversationItem[] {
 	const joined = answered || items.some((item) => (item.kind === "activity" && isSteer(item) && item.detail?.authoredByUser) || isHumanSteer(item));
 	const asked = joined ? undefined : openQuestionAt(items);
-	return asked === undefined ? items : items.filter((item) => item.sequence < asked || !isSpoken(item));
+	if (asked === undefined) return items;
+	const reaction = items.find((item): item is ConversationActivity => isReaction(item) && item.sequence > asked);
+	return items.filter((item) => item.sequence < asked || (reaction && followsReaction(item, reaction)) || !isSpoken(item));
 }
 
 /** A mentioned bot's notices that a later one replaced: only the newest shows, and its answer or failure replaces them all. */
@@ -166,6 +170,13 @@ const isSubagentResults = (item: ConversationItem | undefined) =>
 
 const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
 
+/** How the coding agents record a call of suggest_replies, as `quickreply.CallSummaries` lists them. */
+const OFFERS_REPLIES = /^(?:Called ao\/|Run mcp_ao_|mcp__ao__|ao(?:: |\/|\.|__?))?suggest_replies$/;
+
+/** suggest_replies only decorates the reply, so one called after it does not make that reply narration. */
+const isWorkStep = (item: ConversationItem) =>
+	item.kind === "activity" && WORK_STEPS.has(item.activityKind) && !(item.activityKind === "mcp_tool" && (mcpToolName(item).tool === "suggest_replies" || OFFERS_REPLIES.test(item.summary.trim())));
+
 /**
  * The turns AO opened, read from a chat's items before any view drops their
  * opening message: a bot chat hides AO's prompts, which would otherwise make a
@@ -184,7 +195,7 @@ export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "item
 	const eras = botEras(items, orchestratorModeMarker, v2);
 	for (const [index, item] of items.entries()) {
 		if (!item.turnId) continue;
-		if (item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
+		if (isWorkStep(item)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
 		if (item.kind === "message" && item.role === "assistant" && item.text.trim() && !isDigestReply(item) && !isPlaceholderReply(item)) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
 		if (seen.has(item.turnId)) continue;
 		seen.add(item.turnId);
@@ -199,9 +210,14 @@ export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "item
 	return daemon;
 }
 
-/** A message the user sent into a running turn, not another session's or a service's steer. */
-export const isHumanSteer = (item: ConversationItem): item is ConversationActivity =>
+/** Anything the user sent into a running turn, a reaction too: proof that it was delivered. */
+export const isDeliveredSteer = (item: ConversationItem): item is ConversationActivity =>
 	item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && (item.detail?.origin ?? "human") === "human";
+
+/** A message the user wrote into a running turn, not a reaction or another session's or a service's steer. */
+export const isHumanSteer = (item: ConversationItem): item is ConversationActivity => isDeliveredSteer(item) && !isReactionSteer(item.detail);
+
+const isReaction = (item: ConversationItem): item is ConversationActivity => isDeliveredSteer(item) && isReactionSteer(item.detail);
 
 const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
 
@@ -210,6 +226,38 @@ const isTold = (item: ConversationItem) => isOrchestratorMessage(item) && !isPla
 /** A reply or tell with something in it for the user. */
 const saysSomething = (item: ConversationItem) =>
 	(isSpoken(item) && !isDigestReply(item) && !isPlaceholderReply(item)) || isTold(item);
+
+export type OfferedReplies = { turnId: string; messageId: string; replies: readonly QuickReply[] };
+
+/**
+ * The quick replies the user can still pick: those of the last turn that offered any and said something, under the last
+ * thing it said, while nothing was said to the user since and they have written nothing. Work, a message that came
+ * into the turn or a question it went on from after the offer may have led it to another question, so the replies are
+ * gone then.
+ */
+export function offeredReplies({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">, daemonTurns: ReadonlySet<string>): OfferedReplies | undefined {
+	const facts = turnFacts(turns);
+	const ofTurn = (turnId: string) => shownWakeItems(items.filter((item) => item.turnId === turnId), turns.find((entry) => entry.id === turnId), daemonTurns, false, facts);
+	const wrote = (item: ConversationItem) => isUserQueuePrompt(item) || isHumanSteer(item) || isAnsweredQuestion(item);
+	for (let at = turns.length - 1; at >= 0; at -= 1) {
+		const turn = turns[at]!;
+		if (!turn.quickReplies || turn.rolledBack || (turn.state !== "completed" && turn.state !== "recovered")) continue;
+		const { replies, sequence } = turn.quickReplies;
+		const later = new Set(turns.slice(at + 1).map((entry) => entry.id));
+		if (items.some((item) => wrote(item) && (item.sequence > sequence || (item.turnId !== undefined && later.has(item.turnId))))) return undefined;
+		const said = ofTurn(turn.id).findLast(saysSomething);
+		if (!said) continue;
+		if (said.kind === "activity" && said.detail?.orchestratorMessage?.kind !== "tell") return undefined;
+		if (items.some((item) => item.turnId === turn.id && item.sequence > sequence && (isWorkStep(item) || isSteer(item)))) return undefined;
+		const spoken = items.filter((item) => item.turnId === turn.id && item.sequence > sequence && isSpoken(item) && saysSomething(item)) as ConversationMessage[];
+		if (spoken.slice(0, -1).some((message) => asksUser(message.text.trim()))) return undefined;
+		const since = items.filter((item) => item.sequence > said.sequence && item.turnId !== turn.id);
+		const spokeSince = since.some((item) => !item.turnId && saysSomething(item)) ||
+			[...new Set(since.flatMap((item) => item.turnId ?? []))].some((turnId) => ofTurn(turnId).some((item) => item.sequence > said.sequence && saysSomething(item)));
+		return spokeSince ? undefined : { turnId: turn.id, messageId: said.id, replies };
+	}
+	return undefined;
+}
 
 /** A question card the user answered, rather than skipped or let lapse. */
 const isAnsweredQuestion = (item: ConversationItem) =>
@@ -246,7 +294,8 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
 	const from = steer.sequence;
 	const answered = items.some((item) => item.sequence > from && ((isSpoken(item) && !isPlaceholderReply(item)) || isTold(item)));
 	const kept = outcome && said.some(typed) && !answered ? said.findLast(isSpoken) : undefined;
-	return said.filter((item) => item === kept || item.sequence > from || !isSpoken(item));
+	const reaction = said.find((item): item is ConversationActivity => isReaction(item) && item.sequence < from);
+	return said.filter((item) => item === kept || item.sequence > from || (reaction && followsReaction(item, reaction)) || !isSpoken(item));
 }
 
 /**
@@ -255,7 +304,7 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
  * orchestrator's own reply text in a wake never shows: what reaches the user
  * passes through its outcome. An approval, a question or a turn that failed on
  * the user's account still shows whole, less what its tell repeats of its reply.
- * One the user's message joined shows what it says from that message on.
+ * One the user's message joined shows what it says from that message on; one only a reaction joined, just the words after it.
  * A reply tagged for the digest or as silent never shows, whoever opened its turn, nor does any tag.
  * A reply or tell that is only an ellipsis shows only as the whole answer in a turn the user wrote.
  * `answered`: the user answered a question while the turn ran, which the items may leave out.
@@ -266,8 +315,10 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const said = visible.length === items.length && visible.every((item, index) => item === items[index]) ? items : visible;
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
-	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return said.filter(isOrchestratorMessage);
-	const answer = fromUserSteer(withoutRepeatedQuestion(said, answered), items, outcome);
+	const own = said.some(isYours) || Boolean(outcome && accountFailure(outcome));
+	const reaction = said.find(isReaction);
+	const answer = own ? fromUserSteer(withoutRepeatedQuestion(said, answered), items, outcome)
+		: said.filter((item) => isOrchestratorMessage(item) || (reaction && isSpoken(item) && followsReaction(item, reaction)));
 	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;
