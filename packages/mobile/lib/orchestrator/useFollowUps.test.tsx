@@ -53,6 +53,17 @@ it("keeps one that could not be removed, and reads the list again", async () => 
 	expect(shown.list?.map(({ id }) => id)).toEqual(["b"]);
 });
 
+it("keeps the list and says so when a later read fails, until one works", async () => {
+	await show();
+	listFollowUps.mockRejectedValueOnce(new Error("Your machine is busy."));
+	await show({ revision: "turn-2" });
+	expect(shown.list).toHaveLength(2);
+	expect(shown.error).toBeTruthy();
+	await act(async () => shown.read());
+	expect(shown.list).toHaveLength(2);
+	expect(shown.error).toBeUndefined();
+});
+
 it("offers no removal to someone who can't change it, and reads nothing where they aren't offered", async () => {
 	await show({ readOnly: true });
 	expect(shown.list).toHaveLength(2);

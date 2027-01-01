@@ -26,8 +26,8 @@ export function OrchestratorFollowUps({ backend, projectId, sessions, revision, 
 	const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
 	const [error, setError] = useState<string>();
 	const open = followUps.list?.filter((followUp) => followUp.status === "open") ?? [];
-	if (followUps.error) return <InlineBanner tone="muted" icon="history" title="Couldn't load reminders and watches" body={followUps.error} action="Retry" onPress={followUps.read} accessibilityRole="alert" />;
-	if (!open.length) return null;
+	const failed = followUps.error ? <InlineBanner tone="muted" icon="history" title="Couldn't load reminders and watches" body={followUps.error} action="Retry" onPress={followUps.read} accessibilityRole="alert" /> : null;
+	if (!open.length) return failed;
 	const remove = async (id: string) => {
 		setError(undefined);
 		setRemoving((current) => new Set(current).add(id));
@@ -44,6 +44,7 @@ export function OrchestratorFollowUps({ backend, projectId, sessions, revision, 
 	return (
 		<>
 			<Text style={styles.section}>Reminders & watches</Text>
+			{failed}
 			{open.map((followUp) => {
 				const { name, detail } = followUpRow(followUp, sessions.find((session) => session.id === followUp.workerSessionId)?.displayName ?? undefined);
 				const busy = removing.has(followUp.id);

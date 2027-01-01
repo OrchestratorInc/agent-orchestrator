@@ -84,7 +84,7 @@ export default function OrchestratorDetailsScreen() {
 					projects={host.projects}
 					sessions={host.sessions}
 					workers={workers}
-					chatRevision={link && `${link.status}|${link.replyAt ?? ""}`}
+					chatRevision={link && `${link.status}|${link.replyAt ?? link.updatedAt ?? ""}`}
 					readOnly={inCloud && !canManageCloudOrchestrator(cloudProjects.find((item) => item.id === projectId), org?.role)}
 					onSaved={() => void (inCloud ? refreshProjects() : refreshHost(host.hostId))}
 					onOpenChat={() => void openChat()}

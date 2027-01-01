@@ -6,7 +6,7 @@ import type { FollowUp } from "./followUps";
 export type FollowUps = {
 	/** Undefined until read. */
 	list?: readonly FollowUp[];
-	/** Why it could not be read, when nothing was read before. */
+	/** Why the last read failed; what was read before stays in `list`. */
 	error?: string;
 	read(): void;
 	/** Rejects with words to show when it could not be removed. */
@@ -38,8 +38,7 @@ export function useFollowUps({ backend, projectId, active, revision, readOnly = 
 		let current = true;
 		list(projectId)
 			.then((next) => { if (current) setRead((before) => before?.of === projectId && !before.error && JSON.stringify(before.list) === JSON.stringify(next) ? before : { of: projectId, list: next }); })
-			// What was read before still stands.
-			.catch((cause) => { if (current) setRead((before) => (before?.of === projectId && before.list ? before : { of: projectId, error: userFacingError(cause) })); });
+			.catch((cause) => { if (current) setRead((before) => ({ of: projectId, list: before?.of === projectId ? before.list : undefined, error: userFacingError(cause) })); });
 		return () => { current = false; };
 	}, [active, asked, offered, projectId, revision]);
 	const again = useCallback(() => setAsked((count) => count + 1), []);

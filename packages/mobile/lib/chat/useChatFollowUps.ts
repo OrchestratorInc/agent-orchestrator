@@ -16,7 +16,11 @@ export function useChatFollowUps({ backend, projectId, hostId, turns, active, re
 	readOnly?: boolean;
 }): ChatFollowUps {
 	const router = useRouter();
-	const ended = turns?.findLast((turn) => turn.state !== "running" && turn.state !== "queued")?.id;
+	const ended = useMemo(() => {
+		const done = turns?.filter((turn) => turn.state !== "running" && turn.state !== "queued") ?? [];
+		// A prompt deleted from the queue stays last, so the last turn alone would miss the running one ending.
+		return `${done.at(-1)?.id ?? ""}|${done.reduce((latest, turn) => Math.max(latest, Date.parse(turn.completedAt ?? "") || 0), 0)}`;
+	}, [turns]);
 	const followUps = useFollowUps({ backend, projectId, active: active && turns !== undefined, revision: ended, readOnly });
 	return useMemo(() => ({
 		...followUps,
