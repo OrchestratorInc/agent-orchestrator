@@ -62,6 +62,9 @@ describe("sheet files", () => {
 		expect(keeps(sheet(head, ["New", "1", ""], gap, food), 2, 2)).toBe(false);
 		expect(keeps(sheet(...[head, rent, gap, food].map(([item, ...rest]) => [item!, "", ...rest])), 1, 2)).toBe(false);
 		expect(keeps(before.replace("Budget", "Plan"), 1, 2)).toBe(false);
+		const twins = (now: string) => keepsPlaces(sheet(head, rent, rent, food), now, edit(2, 2, undefined, { input: "x" }).cells);
+		expect(twins(sheet(head, rent, rent, rent, food))).toBe(false);
+		expect(twins(sheet(head, rent, rent, food, rent))).toBe(true);
 	});
 
 	it("reads back whatever was typed, also past the last row", () => {

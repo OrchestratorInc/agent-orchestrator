@@ -66,7 +66,7 @@ describe("a change made on a page older than the file", () => {
 		expect(applyArtifactTextChanges(newer, [change], true)).toBeNull();
 	});
 
-	it("fills an empty box only while the file has as many of its elements as the page", () => {
+	it("fills an empty box only while the file shows it is the same one", () => {
 		const older = deck("<p></p>", "<p></p>");
 		const target = { path: "body>section:2>p:1", tag: "p" };
 		// A slide with an empty box added in front: the path now reaches the other box.
@@ -75,6 +75,10 @@ describe("a change made on a page older than the file", () => {
 		expect(fillSourceElement(shifted, target, "Hi", older)).toBeNull();
 		const elsewhere = `${older}<!-- the agent wrote here -->`;
 		expect(fillSourceElement(elsewhere, target, "Hi", older)).toBe(elsewhere.replace("</section><section><p></p>", "</section><section><p>Hi</p>"));
+		const pair = deck("<h1>A</h1><p></p>", "<h1>B</h1><p></p>");
+		expect(fillSourceElement(deck("<h1>B</h1><p></p>", "<h1>A</h1><p></p>"), target, "Hi", pair)).toBeNull();
+		const retitled = deck("<h1>A</h1><p></p>", "<h1>B2</h1><p></p>");
+		expect(fillSourceElement(retitled, target, "Hi", pair)).toBe(retitled.replace("B2</h1><p></p>", "B2</h1><p>Hi</p>"));
 	});
 });
 

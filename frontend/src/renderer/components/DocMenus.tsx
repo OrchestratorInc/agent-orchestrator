@@ -15,7 +15,7 @@ import type { Command, EditorState } from "prosemirror-state";
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, deleteColumn, deleteRow, deleteTable, isInTable } from "prosemirror-tables";
 import { AlertCircle, AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ban, Copy, GripVertical, Image, Info, Lightbulb, Minus, MoreHorizontal, Pencil, Plus, Repeat, Sigma, Table2, TextAlignCenter, TextAlignEnd, TextAlignStart, Trash2, Workflow, type AppIcon } from "@/components/app-icons";
 import { canonicalLanguage } from "../lib/code-highlight";
-import { addBelow, alignColumn, calloutCommand, deleteBlock, duplicateBlock, inOrder, insertBlock, insertImage, listCommand, moveCommand, newRule, newTable, selectBlock, styleCommand, writePart } from "../lib/doc-commands";
+import { addBelow, alignColumn, calloutCommand, deleteBlock, duplicateBlock, inOrder, insertBlock, insertImage, listCommand, moveCommand, newRule, newTable, placeOfPart, selectBlock, styleCommand, writePart } from "../lib/doc-commands";
 import type { DocPart } from "../lib/doc-node-views";
 import { CALLOUTS, calloutOf, docSchema, type Callout } from "../lib/doc-schema";
 import { askSource, type SourceKind } from "../lib/doc-typing";
@@ -131,9 +131,7 @@ function BlockHandle({ editor, onEdit, onRun }: MenuProps & { onEdit: (node: Nod
 	const toEdit = useRef<Node | null>(null);
 	/** The block may have moved since, when the agent wrote above it. */
 	const on = (block: { node: Node; pos: number }, command: (at: number) => Command) => {
-		const { doc } = editor.view.state;
-		let at = doc.nodeAt(block.pos)?.eq(block.node) ? block.pos : -1;
-		if (at < 0) doc.descendants((node, pos) => { if (at < 0 && node === block.node) at = pos; });
+		const at = placeOfPart(editor.view.state.doc, block.node, block.pos);
 		if (at >= 0) onRun(command(at));
 	};
 	const node = menu?.node;
@@ -423,7 +421,7 @@ function sourceOf({ kind, node }: SourceEdit): { kind: SourceEdit["kind"]; text:
 const SAMPLES: Partial<Record<SourceEdit["kind"], string>> = { diagram: "graph LR\n  A --> B", formula: "E = mc^2" };
 
 /** Writes the source of what the document only draws: a diagram, a formula, a picture, a piece of HTML. */
-export function SourceEditor({ draw, edit, onClose, onRun }: { draw: (markdown: string) => ReactNode; edit: SourceEdit; onClose: () => void; onRun: Run }) {
+export function SourceEditor({ draw, edit, onClose, onGone, onRun }: { draw: (markdown: string) => ReactNode; edit: SourceEdit; onClose: () => void; onGone: (node: Node) => boolean; onRun: Run }) {
 	const { t } = useTranslation();
 	const { node } = edit;
 	const picture = edit.kind === "image" || node?.type === docSchema.nodes.image;
@@ -436,7 +434,7 @@ export function SourceEditor({ draw, edit, onClose, onRun }: { draw: (markdown: 
 	const usable = address !== "" && (!picture || !/^(data|blob|javascript):/i.test(address));
 	const submit = (event?: FormEvent) => {
 		event?.preventDefault();
-		if (!usable) return;
+		if (!usable || (node && onGone(node))) return;
 		onClose();
 		onRun(picture ? insertImage({ src: address, alt: alt.trim(), title: (node?.attrs.title as string | null | undefined) ?? null }, node) : writePart(node, source.written(text)));
 	};

@@ -16,7 +16,7 @@ import { Pencil } from "@/components/app-icons";
 import { useMarkdownFontsReady } from "../hooks/useMarkdownFontsReady";
 import { useArtifactPageEdits, type ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { aoBridge } from "../lib/bridge";
-import { docPlugins } from "../lib/doc-commands";
+import { docPlugins, placeOfPart } from "../lib/doc-commands";
 import { readDoc, type DocFile } from "../lib/doc-file";
 import { docNodeViews, type DocPart } from "../lib/doc-node-views";
 import { pastedMarkdown, pastedText } from "../lib/doc-paste";
@@ -389,7 +389,11 @@ function DocEditor({ content, draw, edits, onUnsaved, onWriting, settle }: {
 							setSourceEdit({ kind: "part", node, anchor: anchorAt(editor.view, at) });
 						}} onRun={run} state={state} />
 						<DocTools onRun={run} state={state} />
-						{sourceEdit ? <SourceEditor draw={(markdown) => <Drawn draw={drawn.draw} markdown={markdown} />} edit={sourceEdit} onClose={() => setSourceEdit(null)} onRun={run} /> : null}
+						{sourceEdit ? <SourceEditor draw={(markdown) => <Drawn draw={drawn.draw} markdown={markdown} />} edit={sourceEdit} onClose={() => setSourceEdit(null)} onGone={(node) => {
+							const gone = placeOfPart(editor.view.state.doc, node) < 0;
+							if (gone) toast(t("artifacts.editText.failed"), t("artifacts.docs.notSavedDetail"));
+							return gone;
+						}} onRun={run} /> : null}
 					</>
 				) : null}
 			</div>

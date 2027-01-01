@@ -57,7 +57,7 @@ export function fillCells(tab: SheetTab, from: CellRange, to: CellRange): CellWr
 }
 
 /** Cells copied inside the app, with the text the clipboard was given for them. */
-export type SheetClip = { tab: string; range: CellRange; cells: (SheetCell | undefined)[][]; cut: boolean; text: string };
+export type SheetClip = { tab: string; range: CellRange; cells: (SheetCell | undefined)[][]; from: SheetTab; cut: boolean; text: string };
 
 const heightOf = ({ top, bottom }: CellRange) => bottom - top + 1;
 const widthOf = ({ left, right }: CellRange) => right - left + 1;

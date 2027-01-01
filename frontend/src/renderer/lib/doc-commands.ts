@@ -194,15 +194,16 @@ export function insertBlock(node: Node): Command {
 	};
 }
 
-/** Where `part` is: the node itself, for another may read the same, or one that does when it was made anew. */
-function placeOfPart(doc: Node, part: Node | null): number {
-	let equal = -1;
+/** Where `part` is now, or -1: the node itself, for another may read the same. Made anew, only one still at `place` with no other like it. */
+export function placeOfPart(doc: Node, part: Node | null, place?: number): number {
+	const equal: number[] = [];
 	let same = -1;
 	if (part) doc.descendants((node, pos) => {
-		if (node === part) same = pos;
-		else if (equal < 0 && node.eq(part)) equal = pos;
+		if (node === part) {
+			if (same < 0 || same !== place) same = pos;
+		} else if (node.eq(part)) equal.push(pos);
 	});
-	return same < 0 ? equal : same;
+	return same < 0 && equal.length === 1 && equal[0] === place ? place : same;
 }
 
 /** Puts what `markdown` says in place of the part at `at`, or in a new block when there is none. */
@@ -216,6 +217,7 @@ export function writePart(part: Node | null, markdown: string): Command {
 		const around = inline ? part!.marks : [];
 		const content = made.map((each) => Node.fromJSON(docSchema, each)).map((node) => node.mark(around.reduce((set, mark) => mark.addToSet(set), node.marks)));
 		const at = placeOfPart(state.doc, part);
+		if (part && at < 0) return false;
 		if (at < 0) return insertBlock(content[0]!)(state, dispatch);
 		dispatch?.(state.tr.replaceWith(at, at + part!.nodeSize, content).scrollIntoView());
 		return true;
@@ -226,6 +228,7 @@ export function insertImage(image: { src: string; alt: string; title?: string | 
 	return (state, dispatch) => {
 		const node = type("image").create(image, null, part?.marks);
 		const at = placeOfPart(state.doc, part);
+		if (part && at < 0) return false;
 		if (at < 0 && !state.selection.$from.parent.inlineContent) return insertBlock(type("paragraph").create(null, node))(state, dispatch);
 		dispatch?.((at < 0 ? state.tr.replaceSelectionWith(node) : state.tr.replaceWith(at, at + part!.nodeSize, node)).scrollIntoView());
 		return true;

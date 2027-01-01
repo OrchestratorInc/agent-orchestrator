@@ -56,8 +56,13 @@ function mergeChildren(base: readonly Node[], mine: readonly Node[], start: numb
 			merge.edits.push({ from: positions[index]!, to: positions[index + hunk.to - hunk.from]!, content: closed(theirs.slice(hunk.start, hunk.end)) });
 			continue;
 		}
-		const known = new Set([...baseKeys.slice(hunk.from, hunk.to), ...rivals.flatMap((each) => mineKeys.slice(each.start, each.end))]);
-		const added = theirs.slice(hunk.start, hunk.end).filter((_node, i) => !known.has(theirKeys[hunk.start + i]!));
+		// Each one known stands for one of theirs: a second that reads the same is new.
+		const known = [baseKeys.slice(hunk.from, hunk.to), rivals.flatMap((each) => mineKeys.slice(each.start, each.end))];
+		const added = theirs.slice(hunk.start, hunk.end).filter((_node, i) => {
+			const places = known.map((keys) => keys.indexOf(theirKeys[hunk.start + i]!));
+			places.forEach((place, side) => { if (place >= 0) known[side]!.splice(place, 1); });
+			return places.every((place) => place < 0);
+		});
 		for (let at = hunk.from; at < hunk.to; at += 1) {
 			if (rivals.some((each) => at >= each.from && at < each.to)) continue;
 			const index = mineIndex(at);

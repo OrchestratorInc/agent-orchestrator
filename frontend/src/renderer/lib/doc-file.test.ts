@@ -3,7 +3,7 @@ import { history, undo } from "prosemirror-history";
 import { EditorState, type Plugin, type Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { describe, expect, it } from "vitest";
-import { insertImage, writePart } from "./doc-commands";
+import { insertImage, placeOfPart, writePart } from "./doc-commands";
 import { childrenOf, placeOf, readDoc, type DocFile } from "./doc-file";
 import { mergeDoc } from "./doc-merge";
 import { docSchema } from "./doc-schema";
@@ -199,6 +199,21 @@ describe("the box for a part's source", () => {
 		expect(change("![a](p.png)\n\n![a](p.png)\n", 1, (part) => insertImage({ src: "q.png", alt: "a" }, part))).toBe("![a](p.png)\n\n![a](q.png)\n");
 	});
 
+	it("leaves another copy alone when its own is gone", () => {
+		const { state } = open("![a](p.png)\n\n![a](p.png)\n");
+		const { state: after } = open("![a](p.png)\n\n![a](q.png)\n");
+		const part = state.doc.child(1).child(0);
+		expect(insertImage({ src: "r.png", alt: "a" }, part)(after)).toBe(false);
+		expect(placeOfPart(after.doc, part)).toBe(-1);
+	});
+
+	it("finds a block by itself before one that reads the same where it was", () => {
+		const { state } = open("a\n\nq\n\nb\n\nq\n\nc\n");
+		const moved = state.apply(state.tr.insert(0, docSchema.nodes.paragraph!.create(null, docSchema.text("xxxx"))));
+		expect(moved.doc.nodeAt(9)!.eq(state.doc.child(3))).toBe(true);
+		expect(placeOfPart(moved.doc, state.doc.child(3), 9)).toBe(15);
+	});
+
 	it("keeps the link or bold text a part stands in", () => {
 		expect(change("[![CI](badge.svg)](https://ci.example)\n", 0, (part) => insertImage({ src: "badge.svg", alt: "New" }, part))).toBe("[![New](badge.svg)](https://ci.example)\n");
 		expect(change("An **area $x$ here** now\n", 0, (part) => writePart(part, "$y$"))).toBe("An **area $y$ here** now\n");
@@ -226,6 +241,11 @@ describe("mergeDoc", () => {
 		const { both, next } = merge((tr) => replaceText(tr, "End", "My end"), page.replace("End\n", "Their finish\n"));
 		expect(both).toBe(true);
 		expect(childrenOf(next.doc).slice(-2).map((node) => node.textContent)).toEqual(["Their finish", "My end"]);
+	});
+
+	it("keeps a second paragraph of the agent's that reads as the person's", () => {
+		const { next } = merge((tr) => replaceText(tr, "End", "New"), page.replace("End\n", "New\n\nNew\n"));
+		expect(childrenOf(next.doc).slice(-2).map((node) => node.textContent)).toEqual(["New", "New"]);
 	});
 
 	it("undoes the person's change and not the agent's", () => {

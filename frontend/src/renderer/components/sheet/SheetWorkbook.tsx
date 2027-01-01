@@ -390,6 +390,12 @@ export function SheetWorkbook({ content, editor, edits, onHistory, readOnly, vie
 			const to = clip.cut ? once : pasteRange(range, rows, columns);
 			if (to.bottom >= MAX_ROWS || to.right >= MAX_COLUMNS) return;
 			if (clip.cut) {
+				const now = view.tabs.find((each) => each.name === clip.tab);
+				const places = clip.cells.flatMap((cells, row) => cells.map((_cell, column) => ({ row: clip.range.top + row, column: clip.range.left + column })));
+				if (!now || !samePlaces(clip.from, now, places)) {
+					dropClip();
+					return useUiStore.getState().showGlobalToast(t("artifacts.sheets.changed"), undefined, "error");
+				}
 				move({ sheet: clip.tab, range: clip.range, toSheet: tab.name, to: { row: to.top, column: to.left } });
 				dropClip();
 			} else writeHere(pasteClip(clip, to));
@@ -421,7 +427,7 @@ export function SheetWorkbook({ content, editor, edits, onHistory, readOnly, vie
 		press({ key: "Escape" });
 		// The grid draws the line around cells cut when it is told of the cut too.
 		if (cut) root?.querySelector(".ic-workbook-container")?.dispatchEvent(new window.ClipboardEvent("cut", { bubbles: true, cancelable: true, clipboardData: new DataTransfer() }));
-		setClip({ tab: tab.name, range, cells: rows.map((row) => columns.map((column) => tab.cells.get(cellKey(row, column)))), cut, text });
+		setClip({ tab: tab.name, range, cells: rows.map((row) => columns.map((column) => tab.cells.get(cellKey(row, column)))), from: tab, cut, text });
 	};
 
 	const history = (redo: boolean) => {

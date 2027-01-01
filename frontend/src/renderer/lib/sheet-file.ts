@@ -514,7 +514,14 @@ export function samePlaces(before: SheetTab, now: SheetTab, places: readonly { r
 		// Rows were added or taken away: only what is above that has not moved.
 		const lastRow = places.reduce((last, { row }) => Math.max(last, row), -1);
 		for (let row = 0; row <= lastRow; row += 1) if (!same(row)) return false;
-		return true;
+		// Among rows that read the same, one more or one less may be any of them.
+		const last = Math.max(before.rowCount, now.rowCount);
+		const alikeUntil = (texts: ReadonlyMap<number, string>) => {
+			let row = lastRow + 1;
+			while (row < last && texts.get(row) === texts.get(lastRow)) row += 1;
+			return row;
+		};
+		return lastRow < 0 || alikeUntil(was.rows) === alikeUntil(is.rows);
 	}
 	const nearest = (from: number, by: 1 | -1) => {
 		for (let row = from + by; row >= 0 && row < now.rowCount; row += by) if (was.rows.has(row) || is.rows.has(row)) return same(row);

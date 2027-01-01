@@ -184,14 +184,30 @@ export function removeSourceElement(source: string, target: SourceTarget): strin
 	return source.slice(0, start) + source.slice(end);
 }
 
+/** Whether an empty element is the same one in a newer source: its slide reads the same, or only its slide changed and has no other like it. */
+function keepsElement(older: string, newer: string, path: string): boolean {
+	const placed = [older, newer].map((source) => {
+		const doc = new DOMParser().parseFromString(source, "text/html");
+		const element = elementAtPath(doc, path);
+		const slides = [...doc.body.children];
+		const at = slides.findIndex((slide) => slide.contains(element));
+		const start = (element?.cloneNode(false) as Element | undefined)?.outerHTML;
+		const alike = element ? [...slides[at]?.querySelectorAll(element.localName) ?? []].filter((each) => !each.innerHTML.trim() && (each.cloneNode(false) as Element).outerHTML === start).length : 0;
+		return { alike, at, slides: slides.map((slide) => slide.outerHTML), start };
+	});
+	const [was, now] = placed as [typeof placed[number], typeof placed[number]];
+	if (was.at < 0 || was.at !== now.at) return false;
+	if (was.slides[was.at] === now.slides[now.at]) return true;
+	return was.start === now.start && was.alike === 1 && now.alike === 1 && was.slides.length === now.slides.length
+		&& was.slides.every((slide, index) => index === was.at || slide === now.slides[index]);
+}
+
 /**
  * The source with text written into the target, which holds nothing but space. Null when it holds more, or cannot be found.
- * `older`, for a newer file than the page's: the page's source, which must have as many of these elements, so a shifted path
- * cannot reach another.
+ * `older`, for a newer file than the page's: the page's source, which must show that the path still means the same element.
  */
 export function fillSourceElement(source: string, target: SourceTarget, text: string, older?: string): string | null {
-	const count = (of: string) => [...sourceTags(of)].filter((tag) => !tag.closing && tag.name === target.tag).length;
-	if (older !== undefined && count(older) !== count(source)) return null;
+	if (older !== undefined && !keepsElement(older, source, target.path)) return null;
 	const found = findTag(source, target);
 	const extent = found && extentOf(source, found);
 	if (!found || !extent) return null;
