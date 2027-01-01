@@ -2964,6 +2964,7 @@
 	"shell.earlierTerminalChat": "之前的终端聊天",
 	"shell.newerChat": "较新的聊天",
 	"shell.openOrchestrator": "打开编排器",
+	"shell.openNamedOrchestrator": "打开 {{name}}",
 	"shell.orchestrator": "编排器",
 	"shell.orchestratorPreview.thisComputer": "此电脑",
 	"shell.orchestratorNewReply": "新回复",

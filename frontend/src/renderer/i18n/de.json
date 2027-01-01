@@ -2982,6 +2982,7 @@
 	"shell.earlierTerminalChat": "Früherer Terminal-Chat",
 	"shell.newerChat": "Neuerer Chat",
 	"shell.openOrchestrator": "Orchestrator-Agenten öffnen",
+	"shell.openNamedOrchestrator": "{{name}} öffnen",
 	"shell.orchestrator": "Orchestrator",
 	"shell.orchestratorPreview.thisComputer": "Dieser Computer",
 	"shell.orchestratorNewReply": "Neue Antwort",

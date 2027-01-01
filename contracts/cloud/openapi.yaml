@@ -14070,7 +14070,7 @@ components:
             (getSessionForkOptions, forkSession); without it a client offers
             no Fork. orchestrator.objectives when createOrchestrator takes
             objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
-            prWatch, prWatchLimit and morningBrief; without it a client sends
+            prWatch and morningBrief; without it a client sends
             none of them. orchestrator.objective-template when
             setOrchestratorIdentity also takes objectiveTemplate; without it a
             client sends none. orchestrator.follow-ups when
@@ -16699,14 +16699,16 @@ components:
         objectiveRules:
           type: string
           description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
+        objectiveRulesStale:
+          type: boolean
+          description: True while objectiveRules are still the ones of the objective before this one. They stay in force until the orchestrator saves new ones.
         prWatch:
           type: boolean
           description: Whether the orchestrator has the PR watch tool.
         prWatchLimit:
           type: integer
-          minimum: 1
-          maximum: 50
-          description: How many different PRs it may watch at once. Absent means the default, 5.
+          deprecated: true
+          description: Ignored. Any number of PRs can be watched. Older control planes return their limit here.
         setUp:
           type: boolean
           description: Whether its first-open setup (look and name) is done.
@@ -16723,9 +16725,7 @@ components:
         servers' saves. Limits shared with local orchestrators: name up to 64
         characters with no control characters or '@' and no leading or
         trailing spaces; color "colour" or "colour.character", up to 32
-        characters; objective up to 16 KB; objectiveRules up to 8 KB;
-        prWatchLimit 1 to 50. A changed objective clears objectiveTemplate,
-        objectiveRules, prWatch and prWatchLimit.
+        characters; objective up to 16 KB; objectiveRules up to 8 KB.
       properties:
         name:
           type: string
@@ -16748,8 +16748,8 @@ components:
           type: boolean
         prWatchLimit:
           type: integer
-          minimum: 1
-          maximum: 50
+          deprecated: true
+          description: Ignored.
         setUp:
           type: boolean
     CreateOrchestratorInput:
@@ -16980,12 +16980,17 @@ components:
         Omitted or null fields keep their stored value. Name, color and
         objective are trimmed, then held to OrchestratorIdentity's limits; a
         value that breaks them is refused with 422 validation_error.
-        objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to
+        objectiveRules, prWatch and morningBrief are sent only to
         a control plane whose offering lists orchestrator.objectives. They
-        need an objective: objectiveRules that are not empty, prWatch true,
-        a prWatchLimit or morningBrief true without one are refused with 422
-        validation_error. An empty objectiveRules clears them. prWatchLimit is
-        1 to 50 (50 is "all"). morningBrief true adds the objective-managed
+        need an objective: objectiveRules that are not empty, prWatch true
+        or morningBrief true without one are refused with 422
+        validation_error. An empty objectiveRules clears them. A changed
+        objective keeps objectiveRules, prWatch, the orchestrator's PR
+        watches and its routines until the orchestrator replaces them, and
+        has it look at them again. An empty objective removes the ones that
+        came with it, and keeps what the user made or asked for. Saving the
+        previous objective again brings its setup back. prWatchLimit is
+        accepted from older clients and ignored. morningBrief true adds the objective-managed
         daily 9 am brief and false removes it. objectiveTemplate, sent only
         with an objective and only to a control plane whose offering lists
         orchestrator.objective-template, makes that objective the ready one it
@@ -17007,8 +17012,8 @@ components:
           type: [boolean, "null"]
         prWatchLimit:
           type: [integer, "null"]
-          minimum: 1
-          maximum: 50
+          deprecated: true
+          description: Ignored. Any number of PRs can be watched.
         morningBrief:
           type: [boolean, "null"]
         setUp:
@@ -20497,6 +20502,14 @@ components:
         ownerName:
           type: string
           description: The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it.
+        parentSessionId:
+          type: string
+          format: uuid
+          description: >-
+            The orchestrator session this one belongs to, always in the same
+            project: the one that started it, or the project's orchestrator
+            that adopted it when it was created. Omitted for a session
+            without one, and by older control planes.
         outputType:
           $ref: "#/components/schemas/SessionOutputType"
         artifactCount:
