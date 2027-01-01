@@ -1730,6 +1730,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
 				{ended && group.turn && !joinBelow ? reply ? <TurnActions turn={group.turn} reply={reply} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
+				{group.turn && group.endsTurn !== false ? <QuickReplyStrip turnId={group.turn.id} /> : null}
 				{waiting}
 				{roomEnd(roomStyle)}
 			</View>
@@ -1761,7 +1762,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 		{showsLive || emptyEarlier ? null : <TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />}
 		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work, false)}</FoldBody> : null) : renderRows(work)}
 		{showsLive ? <LiveStatusRow turn={group.turn} step={live.step} stepStartedAt={live.stepStartedAt} blocked={blocked} writing={writing} /> : null}
-		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}{roomEnd(roomStyle)}
+		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}{endsTurn ? <QuickReplyStrip turnId={group.turn.id} /> : null}{roomEnd(roomStyle)}
 	</View>;
 });
 
@@ -1937,7 +1938,6 @@ const TimelineItem = memo(function TimelineItem({
 			<View style={[styles.assistantRow, joined]}>
 				{item.senderLabel ? <Text style={styles.sender}>{item.senderLabel}</Text> : null}
 				<AssistantReply message={item} conversationId={conversationId} completed={completed} above={above} below={below} />
-				<QuickReplyStrip messageId={item.id} />
 			</View>
 		);
 	}

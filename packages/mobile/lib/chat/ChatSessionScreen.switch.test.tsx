@@ -155,6 +155,7 @@ vi.mock("./api", () => ({
 vi.mock("./requestDockModel", () => ({ requestDockModel: () => undefined }));
 vi.mock("./useConnectorRequests", () => ({ useConnectorRequests: () => ({ model: null, actions: {}, dismissed: false, dismiss: () => {}, restore: () => {} }) }));
 vi.mock("./ConnectorRequestCard", async () => ({ ConnectorRequestCard: await host("ConnectorRequestCard") }));
+vi.mock("./QuickReplyStrip", () => ({ useQuickReplyPick: () => async () => true }));
 vi.mock("./ChatComposer", async () => ({ ChatComposer: await host("ChatComposer") }));
 vi.mock("./KeyboardFollower", async () => ({ KeyboardFollower: await host("KeyboardFollower") }));
 vi.mock("./ChatMarkdown", async () => ({ ChatLinkProvider: await host("ChatLinkProvider") }));
