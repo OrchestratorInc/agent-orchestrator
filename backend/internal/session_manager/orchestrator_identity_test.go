@@ -318,19 +318,17 @@ func TestOrchestratorPromptV2CarriesTheObjectiveRules(t *testing.T) {
 		t.Errorf("an orchestrator whose objective needs no PR watch was given it:\n%s", ruled)
 	}
 	watching, watchingKey := build(func(i *domain.OrchestratorIdentity) { i.PRWatch = true })
-	if !strings.Contains(watching, "### PR Watch") || !strings.Contains(watching, "ao follow-up watch --requested-by <who> --pr") || watchingKey == ruledKey {
+	if !strings.Contains(watching, "### PR Watch") || !strings.Contains(watching, "ao follow-up watch --requested-by user --pr") || watchingKey == ruledKey {
 		t.Errorf("an attached PR watch should be in the prompt and change its key:\n%s", watching)
 	}
-	if !strings.Contains(watching, "at most 5 different PRs") || !strings.Contains(watching, "--pr-watch-limit") || !strings.Contains(watching, "Never raise it on your own") {
-		t.Errorf("the PR watch section should state the default limit and how the user raises it:\n%s", watching)
+	if !strings.Contains(watching, "There is no limit on how many PRs you watch") || strings.Contains(watching, "--pr-watch-limit") {
+		t.Errorf("the PR watch section should say there is no limit:\n%s", watching)
 	}
-	raised, raisedKey := build(func(i *domain.OrchestratorIdentity) { i.PRWatch, i.PRWatchLimit = true, 12 })
-	if !strings.Contains(raised, "at most 12 different PRs") || raisedKey == watchingKey {
-		t.Errorf("a raised limit should be in the prompt and change its key:\n%s", raised)
-	}
-	stale, staleKey := build(func(i *domain.OrchestratorIdentity) { i.SetObjective("Ship the payments page.") })
-	if strings.Contains(stale, "Check the queue each morning") || !strings.Contains(stale, "--morning-brief on") || !strings.Contains(stale, write) || staleKey == ruledKey {
-		t.Errorf("a changed objective should ask to rewrite its rules:\n%s", stale)
+	stale, staleKey := build(func(i *domain.OrchestratorIdentity) {
+		i.Objective, i.ObjectiveRulesFor = "Ship the payments page.", "Land the checkout PRs."
+	})
+	if !strings.Contains(stale, "Check the queue each morning") || !strings.Contains(stale, "which was: Land the checkout PRs.") || strings.Contains(stale, write) || staleKey == watchingKey {
+		t.Errorf("a changed objective should keep its rules and say which one they were for:\n%s", stale)
 	}
 }
 

@@ -2,6 +2,12 @@ import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef,
 import { ChevronDown, ChevronLeft, CornerDownLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
+import {
+	clearChatElicitationDraft,
+	readChatElicitationDraft,
+	writeChatElicitationDraft,
+	type ChatDraftScope,
+} from "../../lib/chat-drafts";
 import { isWebLink } from "../../lib/external-link-policy";
 import { cn } from "../../lib/utils";
 import { useClipped } from "../../hooks/useClipped";
@@ -39,11 +45,15 @@ const ANSWER = "[data-elicitation-answer]";
 export function ElicitationDock({
 	activity,
 	harness,
+	draftScope,
+	currentPendingRequestIdRef,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;
+	draftScope?: ChatDraftScope;
+	currentPendingRequestIdRef?: { current: string | undefined };
 	onResolve?: (
 		requestId: string,
 		action: InputAction,
@@ -55,6 +65,7 @@ export function ElicitationDock({
 	const [submitting, setSubmitting] = useState(false);
 	const dockRef = useRef<HTMLDivElement>(null);
 	const [error, setError] = useState<string>();
+	const resolvedRef = useRef(false);
 
 	async function resolve(action: InputAction, content?: Record<string, unknown>) {
 		if (!requestId || !onResolve || submitting) return;
@@ -64,7 +75,9 @@ export function ElicitationDock({
 		setError(undefined);
 		try {
 			await onResolve(requestId, action, content);
+			resolvedRef.current = true;
 			forgetQuestionDraft(activity.id);
+			if (draftScope) clearChatElicitationDraft(draftScope, requestId);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : "The answer could not be sent.");
 		} finally {
@@ -84,7 +97,16 @@ export function ElicitationDock({
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
-				<FormRequest submitting={submitting} activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
+				<FormRequest
+					submitting={submitting}
+					activity={activity}
+					harness={harness}
+					draftScope={draftScope}
+					currentPendingRequestIdRef={currentPendingRequestIdRef}
+					resolvedRef={resolvedRef}
+					disabled={submitting || unavailable}
+					onResolve={resolve}
+				/>
 			)}
 
 			{error ? (
@@ -462,37 +484,107 @@ function URLRequest({
 	);
 }
 
+const DRAFT_SAVE_DEBOUNCE_MS = 150;
+
 function FormRequest({
 	submitting,
 	activity,
 	harness,
+	draftScope,
+	currentPendingRequestIdRef,
+	resolvedRef,
 	disabled,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	harness?: string;
 	submitting: boolean;
+	draftScope?: ChatDraftScope;
+	currentPendingRequestIdRef?: { current: string | undefined };
+	resolvedRef: { current: boolean };
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
 }) {
+	const { t } = useTranslation();
 	const schema = activity.detail?.schema;
 	const properties = useMemo(() => Object.entries(schema?.properties ?? {}), [schema?.properties]);
 	const form = useMemo(() => questionForm(properties, harness), [properties, harness]);
 	const questionGroups = form?.groups;
 	const otherAnswers = useMemo(() => otherAnswerFields(properties), [properties]);
 	const required = useMemo(() => new Set(schema?.required ?? []), [schema?.required]);
-	// Answers given so far, here or on a bot's question card, come back with the form.
+	const requestId = activity.requestId;
 	const [saved] = useState(() => questionDraft(activity.id));
-	const [values, setValues] = useState<Record<string, InputValue>>(() => ({ ...initialValues(properties), ...(saved?.values as Record<string, InputValue> | undefined) }));
+	const [initialDraft] = useState(() =>
+		draftScope && requestId ? readChatElicitationDraft(draftScope, requestId) : undefined,
+	);
+	const [values, setValues] = useState<Record<string, InputValue>>(() => {
+		if (saved) return saved.values as Record<string, InputValue>;
+		if (initialDraft) return initialDraft.values;
+		return initialValues(properties);
+	});
 	const [missing, setMissing] = useState<Set<string>>(new Set());
-	const [activeQuestion, setActiveQuestion] = useState(() => Math.min(saved?.step ?? 0, Math.max((questionGroups?.length ?? 1) - 1, 0)));
+	const [activeQuestion, setActiveQuestion] = useState(() => {
+		const maxQuestion = Math.max(0, (questionGroups?.length ?? 1) - 1);
+		const step = saved ? saved.step : (initialDraft?.activeQuestion ?? 0);
+		return Math.min(step, maxQuestion);
+	});
 	const opened = useRef({ values, step: activeQuestion });
-	// The card's unsent text is kept only until the dock's own answer changes; then the dock's wins.
 	useEffect(() => {
 		const untouched = values === opened.current.values && activeQuestion === opened.current.step;
+		if (untouched && !questionDraft(activity.id) && !initialDraft) return;
 		keepQuestionDraft(activity.id, untouched ? { ...questionDraft(activity.id), values, step: activeQuestion } : { values, step: activeQuestion });
-	}, [activity.id, values, activeQuestion]);
+	}, [activity.id, values, activeQuestion, initialDraft]);
 	const [collapsed, setCollapsed] = useState(false);
+	const [draftError, setDraftError] = useState<string>();
+	const isPending = activity.status === "pending";
+	const isPendingRef = useRef(isPending);
+	isPendingRef.current = isPending;
+	const hasEditedRef = useRef(
+		Boolean(
+			saved &&
+			(!initialDraft ||
+				saved.step !== initialDraft.activeQuestion ||
+				JSON.stringify(saved.values) !== JSON.stringify(initialDraft.values)),
+		),
+	);
+	const pendingDraftRef = useRef<{ values: Record<string, InputValue>; activeQuestion: number } | null>(null);
+
+	useEffect(() => {
+		if (!isPending) {
+			pendingDraftRef.current = null;
+			return;
+		}
+		if (!draftScope || !requestId || !hasEditedRef.current || resolvedRef.current) return;
+		const nextDraft = { values, activeQuestion };
+		pendingDraftRef.current = nextDraft;
+		const timer = setTimeout(() => {
+			pendingDraftRef.current = null;
+			if (resolvedRef.current || !isPendingRef.current || (currentPendingRequestIdRef && currentPendingRequestIdRef.current !== requestId)) return;
+			const result = writeChatElicitationDraft(draftScope, {
+				requestId,
+				values: nextDraft.values,
+				activeQuestion: nextDraft.activeQuestion,
+			});
+			setDraftError(
+				result.ok ? undefined : t("bots.question.draftSaveFailed"),
+			);
+		}, DRAFT_SAVE_DEBOUNCE_MS);
+		return () => clearTimeout(timer);
+	}, [activeQuestion, currentPendingRequestIdRef, draftScope, isPending, requestId, resolvedRef, t, values]);
+
+	useEffect(() => {
+		return () => {
+			// oxlint-disable-next-line react-hooks/exhaustive-deps -- unmount flush must read latest ref values
+			if (!draftScope || !requestId || resolvedRef.current || !isPendingRef.current || !pendingDraftRef.current || (currentPendingRequestIdRef && currentPendingRequestIdRef.current !== requestId)) return;
+			const pending = pendingDraftRef.current;
+			pendingDraftRef.current = null;
+			writeChatElicitationDraft(draftScope, {
+				requestId,
+				values: pending.values,
+				activeQuestion: pending.activeQuestion,
+			});
+		};
+	}, [currentPendingRequestIdRef, draftScope, requestId, resolvedRef]);
 	const visibleProperties = questionGroups?.[activeQuestion] ?? properties;
 	const hasPreviousQuestion = questionGroups !== undefined && activeQuestion > 0;
 	const hasNextQuestion = questionGroups !== undefined && activeQuestion < questionGroups.length - 1;
@@ -572,6 +664,7 @@ function FormRequest({
 			return;
 		}
 		if (hasNextQuestion) {
+			hasEditedRef.current = true;
 			setActiveQuestion((current) => current + 1);
 			return;
 		}
@@ -596,6 +689,7 @@ function FormRequest({
 			if (property.type === "array") next[name] = [];
 			else delete next[name];
 		}
+		hasEditedRef.current = true;
 		setValues(next);
 		setMissing(new Set());
 		if (hasNextQuestion) {
@@ -655,6 +749,7 @@ function FormRequest({
 									// Unmarked fields are independent, whatever their names.
 									const question = [...otherAnswers].find(([, other]) => other === name)?.[0];
 									const sibling = question ?? otherAnswers.get(name);
+									hasEditedRef.current = true;
 									setValues((current) => {
 										const next: Record<string, InputValue> = { ...current, [name]: value };
 										const singleChoice = sibling && !Array.isArray(current[question ?? name]) && !Array.isArray(value);
@@ -672,6 +767,11 @@ function FormRequest({
 						))}
 					</div>
 				</div>
+				{draftError ? (
+					<p role="alert" className="shrink-0 px-3 pb-1 pt-1.5 text-xs leading-snug text-destructive">
+						{draftError}
+					</p>
+				) : null}
 				<DockFooter>
 					<div className="flex items-center gap-1">
 						{hasPreviousQuestion ? (
@@ -685,6 +785,7 @@ function FormRequest({
 										disabled={disabled}
 										onClick={() => {
 											setMissing(new Set());
+											hasEditedRef.current = true;
 											setActiveQuestion((current) => current - 1);
 										}}
 									>
@@ -703,6 +804,7 @@ function FormRequest({
 										disabled={disabled || step >= activeQuestion}
 										onClick={() => {
 											setMissing(new Set());
+											hasEditedRef.current = true;
 											setActiveQuestion(step);
 										}}
 										className={cn(
@@ -1096,10 +1198,14 @@ export function questionForm(properties: PropertyEntry[], harness?: string): Que
 }
 
 /** The question a pending request opens on, to read aloud: a half-answered form opens on a later one. */
-export function questionAnnouncement(activity: ConversationActivity, harness?: string): string {
+export function questionAnnouncement(activity: ConversationActivity, harness?: string, draftScope?: ChatDraftScope): string {
 	const schema = activity.detail?.schema;
 	const form = questionForm(Object.entries(schema?.properties ?? {}), harness);
-	const shown = form?.groups[Math.min(questionDraft(activity.id)?.step ?? 0, form.groups.length - 1)]?.[0];
+	const step =
+		questionDraft(activity.id)?.step ??
+		(draftScope && activity.requestId ? readChatElicitationDraft(draftScope, activity.requestId)?.activeQuestion : undefined) ??
+		0;
+	const shown = form?.groups[Math.min(step, form.groups.length - 1)]?.[0];
 	return form && shown ? questionFormPrompt(form, shown, activity.detail?.message) : activity.detail?.message ?? schema?.title ?? activity.summary;
 }
 
@@ -1162,7 +1268,7 @@ export function otherAnswerLabel(property: PropertyEntry[1]): string | undefined
 	return isRecord(marker) && typeof marker.label === "string" && marker.label.trim() ? marker.label.trim() : undefined;
 }
 
-function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {
+export function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {
 	const values: Record<string, InputValue> = {};
 	for (const [name, property] of properties) {
 		if (

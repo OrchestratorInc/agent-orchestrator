@@ -901,6 +901,46 @@ func TestPrepareV2DataHomeSkipsToolCache(t *testing.T) {
 	}
 }
 
+// OpenCode keeps the git worktrees it creates inside the data store, so they
+// hold ordinary project symlinks such as node_modules/.bin entries. Those must
+// not fail the migration, and the original worktree must stay usable.
+func TestPrepareV2DataHomeSkipsWorktrees(t *testing.T) {
+	parent := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", parent)
+	t.Setenv("OPENCODE_DB", "")
+	legacy := filepath.Join(parent, "opencode")
+	modules := filepath.Join(legacy, "worktree", "537498", "project", "web", "node_modules")
+	for _, dir := range []string{filepath.Join(modules, ".bin"), filepath.Join(modules, "acorn", "bin"), filepath.Join(legacy, "storage", "worktree")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{filepath.Join(modules, "acorn", "bin", "acorn"), filepath.Join(legacy, "storage", "worktree", "session.json")} {
+		if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(modules, ".bin", "acorn")
+	if err := os.Symlink(filepath.Join("..", "acorn", "bin", "acorn"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	home, err := PrepareV2DataHome(context.Background())
+	if err != nil {
+		t.Fatalf("PrepareV2DataHome: %v", err)
+	}
+	// Only the top-level directory is OpenCode's worktree store.
+	if _, err := os.Stat(filepath.Join(home, "opencode", "storage", "worktree", "session.json")); err != nil {
+		t.Fatalf("user data was not migrated: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "opencode", "worktree")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worktrees were migrated (err %v), want them left behind", err)
+	}
+	if _, err := os.Stat(link); err != nil {
+		t.Fatalf("legacy worktree changed: %v", err)
+	}
+}
+
 func TestPrepareV2DataHomeStopsWaitingForMigrationLockOnCancel(t *testing.T) {
 	parent := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", parent)
