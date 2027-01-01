@@ -17,6 +17,8 @@ vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({}) }));
 vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
 vi.mock("../connectionError", () => ({ userFacingError: (cause: Error) => cause.message }));
 vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => text, ChatMarkdownLine: ({ text }: { text: string }) => text }));
+const { wheel } = vi.hoisted(() => ({ wheel: { props: undefined as undefined | { picked: unknown; onPick(picked: unknown): void } } }));
+vi.mock("./ReviewerWheel", () => ({ openReviewerWheel: async (slider: { setOpen(open: boolean): void }) => slider.setOpen(true), ReviewerWheel: (props: NonNullable<typeof wheel.props>) => { wheel.props = props; return null; } }));
 vi.mock("./ReplyBubbles", () => ({ ReplyBubble: ({ children }: { children: unknown }) => children }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#888888" });
@@ -24,9 +26,10 @@ vi.mock("../ThemeProvider", () => {
 });
 
 import { OrchestratorQuestionCard, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
+import { CardPickerStage } from "./cardPicker";
 import { cardQuestions, forgetQuestionDraft, questionInChat } from "./orchestratorQuestion";
-import { answerReviewOnce, forgetStartedReviews, forgetStartedReviewsOf, reviewAnswer, ReviewQuestionContext, startOfferedReviews, type ReviewOffer } from "./reviewQuestion";
-import { ReviewQuestionCard } from "./ReviewQuestionCard";
+import { answerReviewOnce, forgetReviewDraft, forgetStartedReviews, forgetStartedReviewsOf, reviewAnswer, ReviewQuestionContext, startOfferedReviews, type PickedReviewer, type ReviewOffer, type ReviewQuestionActions } from "./reviewQuestion";
+import { AnsweredReview, ReviewQuestionCard } from "./ReviewQuestionCard";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, InputProperty } from "./types";
 
 const choice = (...labels: string[]) => labels.map((label) => ({ const: label.toLowerCase(), title: label }));
@@ -93,16 +96,84 @@ describe("an orchestrator's question in its chat", () => {
 	});
 });
 
-describe("a review question whose reviewer cannot be read", () => {
-	it("offers another try instead of starting on a different reviewer", async () => {
-		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }] };
-		const reviewerFor = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValue({ harness: "claude-code", agentConfig: {} });
-		const actions = { hostId: "a", reviewerFor, start: vi.fn() };
-		await act(async () => { tree = create(<ReviewQuestionContext.Provider value={actions}><ReviewQuestionCard activity={ask({}, { requestId: "r11" })} offer={offer} onResolve={resolve} /></ReviewQuestionContext.Provider>); });
+describe("a review question", () => {
+	const pr = (number: number) => ({ sessionId: `s${number}`, url: `u${number}`, number, title: `Change ${number}`, additions: 10 * number, deletions: number });
+	const offer: ReviewOffer = { projectId: "app", harness: "codex", reviewerHarness: "claude-code", reviewerConfig: { model: "claude-opus-5-6", effort: "high" }, prs: [pr(1), pr(2), pr(3)] };
+	const start = vi.fn(async (..._args: Parameters<ReviewQuestionActions["start"]>) => {});
+	const projectConfig = vi.fn(async (): Promise<object> => ({}));
+	const actions: ReviewQuestionActions = { hostId: "a", projectConfig, modelName: async () => "Opus 5.6", reviewers: async () => [], models: async () => { throw new Error("unread"); }, start };
+	const draw = (shownOffer: ReviewOffer = offer) => act(async () => { tree = create(<ReviewQuestionContext.Provider value={actions}><CardPickerStage raising={{ headerBottom: 0, raise: () => {} }}><ReviewQuestionCard activity={ask({}, { requestId: "r11" })} offer={shownOffer} onResolve={resolve} /></CardPickerStage></ReviewQuestionContext.Provider>); });
+	const reviewer = { harness: "claude-code", agentConfig: { model: "claude-opus-5-6", effort: "high" } };
+	const box = (number: number) => host((props) => props.accessibilityRole === "checkbox" && String(props.accessibilityLabel).includes(`#${number}`));
+	const tick = (number: number) => act(async () => { box(number).props.onPress(); });
+
+	beforeEach(() => { vi.clearAllMocks(); start.mockImplementation(async () => {}); projectConfig.mockResolvedValue({}); forgetStartedReviews("r11"); forgetReviewDraft("r11"); });
+
+	it("offers another try when the reviewer cannot be read, instead of starting on a different one", async () => {
+		projectConfig.mockRejectedValueOnce(new Error("Offline"));
+		await draw({ projectId: "app", harness: "codex", prs: [pr(1)] });
 		expect(shown()).toContain("Offline");
 		await press("Try again");
 		expect(row("Review").props.disabled).toBe(false);
 		expect(shown()).not.toContain("Offline");
+	});
+
+	it("reviews only the ticked pull requests, and answers with the names on its row", async () => {
+		await draw();
+		expect(row("Review all 3").props.disabled).toBe(false);
+		await tick(2);
+		await act(async () => tree.unmount());
+		await draw();
+		expect(box(2).props.accessibilityState.checked).toBe(false);
+		await press("Review 2");
+		expect(start.mock.calls.map(([started, by]) => [started.number, by])).toEqual([[1, reviewer], [3, reviewer]]);
+		expect(resolve).toHaveBeenCalledWith("r11", "accept", { question_0: "Review started with Claude · Opus 5.6 · High for #1, #3", prs: ["u1", "u3"], offered: ["u1", "u2", "u3"], reviewer });
+	});
+
+	it("has nothing to start when none is ticked", async () => {
+		await draw();
+		for (const number of [1, 2, 3]) await tick(number);
+		expect(row("Review").props.disabled).toBe(true);
+	});
+
+	it("keeps what started when another fails: same reviewer, no second start, and the failed one can be left out", async () => {
+		start.mockImplementation(async ({ number }) => { if (number === 2) throw new Error("Busy"); });
+		await draw();
+		await press("Review all 3");
+		expect(shown()).toContain("#2: Busy");
+		expect(resolve).not.toHaveBeenCalled();
+		expect(box(1).props.disabled).toBe(true);
+		expect(host((props) => props.testID === "review-reviewer-button").props.disabled).toBe(true);
+		await tick(2);
+		await press("Review 2");
+		expect(start.mock.calls.map(([started]) => started.number)).toEqual([1, 2, 3]);
+		expect(resolve).toHaveBeenCalledWith("r11", "accept", expect.objectContaining({ prs: ["u1", "u3"], offered: ["u1", "u2", "u3"], reviewer }));
+	});
+
+	it("starts on the reviewer picked, still picked when the chat is opened again", async () => {
+		await draw();
+		await press("Reviewer, Claude, Opus 5.6, High");
+		expect(row("Reviewer, Claude, Opus 5.6, High").props.accessibilityState.expanded).toBe(true);
+		expect(wheel.props!.picked).toEqual({ harness: "claude-code", config: offer.reviewerConfig });
+		const next: PickedReviewer = { harness: "", config: { effort: "low" } };
+		await act(async () => wheel.props!.onPick(next));
+		expect(row("Reviewer, Codex, Low").props.disabled).toBe(false);
+		await act(async () => tree.unmount());
+		projectConfig.mockResolvedValue({ reviewers: [{ harness: "codex", agentConfig: { model: "gpt-5.5", effort: "high" } }] });
+		await draw();
+		await press("Review all 3");
+		expect(start.mock.calls[0][1]).toEqual({ harness: "codex", agentConfig: { model: "gpt-5.5", effort: "low" } });
+	});
+
+	it("once answered shows only what was started and by whom, or how it ended", async () => {
+		const record = (rest: Partial<ConversationActivity>) => act(async () => { tree = create(<AnsweredReview activity={ask({}, rest)} offer={offer} />); });
+		await record({ status: "resolved", inputResponse: { action: "accept", content: { question_0: "Review started with Claude for #1, #3", prs: ["u1", "u3"], offered: ["u1", "u2", "u3"], reviewer } } });
+		expect(shown()).toContain("Review started with Claude for #1, #3");
+		expect(shown()).toContain("Change 3");
+		expect(shown()).not.toContain("Change 2");
+		await record({ status: "failed" });
+		expect(shown()).toContain("Question expired");
+		expect(shown()).toContain("Change 2");
 	});
 });
 
@@ -130,7 +201,7 @@ describe("which questions the chat asks itself", () => {
 		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }, { sessionId: "s2", url: "u2", number: 2 }] };
 		const reviewer = { harness: "claude-code", agentConfig: {} };
 		const start = vi.fn(async (_pr: { number: number }) => {});
-		const review = () => startOfferedReviews("r9", offer, reviewer, { hostId: "a", start }, (cause) => (cause as Error).message);
+		const review = () => startOfferedReviews("r9", offer, offer.prs, reviewer, { hostId: "a", start }, (cause) => (cause as Error).message);
 		start.mockImplementation(async (pr) => { if (pr.number === 2) throw new Error("Offline"); });
 		await expect(review()).rejects.toThrow("#2: Offline");
 		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ question_0: "Review started with Claude for #1", prs: ["u1"], offered: ["u1", "u2"], reviewer });
@@ -146,7 +217,7 @@ describe("which questions the chat asks itself", () => {
 
 	it("forgets only a forgotten machine's started reviews, failing while they are still kept, and answers nothing for a start that lands later", async () => {
 		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }] };
-		const review = (requestId: string, hostId: string, start: () => Promise<void>) => startOfferedReviews(requestId, offer, { harness: "claude-code", agentConfig: {} }, { hostId, start }, String);
+		const review = (requestId: string, hostId: string, start: () => Promise<void>) => startOfferedReviews(requestId, offer, offer.prs, { harness: "claude-code", agentConfig: {} }, { hostId, start }, String);
 		await review("kept", "a", async () => {});
 		await review("gone", "b", async () => {});
 		let land!: () => void;

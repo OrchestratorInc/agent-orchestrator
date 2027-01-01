@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultReviewerHarness, inheritedReviewerConfig, reviewerChoices, reviewerSelectionChanged, reviewerSwitchSelection, reviewerSwitchWarning } from "./reviewerControls";
+import { defaultReviewerHarness, inheritedReviewerConfig, reviewerChoices, resolveReviewer, reviewerSelectionChanged, reviewerSwitchSelection, reviewerSwitchWarning } from "./reviewerControls";
 
 describe("mobile reviewer controls", () => {
 	it("allows authorized and auth-unknown reviewers but disables unavailable agents", () => {
@@ -43,6 +43,22 @@ describe("mobile reviewer controls", () => {
 		expect(defaultReviewerHarness(undefined, "codex")).toBe("codex");
 		expect(defaultReviewerHarness(undefined, "aider")).toBe("claude-code");
 		expect(defaultReviewerHarness(undefined, undefined)).toBe("claude-code");
+	});
+});
+
+describe("resolveReviewer", () => {
+	const project = { reviewers: [{ harness: "codex", agentConfig: { model: "gpt-5.5", mode: "plan", effort: "high" } }] };
+
+	it("runs the project's reviewer when none is picked, or one that cannot review", () => {
+		const own = { harness: "codex", agentConfig: { model: "gpt-5.5", mode: "plan", effort: "high" } };
+		expect(resolveReviewer({ harness: "", config: {} }, "claude-code", project)).toEqual(own);
+		expect(resolveReviewer({ harness: "goose", config: {} }, "claude-code", project)).toEqual(own);
+		expect(resolveReviewer({ harness: "", config: {} }, "kimchi", undefined)).toEqual({ harness: "kimchi", agentConfig: {} });
+	});
+
+	it("puts a picked model in place of the project's mode, and inherits nothing for another agent", () => {
+		expect(resolveReviewer({ harness: "", config: { model: "gpt-5.4" } }, "claude-code", project)).toEqual({ harness: "codex", agentConfig: { model: "gpt-5.4", effort: "high" } });
+		expect(resolveReviewer({ harness: "claude-code", config: { effort: "low" } }, "codex", project)).toEqual({ harness: "claude-code", agentConfig: { effort: "low" } });
 	});
 });
 

@@ -5,7 +5,7 @@ import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
-import { ApiError, ensureOrchestratorChat, getProject, getSessionReviews, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, triggerSessionReview, type DashboardSession, type OrchestratorLink } from "../api";
+import { ApiError, ensureOrchestratorChat, getAgentModels, getAgents, getProject, getSessionReviews, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, triggerSessionReview, type DashboardSession, type OrchestratorLink } from "../api";
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
@@ -36,8 +36,9 @@ import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
 import { questionInChat, useOpeningQuestion } from "./orchestratorQuestion";
+import { reviewerChoices } from "../reviewerControls";
 import { ReviewQuestionContext, reviewUnderWay, type ReviewQuestionActions } from "./reviewQuestion";
-import { defaultReviewerHarness, inheritedReviewerConfig } from "../reviewerControls";
+import { spawnModelLabel } from "../spawnModel";
 import { useWaitsOnAgents } from "./useWaitsOnAgents";
 import { requestDockModel } from "./requestDockModel";
 import { useConnectorRequests } from "./useConnectorRequests";
@@ -56,6 +57,8 @@ import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
 import { composerOpening } from "./composerOpening";
 import { useCardGlide } from "./cardGlide";
+import { CardPickerStage } from "./cardPicker";
+import { useTimelineRaise } from "./timelineRaise";
 import { useFlag } from "./flag";
 import { useComposerPadding } from "./useComposerPadding";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
@@ -339,6 +342,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const composerDeficit = useSharedValue(0);
 	const composerFieldGrowth = useSharedValue(0);
 	const cardGlide = useCardGlide();
+	const timelineRaise = useTimelineRaise(composerFieldGrowth, cardGlide, headerOverlap);
 	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
 	const composerMeasured = useSharedValue(false);
 	// The composer's height as drawn, lines typed and all: where a drag down the
@@ -728,16 +732,10 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const openAtQuestion = useOpeningQuestion(JSON.stringify([machine, session.id]), orchestratorFace ? conversation.snapshot : undefined, conversation.fresh);
 	const reviewQuestion = useMemo<ReviewQuestionActions | undefined>(() => config && currentHostId ? {
 		hostId: currentHostId,
-		reviewerFor: async (offer) => {
-			const project = await getProject(config, offer.projectId);
-			const harness = offer.reviewerHarness || defaultReviewerHarness(project?.config?.reviewers, offer.harness);
-			const inherited = inheritedReviewerConfig(project?.config, harness);
-			const own = offer.reviewerConfig ?? {};
-			const model = own.model || (own.mode ? undefined : inherited.model);
-			const mode = own.mode || (own.model ? undefined : inherited.mode);
-			const effort = own.effort || inherited.effort;
-			return { harness, agentConfig: { ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(effort ? { effort } : {}) } };
-		},
+		projectConfig: async (projectId) => (await getProject(config, projectId))?.config ?? {},
+		modelName: async (projectId, harness, model) => spawnModelLabel(harness, (await getAgentModels(config, harness, projectId)).models ?? [], model),
+		reviewers: async () => reviewerChoices(await getAgents(config)),
+		models: (projectId, harness, signal) => getAgentModels(config, harness, projectId, signal),
 		start: async (pr, reviewer) => {
 			await triggerSessionReview(config, pr.sessionId, { ...reviewer, prUrl: pr.url, rejectReviewedHead: true }).catch(async (cause: unknown) => {
 				// One started elsewhere is the review that was asked for.
@@ -1521,6 +1519,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				<TurnRecoveryContext.Provider value={turnRecovery}>
 				<MessageActionsContext.Provider value={messageActions}>
 				<ReviewQuestionContext.Provider value={reviewQuestion}>
+				<CardPickerStage raising={timelineRaise.raising}>
 				{timelineMounted ? <ChatTimeline
 					snapshot={snapshot}
 					visit={visit}
@@ -1551,13 +1550,14 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					insetsPending={!composerPadded}
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
 					dragDismissesKeyboard
-					composerGrowth={composerFieldGrowth}
+					composerGrowth={timelineRaise.growth}
 					cardGlide={cardGlide}
 					composerDeficit={composerDeficit}
 					jumpHidden={composerOpen}
 					sendAnchor={sendAnchor}
 					emptyHeading={emptyHeading}
 				/> : null}
+				</CardPickerStage>
 				</ReviewQuestionContext.Provider>
 				</MessageActionsContext.Provider>
 				</TurnRecoveryContext.Provider>

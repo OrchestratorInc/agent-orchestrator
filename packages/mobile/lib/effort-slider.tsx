@@ -76,7 +76,7 @@ export function EffortSliderOverlay({ bottom, overKeyboard, onDismiss, visible =
 	);
 }
 
-export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, open = true }: EffortSliderProps & SliderToggles & { open?: boolean }) {
+export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, open = true, maxFontSizeMultiplier }: EffortSliderProps & SliderToggles & { open?: boolean; maxFontSizeMultiplier?: number }) {
 	const styles = useThemedStyles(makeStyles);
 	const reduceMotion = useReducedMotion();
 	const [width, setWidth] = useState(0);
@@ -277,7 +277,7 @@ export function EffortSlider({ choices, onChoose, onRelease, fast, ultracode, op
 	// leaves the level's name plain: the Ultra pill beside the bolt says it is
 	// on, and once is enough.
 	const ultraLevel = index >= 0 && isUltraEffort(choices[index]?.value);
-	const heading = <OverlayHeading title="Effort" value={label} valueTestID="effort-slider-value" ultra={ultraLevel} hidden={!open} />;
+	const heading = <OverlayHeading title="Effort" value={label} valueTestID="effort-slider-value" ultra={ultraLevel} hidden={!open} maxFontSizeMultiplier={maxFontSizeMultiplier} />;
 	const togglesWidth = (ultracode ? ULTRA_SLOT : 0) + (fast ? BOLT : 0) + (ultracode && fast ? TOGGLE_GAP : 0);
 	return (
 		<View style={styles.stack}>

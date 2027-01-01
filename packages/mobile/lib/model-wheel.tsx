@@ -15,8 +15,8 @@ import { iconSize, radius, space, type } from "./tokens";
 import { useEffortSliderOpen, type EffortSliderSwitch } from "./useEffortSlider";
 import { LIST_ROW, LIST_ROWS, ModelList } from "./model-list";
 
-const SEARCH_ROW = 40;
-const AGENT_ROW = 36;
+export const SEARCH_ROW = 40;
+export const AGENT_ROW = 36;
 const SETTING_ROW = 44;
 const SETTINGS_GAP = space.hair;
 const PANEL_TOP = space.md;
@@ -164,7 +164,6 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	onMove: (at: WheelPosition) => void;
 	onEmptyTap?: () => void;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const chosen = { agent: chosenAgent, model: chosenModel ?? "" };
 	const [at, setAt] = useState<WheelPosition>(chosen);
@@ -203,16 +202,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	return (
 		<View style={styles.panel} testID="model-wheel">
 			<View style={styles.top}>
-				<Pressable
-					onPress={() => { haptics.select(); onSearch?.(); }}
-					accessibilityRole="search"
-					accessibilityLabel="Search models"
-					testID="model-wheel-search"
-					style={({ pressed }) => [styles.search, pressed && styles.searchPressed]}
-				>
-					<AppSymbol name="search" size={iconSize.sm} color={t.textTertiary} />
-					<Text style={styles.searchLabel} numberOfLines={1}>Search models</Text>
-				</Pressable>
+				<WheelSearch onPress={onSearch} />
 				{ownAccounts ? (
 					<WheelAccountButton
 						accounts={ownAccounts}
@@ -300,7 +290,24 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	);
 }
 
-function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly WheelAgent[]; chosen: string; held: (id: string) => boolean; visible: boolean; onPick: (agent: WheelAgent) => void }) {
+export function WheelSearch({ onPress, maxFontSizeMultiplier }: { onPress?: () => void; maxFontSizeMultiplier?: number }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	return (
+		<Pressable
+			onPress={() => { haptics.select(); onPress?.(); }}
+			accessibilityRole="search"
+			accessibilityLabel="Search models"
+			testID="model-wheel-search"
+			style={({ pressed }) => [styles.search, pressed && styles.searchPressed]}
+		>
+			<AppSymbol name="search" size={iconSize.sm} color={t.textTertiary} />
+			<Text style={styles.searchLabel} numberOfLines={1} maxFontSizeMultiplier={maxFontSizeMultiplier}>Search models</Text>
+		</Pressable>
+	);
+}
+
+export function AgentRail({ agents, chosen, held, visible, onPick, maxFontSizeMultiplier }: { agents: readonly WheelAgent[]; chosen: string; held: (id: string) => boolean; visible: boolean; onPick: (agent: WheelAgent) => void; maxFontSizeMultiplier?: number }) {
 	const styles = useThemedStyles(makeStyles);
 	const rail = useRef<ScrollViewInstance>(null);
 	const placed = useRef<Record<string, number>>({});
@@ -342,7 +349,7 @@ function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly
 						style={({ pressed }) => [styles.agent, on && styles.agentOn, pressed && !on && styles.agentPressed, locked && styles.agentLocked]}
 					>
 						<AgentLogo harness={item.id} size={AGENT_MARK} />
-						<Text style={[styles.agentLabel, on && styles.agentLabelOn]} numberOfLines={1}>{item.label}</Text>
+						<Text style={[styles.agentLabel, on && styles.agentLabelOn]} numberOfLines={1} maxFontSizeMultiplier={maxFontSizeMultiplier}>{item.label}</Text>
 					</Pressable>
 				);
 			})}
