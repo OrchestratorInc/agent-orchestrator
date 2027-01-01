@@ -124,6 +124,37 @@ describe("PRTabPane for an AO Cloud PR", () => {
 		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps a denial over cached write access when only labels are missing and Retry omits access", async () => {
+		const tracked = cloudPR({ mergeAccess: { permission: "write", via: "ao" } });
+		summary.prs = [tracked];
+		const at = "2026-12-01T00:01:00Z";
+		const live = {
+			...tracked, repository: tracked.repo, observedAt: at, ciObservedAt: at, reviewObservedAt: at,
+			mergeability: { ...tracked.mergeability, pullRequestUrl: url },
+		};
+		const response = {
+			description: "Recovered body", labels: [], requestedReviewers: [{ login: "grace" }], checks: [{ name: "build", status: "passed" }],
+			threads: [], commits: [], conversation: [], detailsObservedAt: at,
+		};
+		cloudCp.getPullRequestDetails.mockResolvedValueOnce({
+			...response, summary: { ...live, mergeAccess: { permission: "unknown", via: "none" } }, unavailableSections: ["labels"],
+		}).mockResolvedValueOnce({
+			...response, description: "Updated body", summary: { ...live, mergeAccess: undefined },
+			detailsObservedAt: "2026-12-01T00:02:00Z",
+		});
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
+		expect(await pane.findByRole("alert")).toHaveTextContent("(Labels)");
+		expect(pane.getByText("grace")).toBeVisible();
+		expect(pane.getByRole("progressbar", { name: "Checks" })).toBeVisible();
+		expect(pane.queryByRole("button", { name: /Squash and merge/ })).toBeNull();
+		await userEvent.click(pane.getByRole("button", { name: "Retry" }));
+		expect(await pane.findByText("Updated body")).toBeVisible();
+		expect(pane.queryByRole("button", { name: /Squash and merge/ })).toBeNull();
+		expect(pane.queryByRole("link", { name: /Merge PR/ })).toBeNull();
+		expect(pane.getAllByText("Open on GitHub")).toHaveLength(1);
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(2);
+	});
+
 	it("keeps checks, comments and submitted reviews when requested reviewers are missing", async () => {
 		summary.prs = [cloudPR({ review: { ...cloudPR().review, reviews: [{ reviewerId: "sam", verdict: "approved", autoInjectReview: false, submittedAt: "2026-12-01T00:00:00Z" }] } })];
 		cloudCp.getPullRequestDetails.mockResolvedValue({

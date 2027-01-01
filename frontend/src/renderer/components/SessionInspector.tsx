@@ -3573,8 +3573,8 @@ function CloudReviewsSection({
 	const openPRDetails = useQueries({ queries: reads });
 	// Only PRs whose Cloud details have arrived: a pending one would send the block's details read to this computer's daemon.
 	const providerPRs = openPRSummaries.flatMap((pr, index) => {
-		const details = reads[index].enabled ? openPRDetails[index]?.data?.details : undefined;
-		const merged = details && mergeCloudPRDetails(pr, details);
+		const read = reads[index].enabled ? openPRDetails[index]?.data : undefined;
+		const merged = read?.details && mergeCloudPRDetails(pr, read.details, read.accepted?.denial);
 		return merged?.detailsObservedAt ? [merged] : [];
 	});
 	const cloudSession = {

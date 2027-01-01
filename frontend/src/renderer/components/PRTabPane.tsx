@@ -193,7 +193,7 @@ function PRTabMergeAction({ access, hostId, pr, session }: { access: { writes: b
 	const canMerge = prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 	if (session.cloud) {
 		const route = prMergeRoute(pr);
-		if (route === "maintainer" && pr.state === "open") return <div className="max-w-full shrink-0"><PRMergeOutsideAO pr={pr} route="maintainer" /></div>;
+		if (route === "maintainer" && pr.state === "open") return null;
 		if (route === "github" && canMerge) return <div className="max-w-full shrink-0"><PRMergeOutsideAO pr={pr} route="github" /></div>;
 		if (!access.writes) return null;
 	}

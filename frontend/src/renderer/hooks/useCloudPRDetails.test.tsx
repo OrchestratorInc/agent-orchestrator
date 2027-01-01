@@ -88,14 +88,14 @@ describe("useCloudPRDetails", () => {
 	});
 
 	it("guards Retry against an older or tied head, even across a denial, within this query only", async () => {
-		const read = (headSha: string, seconds: number): CloudCpPullRequestDetails => {
+		const read = (headSha: string, seconds: number, via: "ao" | "none" = "ao"): CloudCpPullRequestDetails => {
 			const at = `2026-12-01T00:00:0${seconds}Z`;
 			return {
 				...details, description: `Head ${headSha}`, detailsObservedAt: at, unavailableSections: [],
-				summary: { ...live, headSha, observedAt: at, updatedAt: at, ciObservedAt: at, reviewObservedAt: at },
+				summary: { ...live, headSha, mergeAccess: { permission: "unknown", via }, observedAt: at, updatedAt: at, ciObservedAt: at, reviewObservedAt: at },
 			};
 		};
-		const partial = { ...read("def", 2), unavailableSections: ["threads", "reviews", "commits", "conversation"] };
+		const partial = { ...read("def", 2, "none"), unavailableSections: ["threads", "reviews", "commits", "conversation"] };
 		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce(partial);
 		const { result, rerender } = renderHook((session) => useCloudPRDetails(pr, session), { wrapper, initialProps: cloudSession });
 		await waitFor(() => expect(result.current.pr?.headSha).toBe("def"));
@@ -111,7 +111,7 @@ describe("useCloudPRDetails", () => {
 		for (const response of [read("abc", 1), read("abc", 2), read("def", 1), { ...read("abc", 1), detailsObservedAt: read("abc", 3).detailsObservedAt }]) {
 			await retry(response);
 			expect(result.current.pr).toMatchObject({
-				headSha: "def", description: "Head def", mergeability: { state: "unknown" }, unavailableSections: partial.unavailableSections,
+				headSha: "def", description: "Head def", mergeAccess: { via: "none" }, mergeability: { state: "unknown" }, unavailableSections: partial.unavailableSections,
 			});
 		}
 		await retry(new CloudCpError("denied", { status: 403 }));
@@ -122,6 +122,7 @@ describe("useCloudPRDetails", () => {
 		expect(result.current.pr?.description).toBeUndefined();
 		expect(result.current.pr?.mergeability.state).toBe("unknown");
 		await retry(read("def", 3));
+		expect(result.current.pr?.mergeAccess?.via).toBe("ao");
 		expect(result.current.pr?.mergeability.state).toBe("mergeable");
 		cloudCp.getPullRequestDetails.mockResolvedValueOnce(read("abc", 1));
 		rerender({ ...cloudSession, id: "s-2" });
@@ -156,6 +157,13 @@ describe("useCloudPRDetails", () => {
 		expect(mergeCloudPRDetails(tracked, read)).toMatchObject({ headSha: "def", mergeAccess: tracked.mergeAccess });
 		expect(mergeCloudPRDetails({ ...pr, state: "merged" }, read).state).toBe("merged");
 		expect(mergeCloudPRDetails(pr, { ...read, summary: { ...read.summary, mergeAccess: { permission: "read", via: "none" } } }).mergeAccess?.via).toBe("none");
+		const denied = { permission: "unknown", via: "none" } as const;
+		for (const mergeAccess of [summary.mergeAccess, tracked.mergeAccess, { permission: "read", via: "github" } as const]) {
+			const partial = { ...read, summary: { ...summary, mergeAccess: denied }, unavailableSections: ["labels"] };
+			expect(mergeCloudPRDetails({ ...pr, mergeAccess }, partial)).toMatchObject({
+				mergeAccess: denied, mergeability: { state: "unknown" }, labels: [], requestedReviewers: details.requestedReviewers,
+			});
+		}
 	});
 
 	it("keeps a server cooldown across a head change without carrying it to a different repository", async () => {
