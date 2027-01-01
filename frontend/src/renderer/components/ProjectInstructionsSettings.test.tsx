@@ -73,23 +73,21 @@ describe("ProjectInstructionsSettings", () => {
 
 		expect(workerRules).toHaveValue("Skip local full builds.");
 		expect(orchRules).toHaveValue("Keep PRs small.");
-		expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
 
 		await userEvent.clear(workerRules);
 		await userEvent.type(workerRules, "Do not run local CI checks.");
 		await userEvent.clear(orchRules);
+		await userEvent.tab();
 
-		const saveButton = screen.getByRole("button", { name: "Save changes" });
-		expect(saveButton).toBeEnabled();
-		await userEvent.click(saveButton);
-
-		await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
-		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", {
+		await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+		expect(patchMock).toHaveBeenNthCalledWith(1, "/api/v1/projects/{id}/instructions", {
 			params: { path: { id: "p" } },
-			body: {
-				agentRules: "Do not run local CI checks.",
-				orchestratorRules: "",
-			},
+			body: { agentRules: "Do not run local CI checks." },
+		});
+		expect(patchMock).toHaveBeenNthCalledWith(2, "/api/v1/projects/{id}/instructions", {
+			params: { path: { id: "p" } },
+			body: { orchestratorRules: "" },
 		});
 		await waitFor(() => expect(workerRules).toHaveValue("Do not run local CI checks."));
 		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false }));
@@ -101,7 +99,7 @@ describe("ProjectInstructionsSettings", () => {
 
 		const workerRules = await screen.findByLabelText("Worker instructions");
 		await userEvent.type(workerRules, " Extra.");
-		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+		await userEvent.tab();
 
 		expect(await screen.findByRole("alert")).toHaveTextContent("invalid project instructions");
 	});
@@ -115,7 +113,8 @@ describe("ProjectInstructionsSettings", () => {
 
 		const workerRules = await screen.findByLabelText("Worker instructions");
 		await userEvent.type(workerRules, "   ");
-		expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+		await userEvent.tab();
+		expect(patchMock).not.toHaveBeenCalled();
 
 		await userEvent.type(workerRules, "Avoid local builds.");
 		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: true }));
@@ -226,7 +225,7 @@ describe("ProjectInstructionsSettings", () => {
 
 		await userEvent.clear(workerRules);
 		await userEvent.type(workerRules, "Only worker changed.");
-		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+		await userEvent.tab();
 
 		await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
 		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", {
@@ -247,7 +246,7 @@ describe("ProjectInstructionsSettings", () => {
 		getMock.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
 		const refresh = client.invalidateQueries({ queryKey: ["project", "p"] });
 		await waitFor(() => expect(finishRefresh).toBeDefined());
-		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+		await userEvent.tab();
 		await waitFor(() => expect(client.getQueryData(["project", "p"])).toMatchObject({ config: { agentRules: "New worker." } }));
 		await act(async () => {
 			finishRefresh({ data: { status: "ok", project: { id: "p", name: "Example", config: { agentRules: "Stale worker." } } } });
@@ -275,12 +274,12 @@ describe("ProjectInstructionsSettings", () => {
 		rerender(view("box-a"));
 		expect(await worker()).toHaveValue("Alpha rules.");
 		await userEvent.type(await worker(), " Saved.");
-		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+		await userEvent.tab();
 		await waitFor(() => expect(hostPatchMock).toHaveBeenCalledWith("box-a", "/api/v1/projects/{id}/instructions", {
 			params: { path: { id: "p" } },
 			body: { agentRules: "Alpha rules. Saved." },
 		}));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+		await waitFor(async () => expect(await worker()).toHaveValue("Alpha rules. Saved."));
 		await userEvent.type(await worker(), " Draft.");
 
 		rerender(view("box-b"));

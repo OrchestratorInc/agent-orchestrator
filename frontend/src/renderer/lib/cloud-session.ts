@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { aoBridge } from "./bridge";
+import { isLocalOnly } from "./local-only";
 import { noteCloudSession } from "./cloud-telemetry";
 import { forgetSidebarSnapshots, keepOnlySidebarSnapshot, resumeSidebarSnapshots } from "./sidebar-snapshot";
 import type { CloudAccount } from "../../shared/cloud-account";
@@ -24,7 +25,7 @@ const DEFAULT_WORKOS_CLIENT_ID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
 export function isCloudSignInConfigured(
   clientId = import.meta.env.VITE_WORKOS_CLIENT_ID ?? DEFAULT_WORKOS_CLIENT_ID,
 ): boolean {
-  return Boolean(clientId?.trim());
+  return Boolean(clientId?.trim()) && !isLocalOnly();
 }
 
 // One store for the whole renderer. Many components read the session at once

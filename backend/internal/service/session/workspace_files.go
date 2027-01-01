@@ -1948,7 +1948,7 @@ func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSec
 		return err
 	})
 	g.Go(func() error {
-		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached")
+		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached", "--ignore-submodules=none")
 		if err != nil {
 			return err
 		}
@@ -2422,7 +2422,7 @@ func workspaceFileDiff(ctx context.Context, root, base, rel string, status Works
 	case WorkspaceFileSectionUncommitted:
 		args = append(args, headRevOrEmptyTree(ctx, root))
 	case WorkspaceFileSectionStaged:
-		args = append(args, "--cached")
+		args = append(args, "--cached", "--ignore-submodules=none")
 	case WorkspaceFileSectionUnstaged:
 		// No revision arg: worktree vs index.
 	default:
@@ -2534,21 +2534,27 @@ func readWorkspaceTextFile(file string, limit int) (string, bool, bool, error) {
 	if bytes.IndexByte(data, 0) >= 0 {
 		return "", true, truncated, nil
 	}
-	if !utf8.Valid(data) && truncated {
-		// A bounded preview can end in the middle of a valid multi-byte rune.
-		// Remove only that possible partial suffix; invalid UTF-8 elsewhere is
-		// still classified as binary below.
-		for trim := 1; trim < utf8.UTFMax && trim < len(data); trim++ {
-			if candidate := data[:len(data)-trim]; utf8.Valid(candidate) {
-				data = candidate
-				break
-			}
-		}
+	if truncated {
+		data = trimPartialRune(data)
 	}
 	if !utf8.Valid(data) {
 		return "", true, truncated, nil
 	}
 	return string(data), false, truncated, nil
+}
+
+// trimPartialRune drops the multi-byte rune a bounded read cut in half. Invalid
+// UTF-8 elsewhere is kept, so the caller still sees a binary file.
+func trimPartialRune(data []byte) []byte {
+	if utf8.Valid(data) {
+		return data
+	}
+	for trim := 1; trim < utf8.UTFMax && trim < len(data); trim++ {
+		if candidate := data[:len(data)-trim]; utf8.Valid(candidate) {
+			return candidate
+		}
+	}
+	return data
 }
 
 func isBinary(data []byte) bool {

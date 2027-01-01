@@ -14,8 +14,11 @@ Telemetry is not wholly anonymous.
 Share usage analytics and Share error events are on by default in production
 desktop releases for fresh installs and existing users, unless a user turned
 either choice off or an environment setting disables it. Both can be turned
-off at any time in Settings > General > Privacy. A packaged desktop release
-also enables telemetry for the daemon it starts.
+off at any time in Settings > General > Privacy. Local only, in the same place
+(`ao serve --local-only` or `AO_LOCAL_ONLY=1` for a daemon), turns off both and
+every other desktop and daemon request in this document, whatever the other
+settings say. A paired phone follows it once it next connects to that computer.
+A packaged desktop release also enables telemetry for the daemon it starts.
 Source checkouts, locally packaged builds, repo-built Docker images and forks
 have no default PostHog key and send no product telemetry by default. Sentry
 retains its separate policy below.
@@ -2471,7 +2474,11 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   `GET /api/v1/sessions/:id/conversation/models`,
   `GET /api/v1/sessions/:id/conversation/skills`, and
   `GET /api/v1/agents/:id/skills`; none of these 4xx responses go to Sentry,
-  so a remote host too old to scan skills for the new chat page stays quiet. Codex
+  so a remote host too old to scan skills for the new chat page stays quiet.
+  Sharing skills with a remote host has no event of its own. Its requests are
+  reported as `/api/v1/received-skills/:id/:id`, never with a skill's folder
+  name or a computer's id, and a host that is too old, view only, or refuses a
+  skill (`SKILL_*`) is an expected answer that is not sent. Codex
   account management being unwired, and an already-closed shell terminal, are
   not analytics events. A GitHub token rejected after refresh still reports
   `GITHUB_AUTH_INVALID` (with that `error_code`). A temporary refresh outage reports

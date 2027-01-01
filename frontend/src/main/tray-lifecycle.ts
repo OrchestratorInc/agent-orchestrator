@@ -45,7 +45,7 @@ export function createTrayLifecycle(deps: TrayLifecycleDeps): TrayLifecycle {
 	function deliver(channel: string, ...args: unknown[]): void {
 		const contents = getContents();
 		deps.focusWindow();
-		if (contents && !contents.isLoading()) {
+		if (contents && !contents.isLoadingMainFrame()) {
 			contents.send(channel, ...args);
 			return;
 		}

@@ -4,21 +4,24 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
 	rules "github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 // NeedsYouStore is what NeedsYou reads. It writes nothing: what the user dealt with follows from their messages in the chat.
 type NeedsYouStore interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	ListProjectPendingInteractions(ctx context.Context, project domain.ProjectID) ([]domain.OpenInteraction, error)
@@ -61,21 +64,26 @@ func NewNeedsYou(store NeedsYouStore, mode func(context.Context) domain.Orchestr
 // need is an open item with what ties the orchestrator's messages to it.
 type need struct {
 	domain.NeedsYouItem
-	// source is the news that wakes the orchestrator about it, as wakeSources names it.
-	source string
-	// prLinks and workerLink are how a message names it. A message that also names one of the worker's PRs is about the PR.
-	prLinks    []string
-	workerLink string
-	workerPRs  []string
-	// others are when the worker's other items waited that only its link names. SettledAt is zero while one still waits.
-	others      []domain.SettledInteraction
-	undismissed bool
+	tie needsyou.Item
 	// handled is set while the orchestrator still works on the news.
 	handled bool
 	// aside is a request the worker itself does not wait on: a connector it asked for, or a subagent's.
 	aside bool
 	// direct is set for the user's own business with a worker, which the orchestrator does not handle.
 	direct bool
+	// ask is the open question or request it shows.
+	ask domain.OpenInteraction
+	// report is a blocked report as the worker wrote it, for a card that shows links.
+	report string
+}
+
+// visibleSession reads a session the caller may see, to name it in what they read.
+func (n *NeedsYou) visibleSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	rec, found, err := n.store.GetSession(ctx, id)
+	if err != nil || !found || !access.SeesProject(ctx, string(rec.ProjectID)) {
+		return domain.SessionRecord{}, false, err
+	}
+	return rec, true, nil
 }
 
 // List returns a project's open items: permission requests first, then the longest wait first.
@@ -86,7 +94,7 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 	}
 	out := []domain.NeedsYouItem{}
 	for _, item := range needs {
-		if !chat.dealtWith(item) {
+		if !chat.DealtWith(item.tie) {
 			out = append(out, item.NeedsYouItem)
 		}
 	}
@@ -101,18 +109,41 @@ func (n *NeedsYou) List(ctx context.Context, projectID domain.ProjectID) ([]doma
 	return out, nil
 }
 
+// UserMessage lists the worker questions the user was asked with their message to the orchestrator, so it can pass an answer on.
+func (n *NeedsYou) UserMessage(ctx context.Context, orchestrator domain.SessionRecord) (string, func(bool)) {
+	done := func(bool) {}
+	if !n.v2(ctx) || orchestrator.ProjectID == "" {
+		return "", done
+	}
+	needs, _, err := n.open(ctx, orchestrator.ProjectID)
+	if err != nil {
+		slog.Default().Warn("orchestrator: list the workers' open questions", "projectID", orchestrator.ProjectID, "error", err)
+		return "", done
+	}
+	var open []needsyou.OpenQuestion
+	for _, item := range needs {
+		if item.Kind == domain.NeedsYouQuestion && !item.aside && item.ask.RequestID != "" && !item.ask.AsksForReview() {
+			open = append(open, needsyou.OpenQuestion{
+				Worker: item.SessionName, Link: item.tie.WorkerLink, Since: item.Since, Schema: askSchema(item.ask.Detail), Summary: item.ask.Summary,
+				AnswerWith: fmt.Sprintf("pending_respond (sessionId %s, requestId %s; pending_list has its schema)", item.SessionID, item.ask.RequestID),
+			})
+		}
+	}
+	return needsyou.OpenQuestionsNote(open), done
+}
+
 // open is every need nothing else handles, with the chat that tells which ones the user dealt with.
-func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need, chatReading, error) {
+func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need, needsyou.Chat, error) {
 	project, ok, err := n.store.GetProject(ctx, string(projectID))
 	if err != nil {
-		return nil, chatReading{}, err
+		return nil, needsyou.Chat{}, err
 	}
 	if !ok {
-		return nil, chatReading{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		return nil, needsyou.Chat{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
 	sessions, err := n.store.ListSessions(ctx, projectID)
 	if err != nil {
-		return nil, chatReading{}, err
+		return nil, needsyou.Chat{}, err
 	}
 	orchestrator, hasOrchestrator := newestLiveOrchestrator(sessions)
 	workers := map[domain.SessionID]domain.SessionRecord{}
@@ -123,16 +154,16 @@ func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need
 	}
 	reports, err := n.store.ListReportsByProject(ctx, projectID)
 	if err != nil {
-		return nil, chatReading{}, err
+		return nil, needsyou.Chat{}, err
 	}
 	followUps, err := n.store.ListOrchestratorFollowUps(ctx, projectID)
 	if err != nil {
-		return nil, chatReading{}, err
+		return nil, needsyou.Chat{}, err
 	}
 
 	needs, err := n.asks(ctx, project, orchestrator, workers, workersSubagents(sessions, workers))
 	if err != nil {
-		return nil, chatReading{}, err
+		return nil, needsyou.Chat{}, err
 	}
 	asking := map[domain.SessionID]bool{}
 	for _, item := range needs {
@@ -140,11 +171,11 @@ func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need
 	}
 	prs, prLinks, err := n.pullRequests(ctx, projectID, workers, followUps)
 	if err != nil {
-		return nil, chatReading{}, err
+		return nil, needsyou.Chat{}, err
 	}
 	failures, err := n.failures(ctx, workers, asking, reports, followUps, hasOrchestrator && !project.Config.Paused)
 	if err != nil {
-		return nil, chatReading{}, err
+		return nil, needsyou.Chat{}, err
 	}
 	for _, item := range failures {
 		asking[item.SessionID] = true
@@ -159,13 +190,13 @@ func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need
 	var entries []domain.ChatEntry
 	if since, ok := oldestNews(needs); ok {
 		if entries, err = n.store.ListChatEntries(ctx, cmp.Or(orchestrator.ID, lastOrchestrator(sessions)), since); err != nil {
-			return nil, chatReading{}, err
+			return nil, needsyou.Chat{}, err
 		}
 	}
-	chat := newChatReading(entries, reports, followUps)
+	chat := needsyou.NewChat(entries, chatNews(reports, followUps))
 	linked := map[domain.SessionID][]need{}
 	for _, item := range needs {
-		if item.workerLink != "" {
+		if item.tie.WorkerLink != "" {
 			linked[item.SessionID] = append(linked[item.SessionID], item)
 		}
 	}
@@ -173,19 +204,19 @@ func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need
 	for id, items := range linked {
 		if since, ok := oldestNews(items); ok && len(entries) > 0 {
 			if settled[id], err = n.store.ListSettledInteractions(ctx, id, since); err != nil {
-				return nil, chatReading{}, err
+				return nil, needsyou.Chat{}, err
 			}
 		}
 	}
 	out := []need{}
 	for _, item := range needs {
-		item.workerPRs, item.others = prLinks[item.SessionID], slices.Clone(settled[item.SessionID])
+		item.tie.WorkerPRs, item.tie.Others = prLinks[item.SessionID], slices.Clone(settled[item.SessionID])
 		for _, other := range linked[item.SessionID] {
 			if other.ID != item.ID {
-				item.others = append(item.others, domain.SettledInteraction{CreatedAt: other.Since})
+				item.tie.Others = append(item.tie.Others, domain.SettledInteraction{CreatedAt: other.Since})
 			}
 		}
-		if !item.handled && (item.Kind != domain.NeedsYouStuck || item.direct || !hasOrchestrator || n.overdue(item.Since) || !chat.working(item.source)) {
+		if !item.handled && (item.Kind != domain.NeedsYouStuck || item.direct || !hasOrchestrator || n.overdue(item.Since) || !chat.Working(item.tie.Source)) {
 			out = append(out, item)
 		}
 	}
@@ -193,7 +224,7 @@ func (n *NeedsYou) open(ctx context.Context, projectID domain.ProjectID) ([]need
 }
 
 func (n *NeedsYou) overdue(since time.Time) bool {
-	return !n.now().Before(since.Add(WorkerQuestionWait))
+	return !n.now().Before(since.Add(needsyou.QuestionWait))
 }
 
 // lastOrchestrator is the last orchestrator a project had, running or not: its chat still says what the user dealt with.
@@ -217,7 +248,7 @@ func rank(last bool) int {
 func oldestNews(needs []need) (time.Time, bool) {
 	var oldest time.Time
 	for _, item := range needs {
-		if !item.undismissed && !item.Since.IsZero() && (oldest.IsZero() || item.Since.Before(oldest)) {
+		if !item.tie.Undismissed && !item.Since.IsZero() && (oldest.IsZero() || item.Since.Before(oldest)) {
 			oldest = item.Since
 		}
 	}
@@ -227,10 +258,10 @@ func oldestNews(needs []need) (time.Time, bool) {
 func workerNeed(rec domain.SessionRecord, kind domain.NeedsYouKind, id, text string, since time.Time) need {
 	return need{
 		NeedsYouItem: domain.NeedsYouItem{
-			ID: string(kind) + ":" + id, Kind: kind, Title: firstSentence(text), Text: strings.TrimSpace(text),
+			ID: string(kind) + ":" + id, Kind: kind, Title: needsyou.FirstSentence(text), Text: strings.TrimSpace(text),
 			SessionID: rec.ID, SessionName: cmp.Or(rec.DisplayName, string(rec.ID)), Since: since,
 		},
-		workerLink: sessionLinkURL(rec),
+		tie: needsyou.Item{Since: since, WorkerLink: sessionLinkURL(rec)},
 	}
 }
 
@@ -290,12 +321,13 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 		}
 		kind, title, text, more := domain.NeedsYouPermission, "", ask.Summary, 0
 		if ask.Kind == domain.ActivityKindUserInput {
-			kind, text = domain.NeedsYouQuestion, questionText(ask)
-			title, more = questionTitle(ask.Detail, ask.Summary)
+			schema, summary := namedQuestion(ctx, ask.Detail, ask.Summary, n.visibleSession)
+			kind, text = domain.NeedsYouQuestion, needsyou.QuestionText(schema, summary)
+			title, more = needsyou.QuestionTitle(schema, summary)
 		}
 		item := workerNeed(rec, kind, ask.ID, text, ask.CreatedAt)
 		item.Title, item.More = cmp.Or(title, item.Title), more
-		item.undismissed, item.aside = kind == domain.NeedsYouPermission, isSub || connector
+		item.tie.Undismissed, item.aside, item.ask = true, isSub || connector, ask
 		if !isSub {
 			if item.handled, err = n.withOrchestrator(ctx, project, orchestrator, rec, ask); err != nil {
 				return nil, err
@@ -319,30 +351,10 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 			continue
 		}
 		item := workerNeed(rec, kind, string(rec.ID), "", rec.Activity.LastActivityAt)
-		item.undismissed = kind == domain.NeedsYouPermission
+		item.tie.Undismissed = true
 		out = append(out, item)
 	}
 	return out, nil
-}
-
-// questionText is a question card's questions without their choices.
-func questionText(ask domain.OpenInteraction) string {
-	fields := questionFields(ask.Detail)
-	questions := make([]string, 0, len(fields))
-	for _, field := range fields {
-		questions = append(questions, field.Description)
-	}
-	return cmp.Or(strings.TrimSpace(strings.Join(questions, "\n")), ask.Summary)
-}
-
-var sentenceEnd = regexp.MustCompile(`[.!?]\s|[。！？]|\n`)
-
-func firstSentence(text string) string {
-	text = strings.TrimSpace(text)
-	if end := sentenceEnd.FindStringIndex(text); end != nil {
-		text = strings.TrimSpace(text[:end[1]])
-	}
-	return text
 }
 
 // failures are the live workers that failed or reported blocked and that nothing is handling. A worker that already asks
@@ -402,8 +414,10 @@ func (n *NeedsYou) failures(ctx context.Context, workers map[domain.SessionID]do
 			if work.UserWaits || work.LastWrote.After(report.CreatedAt) {
 				continue
 			}
-			item = workerNeed(rec, domain.NeedsYouStuck, string(id), cmp.Or(report.Note, report.Message), report.CreatedAt)
-			item.source, item.direct = "report:"+report.ID, report.UserKnows()
+			said := strings.TrimSpace(cmp.Or(report.Note, report.Message))
+			item = workerNeed(rec, domain.NeedsYouStuck, string(id), domain.NameSessionLinks(ctx, said, n.visibleSession), report.CreatedAt)
+			item.report = said
+			item.tie.Source, item.direct = "report:"+report.ID, report.UserKnows()
 			waiting := report.DeliveryState == domain.ReportPending || report.DeliveryState == domain.ReportClaimed
 			item.handled = delivers && waiting && !n.overdue(report.CreatedAt) && !rec.StartedByUser && !item.direct && report.FilterDecision != domain.ReportFilterHold
 		default:
@@ -473,7 +487,7 @@ func (n *NeedsYou) pullRequests(ctx context.Context, projectID domain.ProjectID,
 			since = time.Time{}
 		}
 		item := workerNeed(rec, kind, pr.URL, pr.Title, since)
-		item.Title, item.PRURL, item.source, item.prLinks, item.workerLink = strings.TrimSpace(pr.Title), pr.URL, "pr:"+key, names, ""
+		item.Title, item.PRURL, item.tie.Source, item.tie.PRLinks, item.tie.WorkerLink = strings.TrimSpace(pr.Title), pr.URL, "pr:"+key, names, ""
 		item.handled = kind == domain.NeedsYouStuck && watch.Status == domain.FollowUpOpen && !watch.DueAt.IsZero()
 		out = append(out, item)
 	}
@@ -523,60 +537,11 @@ func watchSeen(f domain.OrchestratorFollowUp) rules.Seen {
 	return seen
 }
 
-// chatReading is the orchestrator's chat as far as it says what the user dealt with.
-type chatReading struct {
-	entries []domain.ChatEntry
-	// sources are the news each of the orchestrator's own turns was woken with.
-	sources map[string]map[string]bool
-	// userFrom is where the user's own message first joined a turn.
-	userFrom map[string]int64
-	running  map[string]bool
-	// kept is the last thing a turn said before the user joined it, by turn, when nothing answered them: the chat shows it once the turn ends.
-	kept map[string]string
-}
-
-func newChatReading(entries []domain.ChatEntry, reports []domain.ReportRecord, followUps []domain.OrchestratorFollowUp) chatReading {
-	c := chatReading{sources: map[string]map[string]bool{}, userFrom: map[string]int64{}, running: map[string]bool{}, kept: map[string]string{}}
-	joined := map[string]string{}
-	sent := map[string]bool{}
-	// A queued message sent into a running turn is stored twice: it answers what was there when written, and joins the turn at its last copy.
-	joinedAt := map[string]int64{}
-	for _, e := range entries {
-		if e.Author == domain.ChatEntryUser && e.ClientID != "" {
-			joinedAt[e.ClientID] = e.Sequence
-		}
-	}
-	for _, e := range entries {
-		if e.QueuedTurnID != "" {
-			joined[e.QueuedTurnID] = e.TurnID
-		}
-		if e.Running {
-			c.running[e.TurnID] = true
-		}
-		if e.Author == domain.ChatEntryUser {
-			if _, ok := c.userFrom[e.TurnID]; !ok && e.TurnID != "" && (e.ClientID == "" || e.Sequence == joinedAt[e.ClientID]) {
-				c.userFrom[e.TurnID] = e.Sequence
-			}
-			if e.ClientID != "" && sent[e.ClientID] {
-				continue
-			}
-			sent[e.ClientID] = true
-		}
-		c.entries = append(c.entries, e)
-	}
-	c.keepUnanswered()
-	add := func(turn, source string) {
-		if turn == "" {
-			return
-		}
-		turn = cmp.Or(joined[turn], turn)
-		if c.sources[turn] == nil {
-			c.sources[turn] = map[string]bool{}
-		}
-		c.sources[turn][source] = true
-	}
+// chatNews is what each of the orchestrator's own turns was woken with.
+func chatNews(reports []domain.ReportRecord, followUps []domain.OrchestratorFollowUp) []needsyou.News {
+	var news []needsyou.News
 	for _, r := range reports {
-		add(r.DeliveredTurnID, "report:"+r.ID)
+		news = append(news, needsyou.News{TurnID: r.DeliveredTurnID, Source: "report:" + r.ID})
 	}
 	for _, f := range followUps {
 		source := "follow-up:" + f.ID
@@ -584,148 +549,8 @@ func newChatReading(entries []domain.ChatEntry, reports []domain.ReportRecord, f
 			source = "pr:" + ref.Key()
 		}
 		if f.FiredReportID == "" {
-			add(f.FiredTurnID, source)
+			news = append(news, needsyou.News{TurnID: f.FiredTurnID, Source: source})
 		}
 	}
-	return c
-}
-
-func (c chatReading) keepUnanswered() {
-	typed, answered := map[string]bool{}, map[string]bool{}
-	for _, e := range c.entries {
-		from, joined := c.userFrom[e.TurnID]
-		switch {
-		case !joined || c.running[e.TurnID]:
-		case e.Author == domain.ChatEntryUser:
-			typed[e.TurnID] = typed[e.TurnID] || !strings.HasPrefix(e.ClientID, ports.ChatInputAnswerPrefix)
-		case e.Author == domain.ChatEntrySystem:
-		case e.Sequence > from:
-			answered[e.TurnID] = true
-		case e.Author == domain.ChatEntryAgent && !isDigest(e):
-			c.kept[e.TurnID] = e.ID
-		}
-	}
-	for turn := range c.kept {
-		if !typed[turn] || answered[turn] {
-			delete(c.kept, turn)
-		}
-	}
-}
-
-func isDigest(e domain.ChatEntry) bool {
-	return strings.HasPrefix(strings.TrimSpace(strings.ToLower(e.Links)), orchestratorv2.DigestMarker)
-}
-
-// working reports whether the orchestrator is still in the turn this news woke it for.
-func (c chatReading) working(source string) bool {
-	for turn := range c.running {
-		if source != "" && c.sources[turn][source] {
-			return true
-		}
-	}
-	return false
-}
-
-// shown reports whether the chat shows an orchestrator's entry. What it writes in a turn it was woken for is hidden until
-// the user joins; the daemon tells the rest.
-func (c chatReading) shown(e domain.ChatEntry) bool {
-	if e.Author == domain.ChatEntryTold {
-		return true
-	}
-	if isDigest(e) {
-		return false
-	}
-	from, ok := c.userFrom[e.TurnID]
-	return e.Author == domain.ChatEntryAgent && ok && (from < e.Sequence || c.kept[e.TurnID] == e.ID)
-}
-
-// about reports whether an orchestrator's entry is surely about the item: it links to it, or nothing else woke its turn.
-func (c chatReading) about(item need, e domain.ChatEntry) bool {
-	if (e.Author != domain.ChatEntryTold && e.Author != domain.ChatEntryAgent) || !e.CreatedAt.After(item.Since) {
-		return false
-	}
-	if mentions(e.Links, item.prLinks...) {
-		return true
-	}
-	if item.workerLink != "" && mentions(e.Links, item.workerLink) && !mentions(e.Links, item.workerPRs...) {
-		return !slices.ContainsFunc(item.others, func(other domain.SettledInteraction) bool {
-			return other.CreatedAt.Before(e.CreatedAt) && (other.SettledAt.IsZero() || !other.SettledAt.Before(e.CreatedAt))
-		})
-	}
-	_, joined := c.userFrom[e.TurnID]
-	news := c.sources[e.TurnID]
-	return item.source != "" && !joined && len(news) == 1 && news[item.source]
-}
-
-// dealtWith reports whether the user replied or reacted to a message about the item, or wrote their next message directly
-// after one.
-func (c chatReading) dealtWith(item need) bool {
-	if item.undismissed || item.Since.IsZero() {
-		return false
-	}
-	about := map[string]bool{}
-	raised := -1
-	for i, e := range c.entries {
-		if c.about(item, e) {
-			about[e.ID] = true
-			if raised < 0 && !e.OffBranch && c.shown(e) {
-				raised = i
-			}
-		}
-	}
-	for _, e := range c.entries {
-		if e.Author == domain.ChatEntryUser && slices.ContainsFunc(e.Quotes, func(id string) bool { return about[id] }) {
-			return true
-		}
-	}
-	if raised < 0 {
-		return false
-	}
-	first := c.entries[raised]
-	after, turn, since, unseen := first.Sequence, first.TurnID, first.CreatedAt, c.kept[first.TurnID] == first.ID
-	adjacent := true
-	for _, e := range c.entries {
-		if e.Sequence <= after || e.OffBranch {
-			continue
-		}
-		if e.Author == domain.ChatEntryUser {
-			if !adjacent || (unseen && e.TurnID == turn) || e.CreatedAt.Before(since) || len(e.Quotes) > 0 || strings.HasPrefix(e.ClientID, ports.ChatInputAnswerPrefix) {
-				continue
-			}
-			return true
-		}
-		if !c.shown(e) {
-			continue
-		}
-		if about[e.ID] {
-			adjacent, turn, since, unseen = true, e.TurnID, e.CreatedAt, c.kept[e.TurnID] == e.ID
-		} else if e.TurnID != turn {
-			adjacent = false
-		}
-	}
-	return false
-}
-
-// mentions reports whether text holds one of the names whole: a PR's number or a session's ID must not go on.
-func mentions(text string, names ...string) bool {
-	text = strings.ToLower(text)
-	for _, name := range names {
-		name = strings.ToLower(name)
-		for rest := text; name != ""; {
-			at := strings.Index(rest, name)
-			if at < 0 {
-				break
-			}
-			whole := (at == 0 || strings.Contains(name, "://") || !inName(rest[at-1])) && (at+len(name) == len(rest) || !inName(rest[at+len(name)]))
-			if whole {
-				return true
-			}
-			rest = rest[at+len(name):]
-		}
-	}
-	return false
-}
-
-func inName(c byte) bool {
-	return c == '-' || c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+	return news
 }

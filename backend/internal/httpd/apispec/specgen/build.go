@@ -255,11 +255,14 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateVersionRefreshRequest":               "UpdateVersionRefreshRequest",
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
+	"ControllersUpdateMoreArtifactsRequest":                "UpdateMoreArtifactsRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
 	"ControllersUpdateBrowserScriptsRequest":               "UpdateBrowserScriptsRequest",
 	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
 	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
 	"ControllersPackSkillRequest":                          "PackSkillRequest",
+	"ControllersReceivedSkillResponse":                     "ReceivedSkillResponse",
+	"ControllersReceivedSkillsResponse":                    "ReceivedSkillsResponse",
 	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
 	"ControllersUpdateBackgroundCIRequest":                 "UpdateBackgroundCIRequest",
 	"ControllersUpdateNotificationsRevampRequest":          "UpdateNotificationsRevampRequest",
@@ -268,6 +271,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateOrchestratorModeRequest":             "UpdateOrchestratorModeRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
+	"ControllersUpdateLocalOnlyRequest":                    "UpdateLocalOnlyRequest",
 	"ControllersUpdateArchiveOnMergeRequest":               "UpdateArchiveOnMergeRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
 	"ControllersConversationOutputResponse":                "ConversationOutputResponse",
@@ -321,6 +325,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersResolveConversationApprovalRequest":        "ResolveConversationApprovalRequest",
 	"ControllersResolveConversationInputRequest":           "ResolveConversationInputRequest",
 	"ControllersSuggestObjectiveRequest":                   "SuggestObjectiveRequest",
+	"ControllersSuggestConversationRepliesRequest":         "SuggestConversationRepliesRequest",
+	"ControllersConversationQuickRepliesResponse":          "ConversationQuickRepliesResponse",
+	"ControllersConversationQuickReply":                    "ConversationQuickReply",
 	"ControllersAskConversationQuestionsRequest":           "AskConversationQuestionsRequest",
 	"ControllersAskConversationQuestion":                   "AskConversationQuestion",
 	"ControllersAskConversationQuestionOption":             "AskConversationQuestionOption",
@@ -1031,6 +1038,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ProjectInitializeRepositoryResult": "InitializeRepositoryResult",
 	"ProjectRemoveResult":               "RemoveProjectResult",
 	"ProjectSetPermissionsInput":        "SetProjectPermissionsInput",
+	"ProjectSetReviewsInput":            "SetProjectReviewsInput",
 	"ProjectSetInstructionsInput":       "SetProjectInstructionsInput",
 	"ProjectSetConfigInput":             "SetProjectConfigInput",
 	"ProjectUpdateSettingsInput":        "UpdateProjectSettingsInput",
@@ -1060,15 +1068,16 @@ func setRawRequestBody(spec *openapi31.Spec, method, path, contentType string) e
 	if spec.Paths != nil {
 		item = spec.Paths.MapOfPathItemValues[path]
 	}
-	if method != http.MethodPost || item.Post == nil {
-		return fmt.Errorf("raw request body for %s %s: only a POST operation is supported", method, path)
+	operation := map[string]*openapi31.Operation{http.MethodPost: item.Post, http.MethodPut: item.Put}[method]
+	if operation == nil {
+		return fmt.Errorf("raw request body for %s %s: only a POST or PUT operation is supported", method, path)
 	}
 	// OpenAPI 3.1 describes raw bytes by the media type with no schema;
 	// "type: string, format: binary" would type the body as a string, which a
 	// typed client cannot fill from a File or Blob without reading it whole.
 	body := openapi31.RequestBody{Content: map[string]openapi31.MediaType{contentType: {}}}
 	body.WithRequired(true)
-	item.Post.RequestBody = &openapi31.RequestBodyOrReference{RequestBody: &body}
+	operation.RequestBody = &openapi31.RequestBodyOrReference{RequestBody: &body}
 	return nil
 }
 
@@ -2484,6 +2493,55 @@ func shellTerminalOperations() []operation {
 			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/received-skills/{device}", id: "listReceivedSkills", tag: "settings",
+			summary:    "List the skills one of the user's other computers shares with this one",
+			pathParams: []any{controllers.ReceivedSkillsDeviceParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ReceivedSkillsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/received-skills/{device}", id: "deleteReceivedSkills", tag: "settings",
+			summary:    "Remove every skill one of the user's other computers shared with this one",
+			pathParams: []any{controllers.ReceivedSkillsDeviceParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			// The body is the skill's gzipped tar, as the local bundle route packs it.
+			method: http.MethodPut, path: "/api/v1/received-skills/{device}/{folder}", id: "putReceivedSkill", tag: "settings",
+			summary:    "Store one skill from another of the user's computers, sent as a gzipped tar in the body",
+			rawReqBody: "application/gzip",
+			pathParams: []any{controllers.ReceivedSkillParam{}, controllers.ReceivedSkillHashParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ReceivedSkillResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/received-skills/{device}/{folder}", id: "deleteReceivedSkill", tag: "settings",
+			summary:    "Remove one skill another of the user's computers shared with this one",
+			pathParams: []any{controllers.ReceivedSkillParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/notifications-revamp", id: "updateNotificationsRevamp", tag: "settings",
 			summary: "Mirror the app's Notifications revamp switch",
 			reqBody: controllers.UpdateNotificationsRevampRequest{},
@@ -2538,6 +2596,17 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/settings/local-only", id: "updateLocalOnly", tag: "settings",
+			summary: "Save whether the daemon keeps its own traffic off the internet from its next start",
+			reqBody: controllers.UpdateLocalOnlyRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/archive-on-merge", id: "updateArchiveOnMerge", tag: "settings",
 			summary: "Choose whether worker sessions are archived once all their pull requests merge",
 			reqBody: controllers.UpdateArchiveOnMergeRequest{},
@@ -2552,6 +2621,16 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/commit-attribution", id: "updateCommitAttribution", tag: "settings",
 			summary: "Choose whether new sessions credit Orchestrator on their commits and PRs (beta)",
 			reqBody: controllers.UpdateCommitAttributionRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		}, {
+			method: http.MethodPatch, path: "/api/v1/settings/more-artifacts", id: "updateMoreArtifacts", tag: "settings",
+			summary: "Switch the More Artifacts preview, which edits slides in the artifact viewer",
+			reqBody: controllers.UpdateMoreArtifactsRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -2893,6 +2972,20 @@ func shellTerminalOperations() []operation {
 			reqBody:    controllers.AskConversationQuestionsRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.AskConversationQuestionsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/quick-replies", id: "suggestSessionConversationReplies", tag: "conversations",
+			summary:    "Offer one-click replies under the message of the turn an orchestrator is running, without waiting for the user",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SuggestConversationRepliesRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
@@ -4929,6 +5022,7 @@ func projectOperations() []operation {
 			summary: "List all registered projects (active + degraded)",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListProjectsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
@@ -5058,6 +5152,18 @@ func projectOperations() []operation {
 			method: http.MethodDelete, path: "/api/v1/projects/{id}/permissions", id: "forgetProjectPermissions", tag: "projects",
 			summary:    "Forget remembered project permissions",
 			pathParams: []any{controllers.ProjectIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/projects/{id}/reviews", id: "setProjectReviews", tag: "projects",
+			summary:    "Review every pull request of the project with one reviewer, or turn the question about them on or off",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody:    projectsvc.SetReviewsInput{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ProjectResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -6840,6 +6946,7 @@ func sessionOperations() []operation {
 			summary: "List orchestrator sessions across projects",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListSessionsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},

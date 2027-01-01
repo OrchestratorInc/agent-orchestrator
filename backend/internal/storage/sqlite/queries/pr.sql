@@ -718,6 +718,19 @@ SELECT pr.session_id, sessions.is_terminated
 FROM pr
 JOIN sessions ON sessions.id = pr.session_id
 WHERE pr.url = ?;
+-- name: CountRecentPRReviewUse :one
+-- Reviews an agent started do not count: they say nothing about what the user does.
+SELECT COUNT(*) AS prs, COUNT(reviewed.pr_url) AS reviewed
+FROM pr
+JOIN sessions ON sessions.id = pr.session_id
+LEFT JOIN (
+    SELECT DISTINCT review_run.pr_url FROM review_run
+    WHERE review_run.trigger_source IN ('manual', 'auto') AND review_run.created_at >= sqlc.arg(since)
+) AS reviewed ON reviewed.pr_url = pr.url
+WHERE sessions.kind = 'worker'
+  AND pr.url != sqlc.arg(except_url)
+  AND COALESCE(pr.created_at_provider, pr.updated_at) >= sqlc.arg(since);
+
 -- name: RecordWorkerPRUsage :exec
 -- While export is not allowed, every outcome observed (association, merge,
 -- close) is consumed here, so a later opt-in never exports the off interval.

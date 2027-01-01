@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	openGlobalSettings: vi.fn(),
 }));
 vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: mocks.cloudBaseUrl } }) }));
+vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: "authenticated" }) }));
 vi.mock("../lib/remote-host-removal", () => ({ removeRemoteHost: mocks.removeRemoteHost }));
 
 import { RemoteHostsSection } from "./RemoteHostsSection";
