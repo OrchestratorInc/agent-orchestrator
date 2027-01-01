@@ -1540,9 +1540,10 @@ function pollDelay(signal: AbortSignal | undefined): Promise<void> {
  * that asked closes.
  */
 export async function getAgentModels(cfg: ServerConfig, agent: string, projectId?: string, signal?: AbortSignal): Promise<AgentModelCatalog> {
-	const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+	const project = projectId ? `&projectId=${encodeURIComponent(projectId)}` : "";
+	const path = `${API}/agents/${encodeURIComponent(agent)}/models?catalogOnly=true${project}`;
 	for (;;) {
-		const res = await req(cfg, `${API}/agents/${encodeURIComponent(agent)}/models${query}`);
+		const res = await req(cfg, path, { signal });
 		const catalog = await res.json() as AgentModelCatalog;
 		// Queued is discovery too: answering then hands back an empty list that
 		// a menu would show as "default only", with nothing coming to replace it.
