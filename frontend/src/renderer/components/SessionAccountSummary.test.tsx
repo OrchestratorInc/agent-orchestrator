@@ -343,6 +343,46 @@ it("rereads a settled local binding once across observers while the old read is 
 	expect(queryClient.getQueryData(["agent-accounts", "session", "s"])).toEqual({ claude: "b" });
 });
 
+it("recovers a completed Codex move after consecutive failed binding reads without another switch", async () => {
+	const first = Promise.withResolvers<unknown>();
+	const binding = vi.fn().mockResolvedValueOnce({ data: { codex: "a" } }).mockReturnValueOnce(first.promise)
+		.mockRejectedValueOnce(new Error("still unavailable")).mockResolvedValue({ data: { codex: "b" } });
+	const transition = { id: "move", phase: "completed", sourceAccountId: "a", targetAccountId: "b" };
+	putMock.mockReset().mockResolvedValue({ data: { transition } });
+	getMock.mockImplementation(async (path: string) => {
+		if (path.includes("accounts/sessions")) return binding();
+		if (path.endsWith("interface-transition")) return { data: putMock.mock.calls.length ? { transition } : {} };
+		return { data: { accounts: ["a", "b"].map((id) => ({ id, provider: "codex", name: id, signedIn: true })) } };
+	});
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { result } = renderHook(() => useSessionAccountSwitch(session("s", { provider: "codex" })), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(result.current.choice?.value).toBe("a"));
+	await act(async () => result.current.choice!.onPick("b"));
+	await waitFor(() => expect(binding).toHaveBeenCalledTimes(2));
+	vi.useFakeTimers();
+	try {
+		await act(async () => {
+			first.reject(new Error("unavailable"));
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		await act(() => vi.advanceTimersByTimeAsync(1100));
+		expect(binding).toHaveBeenCalledTimes(3);
+		expect(result.current.status).toBe("Account unavailable");
+		expect(result.current.choice?.disabled).toBe(true);
+		await act(async () => result.current.choice!.onPick("a"));
+		await act(() => vi.advanceTimersByTimeAsync(2100));
+		expect(result.current.choice).toMatchObject({ value: "b", disabled: false });
+		expect(result.current.choice?.progress).toBeUndefined();
+		await act(() => vi.advanceTimersByTimeAsync(60_000));
+		expect(binding).toHaveBeenCalledTimes(4);
+		expect(putMock).toHaveBeenCalledOnce();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it("reconciles an accepted move when the first local status read returned an older completion during submission", async () => {
 	const first = Promise.withResolvers<unknown>();
 	const reply = Promise.withResolvers<unknown>();

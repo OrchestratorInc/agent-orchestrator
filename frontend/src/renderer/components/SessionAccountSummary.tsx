@@ -108,7 +108,7 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, c
 	const settledPhase = endedAccountMove ? "unreported" : accountMove && !moving ? accountMove.phase : undefined;
 	const target = accountMove?.targetAccountId;
 	const settled = useMemo(() => settledPhase && accountMove?.id && target ? { scope, id: accountMove.id, phase: settledPhase, target } : undefined, [scope, accountMove?.id, settledPhase, target]);
-	const [read, setRead] = useState<{ settled: NonNullable<typeof settled>; unavailable?: boolean; confirmed?: SessionInterfaceTransition }>();
+	const [read, setRead] = useState<{ settled: NonNullable<typeof settled>; failures?: number; confirmed?: SessionInterfaceTransition }>();
 	const reread = useLatestCallback((attempt: NonNullable<typeof settled>) => {
 		if (attempt !== settled) return;
 		const { id, phase, target } = attempt;
@@ -136,7 +136,7 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, c
 		bindingReads.set(query, { id, target, provider: session.provider, promise });
 		return promise;
 	});
-	const finishRead = useLatestCallback((attempt: NonNullable<typeof settled>) => {
+	const finishRead = useLatestCallback((attempt: NonNullable<typeof settled>, attemptNumber?: number) => {
 		if (attempt !== settled) return;
 		const query = queryClient.getQueryCache().find<Record<string, string>>({ queryKey: bindingKey, exact: true });
 		const binding = query?.state;
@@ -145,7 +145,7 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, c
 			? binding?.data?.agent === session.provider ? binding.data.accountId : undefined
 			: provider && binding?.data?.[provider];
 		if (!query || binding?.status !== "success" || binding.fetchStatus !== "idle" || binding.isInvalidated || !accountId) {
-			setRead({ settled, unavailable: true });
+			if (attemptNumber) setRead({ settled, failures: attemptNumber });
 			return;
 		}
 		const status = queryClient.getQueryData<SessionInterfaceTransitionStatus>(queryKey);
@@ -162,28 +162,30 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, c
 		}
 		setRead({ settled, confirmed: accountId === endedAccountMove.targetAccountId ? endedAccountMove : undefined });
 	});
-	const unavailable = Boolean(settled && read?.settled === settled && read.unavailable);
+	const verification = read?.settled === settled ? read : undefined;
+	const failures = verification?.failures ?? 0;
+	const unavailable = failures > 0;
 	const recovered = unavailable && Boolean(savedId);
 	useEffect(() => {
-		if (!settled) return;
-		if (recovered) {
-			finishRead(settled);
-			return;
-		}
+		if (settled && recovered) finishRead(settled);
+	}, [settled, recovered, finishRead]);
+	useEffect(() => {
+		if (!settled || (verification && !failures)) return;
+		if (settled.phase === "unreported" && failures > 1) return;
 		let current = true;
 		const refresh = () => {
-			void reread(settled)?.then(() => { if (current) finishRead(settled); });
+			void reread(settled)?.then(() => { if (current) finishRead(settled, failures + 1); });
 		};
-		const timer = unavailable ? setTimeout(refresh, 1000) : undefined;
-		if (!unavailable) refresh();
+		const timer = failures ? setTimeout(refresh, Math.min(1000 * 2 ** (failures - 1), 30_000)) : undefined;
+		if (!failures) refresh();
 		return () => {
 			current = false;
 			clearTimeout(timer);
 		};
-	}, [settled, unavailable, recovered, reread, finishRead]);
+	}, [settled, verification, failures, reread, finishRead]);
 
-	const missingBinding = Boolean(settled && read?.settled === settled && !savedId);
-	const reconciling = Boolean(settled && read?.settled !== settled) || unavailable || missingBinding;
+	const missingBinding = Boolean(verification && !savedId);
+	const reconciling = Boolean(settled && !verification) || unavailable || missingBinding;
 	const completedMoveUnread = settledPhase === "completed" && reconciling;
 	const currentId = unavailable || missingBinding ? undefined : moving || completedMoveUnread ? accountMove?.targetAccountId : savedId;
 	const working = midTurn(session);
