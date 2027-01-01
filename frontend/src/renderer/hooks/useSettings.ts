@@ -262,6 +262,7 @@ export function useUpdateStandaloneDefault(hostId?: string) {
 export function useUpdateVersionRefresh() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
+		scope: { id: "version-refresh" },
 		mutationFn: async (enabled: boolean) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/version-refresh", {
 				body: { enabled },
@@ -276,6 +277,7 @@ export function useUpdateVersionRefresh() {
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		pending: mutation.isPending ? mutation.variables : undefined,
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
@@ -304,6 +306,7 @@ export function useUpdateSessionRetention() {
 export function useUpdateAccountHandoff() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
+		scope: { id: "account-handoff" },
 		mutationFn: async (enabled: boolean) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/account-handoff", {
 				body: { enabled },
@@ -316,6 +319,7 @@ export function useUpdateAccountHandoff() {
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		pending: mutation.isPending ? mutation.variables : undefined,
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
@@ -325,6 +329,7 @@ export function useUpdateAccountHandoff() {
 export function useUpdateCommitAttribution() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
+		scope: { id: "commit-attribution" },
 		mutationFn: async (enabled: boolean) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/commit-attribution", {
 				body: { enabled },
@@ -338,6 +343,7 @@ export function useUpdateCommitAttribution() {
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		pending: mutation.isPending ? mutation.variables : undefined,
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
@@ -346,6 +352,7 @@ export function useUpdateCommitAttribution() {
 function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts" | "/api/v1/settings/more-artifacts") {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
+		scope: { id: path },
 		mutationFn: async (enabled: boolean) => {
 			const { data, error } = await apiClient.PATCH(path, {
 				body: { enabled },
@@ -359,6 +366,7 @@ function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/sett
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		pending: mutation.isPending ? mutation.variables : undefined,
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
@@ -378,6 +386,7 @@ export const useUpdateMoreArtifacts = () => useSettingSwitch("/api/v1/settings/m
 export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
+		scope: { id: "archive-on-merge" },
 		mutationFn: async (enabled: boolean) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/archive-on-merge", {
 				body: { enabled },
@@ -385,15 +394,17 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 			if (error) throw error;
 			return data;
 		},
-		// Not awaited: the notice closes on the save, not on the refetch.
 		onSuccess: (_data, enabled) => {
 			void captureRendererEvent("ao.sessions.archive_on_merge_changed", { enabled, source });
-			void queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+			const refresh = queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+			if (source === "settings") return refresh;
+			return undefined;
 		},
 	});
 
 	return {
 		update: (enabled: boolean, options?: { onSuccess?: () => void }) => mutation.mutate(enabled, options),
+		pending: mutation.isPending ? mutation.variables : undefined,
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
@@ -403,6 +414,7 @@ export function useUpdateBackgroundCI(hostId?: string) {
 	const queryClient = useQueryClient();
 	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
+		scope: { id: `background-ci:${hostId ?? ""}` },
 		mutationFn: async (enabled: boolean) => {
 			const { data, error } = await backgroundCIClient(hostId).PATCH("/api/v1/settings/background-ci", {
 				body: { enabled },
@@ -412,7 +424,7 @@ export function useUpdateBackgroundCI(hostId?: string) {
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: key, exact: true }),
 	});
-	return { update: mutation.mutate, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
+	return { update: mutation.mutate, pending: mutation.isPending ? mutation.variables : undefined, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export type ClaudeInChromeMode = components["schemas"]["ControllersUpdateClaudeInChromeRequest"]["mode"];
@@ -445,6 +457,7 @@ export function useUpdateClaudeInChrome(onSettled?: () => void) {
 export function useUpdateComputerUse() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
+		scope: { id: "computer-use" },
 		mutationFn: async (enabled: boolean) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/computer-use", {
 				body: { enabled },
@@ -458,6 +471,7 @@ export function useUpdateComputerUse() {
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		pending: mutation.isPending ? mutation.variables : undefined,
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

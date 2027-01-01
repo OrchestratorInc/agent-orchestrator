@@ -134,13 +134,13 @@ function DefaultEditorRow() {
 function VersionRefreshRow() {
 	const { t } = useTranslation();
 	const { settings, isLoading } = useSettings();
-	const { update, saving, error } = useUpdateVersionRefresh();
+	const { update, pending, saving, error } = useUpdateVersionRefresh();
 	return (
 		<div className="flex w-full flex-col">
 			<SettingsRow className="rounded-none" label={t("settings.versionRefresh.label")} description={t("settings.versionRefresh.description")}>
 				<Switch
 					aria-label={t("settings.versionRefresh.label")}
-					checked={settings?.versionRefresh ?? false}
+					checked={pending ?? settings?.versionRefresh ?? false}
 					disabled={isLoading || saving || !settings}
 					onCheckedChange={update}
 				/>
@@ -162,7 +162,7 @@ function VersionRefreshRow() {
 function SkillSharingRow() {
 	const { t } = useTranslation();
 	const { settings } = useSettings();
-	const { update, saving, error } = useUpdateSkillSharing();
+	const { update, pending, saving, error } = useUpdateSkillSharing();
 	if (settings?.skillSharing === undefined) return null;
 	return (
 		<SettingsRow
@@ -176,7 +176,7 @@ function SkillSharingRow() {
 		>
 			<Switch
 				aria-label={t("settings.skillSharing.label")}
-				checked={settings.skillSharing}
+				checked={pending ?? settings.skillSharing}
 				disabled={saving}
 				onCheckedChange={update}
 			/>
@@ -188,7 +188,7 @@ function SkillSharingRow() {
 function ArchiveOnMergeRow() {
 	const { t } = useTranslation();
 	const { settings } = useSettings();
-	const { update, saving, error } = useUpdateArchiveOnMerge("settings");
+	const { update, pending, saving, error } = useUpdateArchiveOnMerge("settings");
 	if (settings?.archiveOnMerge === undefined) return null;
 	return (
 		<SettingsRow
@@ -202,7 +202,7 @@ function ArchiveOnMergeRow() {
 		>
 			<Switch
 				aria-label={t("settings.archiveOnMerge.label")}
-				checked={settings.archiveOnMerge}
+				checked={pending ?? settings.archiveOnMerge}
 				disabled={saving}
 				onCheckedChange={update}
 			/>
@@ -718,7 +718,7 @@ function DiagnosticsRow() {
 function CommitAttributionRow() {
 	const { t } = useTranslation();
 	const { settings } = useSettings();
-	const { update, saving, error } = useUpdateCommitAttribution();
+	const { update, pending, saving, error } = useUpdateCommitAttribution();
 	return (
 		<SettingsRow
 			label={t("settings.commitAttribution")}
@@ -730,7 +730,7 @@ function CommitAttributionRow() {
 		>
 			<Switch
 				aria-label={t("settings.commitAttribution")}
-				checked={settings?.commitAttribution ?? false}
+				checked={pending ?? settings?.commitAttribution ?? false}
 				disabled={saving || !settings}
 				onCheckedChange={update}
 			/>
@@ -742,7 +742,7 @@ function CommitAttributionRow() {
 function MoreArtifactsRow() {
 	const { t } = useTranslation();
 	const { settings } = useSettings();
-	const { update, saving, error } = useUpdateMoreArtifacts();
+	const { update, pending, saving, error } = useUpdateMoreArtifacts();
 	return (
 		<SettingsRow
 			label={t("settings.moreArtifacts")}
@@ -754,7 +754,7 @@ function MoreArtifactsRow() {
 		>
 			<Switch
 				aria-label={t("settings.moreArtifacts")}
-				checked={settings?.moreArtifacts ?? false}
+				checked={pending ?? settings?.moreArtifacts ?? false}
 				disabled={saving || !settings}
 				onCheckedChange={update}
 			/>
@@ -807,7 +807,7 @@ function BackgroundCIRows() {
 function BackgroundCIRow({ hostId }: { hostId?: string }) {
 	const { t } = useTranslation();
 	const { settings } = useSettings(hostId);
-	const { update, saving, error } = useUpdateBackgroundCI(hostId);
+	const { update, pending, saving, error } = useUpdateBackgroundCI(hostId);
 	if (settings?.backgroundCi === undefined) return null;
 	const label = hostId ? t("settings.backgroundCiHost", { host: labelForHost(hostId) ?? hostId }) : t("settings.backgroundCi");
 	return (
@@ -819,7 +819,7 @@ function BackgroundCIRow({ hostId }: { hostId?: string }) {
 				</span>
 			}
 		>
-			<Switch aria-label={label} checked={settings.backgroundCi} disabled={saving} onCheckedChange={update} />
+			<Switch aria-label={label} checked={pending ?? settings.backgroundCi} disabled={saving} onCheckedChange={update} />
 		</SettingsRow>
 	);
 }
