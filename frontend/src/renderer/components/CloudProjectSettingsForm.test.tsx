@@ -669,6 +669,9 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
 		if (keys) await userEvent.type(objective, keys);
 		view.unmount();
+		const again = open();
+		expect(await screen.findByRole("textbox", { name: "Objective" })).toHaveValue(kept);
+		again.unmount();
 		open();
 		const reopened = await screen.findByRole("textbox", { name: "Objective" });
 		expect(reopened).toHaveValue(kept);
@@ -677,6 +680,37 @@ describe("Cloud project settings", () => {
 		expect(reopened).toHaveValue(kept);
 		if (keys) await userEvent.click(screen.getByRole("button", { name: "Discard" }));
 		expect(reopened).toHaveValue("Keep CI green.!");
+	});
+
+	it("waits for the save left running before sending an edit made after reopening", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		let finish = () => {};
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			await new Promise<void>((resolve) => { finish = resolve; });
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const open = () => render(<QueryClientProvider client={queryClient}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section="general" asOrchestrator /></TooltipProvider></QueryClientProvider>);
+		const view = open();
+		await userEvent.type(await screen.findByRole("textbox", { name: "Objective" }), "!");
+		await userEvent.click(document.body);
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
+		view.unmount();
+		open();
+		const reopened = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(reopened, "?");
+		await userEvent.click(document.body);
+		await userEvent.click(screen.getByRole("switch", { name: "Show background updates" }));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 800)); });
+		expect(mocks.identity).toHaveBeenCalledTimes(1);
+		expect(mocks.patch).not.toHaveBeenCalled();
+		await act(async () => finish());
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(2));
+		await act(async () => finish());
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
+		expect(project.identity!.objective).toBe("Keep CI green.!?");
+		expect(reopened).toHaveValue("Keep CI green.!?");
 	});
 
 	it("keeps settings open when closing would clear the objective, until that is answered", async () => {

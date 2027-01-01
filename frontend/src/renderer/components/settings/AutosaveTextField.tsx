@@ -12,6 +12,10 @@ type AutosaveFields = {
 	run: <T>(save: () => Promise<T>) => Promise<T>;
 };
 
+const keptDrafts = new Map<string, string>();
+type RunningSave = { target: string; stored: Promise<string> };
+const runningSaves = new Map<string, RunningSave>();
+
 const AutosaveFieldsContext = createContext<AutosaveFields>({ report: () => {}, run: (save) => save() });
 export const AutosaveFieldsProvider = AutosaveFieldsContext.Provider;
 
@@ -19,7 +23,7 @@ export const AutosaveFieldsProvider = AutosaveFieldsContext.Provider;
 export function useAutosaveFields() {
 	const [states, setStates] = useState<Record<string, FieldState>>({});
 	const latest = useRef(new Map<string, { state: FieldState; submit: () => void }>());
-	const tail = useRef<Promise<unknown>>(Promise.resolve());
+	const tail = useRef<Promise<unknown>>(undefined);
 	const [context] = useState<AutosaveFields>(() => ({
 		report: (id, state, submit) => {
 			if (state && submit) latest.current.set(id, { state, submit });
@@ -27,6 +31,8 @@ export function useAutosaveFields() {
 			setStates(Object.fromEntries([...latest.current].map(([key, field]) => [key, field.state])));
 		},
 		run: (save) => {
+			// A save started before the page was closed may still be running.
+			tail.current ??= Promise.allSettled([...runningSaves.values()].map((running) => running.stored));
 			const result = tail.current.then(save);
 			tail.current = result.catch(() => undefined);
 			return result;
@@ -47,9 +53,6 @@ export function useAutosaveFields() {
 		},
 	};
 }
-
-const keptDrafts = new Map<string, string>();
-const runningSaves = new Set<string>();
 
 export type AutosaveConfirmation = {
 	title: string;
@@ -81,7 +84,7 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 	const [kept] = useState(() => keptDrafts.get(draftKey));
 	const [saved, setSaved] = useState(value);
 	const [text, setText] = useState(kept ?? value);
-	const [phase, setPhase] = useState<FieldPhase>(kept !== undefined && normalize(kept) !== normalize(value) ? "failed" : "idle");
+	const [phase, setPhase] = useState<FieldPhase>(runningSaves.has(draftKey) ? "saving" : kept !== undefined && normalize(kept) !== normalize(value) ? "failed" : "idle");
 	const [error, setError] = useState<string>();
 	const [undo, setUndo] = useState<string>();
 	const [asking, setAsking] = useState<AutosaveConfirmation>();
@@ -96,33 +99,31 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 	const blocked = dirty && Boolean(invalid || confirm?.(next, normalize(saved)));
 
 	const seenValue = useRef(value);
-	const [openedDuringSave] = useState(() => runningSaves.has(draftKey));
-	const keptDuringSave = useRef(openedDuringSave ? kept : undefined);
 	useEffect(() => {
-		if ((dirty && next !== normalize(value)) || phase === "saving" || seenValue.current === value) return;
+		if (dirty || phase === "saving" || seenValue.current === value) return;
 		seenValue.current = value;
 		if (value === saved) return;
-		const keepText = keptDuringSave.current === text && next !== normalize(value);
-		keptDuringSave.current = undefined;
 		setSaved(value);
-		if (!keepText) setText(value);
+		setText(value);
 		setUndo(undefined);
-		setPhase(keepText ? "failed" : "idle");
-	}, [dirty, next, normalize, phase, saved, text, value]);
+		setPhase("idle");
+	}, [dirty, phase, saved, value]);
 
-	const persist = async (target: string, undoTo?: string) => {
+	const latestText = useRef(next);
+	latestText.current = next;
+	const follow = async (running: RunningSave, undoTo?: string, reopened = false) => {
+		const { target } = running;
 		saving.current = true;
-		runningSaves.add(draftKey);
 		setPhase("saving");
 		setError(undefined);
 		try {
-			const stored = await run(() => save(target));
+			const stored = await running.stored;
 			const unsent = keptDrafts.get(draftKey);
 			if (unsent !== undefined && normalize(unsent) === target) keptDrafts.delete(draftKey);
 			setSaved(stored);
 			setText((current) => normalize(current) === target ? stored : current);
 			setUndo(undoTo);
-			setPhase("saved");
+			setPhase(reopened && latestText.current !== target && !queued.current ? "failed" : "saved");
 			return true;
 		} catch (cause) {
 			setError(apiErrorMessage(cause, t("settings.project.saveFailed")));
@@ -130,9 +131,20 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 			return false;
 		} finally {
 			saving.current = false;
-			runningSaves.delete(draftKey);
+			if (runningSaves.get(draftKey) === running) runningSaves.delete(draftKey);
 		}
 	};
+	const persist = (target: string, undoTo?: string) => {
+		const running = { target, stored: run(() => save(target)) };
+		runningSaves.set(draftKey, running);
+		return follow(running, undoTo);
+	};
+	const followLatest = useRef(follow);
+	followLatest.current = follow;
+	useEffect(() => {
+		const running = runningSaves.get(draftKey);
+		if (running) void followLatest.current(running, undefined, true);
+	}, [draftKey]);
 	const submit = () => {
 		if (saving.current) {
 			queued.current = true;
