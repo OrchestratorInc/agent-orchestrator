@@ -972,7 +972,7 @@ export function WorkspaceReviewPane({
 				);
 			})}
 			{pageCount > 1 ? (
-				<nav aria-label={t("files.reviewPages")} className="flex items-center justify-between gap-2 px-1 py-3 text-xs text-muted-foreground">
+				<nav aria-label={t("files.reviewPages")} className="flex flex-wrap items-center justify-between gap-2 px-1 py-3 text-xs text-muted-foreground">
 					<Button disabled={pageIndex === 0} onClick={() => setPage({ key: pageKey, index: pageIndex - 1 })} size="sm" type="button" variant="secondary">{t("files.previousPage")}</Button>
 					<span className="whitespace-nowrap tabular-nums" role="status">{t("files.pageRange", { start: pageStart + 1, end: pageStart + files.length, total: filteredFiles.length })}</span>
 					<Button disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="sm" type="button" variant="secondary">{t("files.nextPage")}</Button>

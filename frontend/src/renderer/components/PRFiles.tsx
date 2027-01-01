@@ -6,6 +6,7 @@ import { prReviewBranch, usePRReview } from "../hooks/usePRReview";
 import { annotationSource } from "../lib/files-review-selection";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { WorkspaceReviewPane } from "./diffs/WorkspaceReviewPane";
+import { Input } from "./ui/input";
 import { PanelMessage } from "./WorkspaceDiffView";
 
 /**
@@ -30,6 +31,7 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 	// these reads, so the tab usually opens on the PR's diff.
 	const review = usePRReview({ errorMessage: t("files.error.loadWorkspace"), hostId, pr, sessionId });
 	const annotation = useFileAnnotation(sessionId, { hostId, source: annotationSource(prReviewBranch(pr)) });
+	const [filter, setFilter] = useState("");
 	const [split] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 
 	if (review.unsupported) return <PanelMessage>{t("pr.tab.filesUnavailable")}</PanelMessage>;
@@ -39,13 +41,18 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 				allowVerticalScrollChaining
 				annotation={annotation}
 				canOpenInCenter={false}
-				filter=""
+				filter={filter}
 				hostId={hostId}
 				onRetry={review.retry}
 				prUrl={pr.url}
 				session={session}
 				sessionId={sessionId}
 				split={split}
+				summaryTrailing={
+					<div className="w-40 min-w-0 shrink py-1">
+						<Input aria-label={t("files.explorer.filter")} onChange={(event) => setFilter(event.target.value)} placeholder={t("files.explorer.filterPlaceholder")} value={filter} />
+					</div>
+				}
 				target={review.target}
 			/>
 		</div>
