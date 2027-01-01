@@ -1482,11 +1482,14 @@ SELECT conversation_turns.id,
        conversation_messages.sender_host_project_id,
        conversation_messages.authored_by_user,
        conversation_turns.provider_switch_json
-FROM conversation_turns
-JOIN conversation_messages
+-- Start with the queue even when SQLite estimates few messages.
+FROM conversation_turns INDEXED BY idx_conversation_turns_active_state
+CROSS JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
     AND conversation_messages.role = 'user'
 WHERE conversation_turns.conversation_id = ?
+  -- Keep IN identical to the partial index predicate. Equality alone cannot use it.
+  AND conversation_turns.state IN ('queued', 'running')
   AND conversation_turns.state = 'queued'
   AND conversation_turns.promotion_started_at IS NULL
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid
@@ -1590,11 +1593,14 @@ SELECT conversation_turns.id,
        conversation_messages.sender_host_project_id,
        conversation_turns.provider_switch_json,
        conversation_messages.authored_by_user
-FROM conversation_turns
-JOIN conversation_messages
+-- Start with the queue even when SQLite estimates few messages.
+FROM conversation_turns INDEXED BY idx_conversation_turns_active_state
+CROSS JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
     AND conversation_messages.role = 'user'
 WHERE conversation_turns.conversation_id = ?
+  -- Keep IN identical to the partial index predicate. Equality alone cannot use it.
+  AND conversation_turns.state IN ('queued', 'running')
   AND conversation_turns.state = 'queued'
   AND conversation_turns.promotion_started_at IS NULL
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid;
@@ -1694,6 +1700,8 @@ SET state = 'failed',
     error_message = 'queued delivery outcome is uncertain after controller reconnect',
     completed_at = ?
 WHERE conversation_id = ?
+  -- Keep IN identical to the partial index predicate. Equality alone cannot use it.
+  AND state IN ('queued', 'running')
   AND state = 'queued'
   AND promotion_started_at IS NOT NULL;
 
@@ -2275,13 +2283,15 @@ LIMIT 1;
 -- pending on a failed turn, where the dock never shows it.
 -- name: SelectConversationActivityByRequest :one
 SELECT * FROM conversation_activities
-WHERE conversation_id = ? AND request_id = ?
+-- Keep request_id <> '' explicit so SQLite can use the partial unique index.
+WHERE conversation_id = ? AND request_id <> '' AND request_id = ?
 LIMIT 1;
 
 -- name: SettleConversationActivityByRequest :exec
 UPDATE conversation_activities
 SET status = ?, summary = ?, detail_json = ?, revision = revision + 1, updated_at = ?
-WHERE conversation_id = ? AND request_id = ? AND status IN ('pending', 'running');
+-- Keep request_id <> '' explicit so SQLite can use the partial unique index.
+WHERE conversation_id = ? AND request_id <> '' AND request_id = ? AND status IN ('pending', 'running');
 
 -- Activities the agent still remembers, filtered the same way messages are and for
 -- the same reason. See SelectConversationMessages.
