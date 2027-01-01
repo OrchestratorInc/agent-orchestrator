@@ -481,7 +481,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		pendingActions.current.add(agentId);
 		if (otherOpenCode(agentId)) setLastOpenCodeAction(agentId);
 		setPendingAgentIds(new Set(pendingActions.current));
-		setNoticeError((current) => current?.agentId === agentId ? null : current);
+		setNoticeError((current) => current?.agentId === agentId || current?.agentId === otherOpenCode(agentId) ? null : current);
 		return true;
 	};
 
@@ -954,7 +954,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			&& !actionErrors[agentId] && !actionErrors[installId] && details.job.startedAt !== upgrade.job.startedAt
 			? Date.parse(details.job.startedAt) > Date.parse(upgrade.job.startedAt)
 			: lastOpenCodeAction === agentId;
-		const operation = upgrade?.busy || (upgrade?.failed && !patchIsNewer) ? upgrade : details;
+		const operation = upgrade?.busy || (upgrade?.failed && !patchIsNewer && !currentNoticeError(agentId)) ? upgrade : details;
 		const operationId = operation.agentId;
 		const authPlan = agentAuthPlans.get(agentId);
 		const documentationOnly = authPlan?.launchMode === "documentation";

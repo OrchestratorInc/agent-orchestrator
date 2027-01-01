@@ -65,6 +65,7 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 	const { t } = useTranslation();
 	const { plan, isInstalled, authPlan, rowAuthWorkflow, authBusy } = details;
 	const { job, failed } = operation;
+	const canVerify = operation.jobFailed || (operation === upgrade && failed && job?.status === "succeeded");
 	const { installMethod, availableMethods, failed: installFailed } = upgrade ?? details;
 	const availableVersion = upgrade ? "v2" : details.updateAvailable ? versionLabel(details.advisory!.latestVersion!) : undefined;
 	// Plain-text projection of the captured output; Copy diagnostics keeps the raw capture.
@@ -214,9 +215,10 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 		{rowAuthWorkflow && !accountProvider ? authTerminal : null}
 		{keyWarning ? <div role="status"><KeyWarning>{keyWarning}</KeyWarning></div> : null}
 
+		{operation !== details && details.authState?.error ? <p role="alert" className="text-xs text-error">{details.authState.error}</p> : null}
 		{operation.rowError ? <p role="alert" className="text-xs text-error">{operation.rowError}</p> : null}
 		{details.installWarning ? <p role="status" className="text-xs text-settings-label">{details.installWarning}</p> : null}
-		{operation.jobFailed && !authBusy ? <div><Button type="button" size="sm" variant="secondary" disabled={operation.busy} onClick={onVerify}>{t("settings.harness.verifyAgain")}</Button></div> : null}
+		{canVerify && !authBusy ? <div><Button type="button" size="sm" variant="secondary" disabled={operation.busy} onClick={onVerify}>{t("settings.harness.verifyAgain")}</Button></div> : null}
 		{operation.hasDiagnostics || updateError ? <div className="space-y-2">
 			<Button type="button" aria-expanded={diagnosticsExpanded} size="sm" variant="ghost" onClick={onToggleDiagnostics}>
 				{t(diagnosticsExpanded ? "settings.harness.hideDiagnostics" : "settings.harness.showDiagnostics")}
