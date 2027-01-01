@@ -4800,6 +4800,31 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	flex-direction: column;
 }
 
+/* Only as wide as what it says, so the transcript beside it stays readable. */
+.chat-composer-limit-row {
+	align-self: flex-end;
+	max-width: 100%;
+	margin-bottom: 0.5rem;
+	padding: 0.25rem;
+	border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+	border-radius: var(--radius-lg);
+	background: var(--solid-bg-secondary, var(--color-bg-secondary));
+}
+
+.chat-composer-limit-row > span:first-child {
+	padding-left: 0.5rem;
+}
+
+p.chat-composer-limit-row {
+	padding-inline: 0.75rem;
+}
+
+.chat-composer-limit-row:has(> button:only-child) {
+	padding: 0;
+	border: 0;
+	background: none;
+}
+
 [data-composer-placement="dock"] .chat-composer-floating-stack {
 	position: absolute;
 	right: 0;
@@ -4824,8 +4849,8 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	bottom: min(calc(0.75rem + var(--composer-float-overlap, var(--composer-float-height, 0px))), calc(100% - 3.5rem));
 }
 
-/* When an in-flow notice sits directly above the composer (UsageLimitNotice,
-   RolledBackNotice, connectorDock), keep the stack in flow below that notice so
+/* When an in-flow notice sits directly above the composer (RolledBackNotice,
+   connectorDock), keep the stack in flow below that notice so
    floating controls never cover its actions, and skip the transcript padding and
    jump-to-latest lift since the stack no longer overlaps the transcript. */
 [data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
@@ -10053,7 +10078,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 	margin-bottom: 1px;
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> :not(.chat-composer-top-row:empty)) + .cursor-chat-composer:not([data-composer-tray] *) {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> :not(.chat-composer-top-row:empty, .chat-composer-limit-row)) + .cursor-chat-composer:not([data-composer-tray] *) {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 8%, transparent);
 }
 
@@ -10099,10 +10124,10 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 
 /* Below another box, a strip's corners square off so the column runs straight.
  * The shared row is always mounted, so an empty one is not a box. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ :is(.chat-composer-tasks, [data-composer-notice]),
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ .chat-composer-top-row > :is(.chat-composer-tasks, .chat-composer-handoff),
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ div > .chat-composer-band-tray,
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ :is(.chat-composer-tasks, [data-composer-notice]),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ .chat-composer-top-row > :is(.chat-composer-tasks, .chat-composer-handoff),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ div > .chat-composer-band-tray,
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
 }
