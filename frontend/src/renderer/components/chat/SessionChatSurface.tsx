@@ -1343,7 +1343,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => (
 			<>
 				<div className="chat-composer-top-row">
-					<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+					{orchestratorMode === "v2" ? null : <SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />}
 					{browserHandoff}
 				</div>
 				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
@@ -1381,6 +1381,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		),
 		[
 			session,
+			orchestratorMode,
 			hostId,
 			openBackgroundTask,
 			browserHandoff,
