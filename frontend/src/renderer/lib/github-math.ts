@@ -20,7 +20,7 @@ function prose(source: string): string {
 	return text;
 }
 
-const FORMULA = /^([ \t>]*)\$\$([^\0]+?)\$\$[ \t]*$|\$\$([^$\n\0`]+)\$\$|(?<![\w$\\])\$(?![\s$])((?:[^$\n\0\\`]|\\[^\n\0`])+)(?<!\s)\$(?![\w$])/gm;
+const FORMULA = /^([ \t>]*)\$\$(?!\$)([^\0$]*(?:\$(?!\$)[^\0$]*)*)\$\$[ \t]*$|\$\$([^$\n\0`]+)\$\$|(?<![\w$\\])\$(?![\s$])((?:[^$\n\0\\`]|\\[^\n\0`])+)(?<!\s)\$(?![\w$])/gm;
 
 /**
  * GitHub's dollar formulas, rewritten as the code forms it also accepts (a math

@@ -7,6 +7,7 @@ import { usePRCommentWrites } from "../../hooks/usePRCommentWrites";
 import { useAddTextToChat } from "../../lib/chat-context-bus";
 import { threadExcerpt, threadLocation, type DiffThread } from "../../lib/diff-threads";
 import { formatTimeCompact } from "../../lib/format-time";
+import { prBrowserUrl } from "../../lib/pr-display";
 import { cn } from "../../lib/utils";
 import type { WorkspaceSession } from "../../types/workspace";
 import { PRAvatar, PRCommentBody } from "../PRComments";
@@ -179,7 +180,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 						</DropdownMenu>
 					</div>
 					<div className="ml-7 mt-0.5 min-w-0 text-foreground">
-						<PRUrlContext value={first?.url}><PRCommentBody body={first?.body ?? ""} /></PRUrlContext>
+						<PRUrlContext value={prBrowserUrl(pr)}><PRCommentBody body={first?.body ?? ""} /></PRUrlContext>
 					</div>
 					{thread.comments.slice(1).map((reply) => (
 						<div className="ml-7 mt-2 flex min-w-0 flex-col gap-1 border-t border-border/60 pt-2" key={reply.id}>
@@ -188,7 +189,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 								<span className="truncate font-semibold text-foreground">{reply.author}</span>
 								{reply.createdAt ? <span className="shrink-0 text-muted-foreground">{formatTimeCompact(reply.createdAt)}</span> : null}
 							</span>
-							<div className="ml-5.5 min-w-0 text-foreground"><PRUrlContext value={first?.url}><PRCommentBody body={reply.body} /></PRUrlContext></div>
+							<div className="ml-5.5 min-w-0 text-foreground"><PRUrlContext value={prBrowserUrl(pr)}><PRCommentBody body={reply.body} /></PRUrlContext></div>
 						</div>
 					))}
 					{draft !== undefined && canWrite && !resolved ? (

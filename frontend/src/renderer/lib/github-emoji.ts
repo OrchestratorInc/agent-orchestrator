@@ -1,10 +1,17 @@
 import type { ElementContent, Root } from "hast";
 import { useEffect, useMemo, useState } from "react";
+import { decodePath } from "./workspace-file-path";
 
 type EmojiNames = Record<string, string>;
 
 // :rocket:, and :100: only on its own, so a time such as 10:30:45 is not one. `::` is matched to step over paths like a::b::c.
 const CODE = /::+|(?<!\w):\d+:(?!\w)|:(?!\d+:|-+:)[a-z\d_+-]{1,64}:/g;
+
+/** Whether a link shows its own address: `www.` links and emails gain a scheme. */
+function isBareLink(text: string, href: unknown): boolean {
+	const shown = decodePath(text);
+	return typeof href === "string" && ["", "http://", "mailto:"].some((scheme) => decodePath(href) === scheme + shown);
+}
 
 let loaded: EmojiNames | undefined;
 
@@ -34,7 +41,7 @@ export function rehypeGitHubEmoji(names?: EmojiNames) {
 			}
 			if (child.type !== "element" || child.tagName === "code" || child.tagName === "pre") continue;
 			const [only] = child.children;
-			if (child.tagName === "a" && only?.type === "text" && String(child.properties.href).endsWith(only.value)) continue;
+			if (child.tagName === "a" && only?.type === "text" && isBareLink(only.value, child.properties.href)) continue;
 			visit(child.children);
 		}
 	};

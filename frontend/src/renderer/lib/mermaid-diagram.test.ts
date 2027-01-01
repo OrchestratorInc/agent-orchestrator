@@ -33,6 +33,10 @@ describe("mayLoadOutsideContent", () => {
 		"flowchart TD\n A --> B\n style A background-image:u\\72l(//example.com/a.png)",
 		`flowchart TD\n A["<img src='https://example.com/a.png'>"] --> B`,
 		`flowchart TD\n A@{ img: "https://example.com/a.png" }`,
+		`flowchart TD\n A@{ [img]: "https://example.com/a.png" }`,
+		`flowchart TD\n A@{ ? img\n : "https://example.com/a.png" }`,
+		`flowchart TD\n A@{ label: &k icon, *k : "fa:user" }`,
+		`flowchart TD\n A --> B\n style A background-image:u%%{wrap}%%rl(//example.com/a.png)`,
 	])("flags source that could fetch from another host: %s", (code) => {
 		expect(mayLoadOutsideContent(code)).toBe(true);
 	});
@@ -41,6 +45,8 @@ describe("mayLoadOutsideContent", () => {
 		`flowchart TB\n A["POST https://example.com<br/>fast\\nreply"]:::e <--> B\n classDef e fill:#333,color:#fff;`,
 		"classDiagram\n class Shape{\n <<interface>>\n +draw() void\n }\n Shape <|-- Circle",
 		`flowchart TD\n A --> B\n click A "https://example.com"`,
+		`%%{init: {"theme": "dark"}}%%\nflowchart TD\n A["App icon"] --> B["img folder"]`,
+		"flowchart TD\n A@{ shape: cyl, label: Orders }",
 	])("leaves ordinary diagrams alone: %s", (code) => {
 		expect(mayLoadOutsideContent(code)).toBe(false);
 	});

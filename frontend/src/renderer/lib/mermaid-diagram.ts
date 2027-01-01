@@ -40,15 +40,17 @@ export type DiagramTheme = "light" | "dark";
 // log file with the wrong label. Shared with the mobile app's diagram viewer.
 export { isRenderableDiagram, MAX_DIAGRAM_CHARS };
 
-// Tags with attributes, custom CSS, image shapes and icons, and the escapes that could spell them.
-const LOADING_SYNTAX = /<[a-z][^\s>/]*[\s/]+[^\s>/]|themeCSS|url\s*[(#]|image(?:-set)?\s*[(#]|@import|\b(?:img|icon)["']?\s*:|\\(?!n)/i;
+// Tags with attributes, custom CSS, image shapes and icons, and the escapes and mid-word directives that could spell them.
+const LOADING_SYNTAX = /<[a-z][^\s<>/]*[\s/]+[^\s>/]|themeCSS|url\s*[(#]|image(?:-set)?\s*[(#]|@import|\b(?:img|icon)["']?\s*:|\\(?!n)|\S%%\{/i;
 
 /**
  * Whether a diagram's source could fetch something while it is drawn. Mermaid lays
  * out in the live document, so those requests leave before its SVG is sanitized.
  */
 export function mayLoadOutsideContent(code: string): boolean {
-	return LOADING_SYNTAX.test(code.replace(/#(\d+);/g, (_, digits: string) => String.fromCharCode(Number(digits))));
+	const source = code.replace(/#(\d+);/g, (_, digits: string) => String.fromCharCode(Number(digits)));
+	// Shape data is YAML, which can write the same key many ways.
+	return LOADING_SYNTAX.test(source) || (source.includes("@{") && /\b(?:img|icon)\b/i.test(source));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -189,7 +191,7 @@ export async function renderMermaidDiagram(code: string, theme: DiagramTheme): P
 		throw new Error("mermaid produced no diagram");
 	}
 	// Mermaid writes flowchart links as `xlink:href`, which the `a[href]` click policies cannot see.
-	const linked = clean.replaceAll(" xlink:href=", " href=");
+	const linked = clean.replace(/(<a(?: [^\s=">]+="[^"]*")*?) xlink:href=/g, "$1 href=");
 	store(key, linked);
 	return linked;
 }
