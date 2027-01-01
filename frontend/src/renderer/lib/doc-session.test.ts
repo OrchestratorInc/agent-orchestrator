@@ -78,12 +78,13 @@ describe("docEngine", () => {
 	});
 
 	it("keeps the window asking for text whose save was refused", () => {
-		const { asked, file, finish, onAtRisk, type } = openFile("One\n");
-		type("x".repeat(300 * 1024));
+		const source = `\`\`\`\n${"x".repeat(256 * 1024 - 20)}\n\`\`\`\n\nOne\n`;
+		const { asked, file, finish, onAtRisk, type } = openFile(source);
+		type(" and some more words");
 		vi.advanceTimersByTime(800);
 		expect(onAtRisk).not.toHaveBeenCalled();
 		finish();
-		expect(file.source).toBe("One\n");
+		expect(file.source).toBe(source);
 		expect(asked).toHaveLength(0);
 		expect(onAtRisk).toHaveBeenCalledOnce();
 	});
