@@ -234,6 +234,19 @@ describe("a wake's reply tags", () => {
 		expect(saidAfter([lead("wake"), sent, needed], 0)).toBe(false);
 	});
 
+	it("leave a told reply reading as it was written, however the daemon split it", () => {
+		const recorded = (text: string, detail?: string) => act("told", 9, { summary: text, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, detail } } });
+		const drawn = (reply: string, text: string, detail?: string) =>
+			shownWakeItems([lead("wake"), say("r", 4, reply), recorded(text, detail)], { state: "completed" }, new Set(["wake"])).map(drawnText);
+		const long = `The biggest items are ${"the app's database, ".repeat(11)}and downloaded Go packages`;
+		expect(drawn(`[now] ${long} (4.5 GB).\n\nI've started the copy.`, `${long}…`, "(4.5 GB).\n\nI've started the copy.")).toEqual([`${long} (4.5 GB).\n\nI've started the copy.`]);
+		expect(drawn("One. Two. Three.", "One. Two.", "Three.")).toEqual(["One. Two. Three."]);
+		expect(drawn("## Status\n\nAll green.", "All green.", "## Status")).toEqual(["## Status\n\nAll green."]);
+		expect(drawn("- One\n- Two", "One", "- Two\n\nNightly passed.")).toEqual(["- One\n- Two\n\nNightly passed."]);
+		expect(drawn("Still looking…\n\nMore soon.", "Still looking…", "More soon.")).toEqual(["Still looking…\n\nMore soon."]);
+		expect(drawn("Something else.", "One. Two.", "Three.")).toEqual(["One. Two.\n\nThree."]);
+	});
+
 	it("leave a question left open to its card, even once it is answered, and still show what the daemon told", () => {
 		expect(openQuestionAt([unanswered, card])).toBe(2);
 		expect(shown([lead("wake"), unanswered, card, say("r", 4, "Should I merge now?")])).toEqual(["wake-lead", "ask", "card"]);

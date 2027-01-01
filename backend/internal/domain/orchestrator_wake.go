@@ -120,6 +120,8 @@ type OrchestratorMessage struct {
 	Kind           OrchestratorMessageKind `json:"kind"`
 	Text           string                  `json:"text"`
 	Detail         string                  `json:"detail,omitempty"`
+	// Full is a tell as it was written, when Text and Detail do not read as it.
+	Full           string                  `json:"full,omitempty"`
 	Items          []string                `json:"items,omitempty"`
 	WakeKey        string                  `json:"wakeKey,omitempty"`
 	NotificationID string                  `json:"notificationId,omitempty"`

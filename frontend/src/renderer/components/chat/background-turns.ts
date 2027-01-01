@@ -1,6 +1,7 @@
 import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn, type QuickReply } from "../../types/conversation";
 import { SLACK_NEEDED_EVENT } from "../../../../../packages/shared/chat/slack";
-import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
+import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
+import { wholeTell } from "../../../../../packages/shared/chat/whole-tell";
 import { followsReaction, isReactionSteer } from "../../../../../packages/shared/chat/reaction";
 import { mcpToolName } from "../../../../../packages/shared/chat/mcp-tool";
 import { botEras, withoutTag } from "../../lib/bot-chat";
@@ -124,6 +125,22 @@ export function replacedBotNotices(items: readonly ConversationItem[]): Readonly
 	return replaced;
 }
 
+const wholeTells = new WeakMap<ConversationActivity, { replies: string; shown: ConversationActivity }>();
+
+/** A tell with its text as its turn's reply has it, where the daemon recorded only the cut headline and the rest. */
+export function withWholeText(item: ConversationItem, items: readonly ConversationItem[]): ConversationItem {
+	const message = item.kind === "activity" && item.detail?.event === "orchestrator_message" ? item.detail.orchestratorMessage : undefined;
+	if (item.kind !== "activity" || message?.kind !== "tell" || message.full !== undefined || !item.turnId) return item;
+	const replies = items.flatMap((other) => (other.turnId === item.turnId && other.kind === "message" && other.role === "assistant" ? [withoutWakeTag(other.text)] : []));
+	const key = replies.join("\0");
+	const cached = wholeTells.get(item);
+	if (cached?.replies === key) return cached.shown;
+	const full = wholeTell(message, replies);
+	const shown = full === undefined ? item : { ...item, detail: { ...item.detail, orchestratorMessage: { ...message, full } } };
+	wholeTells.set(item, { replies: key, shown });
+	return shown;
+}
+
 const oneSpaced = (text: string) => text.replace(/\s+/g, " ").trim();
 
 const trimmedTells = new WeakMap<ConversationActivity, ConversationActivity>();
@@ -140,14 +157,14 @@ function tellBeyondReplies(item: ConversationItem, replies: readonly string[]): 
 	if (item.kind !== "activity" || message?.kind !== "tell") return item;
 	const said = (part: string) => replies.some((reply) => reply.includes(oneSpaced(part)));
 	if (!said(message.text.replace(/…$/, ""))) return item;
-	const { detail = "", ...headline } = message;
+	const { detail = "" } = message;
 	const parts = detail.split("\n\n");
 	const from = parts.findIndex((part) => !said(part));
 	if (from < 0) return null;
 	const text = parts.slice(from).join("\n\n");
 	const cached = trimmedTells.get(item);
 	if (cached?.detail?.orchestratorMessage?.text === text) return cached;
-	const trimmed = { ...item, detail: { ...item.detail, orchestratorMessage: { ...headline, text } } };
+	const trimmed = { ...item, detail: { ...item.detail, orchestratorMessage: { ...message, text, detail: undefined, full: undefined } } };
 	trimmedTells.set(item, trimmed);
 	return trimmed;
 }
@@ -316,7 +333,7 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
  */
 export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>, answered = false, facts?: TurnFacts): readonly ConversationItem[] {
 	const hidden = hidesReply(items, daemonTurns, facts);
-	const visible = items.filter((item) => !hidden(item) && !isPlaceholderTell(item)).map(withoutTag);
+	const visible = items.filter((item) => !hidden(item) && !isPlaceholderTell(item)).map((item) => withWholeText(withoutTag(item), items));
 	const said = visible.length === items.length && visible.every((item, index) => item === items[index]) ? items : visible;
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
