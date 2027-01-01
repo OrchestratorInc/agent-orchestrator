@@ -1005,6 +1005,33 @@ describe("useBrowserView", () => {
 		expect(result.current.tabNotice).toBe("Couldn't reopen that tab");
 	});
 
+	it("restores a failed reopen only to the original session's recently closed tabs", async () => {
+		const bridge = setupBridge();
+		const { result, rerender } = renderHook(
+			(sessionId) => useBrowserView({ sessionId, active: true, poppedOut: false }),
+			{ initialProps: "sess-1" },
+		);
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+		const tab = { id: "t2", url: "http://localhost:4173/", title: "Closed", active: false };
+		act(() => bridge.emitTabs({
+			viewId: "42:sess-1", activeTabId: "", tabs: [], change: { kind: "closed", tabId: tab.id, tab },
+		}));
+		let fail!: (error: Error) => void;
+		bridge.openTab.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+		let opening!: Promise<void>;
+		act(() => { opening = result.current.reopenClosedTab(tab.id); });
+		rerender("sess-2");
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-2"));
+		await act(async () => {
+			fail(new Error("Browser tab creation failed"));
+			await opening;
+		});
+		expect(result.current.closedTabs).toEqual([]);
+		expect(result.current.tabNotice).toBe("");
+		rerender("sess-1");
+		expect(result.current.closedTabs.map((entry) => entry.url)).toEqual([tab.url]);
+	});
+
 	// Closing from the tab strip is fire-and-forget, so a rejected close
 	// must be handled without becoming an unhandled rejection.
 	it("surfaces a notice instead of throwing when closing a tab fails", async () => {
@@ -1581,19 +1608,18 @@ describe("useBrowserView", () => {
 
 	it("does not navigate a transient login link after Settings closes during creation", async () => {
 		const bridge = setupBridge();
-		const pending: Array<(state: BrowserNavState) => void> = [];
-		bridge.ensure.mockImplementation(() => new Promise((resolve) => { pending.push(resolve); }));
+		let finish!: (state: BrowserNavState) => void;
+		bridge.ensure.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
 		const view = renderHook(() => useBrowserView({
 			sessionId: "settings-login-browser:4", active: true, poppedOut: true, transient: true,
 		}));
 		const opening = view.result.current.openLink("https://app.cline.bot/auth/device");
-		expect(pending).toHaveLength(2);
 		view.unmount();
 		await act(async () => {
-			pending.forEach((finish) => finish(bridge.stateFor("42:settings-login-browser:4")));
+			finish(bridge.stateFor("42:settings-login-browser:4"));
 			await opening;
 		});
-		expect(bridge.destroy).toHaveBeenCalledWith("42:settings-login-browser:4");
+		expect(bridge.destroy).toHaveBeenCalledExactlyOnceWith("42:settings-login-browser:4");
 		expect(bridge.getTabs).not.toHaveBeenCalled();
 		expect(bridge.navigate).not.toHaveBeenCalled();
 		expect(bridge.openTab).not.toHaveBeenCalled();
@@ -1911,6 +1937,54 @@ describe("useBrowserView", () => {
 		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledWith("sess-2", false));
 
 		expect(observedUrls).not.toContain("http://localhost:3000/");
+	});
+
+	it.each(["preview", "link"])("never redirects a pending %s to another session after reading the tabs", async (source) => {
+		const bridge = setupBridge();
+		const url = "http://localhost:5173/app";
+		const { result, rerender } = renderHook(
+			({ sessionId, previewUrl }) => useBrowserView({ sessionId, previewUrl, active: true, poppedOut: false }),
+			{ initialProps: { sessionId: "sess-1", previewUrl: undefined as string | undefined } },
+		);
+		await waitFor(() => expect(result.current.activeTabId).toBe("t1"));
+		let finish!: () => void;
+		bridge.getTabs.mockImplementationOnce(() => new Promise((resolve) => {
+			finish = () => resolve({ viewId: "42:sess-1", activeTabId: "", tabs: [] });
+		}));
+		if (source === "preview") rerender({ sessionId: "sess-1", previewUrl: url });
+		else void result.current.openLink(url);
+		await waitFor(() => expect(finish).toBeDefined());
+		rerender({ sessionId: "sess-2", previewUrl: undefined });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-2"));
+		await act(async () => finish());
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).not.toHaveBeenCalled();
+
+		if (source === "preview") {
+			// No navigation was dispatched, so the original session still needs its preview.
+			rerender({ sessionId: "sess-1", previewUrl: url });
+			await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url, preview: true }));
+		}
+	});
+
+	it("never replaces the new session's view when a link was opened during native creation", async () => {
+		const bridge = setupBridge();
+		let finish!: (state: BrowserNavState) => void;
+		const creating = new Promise<BrowserNavState>((resolve) => { finish = resolve; });
+		bridge.ensure.mockImplementation(async (id) => id === "sess-1" ? creating : bridge.stateFor(`42:${id}`));
+		const { result, rerender } = renderHook(
+			(sessionId) => useBrowserView({ sessionId, active: true, poppedOut: false }),
+			{ initialProps: "sess-1" },
+		);
+		const opening = result.current.openLink("https://example.com/");
+		rerender("sess-2");
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-2"));
+		await act(async () => {
+			finish(bridge.stateFor("42:sess-1"));
+			await opening;
+		});
+		expect(result.current.viewId).toBe("42:sess-2");
+		expect(bridge.navigate).not.toHaveBeenCalled();
 	});
 
 	it("navigates on each preview revision, including a same-URL re-run, and ignores replays", async () => {
