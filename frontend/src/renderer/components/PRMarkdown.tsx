@@ -4,6 +4,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Image } from "@/components/app-icons";
 import { canonicalLanguage } from "../lib/code-highlight";
+import { useEmojiNames } from "../lib/github-emoji";
 import { commentPlugins, isDecorativeIcon, isGitHubImage, isReviewAsset } from "../lib/github-html";
 import { githubMath, remarkGitHubMath } from "../lib/github-math";
 import { useMainViewVisible } from "../lib/main-view-visibility";
@@ -190,6 +191,7 @@ function openFragment(event: MouseEvent<HTMLAnchorElement>) {
 export function GitHubMarkdown({ body, className }: { body: string; className?: string }) {
 	const theme = useResolvedTheme();
 	const prUrl = useContext(PRUrlContext);
+	const emoji = useEmojiNames(body);
 	const source = useMemo(() => githubMath(body), [body]);
 	const [gallery, setGallery] = useState<{ images: DescriptionImage[]; index: number | null }>({ images: [], index: null });
 	const components = useMemo<Components>(() => {
@@ -233,7 +235,7 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 	}, [prUrl]);
 	return (
 		<div className={cn("[&_[id^=user-content-]]:scroll-mt-16", className)} data-github-markdown="">
-			<ReactMarkdown components={components} rehypePlugins={commentPlugins(theme, prUrl)} remarkPlugins={REMARK_PLUGINS}>{source}</ReactMarkdown>
+			<ReactMarkdown components={components} rehypePlugins={commentPlugins(theme, prUrl, emoji)} remarkPlugins={REMARK_PLUGINS}>{source}</ReactMarkdown>
 			<PRImageGallery images={gallery.images} index={gallery.index} onIndexChange={(index) => setGallery((current) => ({ ...current, index }))} />
 		</div>
 	);
