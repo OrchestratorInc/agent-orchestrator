@@ -376,7 +376,7 @@ export function useBrowserView({
 	isRemoteOrCloudRef.current = Boolean(origin || cloudAgentBrowser || isCloudSession || remoteOrCloudSessions.has(sessionId));
 	const lifecycleRef = useRef({ sessionId, sessionEnded: Boolean(sessionEnded) });
 	lifecycleRef.current = { sessionId, sessionEnded: Boolean(sessionEnded) };
-	const pendingViewRef = useRef<Promise<string | undefined> | null>(null);
+	const ensureViewRef = useRef<(() => Promise<string | undefined>) | null>(null);
 	const [lifecycleSync, setLifecycleSync] = useState(() => ({
 		sessionId,
 		sessionEnded: Boolean(sessionEnded),
@@ -595,7 +595,7 @@ export function useBrowserView({
 		if (hasNativeBrowser && carriedTrigger && carriedTrigger !== consumedTrigger) {
 			consumedPreviewTriggers.set(sessionId, carriedTrigger);
 		}
-		const cached = hasNativeBrowser ? nativeViewBySession.get(sessionId) : undefined;
+		let cached = hasNativeBrowser ? nativeViewBySession.get(sessionId) : undefined;
 		// The view this run owns, so its cleanup never hides or clears the next
 		// session's view, which the switch below may already have shown.
 		let ownViewId = cached?.viewId ?? "";
@@ -655,9 +655,8 @@ export function useBrowserView({
 				viewIdRef.current = "";
 			};
 		}
-		// A link can arrive before the session's view is ready. Share this
-		// creation so only this effect can install the view or dispose of it.
-		pendingViewRef.current = window.ao!.browser.ensure(sessionId, false).then(async (state) => {
+		const createView = async () => {
+			const state = await window.ao!.browser.ensure(sessionId, false);
 			if (disposed) {
 				if (transient) {
 					window.ao?.browser.destroy(state.viewId);
@@ -682,6 +681,14 @@ export function useBrowserView({
 					previewTriggerRef.current = null;
 					closedTabsBySession.delete(sessionId);
 					nativeViewBySession.delete(sessionId);
+					cached = undefined;
+					ownViewId = "";
+					viewIdRef.current = "";
+					viewInstanceIdRef.current = undefined;
+					setViewId("");
+					setViewInstanceId(undefined);
+					setNavState(EMPTY_NAV_STATE);
+					setTabsState(EMPTY_TABS_STATE);
 					setClosedTabs([]);
 					const fresh = await window.ao?.browser.ensure(sessionId, false);
 					if (!fresh || disposed) return;
@@ -731,10 +738,21 @@ export function useBrowserView({
 				.catch(() => undefined);
 			scheduleSettleMeasure();
 			return activeState.viewId;
-		});
+		};
+		let pending: Promise<string | undefined> | undefined;
+		ensureViewRef.current = () => {
+			pending ??= createView()
+				.catch((error) => {
+					if (!disposed) console.warn("Unable to create browser view", error);
+					return undefined;
+				})
+				.finally(() => { pending = undefined; });
+			return pending;
+		};
+		void ensureViewRef.current();
 		return () => {
 			disposed = true;
-			pendingViewRef.current = null;
+			ensureViewRef.current = null;
 			if (transient) {
 				consumedPreviewTriggers.delete(sessionId);
 				closedTabsBySession.delete(sessionId);
@@ -1313,7 +1331,7 @@ export function useBrowserView({
 	const openTab = useCallback(
 		async (url?: string, preview?: boolean, address?: string) => {
 			if (!hasNativeBrowser || lifecycleRef.current.sessionId !== sessionId) return false;
-			const viewId = viewIdRef.current || (await pendingViewRef.current);
+			const viewId = viewIdRef.current || (await ensureViewRef.current?.());
 			if (!viewId || viewIdRef.current !== viewId) return false;
 			if (cloudSession && !url) {
 				const agentUrl = cloudAgentBrowser
@@ -1349,7 +1367,7 @@ export function useBrowserView({
 	const openLink = useCallback(
 		async (url: string) => {
 			if (!hasNativeBrowser || lifecycleRef.current.sessionId !== sessionId) return;
-			const id = viewIdRef.current || (await pendingViewRef.current);
+			const id = viewIdRef.current || (await ensureViewRef.current?.());
 			if (!id || viewIdRef.current !== id) return;
 			let tabs = tabsStateRef.current.tabs;
 			// The native tab host is authoritative. The renderer cache can lag after

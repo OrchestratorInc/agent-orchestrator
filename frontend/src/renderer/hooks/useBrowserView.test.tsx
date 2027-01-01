@@ -725,6 +725,20 @@ describe("useBrowserView", () => {
 		});
 	});
 
+	it("retries a failed native view in the same session when opening a link", async () => {
+		const bridge = setupBridge();
+		bridge.ensure.mockRejectedValueOnce(new Error("Browser unavailable"));
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+
+		await act(async () => {
+			expect(await result.current.openTab()).toBe(false);
+			await result.current.openLink("https://example.com/");
+		});
+
+		expect(result.current.viewId).toBe("42:sess-1");
+		expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://example.com/" });
+	});
+
 	it("reuses the active blank tab when opening a chat link", async () => {
 		const bridge = setupBridge();
 		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
