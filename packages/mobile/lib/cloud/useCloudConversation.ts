@@ -13,7 +13,7 @@ import { isCloudAgent } from "./agents";
 import { useShownCloudChat } from "./chatBranches";
 import type { CloudClient } from "./client";
 import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
-import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
+import { appendCloudEvents, cloudConversationProjector, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planRefusalMessage, planResetCopy } from "./errors";
 import { FREE_HOUR_USED_CODE } from "./plan";
@@ -754,18 +754,19 @@ export function useCloudConversation(input: {
 
 	const { shown, error: branchesError } = useShownCloudChat({ client, orgId, sessionId, chatKey, events, active });
 	const hiddenTurnIds = shown?.hiddenTurnIds;
-	const conversation = useMemo(() => {
-		if (!session || !eventsLoaded || !shown) return null;
+	const project = useMemo(() => {
+		if (!session || !eventsLoaded || !hiddenTurnIds) return null;
 		const model = settings.model ?? cloudSessionModel(session);
 		const locked = session.harness === "agy" && models.some((item) => item.id === model && item.unavailableReason);
-		return cloudConversationSnapshot(session, shown.events, {
+		return cloudConversationProjector(session, {
 			settings: { ...(locked ? {} : { model, reasoningEffort: settings.reasoningEffort, fastMode: settings.fastMode }), approvalMode: settings.approvalMode ?? session.currentApprovalMode },
 			partial: Boolean(history?.hasOlder),
 			viewerUserId,
-			hiddenTurnIds: shown.hiddenTurnIds,
+			hiddenTurnIds,
 			now: steerClock,
 		});
-	}, [eventsLoaded, history?.hasOlder, models, session, settings, shown, steerClock, viewerUserId]);
+	}, [eventsLoaded, hiddenTurnIds, history?.hasOlder, models, session, settings, steerClock, viewerUserId]);
+	const conversation = useMemo(() => project && shown ? project(shown.events) : null, [project, shown]);
 
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,
