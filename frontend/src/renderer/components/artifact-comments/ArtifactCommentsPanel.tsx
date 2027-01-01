@@ -311,8 +311,24 @@ function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, 
 						value={draft}
 					/>
 					<div className="flex justify-end gap-1">
+						{conflict === "changed" ? (
+							<Button
+								disabled={busy}
+								onClick={() => {
+									setOriginalBody(comment.body);
+									comments.draftOrigins?.set(comment.id, comment.body);
+									setConflict(null);
+									setError(null);
+								}}
+								size="xs"
+								type="button"
+								variant="secondary"
+							>
+								{t("artifactComments.useLatestBody")}
+							</Button>
+						) : null}
 						<Button disabled={busy} onClick={endEdit} size="xs" type="button" variant="quiet">{t("artifactComments.cancel")}</Button>
-						<Button disabled={busy || !draft.trim() || conflict === "deleted"} onClick={() => void run(() => comments.edit(comment.id, draft.trim(), originalBody), endEdit)} size="xs" type="button" variant="primary">{t("artifactComments.save")}</Button>
+						<Button disabled={busy || !draft.trim() || conflict === "deleted" || comment.deleted} onClick={() => void run(() => comments.edit(comment.id, draft.trim(), originalBody), endEdit)} size="xs" type="button" variant="primary">{t("artifactComments.save")}</Button>
 					</div>
 				</div>
 			) : (

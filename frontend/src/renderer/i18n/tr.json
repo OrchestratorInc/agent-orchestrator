@@ -7626,6 +7626,7 @@
 	"artifactComments.editConflictChanged": "Bu yorum başka bir yerde değiştirildi. Taslağınız burada saklanıyor.",
 	"artifactComments.editConflictDeleted": "Bu yorum başka bir yerde silindi. Taslağınız burada saklanıyor.",
 	"artifactComments.editConflictUnverified": "Daha yeni düzenlemeler kontrol edilemedi. Taslağınız burada saklanıyor.",
+	"artifactComments.useLatestBody": "En güncel sürümle devam et",
 	"artifactComments.sentAt": "Ajana gönderildi · {{time}}",
 	"artifactComments.replies_one": "{{count}} yanıt",
 	"artifactComments.replies_other": "{{count}} yanıt",

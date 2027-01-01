@@ -8166,6 +8166,7 @@
 	"artifactComments.editConflictChanged": "Этот комментарий был изменен в другом месте. Черновик сохранен здесь.",
 	"artifactComments.editConflictDeleted": "Этот комментарий был удален в другом месте. Черновик сохранен здесь.",
 	"artifactComments.editConflictUnverified": "Не удалось проверить более новые правки. Черновик сохранен здесь.",
+	"artifactComments.useLatestBody": "Продолжить с последней версией",
 	"artifactComments.sentAt": "Отправлено агенту · {{time}}",
 	"artifactComments.replies_one": "{{count}} ответ",
 	"artifactComments.replies_few": "{{count}} ответа",

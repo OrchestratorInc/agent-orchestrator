@@ -7905,6 +7905,7 @@
 	"artifactComments.editConflictChanged": "Ce commentaire a été modifié ailleurs. Votre brouillon est conservé ici.",
 	"artifactComments.editConflictDeleted": "Ce commentaire a été supprimé ailleurs. Votre brouillon est conservé ici.",
 	"artifactComments.editConflictUnverified": "Impossible de vérifier les modifications récentes. Votre brouillon est conservé ici.",
+	"artifactComments.useLatestBody": "Continuer avec la dernière",
 	"artifactComments.sentAt": "Envoyé à l'agent · {{time}}",
 	"artifactComments.replies_one": "{{count}} réponse",
 	"artifactComments.replies_many": "{{count}} réponses",

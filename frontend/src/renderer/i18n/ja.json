@@ -7646,6 +7646,7 @@
 	"artifactComments.editConflictChanged": "このコメントは別の場所で変更されました。下書きはここに保持されています。",
 	"artifactComments.editConflictDeleted": "このコメントは別の場所で削除されました。下書きはここに保持されています。",
 	"artifactComments.editConflictUnverified": "新しい編集を確認できませんでした。下書きはここに保持されています。",
+	"artifactComments.useLatestBody": "最新版で続行",
 	"artifactComments.sentAt": "エージェントに送信済み · {{time}}",
 	"artifactComments.replies_other": "返信 {{count}} 件",
 	"artifactComments.replies_one": "返信 {{count}} 件",

@@ -7905,6 +7905,7 @@
 	"artifactComments.editConflictChanged": "Este comentário foi alterado em outro lugar. Seu rascunho foi mantido aqui.",
 	"artifactComments.editConflictDeleted": "Este comentário foi excluído em outro lugar. Seu rascunho foi mantido aqui.",
 	"artifactComments.editConflictUnverified": "Não foi possível verificar edições mais recentes. Seu rascunho foi mantido aqui.",
+	"artifactComments.useLatestBody": "Continuar com a mais recente",
 	"artifactComments.sentAt": "Enviado ao agente · {{time}}",
 	"artifactComments.replies_one": "{{count}} resposta",
 	"artifactComments.replies_many": "{{count}} respostas",

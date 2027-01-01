@@ -7628,6 +7628,7 @@
 	"artifactComments.editConflictChanged": "此评论已在别处修改。你的草稿已保留在此处。",
 	"artifactComments.editConflictDeleted": "此评论已在别处删除。你的草稿已保留在此处。",
 	"artifactComments.editConflictUnverified": "无法检查是否有更新的编辑。你的草稿已保留在此处。",
+	"artifactComments.useLatestBody": "使用最新版本继续",
 	"artifactComments.sentAt": "已发送给智能体 · {{time}}",
 	"artifactComments.replies_other": "{{count}} 条回复",
 	"artifactComments.replies_one": "{{count}} 条回复",

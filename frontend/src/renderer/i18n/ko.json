@@ -7646,6 +7646,7 @@
 	"artifactComments.editConflictChanged": "이 댓글이 다른 곳에서 변경되었습니다. 초안은 여기에 유지됩니다.",
 	"artifactComments.editConflictDeleted": "이 댓글이 다른 곳에서 삭제되었습니다. 초안은 여기에 유지됩니다.",
 	"artifactComments.editConflictUnverified": "최신 수정 사항을 확인하지 못했습니다. 초안은 여기에 유지됩니다.",
+	"artifactComments.useLatestBody": "최신 버전으로 계속",
 	"artifactComments.sentAt": "에이전트에 보냄 · {{time}}",
 	"artifactComments.replies_other": "답글 {{count}}개",
 	"artifactComments.replies_one": "답글 {{count}}개",
