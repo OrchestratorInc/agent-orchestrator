@@ -1076,6 +1076,17 @@ UPDATE conversation_turns
 SET artifacts_json = ?
 WHERE conversation_id = ? AND provider_turn_id = ?;
 
+-- Record the one-click replies offered with a turn's message, replacing earlier ones,
+-- with where the conversation was: a later message of the user's makes them stale.
+-- execrows so the caller can tell "recorded" from "no such turn".
+-- NOTE: keep these comments ASCII. sqlc locates its star-expansion edits by byte
+-- offset, so a multi-byte character here silently corrupts later queries.
+-- name: UpdateConversationTurnQuickReplies :execrows
+UPDATE conversation_turns
+SET quick_replies_json = json_set(CAST(sqlc.arg(quick_replies_json) AS TEXT), '$.sequence',
+    (SELECT c.latest_sequence FROM conversations c WHERE c.id = conversation_turns.conversation_id))
+WHERE conversation_id = sqlc.arg(conversation_id) AND provider_turn_id = sqlc.arg(provider_turn_id) AND provider_turn_id <> '';
+
 -- Overwrite the turn's plan. The provider re-sends the whole plan on every change,
 -- so the latest payload is the complete answer and there is nothing to merge.
 --
@@ -2403,8 +2414,9 @@ SET display_name = ?, updated_at = ?
 WHERE id = ?
   AND (display_name = '' OR display_name = ?);
 
--- The raw provider event archive. Append-only, and the only way to answer "what
--- did the provider actually say" once a projection turns out to be wrong.
+-- The raw provider event archive. For 7 days it is the only way to answer "what
+-- did the provider actually say" once a projection turns out to be wrong; after
+-- that, PruneProviderEvents keeps only what replay deduplication needs.
 --
 -- branch_id is the conversation's active branch, written by the INSERT itself:
 -- conversation_provider_events_branch_insert only acts on a row that arrives with
@@ -2443,6 +2455,38 @@ WHERE conversation_provider_events.conversation_id = sqlc.arg(conversation_id)
   AND conversation_provider_events.id > sqlc.arg(id)
 ORDER BY conversation_provider_events.id
 LIMIT sqlc.arg(page_limit);
+
+-- name: SelectProviderEventWindowEnd :one
+SELECT id FROM (
+    SELECT id, received_at FROM conversation_provider_events
+    WHERE id > sqlc.arg(after_id)
+    ORDER BY id
+    LIMIT sqlc.arg(window_rows)
+)
+WHERE received_at < sqlc.arg(before)
+ORDER BY id DESC
+LIMIT 1;
+
+-- name: DeleteSettledProviderEvents :execrows
+DELETE FROM conversation_provider_events
+WHERE conversation_provider_events.id > sqlc.arg(after_id)
+  AND conversation_provider_events.id <= sqlc.arg(through_id)
+  AND conversation_provider_events.method <> 'turn.completed'
+  AND conversation_provider_events.conversation_id NOT IN (
+    SELECT conversation_id FROM conversation_turns WHERE state IN ('queued', 'running'))
+  AND conversation_provider_events.provider_event_id = ''
+  AND conversation_provider_events.received_at < sqlc.arg(before);
+
+-- name: ClearSettledProviderEventPayloads :execrows
+UPDATE conversation_provider_events SET payload_json = '{}'
+WHERE conversation_provider_events.id > sqlc.arg(after_id)
+  AND conversation_provider_events.id <= sqlc.arg(through_id)
+  AND conversation_provider_events.method <> 'turn.completed'
+  AND conversation_provider_events.payload_json <> '{}'
+  AND conversation_provider_events.conversation_id NOT IN (
+    SELECT conversation_id FROM conversation_turns WHERE state IN ('queued', 'running'))
+  AND conversation_provider_events.received_at < sqlc.arg(before);
+
 -- A retry re-dispatches a failed turn's durable prompt as a NEW turn. Content is
 -- loaded from AO's own rows, never from the caller, so the daemon owns what gets
 -- sent again.
@@ -2870,6 +2914,8 @@ ORDER BY a.sequence;
 -- The texts of a turn's assistant messages after its last tool call, oldest
 -- first: what the turn ended by saying. Narration before a tool call is not
 -- part of it, nor are usage, reasoning or system rows, which can come later.
+-- With skip_quick_replies, offering quick replies (quick_reply_calls, never empty)
+-- does not count as a tool call.
 SELECT message.text FROM conversation_messages AS message
 WHERE message.turn_id = sqlc.arg(turn_id)
   AND message.role = 'assistant'
@@ -2878,6 +2924,7 @@ WHERE message.turn_id = sqlc.arg(turn_id)
     SELECT MAX(activity.sequence) FROM conversation_activities AS activity
     WHERE activity.turn_id = message.turn_id
       AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
+      AND NOT (CAST(sqlc.arg(skip_quick_replies) AS BOOLEAN) AND activity.kind = 'mcp_tool' AND activity.summary IN (sqlc.slice('quick_reply_calls')))
   ), 0)
 ORDER BY message.sequence ASC;
 

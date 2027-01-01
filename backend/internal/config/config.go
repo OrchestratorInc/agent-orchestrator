@@ -33,6 +33,10 @@ const EnvBrowserScripts = "AO_BROWSER_SCRIPTS"
 // Background CI was on as the session started; the server then offers pr_watch.
 const EnvBackgroundCI = "AO_BACKGROUND_CI"
 
+// EnvQuickReplies is set to "1" on an Orchestrator V2 orchestrator's `ao mcp`
+// server, which then offers suggest_replies.
+const EnvQuickReplies = "AO_QUICK_REPLIES"
+
 // EnvConnectorToken carries a session's connector token to an agent CLI and to the ao-mcp it starts.
 const EnvConnectorToken = "AO_CONNECTOR_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential.
 

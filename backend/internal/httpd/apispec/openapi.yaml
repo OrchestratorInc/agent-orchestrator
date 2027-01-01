@@ -15688,6 +15688,60 @@ paths:
       summary: Rewrite the durable queue order for undispatched turns
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/quick-replies:
+    post:
+      operationId: suggestSessionConversationReplies
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestConversationRepliesRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Offer one-click replies under the message of the turn an orchestrator
+        is running, without waiting for the user
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/settings:
     patch:
       operationId: setSessionConversationTurnSettings
@@ -33393,6 +33447,31 @@ components:
       - turnId
       - prompt
       type: object
+    ConversationQuickRepliesResponse:
+      properties:
+        replies:
+          items:
+            $ref: '#/components/schemas/ConversationQuickReply'
+          type: array
+        sequence:
+          format: int64
+          type: integer
+      required:
+      - replies
+      - sequence
+      type: object
+    ConversationQuickReply:
+      properties:
+        label:
+          type: string
+        recommended:
+          type: boolean
+        text:
+          type: string
+      required:
+      - label
+      - text
+      type: object
     ConversationRateLimitsPayload:
       properties:
         planLabel:
@@ -33675,6 +33754,8 @@ components:
           $ref: '#/components/schemas/ConversationPlanResponse'
         providerTurnId:
           type: string
+        quickReplies:
+          $ref: '#/components/schemas/ConversationQuickRepliesResponse'
         reasoningEffort:
           type: string
         requestedAt:
@@ -43592,6 +43673,15 @@ components:
       required:
       - runId
       - verdict
+      type: object
+    SuggestConversationRepliesRequest:
+      properties:
+        replies:
+          items:
+            $ref: '#/components/schemas/ConversationQuickReply'
+          type: array
+      required:
+      - replies
       type: object
     SuggestObjectiveRequest:
       properties:

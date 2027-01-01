@@ -629,8 +629,8 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Answers a question the agent asked in its turn; chat.input_resolved follows. */
 		resolveChatInput: (orgId: string, sessionId: string, requestId: string, answer: InputResponse) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/inputs/${seg(requestId)}/resolve`, { body: answer }),
-		listChatModels: (orgId: string, sessionId: string) =>
-			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
+		listChatModels: (orgId: string, sessionId: string, signal?: AbortSignal) =>
+			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS, signal }),
 		/** The models a new task can pick for an agent, before any session exists. */
 		listAgentModels: (orgId: string, agent: string) =>
 			json<CloudChatModels>("GET", `${org(orgId)}/providers/${seg(agent)}/models`, { timeoutMs: WORKER_TIMEOUT_MS }),

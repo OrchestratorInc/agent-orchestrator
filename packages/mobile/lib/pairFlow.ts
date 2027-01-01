@@ -8,6 +8,7 @@ import { isLegacyPairingCode, parsePairingCode } from "./pairingCode";
 import type { RaceOutcome } from "./race";
 
 type SavedHost = Pick<Host, "id" | "name" | "appearance" | "accountLabel" | "nameUnsentTo">;
+type KnownHost = SavedHost & Pick<Host, "endpoints">;
 
 export type PairSuccess = {
 	ok: true;
@@ -23,7 +24,7 @@ export type PairResult =
 	| PairSuccess
 	| {
 			ok: false;
-			reason: "not-ao-qr" | "outdated-desktop" | "no-candidates" | "none-reachable" | "incompatible" | "cancelled" | "name-required";
+			reason: "not-ao-qr" | "outdated-desktop" | "no-candidates" | "none-reachable" | "incompatible" | "cancelled" | "address-kept" | "name-required";
 		}
 	| {
 			ok: false;
@@ -47,7 +48,8 @@ export type PairDeps = {
 	 * The icon is offered alongside it, starting from the machine's default. */
 	chooseName: (suggested: string, appearance: MachineAppearance, hostId: string) => Promise<MachineNameChoice | null>;
 	/** The saved pairing for a machine, if this phone has one. */
-	findHost: (id: string) => Promise<SavedHost | null>;
+	findHost: (id: string) => Promise<KnownHost | null>;
+	confirmAddresses: (saved: KnownHost, offered: Endpoint[]) => Promise<boolean>;
 	saveHost: (host: Host, naming?: (saved: HostMetadata | undefined) => HostNaming) => Promise<void>;
 	setActiveHost: (id: string) => Promise<void>;
 };
@@ -84,11 +86,15 @@ export async function pairFromCode(raw: string, deps: PairDeps, options: PairOpt
 	const outcome = await deps.race(offer.endpoints, offer.hostId);
 	if (!outcome.ok) return { ok: false, reason: outcome.reason };
 
+	const hostId = offer.hostId || outcome.hostId;
+	const known = hostId ? await deps.findHost(hostId) : null;
+	if (known && !(await deps.confirmAddresses(known, offer.endpoints))) return { ok: false, reason: "address-kept" };
+
 	// The race has confirmed the machine, so the secret may be sent now.
 	let token = offer.token;
 	let fallbackToken: string | undefined;
 	let issued = false;
-	let config = configForEndpoint(outcome.endpoint, token, offer.hostId || outcome.hostId);
+	let config = configForEndpoint(outcome.endpoint, token, hostId);
 	if (deps.pair && isPairingSecret(token)) {
 		const paired = await deps.pair(config);
 		if (paired.kind === "unauthorized") return { ok: false, reason: "verify-failed", endpoint: outcome.endpoint, status: 401 };
@@ -96,7 +102,7 @@ export async function pairFromCode(raw: string, deps: PairDeps, options: PairOpt
 			issued = true;
 			if (paired.credential === "password") fallbackToken = token;
 			token = paired.token;
-			config = configForEndpoint(outcome.endpoint, token, offer.hostId || outcome.hostId);
+			config = configForEndpoint(outcome.endpoint, token, hostId);
 		}
 	}
 	try {
@@ -108,7 +114,6 @@ export async function pairFromCode(raw: string, deps: PairDeps, options: PairOpt
 		return { ok: false, reason: "verify-failed", endpoint: outcome.endpoint, ...(status === undefined ? {} : { status }) };
 	}
 
-	const hostId = offer.hostId || outcome.hostId;
 	// The pairing to refresh is chosen by the identity the code carries, never
 	// by where the scan started: a code for another machine pointed at the
 	// reconnect screen is still what the user wants connected now, and saving
