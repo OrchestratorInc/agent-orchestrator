@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "../../lib/utils";
 import type { QuickReply } from "../../types/conversation";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -24,7 +25,10 @@ export function QuickReplyStrip() {
 						key={reply.label}
 						disabled={offer.disabled}
 						onClick={() => offer.onPick(index)}
-						className="chat-quick-reply min-w-0 max-w-full break-words rounded-full px-3 py-1 text-sm text-foreground transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+						className={cn(
+							"chat-quick-reply min-w-0 max-w-full break-words rounded-full px-3 py-1 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50",
+							!reply.recommended && "text-foreground",
+						)}
 						data-recommended={reply.recommended ? "" : undefined}
 					>
 						{reply.label}
