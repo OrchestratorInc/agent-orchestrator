@@ -32,7 +32,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../lib/api-client";
-import { getEventsConnectionState } from "../lib/events-connection";
+import { getEventsConnectionState, useRemoteEventsConnected } from "../lib/events-connection";
 import { baseUrlForHost, clientForSessionHost } from "../lib/host-clients";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
@@ -4265,6 +4265,7 @@ function toChatConfigOptions(options: WireConfigOption[] | undefined): ChatConfi
 export function useConversationConfigOptions(sessionId: string | undefined, enabled: boolean, hostId?: string) {
 	const queryClient = useQueryClient();
 	const queryKey = conversationConfigOptionsQueryKey(sessionId ?? "", hostId);
+	const streaming = useRemoteEventsConnected(hostId);
 	// Picks can overlap while one is being saved: each is written after the one before
 	// it, and only the newest one's answer replaces the catalog.
 	const writes = useRef({
@@ -4290,7 +4291,10 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		queryKey,
 		enabled: readEnabled,
 		retry: false,
-		refetchInterval: () => (writes.current.open > 0 || (!hostId && getEventsConnectionState() === "connected") ? false : 5_000),
+		refetchInterval: ({ state }) => {
+			const followed = hostId ? streaming && !state.error : getEventsConnectionState() === "connected";
+			return writes.current.open > 0 || followed ? false : 5_000;
+		},
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/conversation/config-options",

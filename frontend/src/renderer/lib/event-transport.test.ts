@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InfiniteQueryObserver, QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 
@@ -44,17 +44,21 @@ vi.mock("./api-client", () => ({
 	hasTrustedApiBaseUrl: hasTrustedApiBaseUrlMock,
 	subscribeApiBaseUrl: subscribeApiBaseUrlMock,
 }));
+vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: {} }) }));
 vi.mock("./host-clients", () => ({
 	connectedHosts: connectedHostsMock,
 	baseUrlForHost: baseUrlForHostMock,
 	subscribeConnectedHosts: subscribeConnectedHostsMock,
+	clientForHost: () => ({ GET: remoteGetMock }),
 	clientForSessionHost: () => ({ GET: remoteGetMock }),
 }));
 
 import { createEventTransport, EVENT_STREAM_STALL_MS } from "./event-transport";
 import { interfaceTransitionRefetchInterval } from "../hooks/useSessionInterfaceTransition";
-import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
-import { conversationQueryOptions, useConversation } from "../hooks/useConversation";
+import { getEventsConnectionState, remoteEventsConnected, setEventsConnectionState } from "./events-connection";
+import { useBackgroundTasks } from "../hooks/useBackgroundTasks";
+import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { conversationQueryOptions, useConversationConfigOptions, useConversation } from "../hooks/useConversation";
 
 class EventSourceStub {
 	static instances: EventSourceStub[] = [];
@@ -151,6 +155,111 @@ afterEach(() => {
 });
 
 describe("createEventTransport", () => {
+	it.each([-120_000, 300_000])("times watched task expiry and safety reads with a remote clock offset of %i ms", async (offset) => {
+		vi.useFakeTimers();
+		connectedHostsMock.mockReturnValue(["box"]);
+		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box");
+		const client = new QueryClient();
+		const close = createEventTransport(client).connect();
+		const remote = EventSourceStub.instances.find((source) => source.url.includes("/box/"))!;
+		remote.emit("chat_rows_ready", '{"v":1,"sessions":[]}');
+		const sample = Date.now() + offset;
+		const reading = { sessionId: "s", availability: "ready", watching: true, observedAt: new Date(sample).toISOString() };
+		const finished = { data: { ...reading, tasks: [{ state: "completed", endedAt: new Date(sample - 20_000).toISOString() }] } };
+		remoteGetMock.mockResolvedValueOnce(finished).mockResolvedValueOnce(finished)
+			.mockResolvedValue({ data: { ...reading, tasks: [] } });
+		const view = renderHook(() => useBackgroundTasks("s", true, false, "box"), {
+			wrapper: ({ children }) => createElement(QueryClientProvider, { client }, children),
+		});
+		try {
+			for (let seconds = 10; seconds <= 60; seconds += 10) {
+				remote.emit("heartbeat", "{}");
+				await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+				expect(remoteGetMock).toHaveBeenCalledTimes(seconds < 60 ? 3 : 4);
+			}
+		} finally {
+			view.unmount();
+			close();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
+	it("uses only a delivering modern host for empty cards, watched tasks and chat options", async () => {
+		vi.useFakeTimers();
+		connectedHostsMock.mockReturnValue(["box"]);
+		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box");
+		const client = new QueryClient();
+		const close = createEventTransport(client).connect();
+		const remote = EventSourceStub.instances.find((source) => source.url.includes("/box/"))!;
+		remoteGetMock.mockResolvedValue({ data: { prs: [], options: [], sessionId: "s", availability: "ready", watching: true, tasks: [] } });
+		remote.emit("chat_rows_ready", '{"v":1,"sessions":[]}');
+		const view = renderHook(() => {
+			useBackgroundTasks("s", true, false, "box");
+			useConversationConfigOptions("s", true, "box");
+			useSessionScmSummary("s", true, undefined, false, "box");
+		}, { wrapper: ({ children }) => createElement(QueryClientProvider, { client }, children) });
+		const pass = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+		const reads = () => remoteGetMock.mock.calls.map(([url]) => url.split("/").at(-1)).sort();
+		try {
+			await pass(100);
+			remoteGetMock.mockClear();
+			await pass(16_000);
+			expect(reads()).toEqual([]);
+			remote.emit("background_tasks_changed", '"s"');
+			remote.emit("session_updated", JSON.stringify({ sessionId: "s", payload: { conversationId: "c", turnSettings: true } }));
+			remote.emit("pr_created", "{}");
+			await pass(100);
+			expect(reads()).toEqual(["background-tasks", "config-options", "pr"]);
+			await pass(31_000);
+			expect(remoteEventsConnected("box")).toBe(false);
+			remoteGetMock.mockClear();
+			await pass(15_000);
+			expect(reads()).toContain("pr");
+			expect(reads()).toContain("background-tasks");
+			expect(reads()).toContain("config-options");
+			remoteGetMock.mockClear();
+			act(() => remote.emit("heartbeat", "{}"));
+			await pass(100);
+			expect(reads()).toEqual(["background-tasks", "config-options", "pr"]);
+			act(() => remote.onerror?.());
+			expect(remoteEventsConnected("box")).toBe(false);
+			await pass(5_100);
+			const retry = EventSourceStub.instances.filter((source) => source.url.includes("/box/")).at(-1)!;
+			remoteGetMock.mockClear();
+			act(() => retry.emit("chat_rows_ready", '{"v":1,"sessions":[]}'));
+			await pass(100);
+			expect(reads()).toEqual(["background-tasks", "config-options", "pr"]);
+			remoteGetMock.mockResolvedValue({ data: { prs: [{ url: "https://example.test/pr" }], sessionId: "s", availability: "ready", tasks: [] } });
+			retry.emit("background_tasks_changed", '"s"');
+			retry.emit("pr_created", "{}");
+			await pass(500);
+			remoteGetMock.mockClear();
+			await pass(15_000);
+			expect(reads()).toEqual(["background-tasks", "background-tasks", "background-tasks", "pr"]);
+			const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+			try {
+				remoteGetMock.mockClear();
+				act(() => retry.emit("background_tasks_changed", '"s"'));
+				await pass(100);
+				expect(reads()).toEqual([]);
+			} finally {
+				hidden.mockRestore();
+			}
+			act(() => retry.onerror?.());
+			await pass(5_100);
+			const older = EventSourceStub.instances.filter((source) => source.url.includes("/box/")).at(-1)!;
+			older.emit("cursor", "{}");
+			older.emit("heartbeat", "{}");
+			expect(remoteEventsConnected("box")).toBe(false);
+		} finally {
+			view.unmount();
+			close();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
 	it("refreshes only the reconnected daemon's accounts and session bindings", async () => {
 		connectedHostsMock.mockReturnValue(["box"]);
 		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box");

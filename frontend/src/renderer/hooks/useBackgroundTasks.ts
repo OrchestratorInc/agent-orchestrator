@@ -3,11 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { clientForSessionHost } from "../lib/host-clients";
-import { getEventsConnectionState, subscribeEventsConnection } from "../lib/events-connection";
+import { getEventsConnectionState, subscribeEventsConnection, useRemoteEventsConnected } from "../lib/events-connection";
 import { isLocal, sessionUiKey } from "../lib/hosts";
 import { markApiError } from "../lib/reported-errors";
 
-export type BackgroundTaskReading = components["schemas"]["BackgroundTasksResponse"];
+export type BackgroundTaskReading = components["schemas"]["BackgroundTasksResponse"] & { firstReceivedAt?: number };
 export type BackgroundTask = components["schemas"]["BackgroundTaskResponse"];
 export const backgroundTasksQueryRoot = ["background-tasks"] as const;
 
@@ -32,23 +32,32 @@ const safetyReadMs = 60_000;
  * chat with no readable provider when its session changes and once a minute.
  */
 export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = false, hostId?: string) {
+	const remote = hostId && !isLocal(hostId);
+	const streaming = useRemoteEventsConnected(hostId);
 	const connection = useSyncExternalStore(subscribeEventsConnection, getEventsConnectionState, getEventsConnectionState);
 	return useQuery({
 		queryKey: [...backgroundTasksQueryRoot, sessionUiKey(sessionId, hostId)],
 		enabled,
-		queryFn: async ({ signal }) => {
+		queryFn: async ({ signal, client, queryKey }): Promise<BackgroundTaskReading> => {
 			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/background-tasks", {
 				params: { path: { sessionId } }, signal,
 			});
 			if (response?.status === 404) throw missingTaskRoute;
 			if (error) throw error;
 			if (!isTaskReading(data)) throw new Error("Invalid background task response");
-			return data;
+			if (!remote || !data.observedAt) return data;
+			const previous = client.getQueryData<BackgroundTaskReading>(queryKey);
+			const sameSample = previous?.observedAt === data.observedAt && previous.controllerGeneration === data.controllerGeneration;
+			return { ...data, firstReceivedAt: sameSample ? previous.firstReceivedAt : Date.now() };
 		},
 		refetchInterval: (query) => {
 			if (query.state.error === missingTaskRoute) return 60_000;
 			const reading = query.state.data;
-			if (connection === "connected" && (!hostId || isLocal(hostId)) && !query.state.error
+			if (remote && streaming && reading?.watching && !query.state.error) {
+				if (reading.tasks.some((task) => task.state !== "running" && task.state !== "paused")) return fast ? 2_000 : 5_000;
+				return Math.max(1_000, (reading.firstReceivedAt ?? query.state.dataUpdatedAt) + safetyReadMs - Date.now());
+			}
+			if (connection === "connected" && !remote && !query.state.error
 				&& (reading?.watching || reading?.availability === "unavailable")) {
 				const leaves = reading.tasks.flatMap((task) => task.state === "running" || task.state === "paused" || !task.endedAt
 					? [] : [Date.parse(task.endedAt) + finishedTaskShownMs]);

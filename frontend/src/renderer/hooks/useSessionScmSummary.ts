@@ -2,6 +2,7 @@ import type { PROpener } from "@aoagents/product-ui";
 import { hashKey, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { components } from "../../api/schema";
+import { useRemoteEventsConnected } from "../lib/events-connection";
 import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -176,6 +177,7 @@ export function useSessionScmSummary(
 	cloudAutoInjectCI = false,
 	hostId?: string,
 ) {
+	const streaming = useRemoteEventsConnected(hostId);
 	const { settings } = useSettings(undefined, Boolean(cloudOrgId));
 	const baseUrl = settings?.cloudControlPlaneUrl ?? "";
 	const queryClient = useQueryClient();
@@ -198,6 +200,10 @@ export function useSessionScmSummary(
 	return useQuery<SessionScmSummaryData>({
 		...read,
 		enabled: enabled && read.enabled,
-		refetchInterval: (query) => (hostId ? 15_000 : query.state.status === "error" ? 5_000 : false),
+		refetchInterval: ({ state }) => {
+			if (!hostId) return state.status === "error" ? 5_000 : false;
+			if (streaming && !cloudOrgId && state.status === "success" && state.data && !state.data.prs.length && !state.data.linkedPrs.length) return false;
+			return 15_000;
+		},
 	});
 }
