@@ -497,6 +497,14 @@ function eventContent(payload: Payload): ConversationContentSummary[] | undefine
 	});
 	return content.length > 0 ? content : undefined;
 }
+/** An empty typed text is not recorded, so a message with captures and no display text was only the captures, and one with neither only its files. */
+function shownMessageText(payload: Payload, text: string | undefined, automation: boolean, hasContent: boolean): string {
+	const displayText = typeof payload.displayText === "string" ? payload.displayText : undefined;
+	if (automation) return displayText ?? text ?? "";
+	if (hasContent) return displayText ?? "";
+	if (payload.content === undefined && displayText) return displayText;
+	return text ?? "";
+}
 /**
  * Whether the items show any of the conversation: a message, or a step of one
  * of its turns. Session and pull request updates, comments between people and
@@ -1348,18 +1356,7 @@ export function cloudConversationSnapshot(
 				role: "user",
 				origin: automation ? "automation" : "human",
 				authorName: automation ? undefined : promptAuthorName(payload, viewerUserId),
-				// An empty typed text is not recorded, so a message with captures and
-				// no display text was only the captures, and one with neither only its files.
-				text:
-					automation && typeof payload.displayText === "string"
-						? payload.displayText
-						: content
-							? typeof payload.displayText === "string"
-								? payload.displayText
-								: ""
-							: payload.content === undefined && payload.displayText && typeof payload.displayText === "string"
-								? payload.displayText
-								: (text ?? ""),
+				text: shownMessageText(payload, text, automation, content !== undefined),
 				...(content ? { content } : {}),
 				senderLabel: automation && typeof payload.senderLabel === "string" ? payload.senderLabel : undefined,
 				senderSessionId,
