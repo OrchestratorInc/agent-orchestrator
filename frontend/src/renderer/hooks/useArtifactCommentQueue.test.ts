@@ -121,6 +121,19 @@ describe("useArtifactCommentQueue on a published file", () => {
 		expect(link.edit).toHaveBeenCalledExactlyOnceWith("plan-link", "c-t1", { body: "> Text t1\n\nWhich week?" });
 	});
 
+	it("saves an unchanged unquoted first comment on a thread whose anchor has a quote", async () => {
+		const unquoted = linkSnapshot(true);
+		unquoted.snapshot.threads = [linkThread("t1", "Sam", "Plain body")];
+		link.list.mockResolvedValue(unquoted);
+		link.edit.mockImplementation(async (_slug: string, id: string, { body }: { body: string }) => ({ ...unquoted.snapshot.threads[0]!.comments[0]!, id, body }));
+		const { result } = renderHook(() => useArtifactCommentQueue({ name: "plan.md", path: "plan.md", artifact: shown, publishedSlug: "plan-link", sendMessage: vi.fn(), sessionId: "sess-q" }));
+		await waitFor(() => expect(result.current.threads).toHaveLength(1));
+		expect(result.current.published?.thread("t1")?.comments[0]?.body).toBe("Plain body");
+
+		await act(async () => { await result.current.published?.actions.edit("c-t1", "Updated", "Plain body"); });
+		expect(link.edit).toHaveBeenCalledExactlyOnceWith("plan-link", "c-t1", { body: "> Text t1\n\nUpdated" });
+	});
+
 	it("does not let someone else on the link send its threads", async () => {
 		link.list.mockResolvedValue(linkSnapshot(false));
 		const { result } = renderHook(() => useArtifactCommentQueue({ name: "plan.md", path: "plan.md", artifact: shown, publishedSlug: "plan-link", sendMessage: vi.fn(), sessionId: "sess-q" }));
