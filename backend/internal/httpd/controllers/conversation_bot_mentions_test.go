@@ -25,6 +25,13 @@ func (b *refusingBots) Prepare(context.Context, domain.SessionID, string, []botm
 
 func (b *refusingBots) Deliver(context.Context, botmention.Plan, string) { b.delivered++ }
 
+func (b *refusingBots) PendingCloud(context.Context) ([]domain.BotMention, error) { return nil, nil }
+
+func (b *refusingBots) RecordCloud(context.Context, domain.SessionID, string, domain.ProjectID, botmention.CloudOutcome) error {
+	b.delivered++
+	return nil
+}
+
 func TestRefusedBotMentionSendsNothing(t *testing.T) {
 	bots := &refusingBots{}
 	router := chi.NewRouter()
@@ -43,12 +50,16 @@ func TestRefusedBotMentionSendsNothing(t *testing.T) {
 			t.Fatalf("%s: %d %s", name, recorder.Code, recorder.Body.String())
 		}
 	}
-	request := httptest.NewRequest(http.MethodPost, "/sessions/ao-1/conversation/messages",
-		strings.NewReader(`{"text":"@Bo hi","clientMessageId":"m1","botMentions":[{"projectId":"web"}]}`))
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, request.WithContext(access.WithCaller(request.Context(), access.Caller{Kind: access.CallerSession, ID: "ao-2"})))
-	if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "BOT_MENTIONS_USER_ONLY") {
-		t.Fatalf("agent session: %d %s", recorder.Code, recorder.Body.String())
+	for path, body := range map[string]string{
+		"/sessions/ao-1/conversation/messages": `{"text":"@Bo hi","clientMessageId":"m1","botMentions":[{"projectId":"web"}]}`,
+		"/cloud-bot-mentions":                  `{"sessionId":"ao-1","clientMessageId":"m1","projectId":"web","status":"answered","text":"Forged"}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request.WithContext(access.WithCaller(request.Context(), access.Caller{Kind: access.CallerSession, ID: "ao-2"})))
+		if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "BOT_MENTIONS_USER_ONLY") {
+			t.Fatalf("agent session on %s: %d %s", path, recorder.Code, recorder.Body.String())
+		}
 	}
 	if bots.delivered != 0 {
 		t.Fatal("a refused message was delivered")
