@@ -11,6 +11,7 @@ export type AppMenuCommands = {
 type AppMenuOptions = {
 	allowShellDebugging?: boolean;
 	onReload?: (ignoreCache: boolean) => void;
+	onQuit?: (fromShortcut: boolean) => void;
 	commands?: AppMenuCommands;
 };
 
@@ -195,11 +196,26 @@ export function buildWindowsAppMenuTemplate(onToggleDevTools?: () => void, optio
 		},
 		{
 			label: "Window",
-			submenu: [{ role: "minimize" }, { role: "close" }],
+			submenu: [
+				{ label: "Minimize", click: (_item, window) => window?.minimize() },
+				{ role: "close" },
+			],
 		},
 	];
 }
 
 export function buildLinuxAppMenuTemplate(onToggleDevTools?: () => void, options: AppMenuOptions = {}): MenuItemConstructorOptions[] {
-	return buildWindowsAppMenuTemplate(onToggleDevTools, options);
+	return [
+		{
+			label: "File",
+			submenu: [
+				{
+					label: "Quit Orchestrator Completely",
+					accelerator: "Ctrl+Q",
+					click: (_item, _window, event) => options.onQuit?.(event.triggeredByAccelerator === true),
+				},
+			],
+		},
+		...buildWindowsAppMenuTemplate(onToggleDevTools, options),
+	];
 }

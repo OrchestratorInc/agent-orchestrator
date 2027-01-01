@@ -15,9 +15,3 @@ func (s *Store) SaveAwake(ctx context.Context, document string) error {
 	defer s.writeMu.Unlock()
 	return s.qw.SaveAwakeDocument(ctx, document)
 }
-
-// HasAwakeAgentActivity reports whether an AO agent has active work.
-func (s *Store) HasAwakeAgentActivity(ctx context.Context) (bool, error) {
-	count, err := s.qr.HasAwakeAgentActivity(ctx)
-	return count != 0, err
-}

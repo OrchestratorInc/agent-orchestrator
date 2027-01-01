@@ -12,7 +12,6 @@ export const NOTIFICATION_TYPES = [
 	"pr_closed_unmerged",
 	"review_completed",
 	"review_changes_requested",
-	"browser_approval",
 ] as const;
 
 export async function notificationOpenedProperties(

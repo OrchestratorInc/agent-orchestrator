@@ -48,7 +48,7 @@ test.describe("usage-limit recovery through the real daemon @connected", () => {
 			const consentResponse = page.waitForResponse((response) => response.url() === `${metadata.baseUrl}/api/v1/sessions/${sessionId}/conversation/turns/${turnId}/auto-resume` && response.request().method() === "PATCH");
 			await page.getByRole("button", { name: "Auto-resume at reset", exact: true }).click();
 			expect((await consentResponse).status()).toBe(204);
-			await expect(page.getByText("Auto-resume is scheduled.", { exact: true })).toBeVisible();
+			await expect(page.getByText(/^Auto-resume (is scheduled|at \d)/)).toBeVisible();
 
 			// Real wall-clock time and the production daemon ticker dispatch the retry.
 			// Consent stays cancellable until the daemon records the retry.

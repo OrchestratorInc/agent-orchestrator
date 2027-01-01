@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
 }));
@@ -9,7 +10,10 @@ vi.mock("expo-secure-store", () => ({
 	deleteItemAsync: vi.fn(),
 }));
 
+import { Alert, type AlertButton } from "react-native";
+import { confirmAddresses } from "./confirmAddresses";
 import type { Endpoint } from "./endpoints";
+import type { Host, HostMetadata, HostNaming } from "./hosts";
 import { machineAppearance, type MachineAppearance } from "./machineAppearance";
 import { type MachineNameChoice, type PairSuccess, pairedNotice, pairFromCode } from "./pairFlow";
 import { encodePairingCode, parsePairingCode } from "./pairingCode";
@@ -30,8 +34,9 @@ const deps = (over: Record<string, unknown> = {}) => ({
 	race: vi.fn(async () => ({ ok: true as const, endpoint: lan, hostId: "h_paired" })),
 	verify: vi.fn(async () => {}),
 	chooseName: vi.fn(async (suggested: string, appearance: MachineAppearance): Promise<MachineNameChoice | null> => ({ name: suggested, appearance })),
-	findHost: vi.fn(async (_id: string): Promise<{ id: string; name: string; appearance?: MachineAppearance } | null> => null),
-	saveHost: vi.fn(async () => {}),
+	findHost: vi.fn(async (_id: string): Promise<{ id: string; name: string; endpoints: Endpoint[]; appearance?: MachineAppearance } | null> => null),
+	confirmAddresses: vi.fn(async () => true),
+	saveHost: vi.fn(async (_host: Host, _naming?: (saved: HostMetadata | undefined) => HostNaming) => {}),
 	setActiveHost: vi.fn(async () => {}),
 	...over,
 });
@@ -44,6 +49,19 @@ describe("pairFromCode", () => {
 
 		expect(d.chooseName).toHaveBeenCalledWith("prasad-mbp", machineAppearance({ id: "h_paired", name: "prasad-mbp" }), "h_paired");
 		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ name: "Studio Mac", appearance: { symbol: "laptop" } }));
+	});
+
+	it("marks a typed name as a rename, and lets one kept as offered follow the account", async () => {
+		const typed = await pairFromCode(`aomobile://pair#${code}`, deps({ chooseName: vi.fn(async () => ({ name: "Studio Mac", appearance: { symbol: "laptop" as const } })) }), { accountId: "user-a" });
+		expect(typed).toMatchObject({ ok: true, host: { name: "Studio Mac", nameUnsentTo: "user-a" } });
+		expect((typed as PairSuccess).host.accountLabel).toBeUndefined();
+
+		const offered = await pairFromCode(`aomobile://pair#${code}`, deps(), { accountId: "user-a" });
+		expect(offered).toMatchObject({ ok: true, host: { name: "prasad-mbp", accountLabel: "prasad-mbp" } });
+		expect((offered as PairSuccess).host.nameUnsentTo).toBeUndefined();
+
+		const again = await pairFromCode(`aomobile://pair#${code}`, deps({ findHost: vi.fn(async () => ({ id: "h_paired", name: "Desk", endpoints: [lan], accountLabel: "Studio", nameUnsentTo: "user-a" })) }), { accountId: "user-b" });
+		expect(again).toMatchObject({ host: { name: "Desk", accountLabel: "Studio", nameUnsentTo: "user-a" } });
 	});
 
 	it("stores nothing when machine naming is cancelled", async () => {
@@ -62,14 +80,24 @@ describe("pairFromCode", () => {
 		await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_paired", name: "Prod" } });
 
 		expect(d.chooseName).not.toHaveBeenCalled();
-		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Prod", token: "pw" }));
+		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Prod", token: "pw" }), expect.any(Function));
+	});
+
+	it("reconnects with the name saved now, not the one read when the screen opened", async () => {
+		const d = deps({ findHost: vi.fn(async (id: string) => ({ id, name: "Studio", endpoints: [lan], accountLabel: "Studio" })) });
+		const got = await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_paired", name: "Desk", nameUnsentTo: "user-a" } });
+		expect(got).toMatchObject({ kind: "reconnected", host: { name: "Studio", accountLabel: "Studio" } });
+		expect((got as PairSuccess).host.nameUnsentTo).toBeUndefined();
+		const [host, naming] = d.saveHost.mock.calls[0]!;
+		expect(naming?.({ ...host, name: "Office", accountLabel: "Office", nameUnsentTo: "user-b" })).toEqual({ name: "Office", accountLabel: "Office", nameUnsentTo: "user-b" });
+		expect(naming?.(undefined)).toMatchObject({ name: "Studio", accountLabel: "Studio" });
 	});
 
 	it("preserves the local appearance when repairing the expected machine", async () => {
 		const d = deps();
 		const appearance = { symbol: "laptop" as const };
 		await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_paired", name: "Prod", appearance } });
-		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ appearance }));
+		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ appearance }), expect.any(Function));
 	});
 
 	// The user is on "Reconnect Dev" and points the camera at another machine's
@@ -89,23 +117,23 @@ describe("pairFromCode", () => {
 
 	it("refreshes a saved machine scanned during another machine's repair, keeping its name", async () => {
 		const appearance = { symbol: "laptop" as const };
-		const d = deps({ findHost: vi.fn(async (id: string) => id === "h_paired" ? { id, name: "Studio", appearance } : null) });
+		const d = deps({ findHost: vi.fn(async (id: string) => id === "h_paired" ? { id, name: "Studio", endpoints: [lan], appearance } : null) });
 
 		const got = await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_other", name: "Dev" } });
 
 		expect(d.chooseName).not.toHaveBeenCalled();
-		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Studio", appearance, token: "pw" }));
+		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Studio", appearance, token: "pw" }), expect.any(Function));
 		expect(got).toMatchObject({ ok: true, kind: "existing", instead: { id: "h_other", name: "Dev" } });
 	});
 
 	it("refreshes an already-saved machine in place instead of asking for a name", async () => {
-		const d = deps({ findHost: vi.fn(async (id: string) => id === "h_paired" ? { id, name: "Studio" } : null) });
+		const d = deps({ findHost: vi.fn(async (id: string) => id === "h_paired" ? { id, name: "Studio", endpoints: [lan] } : null) });
 
 		const got = await pairFromCode(`aomobile://pair#${code}`, d);
 
 		expect(d.findHost).toHaveBeenCalledWith("h_paired");
 		expect(d.chooseName).not.toHaveBeenCalled();
-		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Studio", token: "pw" }));
+		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Studio", token: "pw" }), expect.any(Function));
 		expect(d.setActiveHost).toHaveBeenCalledWith("h_paired");
 		expect(got).toMatchObject({ ok: true, kind: "existing" });
 		expect(got).not.toHaveProperty("instead");
@@ -116,7 +144,6 @@ describe("pairFromCode", () => {
 
 		const got = await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_paired", name: "Prod" } });
 
-		expect(d.findHost).not.toHaveBeenCalled();
 		expect(got).toMatchObject({ ok: true, kind: "reconnected" });
 		expect(got).not.toHaveProperty("instead");
 	});
@@ -355,5 +382,42 @@ describe("pairing for this phone's own token", () => {
 		await expect(pairFromCode(`aomobile://pair#${code}`, d)).resolves.toEqual({ ok: false, reason: "verify-failed", endpoint: lan, status: 401 });
 		expect(d.verify).not.toHaveBeenCalled();
 		expect(d.saveHost).not.toHaveBeenCalled();
+	});
+});
+
+describe("moving a saved machine to another address", () => {
+	const saved = { id: "h_paired", name: "Studio", endpoints: [lan, tunnel] };
+	const elsewhere: Endpoint = { kind: "tunnel", host: "elsewhere.example", port: 443, secure: true };
+	const answer = (button: "Cancel" | "Replace") => vi.mocked(Alert.alert).mockReset().mockImplementation((_title, _message, buttons) => {
+		(buttons as AlertButton[]).find((candidate) => candidate.text === button)?.onPress?.();
+	});
+	const scan = async (button: "Cancel" | "Replace", endpoints: Endpoint[]) => {
+		answer(button);
+		const pair = vi.fn(async () => ({ kind: "unsupported" as const }));
+		const d = deps({ pair, findHost: vi.fn(async () => saved), confirmAddresses });
+		const offer = encodePairingCode({ v: 2, hostId: "h_paired", name: "Studio", platform: "darwin", endpoints, token: "pw" });
+		return { d, pair, result: await pairFromCode(`aomobile://pair#${offer}`, d) };
+	};
+
+	it("sends and saves nothing when the user keeps the saved address", async () => {
+		const { d, pair, result } = await scan("Cancel", [lan, elsewhere, { ...elsewhere, port: 8443 }, { ...elsewhere, secure: false }]);
+
+		expect(vi.mocked(Alert.alert).mock.calls[0]![0]).toBe("Replace the address of Studio?");
+		expect(vi.mocked(Alert.alert).mock.calls[0]![1]).toContain("New: https://elsewhere.example, https://elsewhere.example:8443, http://elsewhere.example:443\n");
+		expect(result).toEqual({ ok: false, reason: "address-kept" });
+		expect(pair).not.toHaveBeenCalled();
+		expect(d.verify).not.toHaveBeenCalled();
+		expect(d.saveHost).not.toHaveBeenCalled();
+	});
+
+	it("saves the new address once the user replaces it", async () => {
+		const { d } = await scan("Replace", [elsewhere]);
+		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Studio", endpoints: [elsewhere] }), expect.any(Function));
+	});
+
+	it("does not ask when every address is already saved", async () => {
+		const { result } = await scan("Cancel", [tunnel]);
+		expect(Alert.alert).not.toHaveBeenCalled();
+		expect(result.ok).toBe(true);
 	});
 });

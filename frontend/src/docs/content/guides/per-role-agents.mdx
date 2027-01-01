@@ -14,13 +14,23 @@ Role and interface are separate choices. Either role can start in structured Cha
 
 ## Configure roles
 
-Open Project Settings in the desktop app and choose a coding agent for each role. The CLI can set these agents while registering a project:
+Open the project's settings in the desktop app (its row menu → **Project settings → Agents**) and choose a coding agent, model, and effort for each role, and an approval mode for the worker and orchestrator. A local project's reviewer has no approval-mode control: each reviewer adapter sets its own. The CLI can set the agents while registering a project:
 
 ```bash
 ao project add --path /absolute/path/to/repo \
   --worker-agent codex \
   --orchestrator-agent claude-code
 ```
+
+To change them later, set only the fields you name and keep the rest of the saved config:
+
+```bash
+ao project set-config <project-id> \
+  --worker-agent codex \
+  --orchestrator-agent claude-code
+```
+
+There is no per-role model flag. `--model` and `--permission` set the project-wide `agentConfig`, which both roles inherit unless a role's own `agentConfig` overrides it, so a Codex model set with `--model` also reaches a Claude Code orchestrator. Set per-role models in **Project settings → Agents**, or with `--config-json` after reading the current config with `ao project get <project-id> --json`.
 
 For a full configuration replacement, the stored JSON shape is:
 
@@ -29,14 +39,14 @@ For a full configuration replacement, the stored JSON shape is:
   "worker": {
     "agent": "codex",
     "agentConfig": {
-      "model": "gpt-5.4",
+      "model": "gpt-5.6-sol",
       "permissions": "bypass-permissions"
     }
   },
   "orchestrator": {
     "agent": "claude-code",
     "agentConfig": {
-      "model": "claude-opus-4"
+      "model": "claude-opus-4-5"
     }
   }
 }
@@ -77,20 +87,20 @@ Compatible Claude Code and Codex sessions expose **Switch to chat UI** or **Swit
 
 The default interface comes from **Settings → General**. Project `agentConfig.mode` does not set Chat or Terminal UI. A choice made for a task or with the CLI takes precedence.
 
-Model, reasoning effort, permissions, and provider execution modes depend on the selected agent. Chat support and the ability to switch interfaces are separate capabilities, so use the switch action offered for that session.
+Model, reasoning effort, and permissions depend on the selected agent. Chat support and the ability to switch interfaces are separate capabilities, so use the switch action offered for that session.
 
 ## Switch agents mid-session
 
 A local session can move to a different agent without losing its conversation. The new agent starts with a handoff of the session so far and keeps working in the same worktree.
 
 - **Chat:** open the agent, model, and reasoning effort picker in the composer, choose **Agent**, and pick another agent and its model. The switch happens when you send your next message.
-- **Terminal UI:** open **Session actions** (the … button on the session tab), choose **Agent**, pick the agent and model, then click **Switch**.
+- **Terminal UI:** open **Session actions** (the **⋮** button on the session tab), choose the agent row, pick the agent and model, then click **Switch**.
 
-Only agents that are installed and ready on that computer are offered, and Chat offers only agents with Chat support. In Chat you can pick another agent while the current one is working: your message waits in the queue, the messages queued before it still run on the current agent, and the session switches when your message's turn comes. In the Terminal UI, and with `ao session switch`, switch while the agent is idle; Orchestrator refuses that switch while the agent is working or waiting on an approval or question. Cloud sessions cannot switch agents.
+Only agents that are installed and ready on that computer are offered, and Chat offers only agents with Chat support. In Chat you can pick another agent while the current one is working: your message waits in the queue, the messages queued before it still run on the current agent, and the session switches when your message's turn comes. In the Terminal UI, and with `ao session switch`, switch while the agent is idle; Orchestrator refuses that switch while the agent is working or waiting on an approval or question. `ao session switch <id> <agent> --force` stops the current turn, queued messages, and pending approvals, then switches. Cloud sessions switch agents only where the Cloud deployment supports it; see [Cloud sessions](/guides/cloud#switch-the-agent).
 
 ## Project rules
 
-Use `agentRules` and `agentRulesFile` for worker instructions. Use `orchestratorRules` and `orchestratorRulesFile` for supervision-specific guidance. Use `reviewerRules` and `reviewerRulesFile` for native reviewers; reviewers never receive worker or orchestrator rules (see [Reviewer rules](/configuration/projects#reviewer-rules)). These are stored in the typed project config and injected into the appropriate session role.
+Use `agentRules` and `agentRulesFile` for worker instructions. Use `orchestratorRules` and `orchestratorRulesFile` for supervision-specific guidance. Use `reviewerRules` and `reviewerRulesFile` for native reviewers; reviewers never receive worker or orchestrator rules (see [Reviewer rules](/configuration/projects#reviewer-rules)). These are stored in the typed project config and injected into the appropriate session role. Set them with `ao project set-config <project-id> --agent-rules-file <path>` and the matching `--orchestrator-rules*` and `--reviewer-rules*` flags.
 
 <Callout type="info">
 	Orchestrator uses the provider CLI already installed and authenticated on your machine. Run `ao doctor` if a configured harness fails preflight.

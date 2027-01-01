@@ -31,7 +31,7 @@ export function useChatPermissionModesQuery(hostId: string | undefined, pendingH
 		// An agent whose check failed is left out with its reason; ask again for about
 		// half a minute, since a check that failed while the agent was busy updating
 		// or signing in can pass on the next try.
-		refetchInterval: (query) => pendingHarness && query.state.data && !query.state.data.modes.has(pendingHarness) && query.state.dataUpdateCount < 10 ? 3_000 : false,
+		refetchInterval: (query) => pendingHarness && query.state.data && pendingHarness.split(",").some((agent) => !query.state.data?.modes.has(agent)) && query.state.dataUpdateCount < 10 ? 3_000 : false,
 	});
 }
 

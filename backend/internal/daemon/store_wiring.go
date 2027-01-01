@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -20,6 +21,9 @@ func openStore(cfg config.Config, log *slog.Logger) (*sqlite.Store, error) {
 	store, err := sqlite.OpenWithSchemaPolicy(cfg.DataDir, cfg.AllowNewerSchema)
 	if err != nil {
 		return nil, errors.Errorf("open store: %w", err)
+	}
+	if err := store.SaveProjectDefaultColors(context.Background()); err != nil {
+		log.Warn("save orchestrator default colors", "error", err)
 	}
 	return store, nil
 }

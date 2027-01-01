@@ -166,13 +166,16 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 	return (
 		<>
 			<iframe
-				allow="clipboard-write *"
 				className="h-full w-full border-0 bg-background"
 				key={view.data.contentUrl}
 				onLoad={() => onShownRef.current?.()}
 				ref={setFrame}
 				referrerPolicy="no-referrer"
 				sandbox="allow-scripts allow-forms"
+				// A page's videos can go fullscreen, autoplay with sound and play
+				// picture in picture, which a frame on another origin can only when allowed.
+				allow="clipboard-write *; fullscreen; autoplay; picture-in-picture"
+				allowFullScreen
 				src={view.data.contentUrl}
 				title={title}
 			/>

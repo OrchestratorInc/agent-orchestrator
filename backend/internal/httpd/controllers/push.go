@@ -2,12 +2,14 @@ package controllers
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -53,8 +55,15 @@ func (c *PushController) register(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/push/devices")
 		return
 	}
+	const maxRegistrationBytes = 4 << 10
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRegistrationBytes))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		envelope.WriteAPIError(w, r, http.StatusRequestEntityTooLarge, "bad_request", "PUSH_BODY_TOO_LARGE", "Push registration body is too large", nil)
+		return
+	}
 	var req RegisterPushDeviceRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err != nil || json.Unmarshal(body, &req) != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
@@ -78,6 +87,11 @@ func (c *PushController) register(w http.ResponseWriter, r *http.Request) {
 			"installId or token is required", nil)
 		return
 	}
+	if n := req.Notifications; n != nil && (!n.enabledPresent || !validMutedKinds(n.MutedKinds)) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_NOTIFICATIONS",
+			"notifications needs enabled true or false, and at most 32 mutedKinds of 1 to 64 characters", nil)
+		return
+	}
 	installID := req.InstallID
 	if installID == "" {
 		// Phone builds installed before install IDs existed don't send one. Synthesize
@@ -93,10 +107,22 @@ func (c *PushController) register(w http.ResponseWriter, r *http.Request) {
 		Platform:   req.Platform,
 		DeviceName: req.DeviceName,
 		HostName:   req.HostName,
+		OnlyHost:   req.OnlyHost,
 		CreatedAt:  now,
 		LastSeenAt: now,
 	}
-	if err := c.Registry.Upsert(dev); err != nil {
+	if n := req.Notifications; n != nil {
+		dev.Notifications = &mobilebridge.PushNotifications{Off: !n.Enabled, MutedKinds: n.MutedKinds}
+	}
+	err = c.Registry.Upsert(dev)
+	switch {
+	case errors.Is(err, mobilebridge.ErrPushFieldTooLong):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PUSH_FIELD_TOO_LONG", err.Error(), nil)
+		return
+	case errors.Is(err, mobilebridge.ErrPushRegistryFull):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PUSH_REGISTRY_FULL", err.Error(), nil)
+		return
+	case err != nil:
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "PUSH_REGISTER", err.Error(), nil)
 		return
 	}
