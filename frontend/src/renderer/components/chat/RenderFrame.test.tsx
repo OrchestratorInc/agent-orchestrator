@@ -251,6 +251,33 @@ describe("render activity", () => {
 		expect(frame().style.height).toBe("2000px");
 	});
 
+	it("restores a virtualized page at its last height for this width only", () => {
+		const rect = vi.spyOn(HTMLIFrameElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 640 } as DOMRect);
+		try {
+			const client = new QueryClient();
+			const page = (show: boolean) => (
+				<QueryClientProvider client={client}><TooltipProvider>
+					<ChatImageSourceProvider sessionId="proj-1">{show && <ActivityRow activity={renderActivity()} />}</ChatImageSourceProvider>
+				</TooltipProvider></QueryClientProvider>
+			);
+			const view = rtlRender(page(true));
+			post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 610 } }, frame().contentWindow);
+			view.rerender(page(false));
+			rect.mockReturnValue({ width: 320 } as DOMRect);
+			view.rerender(page(true));
+			expect(frame().style.height).toBe("300px");
+			view.rerender(page(false));
+			rect.mockReturnValue({ width: 640 } as DOMRect);
+			view.rerender(page(true));
+			expect(frame().style.height).toBe("610px");
+			expect(frame().parentElement?.querySelector("[aria-busy=true]")).toBeTruthy();
+			fireEvent.load(frame());
+			expect(frame().parentElement?.querySelector("[aria-busy=true]")).toBeNull();
+		} finally {
+			rect.mockRestore();
+		}
+	});
+
 	it("opens at the height measured for the frame's width, follows the width, and fits the page once it reports", () => {
 		const resized: ResizeObserverCallback[] = [];
 		const disconnect = vi.fn();

@@ -31,7 +31,7 @@ import { Button, type ButtonProps } from "../ui/button";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ChatImageDialog } from "./ChatImage";
-import { useChatRemoteHost, useChatRemoteSession } from "./chat-image-source";
+import { useChatAttachmentSource, useChatRemoteHost, useChatRemoteSession } from "./chat-image-source";
 import { useChatBrowserOpen } from "./ChatMarkdown";
 
 type RenderImage = { src: string; alt: string };
@@ -87,6 +87,7 @@ function RenderDocument({
 	wrapContent,
 	onOpenImage,
 	className,
+	pending = false,
 	keepLoadedSrc = false,
 }: {
 	page: FramePage;
@@ -94,6 +95,7 @@ function RenderDocument({
 	wrapContent: boolean;
 	onOpenImage: (image: RenderImage) => void;
 	className?: string;
+	pending?: boolean;
 	/**
 	 * Once the page has loaded, keep its src when the page's URL changes: a
 	 * cloud render's access URL is renewed while the frame stays, and a new
@@ -120,21 +122,24 @@ function RenderDocument({
 	);
 	const [loadedSrc, setLoadedSrc] = useState<string>();
 	const shownSrc = keepLoadedSrc && loadedSrc !== undefined ? loadedSrc : src;
+	const cache = useChatAttachmentSource()?.renderHeights;
+	const placeholder = useRef<HTMLDivElement>(null);
 	const [contentHeight, setContentHeight] = useState<number>();
 	// The frame's width picks its measured first height; read before the first
 	// paint, so the frame opens at that height rather than the agent's.
 	const [width, setWidth] = useState<number>();
 	const { heights } = page;
+	const key = JSON.stringify([page.path, displayMode, wrapContent, width]);
 	useLayoutEffect(() => {
-		const frame = frameRef.current;
-		if (!frame || !heights) return;
+		const frame = frameRef.current ?? placeholder.current;
+		if (!frame || (!heights && !cache)) return;
 		setWidth(frame.getBoundingClientRect().width);
 		const observer = new ResizeObserver(([entry]) => {
 			if (entry) setWidth(entry.contentRect.width);
 		});
 		observer.observe(frame);
 		return () => observer.disconnect();
-	}, [heights]);
+	}, [heights, pending, cache]);
 	const postTheme = () =>
 		frameRef.current?.contentWindow?.postMessage(renderThemeMessage(themeRef.current, displayMode, wrapContent), "*");
 	useEffect(() => {
@@ -147,6 +152,11 @@ function RenderDocument({
 			if (!frame || event.source !== frame.contentWindow) return;
 			const height = readRenderContentHeight(event.data);
 			if (height !== undefined) {
+				if (cache && width && displayMode === "inline") {
+					cache.delete(key);
+					cache.set(key, height);
+					if (cache.size > 128) cache.delete(cache.keys().next().value!);
+				}
 				setContentHeight(height);
 				return;
 			}
@@ -161,21 +171,30 @@ function RenderDocument({
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, []);
+	}, [cache, key, width, displayMode]);
+	const height = clampRenderHeight(contentHeight ?? cache?.get(key) ?? (heights && width ? measuredRenderHeight(heights, width) : page.height));
+	const loading = displayMode === "inline" && (pending || loadedSrc !== shownSrc);
 	return (
-		<iframe
-			ref={frameRef}
-			src={shownSrc}
-			title={page.title}
-			allow="clipboard-write *"
-			sandbox="allow-scripts allow-forms"
-			onLoad={() => {
-				postTheme();
-				if (keepLoadedSrc) setLoadedSrc((current) => current ?? shownSrc);
-			}}
-			className={cn("block w-full border-0", className)}
-			style={{ height: clampRenderHeight(contentHeight ?? (heights && width ? measuredRenderHeight(heights, width) : page.height)) }}
-		/>
+		<>
+			{loading && (
+				<div ref={placeholder} aria-busy="true" className="flex items-center justify-center bg-muted text-muted-foreground" style={{ height }}>
+					<Loader2 aria-hidden="true" className="size-icon-lg motion-safe:animate-spin" />
+				</div>
+			)}
+			{!pending && <iframe
+				ref={frameRef}
+				src={shownSrc}
+				title={page.title}
+				allow="clipboard-write *"
+				sandbox="allow-scripts allow-forms"
+				onLoad={() => {
+					postTheme();
+					setLoadedSrc(shownSrc);
+				}}
+				className={cn("block w-full border-0", loading && "invisible absolute inset-x-0 top-0", className)}
+				style={{ height }}
+			/>}
+		</>
 	);
 }
 
@@ -464,7 +483,7 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 			</p>
 		);
 	}
-	if (remoteHost && !remoteUrl) return <div aria-busy="true" style={{ height: clampRenderHeight(page.height) }} />;
+
 	if (cloudRender && !cloudShown && cloudRender.state === "signedOut") {
 		return (
 			<p className="text-xs text-muted-foreground">
@@ -484,7 +503,7 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 			</p>
 		);
 	}
-	if (cloudRender && !cloudShown) return <div aria-busy="true" style={{ height: clampRenderHeight(page.height) }} />;
+	const pending = Boolean((remoteHost && !remoteUrl) || (cloudRender && !cloudShown));
 	// The page's URL for an action taken now: a cloud render's is renewed if it has gone stale.
 	const currentUrl = (): Promise<string> => (cloudRender ? cloudRender.fresh() : Promise.resolve(renderUrl(page)));
 	const fetcher = cloudRender ? cloudCpFetch : undefined;
@@ -549,30 +568,34 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 				{/* Give the host actions their own row so the page can use every pixel of the iframe. */}
 				<div className="flex h-9 items-center gap-1 border-b border-border ps-3 pe-1">
 					<span className="min-w-0 flex-1 truncate pe-1 text-xs font-medium text-foreground">{page.title}</span>
-					{wrapAction}
-					{browserPanelAction}
-					<RenderAction
-						label={t("chat.render.expand")}
-						onClick={() => {
-							setShowSource(false);
-							// The dialog frames the page anew, so a cloud render's from a path that has not expired.
-							if (!cloudRender) {
-								setExpanded(true);
-								return;
-							}
-							cloudRender.fresh().then(
-								() => setExpanded(true),
-								(error: unknown) => {
-									console.error("expand render", error);
-									useUiStore.getState().showGlobalToast(t("chat.render.cloudError"), undefined, "error");
-								},
-							);
-						}}
-					>
-						<Maximize2 className="size-icon-sm" />
-					</RenderAction>
+					{!pending && <>
+						{wrapAction}
+						{browserPanelAction}
+						<RenderAction
+							label={t("chat.render.expand")}
+							onClick={() => {
+								setShowSource(false);
+								// The dialog frames the page anew, so a cloud render's from a path that has not expired.
+								if (!cloudRender) {
+									setExpanded(true);
+									return;
+								}
+								cloudRender.fresh().then(
+									() => setExpanded(true),
+									(error: unknown) => {
+										console.error("expand render", error);
+										useUiStore.getState().showGlobalToast(t("chat.render.cloudError"), undefined, "error");
+									},
+								);
+							}}
+						>
+							<Maximize2 className="size-icon-sm" />
+						</RenderAction>
+					</>}
 				</div>
-				<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} keepLoadedSrc={cloudRender !== undefined} />
+				<div className="relative">
+					<RenderDocument pending={pending} page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} keepLoadedSrc={cloudRender !== undefined} />
+				</div>
 			</div>
 			<Dialog open={expanded} onOpenChange={setExpanded}>
 				<DialogContent
