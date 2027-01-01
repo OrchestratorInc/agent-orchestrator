@@ -1295,6 +1295,13 @@ describe("cloud projects made elsewhere", () => {
 		getSessionMock.mockRejectedValueOnce(new CloudCpError("unavailable", { status: 503 }));
 		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey });
 		expect(far()).toBeDefined();
+		getSessionMock.mockImplementation(async (_org, id) => ({ session: cloudSession(id, "cp-far") }));
+		retainLinkedCloudSession("https://cp.example.com", "guest-user", { orgId: "org-2", projectId: "cp-far", sessionId: "s-near" });
+		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+		await waitFor(() => expect(far()?.sessions).toHaveLength(2));
+		getSessionMock.mockImplementation(async (_org, id) => { throw new CloudCpError("failed", { status: id === "s-near" ? 404 : 503 }); });
+		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+		await waitFor(() => expect(far()?.sessions.map((session) => session.id)).toEqual(["s-far"]));
 		getSessionMock.mockRejectedValue(new CloudCpError("not found", { status: 404 }));
 		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey });
 		await waitFor(() => expect(far()).toBeUndefined());

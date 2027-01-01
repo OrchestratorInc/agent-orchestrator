@@ -124,7 +124,8 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 	});
 	const ask = useMutation({
 		mutationFn: () => client.requestSessionAccess(projectId, sessionId),
-		onSuccess: (data) => {
+		onSuccess: async (data) => {
+			await queryClient.cancelQueries({ queryKey });
 			queryClient.setQueryData(queryKey, data);
 			// The answer may have arrived before this response did.
 			if (data.state === "pending") void queryClient.invalidateQueries({ queryKey });
@@ -147,8 +148,15 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 		if (state === "granted" && !status.isFetching && !status.isError) onGranted(orgId);
 	}, [state, orgId, onGranted, status.isFetching, status.isError]);
 	const limit = state === "available" && ask.error instanceof CloudCpError && ask.error.status === 429 ? ask.error : undefined;
+	const limitMs = limit && (limit.retryAfterMs ?? 3_600_000);
+	const { reset } = ask;
+	useEffect(() => {
+		if (limitMs === undefined) return;
+		const lifted = window.setTimeout(reset, limitMs);
+		return () => window.clearTimeout(lifted);
+	}, [limitMs, reset]);
 	const failed = !limit && (status.isError || (ask.isError && state === "available"));
-	const message = limit ? t("sessionAccess.limit", { minutes: Math.max(1, Math.ceil((limit.retryAfterMs ?? 3_600_000) / 60_000)) })
+	const message = limit ? t("sessionAccess.limit", { minutes: Math.max(1, Math.ceil(limitMs! / 60_000)) })
 		: failed ? t("sessionAccess.failed")
 		: state === "available" ? t("sessionAccess.ask", { email })
 		: state === "pending" ? t(streamDown ? "sessionAccess.waitOffline" : "sessionAccess.wait")

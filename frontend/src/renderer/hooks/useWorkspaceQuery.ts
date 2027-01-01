@@ -829,7 +829,10 @@ async function withLinkedCloudSessions(client: CloudCpClient, baseUrl: string, u
 				const [{ project }, { session }] = await Promise.all([client.getProject(orgId, projectId), client.getSession(orgId, sessionId)]);
 				return { ...toCloudWorkspace(project, [session], orgId), shared: {} };
 			} catch (error) {
-				if (!(error instanceof CloudCpError && (error.status === 404 || error.status === 403))) return has(previous, projectId, sessionId);
+				if (!(error instanceof CloudCpError && (error.status === 404 || error.status === 403))) {
+					const kept = has(previous, projectId, sessionId);
+					return kept && { ...kept, sessions: kept.sessions.filter((session) => session.id === sessionId) };
+				}
 				retained.delete(sessionId);
 				return undefined;
 			}

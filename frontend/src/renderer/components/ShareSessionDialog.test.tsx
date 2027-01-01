@@ -245,6 +245,22 @@ describe("general access", () => {
 		}
 	});
 
+	it("keeps a grant when a read that started before it finishes later", async () => {
+		mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "available" });
+		const onGranted = renderLink();
+		const request = await screen.findByRole("button", { name: "Request access" });
+		let finishRead!: (state: { state: string }) => void;
+		mocks.client.getSessionAccessRequest.mockReturnValue(new Promise((resolve) => { finishRead = resolve; }));
+		stream("live");
+		mocks.client.requestSessionAccess.mockImplementation(async () => {
+			setTimeout(() => finishRead({ state: "available" }), 0);
+			return { state: "granted", orgId: ORG };
+		});
+		await userEvent.click(request);
+		await waitFor(() => expect(onGranted).toHaveBeenCalledWith("ao-app://sessions/project/s1", ORG));
+		stream("connecting");
+	});
+
 	it("says a session has ended and when the hourly limit lifts, without a retry that can't work", async () => {
 		mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "available" });
 		mocks.client.requestSessionAccess.mockRejectedValue(new CloudCpError("limited", { status: 429, code: "access_request_limit", retryAfterMs: 1_150_000 }));
@@ -252,6 +268,12 @@ describe("general access", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Request access" }));
 		expect(await screen.findByText(/Try again in 20 min/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+		cleanup();
+		mocks.client.requestSessionAccess.mockRejectedValue(new CloudCpError("limited", { status: 429, code: "access_request_limit", retryAfterMs: 1_500 }));
+		renderLink();
+		await userEvent.click(await screen.findByRole("button", { name: "Request access" }));
+		expect(await screen.findByText(/Try again in 1 min/)).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "Request access" }, { timeout: 5_000 })).toBeEnabled();
 		cleanup();
 		mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "ended" });
 		renderLink();

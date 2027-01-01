@@ -1342,16 +1342,17 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 								const cloudTerminated = Boolean(cloudMeta) && Boolean(cloudSessionKey && terminatedIds.has(cloudSessionKey));
 								const cloudOfferRestore = cloudTerminated && cloud.type === "needs_input";
 								const clearingKey = cloudRowKey(cloud.id);
-								// A mention or aside reply names its own session and project, so it opens
+								// A mention, aside reply or access grant names its own session and project, so it opens
 								// (and reads) before the session lists have it: a guest's session in another workspace.
 								const mention = sessionRowMetadata(cloud);
-								const projectId = cloudMeta?.projectId ?? (mention ? cloud.projectId : undefined);
+								const opensUnlisted = Boolean(mention) || cloud.type === SESSION_ACCESS_GRANTED;
+								const projectId = cloudMeta?.projectId ?? (opensUnlisted ? cloud.projectId : undefined);
 								return (
 									<Row
 										highlighted={highlightedIds.has(clearingKey) || cloud.status === "unread"}
 										key={clearingKey}
 										notification={cloud}
-										canOpenSession={opensSession(cloud) && Boolean(projectId) && (sessionsReady || Boolean(mention)) && !cloudOfferRestore}
+										canOpenSession={opensSession(cloud) && Boolean(projectId) && (sessionsReady || opensUnlisted) && !cloudOfferRestore}
 										place={projectId ?? ""}
 										onOpenSession={openSessionAndDismiss}
 										onRestore={restoreAndOpen}

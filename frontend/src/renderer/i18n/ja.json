@@ -1401,7 +1401,7 @@
 	"sessionAccess.read": "読み取り",
 	"sessionAccess.write": "書き込み",
 	"sessionAccess.view": "メッセージを送信せずに会話を閲覧できます。",
-	"sessionAccess.edit": "権限を選択します。接続済みのアカウントでタスクを実行できます。",
+	"sessionAccess.edit": "権限を選択します。相手はあなたの接続済みアカウントでタスクを実行できます。",
 	"sessionAccess.trust": "信頼モードではエージェントを操作し、あなたのアカウントで承認なしにコマンドを実行できます。",
 	"sessionAccess.failed": "更新できませんでした。状態を確認して再試行してください。",
 	"sessionAccess.loading": "アクセス権を確認中",

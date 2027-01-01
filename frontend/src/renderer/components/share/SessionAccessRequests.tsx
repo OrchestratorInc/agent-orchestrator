@@ -66,7 +66,7 @@ export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; ses
 				</DialogHeader>
 				<div className="max-h-80 overflow-y-auto">
 					{closed ? <p role="status" className="py-6 text-center text-control text-muted-foreground">{t("sessionAccess.closed")}</p>
-						: answered ? <p role="alert" className="py-2 text-control text-warning">{t("sessionAccess.answered")}</p>
+						: answered && !inbox.isError ? <p role="alert" className="py-2 text-control text-warning">{t("sessionAccess.answered")}</p>
 						: (inbox.isError || decide.isError) && <div role="alert" className="flex items-center justify-between gap-2 py-2 text-control text-warning">
 						{t("sessionAccess.failed")}
 						<Button variant="secondary" size="sm" onClick={() => { decide.reset(); void inbox.refetch(); }}>{t("settings.project.retry")}</Button>
