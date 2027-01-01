@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, useWindowDimensions, View, type ViewInstance } from "react-native";
-import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { interpolateColor, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import Svg, { Rect } from "react-native-svg";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
@@ -64,6 +64,8 @@ function Drafts({ offer, disabled, unresolved, onPick }: QuickReplyActions & { o
 	const [row, setRow] = useState(width - 2 * space.xl);
 	const [picked, setPicked] = useState<number>();
 	const progress = useSharedValue(0);
+	// The fill and the fade lead, so the picked reply is solid before it slides over the others.
+	const filling = useDerivedValue(() => Math.min(1, progress.value / 0.3));
 	const tops = useRef<number[]>([]);
 	const open = useRef(false);
 	useLayoutEffect(() => {
@@ -89,6 +91,7 @@ function Drafts({ offer, disabled, unresolved, onPick }: QuickReplyActions & { o
 					maxWidth={Math.floor(row * 0.88)}
 					state={picked === undefined ? "offered" : picked === index ? "picked" : "passed"}
 					progress={progress}
+					filling={filling}
 					rise={reduceMotion ? 0 : (tops.current[index] ?? 0) - (tops.current[0] ?? 0)}
 					onTop={(top) => { tops.current[index] = top; }}
 					onPress={() => void pick(index, text)}
@@ -98,13 +101,14 @@ function Drafts({ offer, disabled, unresolved, onPick }: QuickReplyActions & { o
 	);
 }
 
-function Draft({ text, recommended, disabled, maxWidth, state, progress, rise, onTop, onPress }: {
+function Draft({ text, recommended, disabled, maxWidth, state, progress, filling, rise, onTop, onPress }: {
 	text: string;
 	recommended: boolean;
 	disabled: boolean;
 	maxWidth: number;
 	state: "offered" | "picked" | "passed";
 	progress: SharedValue<number>;
+	filling: SharedValue<number>;
 	/** How far above it the sent message will be. */
 	rise: number;
 	onTop(top: number): void;
@@ -117,9 +121,9 @@ function Draft({ text, recommended, disabled, maxWidth, state, progress, rise, o
 	const { ink, wash } = draftColors(tint ?? t.textPrimary, t.bgBase);
 	const sentFill = tint ?? userMessageSurfaceStyle(t).backgroundColor;
 	const sentText = tint ? SENT_TEXT : t.textPrimary;
-	const placed = useAnimatedStyle(() => state === "offered" ? { opacity: 1, transform: [{ translateY: 0 }] } : state === "picked" ? { opacity: 1, transform: [{ translateY: -rise * progress.value }] } : { opacity: 1 - progress.value, transform: [{ translateY: 0 }] }, [state, rise]);
-	const filled = useAnimatedStyle(() => ({ opacity: state === "picked" ? progress.value : 0 }), [state]);
-	const words = useAnimatedStyle(() => ({ color: state === "picked" ? interpolateColor(progress.value, [0, 1], [ink, sentText]) : ink }), [state, ink, sentText]);
+	const placed = useAnimatedStyle(() => state === "offered" ? { opacity: 1, transform: [{ translateY: 0 }] } : state === "picked" ? { opacity: 1, transform: [{ translateY: -rise * progress.value }] } : { opacity: 1 - filling.value, transform: [{ translateY: 0 }] }, [state, rise]);
+	const filled = useAnimatedStyle(() => ({ opacity: state === "picked" ? filling.value : 0 }), [state]);
+	const words = useAnimatedStyle(() => ({ color: state === "picked" ? interpolateColor(filling.value, [0, 1], [ink, sentText]) : ink }), [state, ink, sentText]);
 	return (
 		<Animated.View style={[{ maxWidth }, placed]} onLayout={(event) => onTop(event.nativeEvent.layout.y)}>
 			<Pressable
@@ -129,13 +133,16 @@ function Draft({ text, recommended, disabled, maxWidth, state, progress, rise, o
 				disabled={disabled}
 				hitSlop={{ top: space.xxs, bottom: space.xxs }}
 				onPress={onPress}
-				android_ripple={feedback.android_ripple}
 				style={({ pressed }) => [styles.draft, disabled && styles.disabled, pressed && feedback.pressed]}
 			>
-				<Outline color={ink} wash={recommended ? wash : undefined}>
-					<Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: sentFill }, filled]} />
-				</Outline>
-				<Animated.Text style={[styles.text, recommended && state !== "picked" && styles.recommended, words]}>{text}</Animated.Text>
+				{({ pressed }) => <>
+					{/* A ripple has no rounded edge on a clear background. */}
+					{pressed && feedback.android_ripple ? <View style={[StyleSheet.absoluteFill, { backgroundColor: feedback.android_ripple.color }]} /> : null}
+					<Outline color={ink} wash={recommended ? wash : undefined}>
+						<Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: sentFill }, filled]} />
+					</Outline>
+					<Animated.Text style={[styles.text, recommended && state !== "picked" && styles.recommended, words]}>{text}</Animated.Text>
+				</>}
 			</Pressable>
 		</Animated.View>
 	);
@@ -149,8 +156,9 @@ function Outline({ color, wash, children }: { color: string; wash?: string; chil
 	useLayoutEffect(() => measured(box.current?.getBoundingClientRect?.()), []);
 	return (
 		<View ref={box} pointerEvents="none" style={StyleSheet.absoluteFill} onLayout={(event) => measured(event.nativeEvent.layout)}>
+			{/* Larger than the outline: Android cuts a drawing to whole pixels, and its edge with it. */}
 			{size ? (
-				<Svg width={size.width} height={size.height}>
+				<Svg width={size.width + OUTLINE} height={size.height + OUTLINE}>
 					<Rect x={OUTLINE / 2} y={OUTLINE / 2} width={size.width - OUTLINE} height={size.height - OUTLINE} rx={radius.xl - OUTLINE / 2} fill={wash ? wash.slice(0, 7) : "none"} fillOpacity={wash ? Number.parseInt(wash.slice(7), 16) / 255 : 0} stroke={color} strokeWidth={OUTLINE} strokeDasharray={wash ? undefined : "5 4"} />
 				</Svg>
 			) : null}
@@ -165,5 +173,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	disabled: { opacity: stateOpacity.disabled },
 	draft: { borderRadius: radius.xl, borderCurve: "continuous", overflow: "hidden", paddingHorizontal: space.lg, paddingVertical: space.md },
 	text: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, textAlign: "left" },
-	recommended: { fontFamily: "DMSans_600SemiBold" },
+	// Semi-bold is 0.019 em a letter wider: taken back, so the words keep their lines when they turn regular.
+	recommended: { fontFamily: "DMSans_600SemiBold", letterSpacing: -0.019 * type.callout.fontSize },
 });

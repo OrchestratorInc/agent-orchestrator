@@ -8,7 +8,7 @@ vi.mock("react-native", () => ({
 	StyleSheet: { create: (styles: object) => styles },
 }));
 vi.mock("react-native-reanimated", () => ({
-	default: { View: "AnimatedView", Text: "AnimatedText" }, useSharedValue: (value: number) => ({ value }), useAnimatedStyle: (style: () => object) => style(), withTiming: (value: number) => value, interpolateColor: () => "#ffffff",
+	default: { View: "AnimatedView", Text: "AnimatedText" }, useSharedValue: (value: number) => ({ value }), useAnimatedStyle: (style: () => object) => style(), useDerivedValue: (value: () => number) => ({ value: value() }), withTiming: (value: number) => value, interpolateColor: () => "#ffffff",
 }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Rect: "Rect" }));
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => motion.reduced }));
