@@ -622,6 +622,20 @@ func TestAReportArrivesWholeOrNotAtAll(t *testing.T) {
 			t.Errorf("after a failure: %s = %q", name, text)
 		}
 	}
+	// A folder with the name of a file is not an older run's.
+	folder, out = t.TempDir(), t.TempDir()
+	put(folder, "report.html", "the new one")
+	put(folder, "test.log", "new")
+	put(out, "report.html", "an older run's")
+	put(out, "test.log/keep.txt", "the person's")
+	if _, err := deliver(t, folder, out, verify.Result{OK: true, Report: "report.html"}, 0); err == nil || !strings.Contains(err.Error(), "test.log in the output folder is a folder") {
+		t.Errorf("a folder is in the way: err = %v", err)
+	}
+	for name, want := range map[string]string{"report.html": "an older run's", "test.log/keep.txt": "the person's"} {
+		if text, _ := os.ReadFile(filepath.Join(out, name)); string(text) != want {
+			t.Errorf("with a folder in the way: %s = %q", name, text)
+		}
+	}
 	if os.Getuid() != 0 && !strings.Contains(log, `Not sent with the report: "00-extra" (permission denied)`) {
 		t.Errorf("log = %q", log)
 	}

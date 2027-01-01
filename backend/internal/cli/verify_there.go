@@ -669,8 +669,14 @@ func unpackFiles(in io.Reader, outDir string, result *verify.Result) (unread []s
 }
 
 // publish moves the files from the folder arriving of root to root, all of them
-// or none. What has such a name there goes, as an older run's report.
+// or none. A file with such a name there goes, as an older run's. A folder is no
+// run's, so it stays and nothing is moved.
 func publish(root *os.Root, arriving string, names []string) (err error) {
+	for _, name := range names {
+		if there, err := root.Lstat(name); err == nil && there.IsDir() {
+			return fmt.Errorf("%s in the output folder is a folder; move it or choose another --out", name)
+		}
+	}
 	// Below arriving, so that it goes with it.
 	replaced := filepath.Join(arriving, ".replaced")
 	var undo []func()
