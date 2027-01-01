@@ -10,7 +10,8 @@
 // notify(method, params) posts to the host; zoomOf() is the page's own zoom
 // (the bootstrap scales the page; a page the host zooms from outside is at 1).
 // It returns { apply(comments), picking() }, and for a page others look at too
-// { selectedText(), quotedRange(quote, occurrence), boxOf(rect) }.
+// { selectedText(), quotedRange(quote, occurrence), boxOf(rect) }, and for text
+// editing { pathOf(element) }.
 function createCommentMode(notify, zoomOf) {
     // Comments on a local artifact page, for the artifact viewer only (it asks
     // through host-context-changed). In comment mode the element under the
@@ -388,6 +389,12 @@ function createCommentMode(notify, zoomOf) {
         place.element = typeof mark.where === "string" ? redrawn(place, elementByPath(mark.path, mark.where)) : mark.signature ? elementBySignature(mark.path.split(">").pop().split(":")[0], mark.signature) : null;
       }
       var live = range || (place.element && place.element.isConnected ? place.element : null);
+      // On a slide of a deck that is not showing: it has no pin, and its thread asks for the slide once.
+      var slide = live && (range ? range.startContainer.parentElement : live).closest("[data-ao-slide-hidden]");
+      if (slide) {
+        if (scrollPending && mark.id === revealId) slide.dispatchEvent(new Event("ao-slide-wanted", { bubbles: true }));
+        return null;
+      }
       if (mark.path && live) place.alike = alikeOf(live);
       var rect = live && live.getBoundingClientRect();
       if (rect && (rect.width || rect.height)) {
@@ -713,5 +720,6 @@ function createCommentMode(notify, zoomOf) {
     selectedText: selectedText,
     quotedRange: quotedRange,
     boxOf: boxOf,
+    pathOf: pathOf,
   };
 }

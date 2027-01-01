@@ -2248,6 +2248,9 @@ func TestModelsIgnoresUnknownProjectScope(t *testing.T) {
 }
 
 func TestModelsUsesCapabilityAwareFallbackWhenDiscoveryCannotRun(t *testing.T) {
+	previousWait := modelCatalogFirstLoadWait
+	modelCatalogFirstLoadWait = 10 * time.Second
+	t.Cleanup(func() { modelCatalogFirstLoadWait = previousWait })
 	for _, tc := range []struct {
 		agent          string
 		wantEntryMode  ports.CustomModelEntryMode

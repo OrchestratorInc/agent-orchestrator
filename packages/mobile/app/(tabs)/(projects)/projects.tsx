@@ -1,6 +1,6 @@
 import { LoadingState } from "../../../lib/LoadingState";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { useCallback, useMemo, useRef } from "react";
+import { memo, useCallback, useMemo, useRef } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, View } from "react-native";
 import { BoardHeaderItems } from "../../../lib/BoardHeaderItems";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
@@ -49,7 +49,9 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoun
 type ListItem =
 	| { kind: "header"; key: string; label: string; count: number }
 	| { kind: "orchestrator"; key: string; entry: OrchestratorEntry }
-	| { kind: "project"; key: string; row: HostedProjectRow };
+	| { kind: "project"; key: string; row: HostedProjectRow }
+	| { kind: "shared-header"; key: string; count: number }
+	| { kind: "shared"; key: string; entry: SharedProjectEntry };
 const listItemKey = (item: ListItem) => item.key;
 
 export default function ProjectsScreen() {
@@ -135,20 +137,29 @@ export default function ProjectsScreen() {
 	);
 	const latestMessages = useLatestMessages(useMemo(() => (orchestratorsOn ? orchestratorRows(rows, modeOf) : []), [modeOf, orchestratorsOn, rows]));
 	const cloudReadMarks = useCloudReadMarks();
-	const items = useMemo((): ListItem[] => {
+	const ownItems = useMemo((): ListItem[] => {
 		const plain = (list: readonly HostedProjectRow[]) => list.map((row): ListItem => ({ kind: "project", key: hostedProjectKey(row.project), row }));
 		if (!orchestratorsOn) return plain(rows);
-		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages, cloudReadMarks);
+		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages, cloudReadMarks, (hostId, sessionId) =>
+			(cloud?.hostId === hostId ? cloud : hostStates.find((host) => host.hostId === hostId))?.sessions.find((session) => session.id === sessionId)?.displayName || undefined);
 		if (orchestrators.length === 0) return plain(rows);
 		return [
 			{ kind: "header", key: "header:orchestrators", label: "Orchestrators", count: orchestrators.length },
 			...orchestrators.map((entry): ListItem => ({ kind: "orchestrator", key: `orchestrator:${hostedProjectKey(entry.row.project)}`, entry })),
 			...(projects.length > 0 ? [{ kind: "header", key: "header:projects", label: "Projects", count: projects.length } as ListItem, ...plain(projects)] : []),
 		];
-	}, [cloudReadMarks, latestMessages, modeOf, orchestratorsOn, rows]);
+	}, [cloud, cloudReadMarks, hostStates, latestMessages, modeOf, orchestratorsOn, rows]);
 	// Projects people in other organizations shared with this person, after
 	// the person's own, as the desktop lists them below its own projects.
 	const { entries: sharedEntries } = useSharedProjects();
+	const items = useMemo((): ListItem[] => {
+		if (sharedEntries.length === 0) return ownItems;
+		return [
+			...ownItems,
+			{ kind: "shared-header", key: "header:shared", count: sharedEntries.length },
+			...sharedEntries.map((entry): ListItem => ({ kind: "shared", key: `shared:${entry.shared.key}`, entry })),
+		];
+	}, [ownItems, sharedEntries]);
 	const failure = useBoardFailure();
 	const failureKind = useBoardFailureKind();
 	// The same guards as the render below: nothing while unpaired or while the
@@ -158,32 +169,6 @@ export default function ProjectsScreen() {
 		: cloudFailed ? "cloud_unavailable"
 			: fleetError && !cloud ? (hostStates.length > 1 ? "unreachable" : failureKind)
 				: null);
-
-	const openSharedProject = (entry: SharedProjectEntry) => {
-		router.push({ pathname: "/project/[id]", params: { id: entry.shared.project.id, hostId: CLOUD_HOST_ID, orgId: entry.shared.orgId } });
-	};
-	// A guest opens a running orchestrator, in its own organization; it never starts one.
-	const openSharedOrchestrator = (entry: SharedProjectEntry) => {
-		const link = entry.row.link;
-		if (!link || entry.row.action !== "open") return;
-		router.push({ pathname: "/session/[id]", params: { id: link.id, projectId: entry.shared.project.id, hostId: CLOUD_HOST_ID, orgId: entry.shared.orgId } });
-	};
-	const sharedSection = sharedEntries.length > 0 ? (
-		<View testID="shared-with-you">
-			<ListSectionHeader label="Shared with you" count={sharedEntries.length} icon="shared" />
-			{sharedEntries.map((entry) => (
-				<ProjectCard
-					key={entry.shared.key}
-					row={entry.row}
-					busy={false}
-					showMachine={false}
-					shared={{ lines: entry.lines }}
-					onOpenProject={() => openSharedProject(entry)}
-					onOrchestrator={() => openSharedOrchestrator(entry)}
-				/>
-			))}
-		</View>
-	) : undefined;
 
 	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
 	const openProject = useCallback((row: OrchestratorProjectRow) => {
@@ -197,6 +182,8 @@ export default function ProjectsScreen() {
 	}, [router]);
 	const renderItem = useCallback(({ item }: { item: ListItem }) => {
 		if (item.kind === "header") return <ListSectionHeader label={item.label} count={item.count} />;
+		if (item.kind === "shared-header") return <View testID="shared-with-you"><ListSectionHeader label="Shared with you" count={item.count} icon="shared" /></View>;
+		if (item.kind === "shared") return <SharedProjectCard entry={item.entry} />;
 		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} busy={busyProjects.has(hostedProjectKey(item.entry.row.project))} freshness={showMachine ? freshness.get(item.entry.row.project.hostId) : undefined} onOpen={openEntry} onLongPress={openDetails} />;
 		return (
 			<ProjectCard
@@ -247,13 +234,11 @@ export default function ProjectsScreen() {
 					contentContainerStyle={{ flexGrow: 1, paddingBottom: space.xxl + tabBar.inset }}
 					refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={largeTitle.topInset} {...refreshControlColors(t)} />}
 					ListHeaderComponent={<>{largeTitle.header}{largeTitle.accessory}</>}
-					ListFooterComponent={sharedSection}
 					onScroll={largeTitle.onScroll}
 					scrollEventThrottle={largeTitle.onScroll ? 16 : undefined}
 					renderItem={renderItem}
 					ListEmptyComponent={
-						// Only shared projects: they are the list, with no "No projects" over them.
-						sharedSection ? undefined : cloudFailed ? (
+						cloudFailed ? (
 							<EmptyState
 								icon="cloud"
 								title="Couldn't load cloud projects"
@@ -284,6 +269,29 @@ export default function ProjectsScreen() {
 		</View>
 	);
 }
+
+const SharedProjectCard = memo(function SharedProjectCard({ entry }: { entry: SharedProjectEntry }) {
+	const router = useRouter();
+	const openSharedProject = () => {
+		router.push({ pathname: "/project/[id]", params: { id: entry.shared.project.id, hostId: CLOUD_HOST_ID, orgId: entry.shared.orgId } });
+	};
+	// A guest opens a running orchestrator, in its own organization; it never starts one.
+	const openSharedOrchestrator = () => {
+		const link = entry.row.link;
+		if (!link || entry.row.action !== "open") return;
+		router.push({ pathname: "/session/[id]", params: { id: link.id, projectId: entry.shared.project.id, hostId: CLOUD_HOST_ID, orgId: entry.shared.orgId } });
+	};
+	return (
+		<ProjectCard
+			row={entry.row}
+			busy={false}
+			showMachine={false}
+			shared={{ lines: entry.lines }}
+			onOpenProject={openSharedProject}
+			onOrchestrator={openSharedOrchestrator}
+		/>
+	);
+});
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({

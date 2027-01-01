@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import { useIsFocused } from "expo-router";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
+import { ActivityIndicator, I18nManager, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, FadeIn, scrollTo, useAnimatedRef, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -23,7 +23,8 @@ import { QuestionMark } from "./orchestrator/QuestionMark";
 import { UnreadCount } from "./orchestrator/UnreadCount";
 import { unreadLabel, unreadReplies, useCloudReadMarks } from "./orchestrator/unreadReplies";
 import { useLatestMessage } from "./orchestrator/useLatestMessages";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
+import { orchestratorPresentation } from "./orchestrator/identity";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "./orchestrator/useOrchestratorPresentation";
 import { WorkingOrchestratorFace } from "./orchestrator/WorkingOrchestratorFace";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
@@ -34,8 +35,17 @@ export function projectMonogram(name: string): string {
 }
 
 const SQUARE = 52;
+const SLOT_DIRECTION = I18nManager.isRTL ? -1 : 1;
+const CLIP_OFFSCREEN = Platform.OS === "android";
+const ANDROID_RTL = Platform.OS === "android" && I18nManager.isRTL;
 /** Every square's slot, so a dragged one moves a whole slot at a time. */
 const SLOT = 76;
+
+function stripOffset(x: number, range: number) {
+	"worklet";
+	return ANDROID_RTL ? Math.max(0, range - x) : x;
+}
+
 /** How long a square is held before it lifts to be dragged. */
 const LIFT_AFTER = 300;
 /** How near either end a dragged square scrolls the strip, and how fast. */
@@ -138,7 +148,6 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	onOpen: (row: OrchestratorProjectRow) => void;
 }) {
 	const styles = useThemedStyles(makeStyles);
-	const pictures = useProjectAvatars(rows.map((row) => row.project), SQUARE * 3);
 	const items = useMemo(() => rows.map((row) => ({
 		key: hostedProjectKey(row.project),
 		cloud: isCloudHost(row.project.hostId),
@@ -149,15 +158,26 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const rowsByKey = useMemo(() => new Map(rows.map((row) => [hostedProjectKey(row.project), row])), [rows]);
 	// Projects shown more than once under one name (the same repo on two
 	// machines): those squares also name their machine.
-	const nameOf = useOrchestratorNames();
-	const twinNames = useMemo(() => {
-		const counts = new Map<string, number>();
-		for (const row of rows) {
-			const name = `${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`;
-			counts.set(name, (counts.get(name) ?? 0) + 1);
+	const modeOf = useShownOrchestratorModes();
+	const { projects, twins } = useMemo(() => {
+		const first = new Map<string, string>();
+		const twins = new Set<string>();
+		const projects = [];
+		for (const { project } of rows) {
+			const presentation = orchestratorPresentation(modeOf(project.hostId), project.name, project.identity);
+			if (presentation.kind === "project") projects.push(project);
+			const name = `${isCloudHost(project.hostId)}\n${presentation.name}`;
+			const key = hostedProjectKey(project);
+			const other = first.get(name);
+			if (other === undefined) first.set(name, key);
+			else {
+				twins.add(other);
+				twins.add(key);
+			}
 		}
-		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
-	}, [nameOf, rows]);
+		return { projects, twins };
+	}, [modeOf, rows]);
+	const pictures = useProjectAvatars(projects, SQUARE * 3);
 	const v2 = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const order = keys.join("\n");
 
@@ -167,6 +187,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	// centred in the first frame without waiting for a layout pass the board's
 	// redraw can hold up.
 	const { width: windowWidth } = useWindowDimensions();
+	const scrollRange = 2 * ROW_INSET + keys.length * SLOT - windowWidth;
 	const viewWidth = useSharedValue(windowWidth);
 	const contentWidth = useSharedValue(0);
 	const dragKey = useSharedValue<string | null>(null);
@@ -194,8 +215,8 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const leaving = rescoped && lastRow.current ? { ...lastRow.current, scroll: lastScroll.current } : fading;
 	const reduceMotion = useReducedMotion();
 	useLayoutEffect(() => {
-		if (rescoped) scrollRef.current?.scrollTo({ x: 0, animated: false });
-	}, [rescoped, scrollRef]);
+		if (rescoped) scrollRef.current?.scrollTo({ x: stripOffset(0, scrollRange), animated: false });
+	}, [rescoped, scrollRange, scrollRef]);
 
 	// The slots follow the order, except under a finger: a drag owns them
 	// until it lets go.
@@ -225,9 +246,9 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		const max = contentWidth.value - viewWidth.value;
 		if (max <= 0) return;
 		const direction = finger.value < EDGE ? -1 : finger.value > viewWidth.value - EDGE ? 1 : 0;
-		const next = clamp(scrollX.value + direction * EDGE_SPEED, 0, max);
+		const next = clamp(scrollX.value + direction * SLOT_DIRECTION * EDGE_SPEED, 0, max);
 		if (next === scrollX.value) return;
-		scrollTo(scrollRef, next, 0, false);
+		scrollTo(scrollRef, stripOffset(next, max), 0, false);
 		scrollX.value = next;
 		follow();
 	}, false);
@@ -259,11 +280,11 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		key: dragKey, positions, x: dragX, startX, startScroll, scroll: scrollX, translation, finger, follow, lift, drop,
 	}), [dragKey, dragX, drop, finger, follow, lift, positions, scrollX, startScroll, startX, translation]);
 
-	const keepScroll = useCallback((x: number) => { lastScroll.current = x; }, []);
+	const keepScroll = useCallback((x: number) => { lastScroll.current = stripOffset(x, scrollRange); }, [scrollRange]);
 	const onScroll = useAnimatedScrollHandler({
 		// While a drag scrolls the strip, the drag owns the offset; scroll events
 		// lag a frame behind and would pull it back.
-		onScroll: (event) => { if (!dragKey.value) scrollX.value = event.contentOffset.x; },
+		onScroll: (event) => { if (!dragKey.value) scrollX.value = stripOffset(event.contentOffset.x, scrollRange); },
 		// Where the row stopped, so a scope's row fading out stays where it was
 		// as the strip goes back to its start.
 		onEndDrag: (event) => { scheduleOnRN(keepScroll, event.contentOffset.x); },
@@ -271,13 +292,13 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	});
 
 	const moveBy = useCallback((key: string, by: number) => {
-		const from = keys.indexOf(key);
+		const next = shownOrder.current.split("\n");
+		const from = next.indexOf(key);
 		const to = from + by;
-		if (from < 0 || to < 0 || to >= keys.length) return;
-		const next = [...keys];
+		if (from < 0 || to < 0 || to >= next.length) return;
 		next.splice(to, 0, ...next.splice(from, 1));
 		save(next);
-	}, [keys, save]);
+	}, [save]);
 
 	// The squares keep the user's order, so one that starts needing them may be past either end.
 	const needing = keys.filter((key) => {
@@ -288,9 +309,9 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const showNeeding = useCallback((animated: boolean) => {
 		const index = reveal.current.key ? keys.indexOf(reveal.current.key) : -1;
 		if (index < 0) return;
-		const end = 2 * ROW_INSET + keys.length * SLOT - windowWidth;
-		scrollRef.current?.scrollTo({ x: Math.max(0, Math.min(ROW_INSET + (index + 0.5) * SLOT - windowWidth / 2, end)), animated });
-	}, [keys, scrollRef, windowWidth]);
+		const offset = Math.max(0, Math.min(ROW_INSET + (index + 0.5) * SLOT - windowWidth / 2, scrollRange));
+		scrollRef.current?.scrollTo({ x: stripOffset(offset, scrollRange), animated });
+	}, [keys, scrollRange, scrollRef, windowWidth]);
 	const touched = useCallback(() => { reveal.current.key = undefined; }, []);
 	useEffect(() => {
 		if (!stripShown || dragging) return;
@@ -311,18 +332,21 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		const row = rowsByKey.get(key);
 		if (!row) return null;
 		return (
-			<SortableSquare key={key} id={key} index={index} drag={drag} fade={drawn.current && !rescoped && !seenSquares.has(key)}>
-				<OrchestratorSquare
-					row={row}
-					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`) ? row.project.hostName : undefined}
-					picture={pictures.get(key)}
-					busy={busyProjects.has(key)}
-					selected={key === selectedProjectKey}
-					onOpen={open}
-					onMove={(by) => moveBy(key, by)}
-					canMove={{ left: index > 0, right: index < keys.length - 1 }}
-				/>
-			</SortableSquare>
+			<SortableSquare
+				key={key}
+				id={key}
+				index={index}
+				drag={drag}
+				fade={drawn.current && !rescoped && !seenSquares.has(key)}
+				row={row}
+				machine={twins.has(key) ? row.project.hostName : undefined}
+				picture={pictures.get(key)}
+				busy={busyProjects.has(key)}
+				selected={key === selectedProjectKey}
+				onOpen={open}
+				moveBy={moveBy}
+				canMoveLater={index < keys.length - 1}
+			/>
 		);
 	});
 	const shown = stripShown;
@@ -341,6 +365,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			<Animated.ScrollView
 				ref={scrollRef}
 				horizontal
+				removeClippedSubviews={CLIP_OFFSCREEN}
 				showsHorizontalScrollIndicator={false}
 				scrollEnabled={!dragging}
 				onScroll={onScroll}
@@ -356,7 +381,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 				// it to no list when two on screen want it.
 				scrollsToTop={false}
 			>
-				<View>
+				<View removeClippedSubviews={CLIP_OFFSCREEN} style={styles.scopes}>
 					{/* The last scope's row over the new one, fading out where it
 					    was. Same key as when it was the current row: it stays mounted. */}
 					{leaving && !reduceMotion ? (
@@ -376,6 +401,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 						key={`scope:${scope ?? ""}`}
 						phase={drawn.current && !reduceMotion ? "entering" : "shown"}
 						count={keys.length}
+						dragging={dragging}
 						shift={0}
 						windowWidth={windowWidth}
 						viewWidth={viewWidth}
@@ -395,10 +421,11 @@ type ShownRow = { scope?: string; count: number; squares: ReactNode; scroll: num
  * One scope's row of squares: centred while they fit, fading in when another
  * scope's chip brought it and out when the next one replaces it.
  */
-function ScopeRow({ phase, count, shift, windowWidth, viewWidth, onGone, children }: {
+function ScopeRow({ phase, count, dragging, shift, windowWidth, viewWidth, onGone, children }: {
 	/** "shown" draws at once (the strip's first frame); "leaving" fades out over the new row. */
 	phase: "shown" | "entering" | "leaving";
 	count: number;
+	dragging?: boolean;
 	/** Where the row sat against the strip's start, for a leaving row the strip scrolled. */
 	shift: number;
 	windowWidth: number;
@@ -429,7 +456,7 @@ function ScopeRow({ phase, count, shift, windowWidth, viewWidth, onGone, childre
 		},
 	);
 	const slide = useAnimatedStyle(() => ({
-		transform: [{ translateX: (centre.value < 0 ? fitOffset : centre.value) - placed }],
+		transform: [{ translateX: SLOT_DIRECTION * ((centre.value < 0 ? fitOffset : centre.value) - placed) }],
 	}));
 
 	// Both fades step together, so a row brought back while it was leaving
@@ -483,12 +510,15 @@ function ScopeRow({ phase, count, shift, windowWidth, viewWidth, onGone, childre
 	return (
 		<LeavingRow.Provider value={leaving}>
 			<Animated.View
+				removeClippedSubviews={CLIP_OFFSCREEN}
 				pointerEvents={leaving ? "none" : "auto"}
 				importantForAccessibility={leaving ? "no-hide-descendants" : "auto"}
 				accessibilityElementsHidden={leaving}
-				style={[{ marginLeft: placed + shift, marginRight: -placed }, leaving && styles.leavingRow, look]}
+				style={[{ marginStart: placed + shift, marginEnd: -placed }, leaving && styles.leavingRow, look]}
 			>
-				<Animated.View style={[styles.row, slide]}>{children}</Animated.View>
+				<Animated.View removeClippedSubviews={CLIP_OFFSCREEN && !dragging && !leaving && placed === 0} style={[styles.row, slide]}>
+					{children}
+				</Animated.View>
 			</Animated.View>
 		</LeavingRow.Provider>
 	);
@@ -499,13 +529,14 @@ function ScopeRow({ phase, count, shift, windowWidth, viewWidth, onGone, childre
  * transform: to its slot while another is dragged past, or under the finger
  * while it is the one dragged.
  */
-function SortableSquare({ id, index, drag, fade, children }: {
+const SortableSquare = memo(function SortableSquare({ id, index, drag, fade, moveBy, canMoveLater, ...square }: Omit<OrchestratorSquareProps, "canMove" | "onMove"> & {
 	id: string;
 	index: number;
 	drag: Drag;
 	/** Fades in: a square that came after the strip was drawn. */
 	fade: boolean;
-	children: React.ReactNode;
+	moveBy: (key: string, by: number) => void;
+	canMoveLater: boolean;
 }) {
 	const x = useSharedValue(index * SLOT);
 	// A square slides to its slot when the slots change. The first slots it
@@ -536,7 +567,7 @@ function SortableSquare({ id, index, drag, fade, children }: {
 		})
 		.onUpdate((event) => {
 			if (drag.key.value !== id) return;
-			drag.translation.value = event.translationX;
+			drag.translation.value = SLOT_DIRECTION * event.translationX;
 			drag.finger.value = event.absoluteX;
 			drag.follow();
 		})
@@ -548,24 +579,29 @@ function SortableSquare({ id, index, drag, fade, children }: {
 			drag.key.value = null;
 			scheduleOnRN(drag.drop, slotOrder(drag.positions.value));
 		}), [drag, id, x]);
-	const style = useAnimatedStyle(() => {
-		const held = drag.key.value === id;
-		return {
-			zIndex: held ? 1 : 0,
-			transform: [
-				{ translateX: (held ? drag.x.value : x.value) - index * SLOT },
-				{ scale: 1 + lifted.value * 0.08 },
-			],
-		};
-	});
+	const layer = useAnimatedStyle(() => ({ zIndex: drag.key.value === id ? 1 : 0 }));
+	const style = useAnimatedStyle(() => ({
+		transform: [
+			{ translateX: SLOT_DIRECTION * (drag.key.value === id ? drag.x.value : x.value) },
+			{ scale: 1 + lifted.value * 0.08 },
+		],
+	}));
 	return (
-		<GestureDetector gesture={pan}>
-			<Animated.View entering={fade ? ENTER : undefined} style={[{ width: SLOT }, style]}>{children}</Animated.View>
-		</GestureDetector>
+		<Animated.View entering={fade ? ENTER : undefined} style={[{ width: SLOT }, layer]}>
+			<GestureDetector gesture={pan}>
+				<Animated.View style={[{ start: -index * SLOT }, style]}>
+					<OrchestratorSquare
+						{...square}
+						onMove={(by) => moveBy(id, by * SLOT_DIRECTION)}
+						canMove={I18nManager.isRTL ? { left: canMoveLater, right: index > 0 } : { left: index > 0, right: canMoveLater }}
+					/>
+				</Animated.View>
+			</GestureDetector>
+		</Animated.View>
 	);
-}
+});
 
-export function OrchestratorSquare({ row, machine, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: {
+type OrchestratorSquareProps = {
 	row: HostedProjectRow;
 	/** The machine's name, when another square shown has this project's name: it tells the two apart. */
 	machine?: string;
@@ -579,7 +615,9 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 	/** Moves the square a slot along, for a screen reader, which cannot drag. */
 	onMove?: (by: number) => void;
 	canMove?: { left: boolean; right: boolean };
-}) {
+};
+
+export function OrchestratorSquare({ row, machine, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: OrchestratorSquareProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const focused = useIsFocused();
@@ -714,8 +752,9 @@ const makeStyles = (t: Theme) =>
 		// Once the squares overflow, the content outgrows the view and scrolls
 		// from the start; while they fit, the row's offset centres them.
 		content: { flexGrow: 1, paddingHorizontal: ROW_INSET, paddingTop: space.sm, paddingBottom: space.md },
+		scopes: { flexGrow: 1 },
 		row: { flexDirection: "row" },
-		leavingRow: { position: "absolute", top: 0, left: 0 },
+		leavingRow: { position: "absolute", top: 0, start: 0 },
 		tile: { width: SLOT, paddingHorizontal: space.xxs, alignItems: "center", gap: space.xs },
 		square: {
 			width: SQUARE,

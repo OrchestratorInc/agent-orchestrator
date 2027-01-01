@@ -4,6 +4,7 @@ import {
 	attentionZone,
 	attentionZoneOrder,
 	isOrchestratorSession,
+	isProjectBotWorkspace,
 	repositoryPath,
 	sessionIsActive,
 	workerSessions,
@@ -35,7 +36,7 @@ import { renderedSnippetText } from "./chat-annotation-navigation";
 import { getSessionRowMarker, getSessionStatusDotView } from "./session-presentation";
 import { importableProject } from "./session-import";
 import type { ReactNode } from "react";
-import type { ArtifactRow } from "./artifacts";
+import { artifactTitle, type ArtifactRow } from "./artifacts";
 import type { PickerArtifact } from "./artifact-picker";
 import type { MenuEntry } from "../components/menu-model";
 
@@ -62,6 +63,7 @@ export type NavigateTarget =
 	| { to: "/usage" }
 	| { to: "/automations" }
 	| { to: "/artifacts" }
+	| { to: "/pull-requests" }
 	| { to: "/projects/$projectId"; params: { projectId: string } }
 	| { to: "/projects/$projectId/settings"; params: { projectId: string } }
 	| { to: "/projects/$projectId/sessions/$sessionId"; params: { projectId: string; sessionId: string } }
@@ -185,6 +187,8 @@ export type CommandItem = {
 	shortcut?: AppShortcutId;
 	/** A menu entry's own icon, drawn in place of the group's. */
 	icon?: ReactNode;
+	/** An Orchestrator V2 bot's look: the row leads with its mascot. */
+	botLook?: string;
 	/** A choice's current state: a check, or its value at the end of the row. */
 	checked?: boolean;
 	state?: string;
@@ -741,12 +745,14 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 
 	// Cloud standalone agents belong to Sessions, not projects; their sessions are listed.
 	for (const workspace of workspaces.filter((candidate) => candidate.id !== STANDALONE_WORKSPACE_ID && !candidate.standaloneAgent)) {
+		const bot = ctx.orchestrators && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 		items.push({
 			id: `project:${workspace.id}`,
 			group: "projects",
-			title: workspace.name,
+			title: bot?.name ?? workspace.name,
+			...(bot ? { botLook: bot.color } : {}),
 			...(workspace.kind === CLOUD_PROJECT_KIND ? { subtitle: t("shell.cloudProjectBadge") } : {}),
-			keywords: [workspace.path],
+			keywords: bot ? [workspace.path, workspace.name] : [workspace.path],
 			names: [workspace.repo && repositoryPath(workspace.repo)?.toLowerCase()].filter((name): name is string => Boolean(name)),
 			action: { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } },
 			secondaryAction: { kind: "open-view", view: { mode: "project-actions", projectId: workspace.id } },
@@ -803,6 +809,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		title: t("artifacts.title"),
 		keywords: ["deliverables", "outputs", "documents"],
 		action: { kind: "navigate", target: { to: "/artifacts" } },
+	});
+	items.push({
+		id: "global-pull-requests",
+		group: "global",
+		title: t("pullRequests.title"),
+		keywords: ["prs", "pr", "reviews", "merge"],
+		action: { kind: "navigate", target: { to: "/pull-requests" } },
 	});
 	const archivedTotal = workspaces.reduce((sum, workspace) => sum + workerSessions(workspace.sessions).filter(isArchivedSession).length, 0);
 	if (archivedTotal > 0) {
@@ -1575,12 +1588,14 @@ export function buildSessionSearchCommands(
 	query: string,
 	t: TFunction = appI18n.t,
 	workspaces: readonly WorkspaceSummary[] = [],
+	orchestrators = false,
 ): CommandItem[] {
 	return hits.map((hit, index): CommandItem => {
-		const sessionName = hit.sessionName || hit.sessionId;
 		const workspace = workspaces.find((workspace) => workspace.kind !== CLOUD_PROJECT_KIND && workspace.hostId === hit.hostId
 			&& (workspace.id === hit.projectId || (!hit.projectId && workspace.id === STANDALONE_WORKSPACE_ID)));
 		const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
+		const bot = orchestrators && workspace && session && isOrchestratorSession(session) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
+		const sessionName = bot?.name || hit.sessionName || hit.sessionId;
 		// A recency browse has no query, so it has no match kind to report: the
 		// row is the session itself, and claiming "session" as a match kind would
 		// suggest a name match that did not happen. A reviewer-chat match says so,
@@ -1597,6 +1612,7 @@ export function buildSessionSearchCommands(
 			id: `search:${hit.hostId ?? ""}:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
 			group: "search" as CommandGroupId,
 			title: sessionName,
+			...(bot ? { botLook: bot.color } : {}),
 			...sessionTimestampFields(session),
 			...(hit.sessionState === "terminated" ? { state: t("artifacts.archivedSession") } : {}),
 			// A session on another machine says which one: the same id can exist
@@ -1719,7 +1735,7 @@ export function buildArtifactCommands(matches: readonly PickerArtifact[], hostLa
 		return {
 			id: `artifact:${item.key}`,
 			group: "artifacts",
-			title: row.name,
+			title: artifactTitle(row.name),
 			...(place ? { subtitle: place } : {}),
 			...(machine ? { machine } : {}),
 			keywords: [row.path, item.groupName, row.sessionTitle].filter(Boolean),

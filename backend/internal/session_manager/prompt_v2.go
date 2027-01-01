@@ -32,8 +32,8 @@ var builtInV2PromptHash = sync.OnceValue(func() string {
 		AdditionalSections: []string{
 			workspaceOrchestratorPrompt(nil),
 			ownedRootPrompt(domain.KindOrchestrator, nil),
-			placeholder.orchestratorV2SkillPointer(true),
-			remoteBrowser.orchestratorV2SkillPointer(true),
+			placeholder.orchestratorV2SkillPointer(true, true),
+			remoteBrowser.orchestratorV2SkillPointer(true, true),
 			computerUsePrompt(user, ""),
 			computerUsePrompt(user, user),
 			placeholder.artifactPrompt(user, true),
@@ -41,15 +41,17 @@ var builtInV2PromptHash = sync.OnceValue(func() string {
 		},
 	}
 	withRules := buildSystemPromptText(cfg)
+	cfg.ObjectiveRulesFor = user
+	staleRules := objectiveV2Prompt(cfg)
 	cfg.ObjectiveRules = ""
-	sum := sha256.Sum256([]byte(withRules + "\n" + objectiveV2Prompt(cfg)))
+	sum := sha256.Sum256([]byte(withRules + "\n" + staleRules + "\n" + objectiveV2Prompt(cfg)))
 	return hex.EncodeToString(sum[:])
 })
 
 func objectiveV2Prompt(cfg systemPromptConfig) string {
 	return orchestratorv2.ObjectiveSection(orchestratorv2.ObjectiveInput{
 		ID: cfg.Project.ID, Objective: cfg.Objective, File: cfg.ObjectiveFile,
-		Rules: cfg.ObjectiveRules, PRWatch: cfg.PRWatch, PRWatchLimit: cfg.PRWatchLimit,
+		Rules: cfg.ObjectiveRules, RulesFor: cfg.ObjectiveRulesFor, PRWatch: cfg.PRWatch,
 	})
 }
 
@@ -84,7 +86,6 @@ var v2Words = []string{
 	"`ao project get ", "`ao orchestrator get ",
 	"`ao project set-config ", "`ao orchestrator set-config ",
 	"## Project Context\n\n- Project: ", "## Where You Work\n\n- Orchestrator ID: ",
-	"This project leaves starting a review to people", "Your rules leave starting a review to people",
 	"This project asks workers to request it", "Your rules ask you to request it",
 	"## Project Rules", "## Your Rules",
 	"questions about the project's commands and workflow", "questions about your commands and workflow",

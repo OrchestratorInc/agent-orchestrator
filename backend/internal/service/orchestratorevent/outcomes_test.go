@@ -1034,6 +1034,64 @@ func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
 	}
 }
 
+func TestARoutinesResultIsToldWithoutTheEllipsisItsWakeEndedWith(t *testing.T) {
+	for name, end := range map[string]func(*outcomeRig){
+		"told":              func(r *outcomeRig) { r.endWakeTurn("…") },
+		"digest":            func(r *outcomeRig) { r.endWakeTurn("[digest] …") },
+		"digest turned off": func(r *outcomeRig) { r.setDigest(false); r.endWakeTurn("[digest] …") },
+		"paused": func(r *outcomeRig) {
+			r.setPaused(true)
+			r.endWakeTurn("…")
+		},
+		"paused while held": func(r *outcomeRig) {
+			r.userWrites()
+			r.endWakeTurn("…")
+			r.setPaused(true)
+			r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+			if err := r.o.releaseHeld(r.ctx, r.now); err != nil {
+				r.t.Fatal(err)
+			}
+		},
+		"paused while held over a restart": func(r *outcomeRig) {
+			r.userWrites()
+			r.endWakeTurn("…")
+			r.setPaused(true)
+			r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+			r.o = NewOutcomes(r.o.d)
+			items, err := r.store.ListPendingOrchestratorDigestItems(r.ctx)
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			if err := r.o.sendOrphanedHeld(r.ctx, items, nil, r.now); err != nil {
+				r.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			r.wants.Routines = true
+			r.addWorkerRoutine("rt_brief", "Morning brief")
+			workers := &fakeRoutineWorkers{f: r.flow}
+			r.h.SetRoutineWorkers(workers)
+			r.at(r.h, 14, 9, 0)
+			r.reportAs(workers.started[0], domain.ReportDone, "One PR is failing CI.")
+			r.runDue()
+			end(r)
+			said := strings.Join(r.pendingDigestTexts(), "\n")
+			for _, m := range r.shown {
+				said += m.Text + m.Detail
+			}
+			if strings.Contains(said, "…") || strings.Count(said, "One PR is failing CI.") != 1 {
+				t.Fatalf("said = %q, want only the routine's result", said)
+			}
+			toDigest := name != "told" && name != "digest turned off"
+			if (len(r.shown) == 0) != toDigest || (len(r.alerts) == 0) != toDigest {
+				t.Fatalf("chat %+v alerts %+v, want them only when it is told, not left to the digest", r.shown, r.alerts)
+			}
+		})
+	}
+}
+
 func TestTellLinksTheFileARoutineHandedOver(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.addWorkerRoutine("rt_brief", "Morning brief")
@@ -1235,6 +1293,8 @@ func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
 		"question marked digest":   {"[digest] Merge #12?", []string{"All green.", "[digest] Merge #12?"}, "Merge #12?", 0},
 		"question tagged ask":      {"[ask] Merge #12?", []string{"[ask] Merge #12?"}, "", 1},
 		"only answer is silent":    {"[silent] The deploy is still running.", []string{"[silent] The deploy is still running."}, "The deploy is still running.", 0},
+		"only answer is ellipsis":  {"…", []string{"…"}, "", 0},
+		"ellipsis, then silent":    {"[silent] The deploy is still running.", []string{"…", "[silent] The deploy is still running."}, "The deploy is still running.", 0},
 		"answered, wake silent":    {"[silent] Nothing else.", []string{"All green.", "[silent] Nothing else."}, "", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1338,6 +1398,19 @@ func TestAReplyTagDecidesWhatTheUserHears(t *testing.T) {
 		"now":                      {"[now] The PR is ready.", "", "The PR is ready.", 0},
 		"ask notifies":             {"**[Ask]** Merge the PR?", "", "Merge the PR?", 1},
 		"silent":                   {"[silent] The user asked to hear only of a failure.", "", "", 0},
+		"only an ellipsis":         {"…", "", "", 0},
+		"only three dots":          {"**...**", "", "", 0},
+		"ask with an ellipsis":     {"[ask] …", "", "", 0},
+		"digest with an ellipsis":  {"[digest] ...", "", "", 0},
+		"ellipsis, then a reply":   {"…\n\nCI is green.", "", "CI is green.", 0},
+		"dots, then ask":           {"...\n\n[ask] Merge it?", "", "Merge it?", 1},
+		"now, then an ellipsis":    {"[now] …\n\nCI is green.", "", "CI is green.", 0},
+		"ellipsis, then silent":    {"…\n\n[silent] Nothing new.", "", "", 0},
+		"ellipsis, then digest":    {"…\n\n[digest] CI is green.", "", "", 0},
+		"dots as code":             {"    ...\n\nThat line is a placeholder.", "", "`...`", 0},
+		"only dots, as code":       {"\t…", "", "`…`", 0},
+		"opens with an ellipsis":   {"…and CI is green.", "", "…and CI is green.", 0},
+		"text ends in an ellipsis": {"Still deploying…", "", "Still deploying…", 0},
 		"no tag is told":           {"The PR is ready.", "", "The PR is ready.", 0},
 		"unknown tag is told":      {"[later] The PR is ready.", "", "[later] The PR is ready.", 0},
 		"repeats an open question": {"**Merge PR #12 to staging or production?**", "Merge PR #12 to staging or production?\nStaging\nProduction", "", 0},
