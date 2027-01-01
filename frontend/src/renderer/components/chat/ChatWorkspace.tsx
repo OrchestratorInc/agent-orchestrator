@@ -5515,7 +5515,6 @@ export function Timeline({
 	const durableTurn = activeTurn(snapshot);
 	const restingAtEnd = useRef(true);
 	const [scrollbar, setScrollbar] = useState({
-		percent: 0,
 		/** Nothing below the viewport: there is no "latest" left to jump to. */
 		atEnd: true,
 		markers: [] as Array<{
@@ -6893,7 +6892,16 @@ export function Timeline({
 
 	// Long transcripts use measured/estimated row positions for the full minimap,
 	// including turns that are currently outside the mounted viewport.
-	const anchorGeometry = useRef<{ height: number; width: number; tops: number[] } | null>(null);
+	const anchorGeometry = useRef<{
+		height: number;
+		width: number;
+		viewport: number;
+		trackHeight: number;
+		tops: number[];
+		measurements?: typeof virtualizer.measurementsCache;
+		groups: typeof groups;
+		markers: typeof scrollbar.markers;
+	} | null>(null);
 	const contentMutations = useRef<MutationObserver | null>(null);
 
 	const updateScrollbar = useCallback(() => {
@@ -6904,9 +6912,14 @@ export function Timeline({
 		const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
 		const trackHeight = track.clientHeight;
 		const fraction = maxScroll > 0 ? Math.min(1, Math.max(0, node.scrollTop / maxScroll)) : 0;
+		const percent = String(Math.round(fraction * 100));
+		if (track.getAttribute("aria-valuenow") !== percent) track.setAttribute("aria-valuenow", percent);
 		if (contentMutations.current?.takeRecords().length) anchorGeometry.current = null;
 		let geometry = anchorGeometry.current;
-		if (virtualized || !geometry || geometry.height !== node.scrollHeight || geometry.width !== node.clientWidth) {
+		const measurements = virtualized ? virtualizer.measurementsCache : undefined;
+		if (!geometry || geometry.measurements !== measurements || geometry.groups !== groupsRef.current ||
+			geometry.height !== node.scrollHeight || geometry.width !== node.clientWidth ||
+			geometry.viewport !== node.clientHeight || geometry.trackHeight !== trackHeight) {
 			const tops: number[] = [];
 			if (virtualized) {
 				groupsRef.current.forEach((group, index) => {
@@ -6925,25 +6938,27 @@ export function Timeline({
 					tops.push(top);
 				}
 			}
-			geometry = { height: node.scrollHeight, width: node.clientWidth, tops };
+			// 8px is the existing 2px dash + 6px gap cadence.
+			const markerGap = tops.length > 1 ? Math.min(8, (trackHeight - 12) / (tops.length - 1)) : 0;
+			const markerStart = (trackHeight - markerGap * Math.max(0, tops.length - 1)) / 2;
+			// A tick parks its prompt where the latest prompt rests, a band below the top.
+			// Centering the whole turn landed mid-reply, or on the next prompt, for any
+			// turn that was not about one viewport tall.
+			const inset = promptTopInset(node.clientHeight);
+			const markers = tops.map((contentY, index) => ({
+				top: markerStart + index * markerGap,
+				scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
+			}));
+			geometry = {
+				height: node.scrollHeight, width: node.clientWidth, viewport: node.clientHeight, trackHeight,
+				tops, markers, measurements, groups: groupsRef.current,
+			};
 			anchorGeometry.current = geometry;
 		}
-		const { tops } = geometry;
-		// 8px is the existing 2px dash + 6px gap cadence.
-		const markerGap = tops.length > 1 ? Math.min(8, (trackHeight - 12) / (tops.length - 1)) : 0;
-		const markerStart = (trackHeight - markerGap * Math.max(0, tops.length - 1)) / 2;
-		// A tick parks its prompt where the latest prompt rests, a band below the top.
-		// Centering the whole turn landed mid-reply, or on the next prompt, for any
-		// turn that was not about one viewport tall.
-		const inset = promptTopInset(node.clientHeight);
-		const markers = tops.map((contentY, index) => ({
-			top: markerStart + index * markerGap,
-			scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
-		}));
+		const { tops, markers } = geometry;
 		const atEnd = maxScroll - node.scrollTop <= 2;
 		restingAtEnd.current = atEnd;
 		const next = {
-			percent: Math.round(fraction * 100),
 			atEnd,
 			markers,
 			current: currentScrollMarker(tops, {
@@ -6953,7 +6968,7 @@ export function Timeline({
 			}),
 		};
 		setScrollbar((current) => {
-			const sameMarkers =
+			const sameMarkers = current.markers === markers ||
 				current.markers.length === next.markers.length &&
 				current.markers.every((marker, index) => {
 					const candidate = next.markers[index];
@@ -6966,8 +6981,7 @@ export function Timeline({
 			if (
 				sameMarkers &&
 				current.atEnd === next.atEnd &&
-				current.current === next.current &&
-				current.percent === next.percent
+				current.current === next.current
 			) return current;
 			// The ticks keep their array while only the thumb moves, so they are not redrawn on every scroll frame.
 			return sameMarkers ? { ...next, markers: current.markers } : next;
@@ -7462,6 +7476,7 @@ export function Timeline({
 
 	useEffect(() => {
 		const content = scrollContent.current;
+		if (virtualized) return;
 		const mutations = new MutationObserver(() => { anchorGeometry.current = null; });
 		if (content) mutations.observe(content, {
 			subtree: true, childList: true, attributes: true,
@@ -7473,7 +7488,7 @@ export function Timeline({
 			contentMutations.current = null;
 			anchorGeometry.current = null;
 		};
-	}, []);
+	}, [virtualized]);
 
 	// Read through a ref so a streamed chunk (new `groups` identity) does not tear
 	// down and re-arm the observer, which would re-run a full layout per chunk.
@@ -8320,7 +8335,7 @@ export function Timeline({
 				aria-orientation="vertical"
 				aria-valuemin={0}
 				aria-valuemax={100}
-				aria-valuenow={scrollbar.percent}
+				aria-valuenow={0}
 				onPointerDown={onScrollbarPointerDown}
 				onPointerMove={onScrollbarPointerMove}
 				onPointerUp={stopScrollbarDrag}

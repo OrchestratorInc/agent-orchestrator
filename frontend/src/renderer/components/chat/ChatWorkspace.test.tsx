@@ -7057,6 +7057,24 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("thread hit an internal error");
 	});
 
+	it("updates the accessible scroll percentage without committing the chat for each change", async () => {
+		stubVirtualTimelineGeometry();
+		const commits: number[] = [];
+		render(<Profiler id="chat" onRender={() => commits.push(1)}>
+			<ChatWorkspace snapshot={chatFixtureLongHistory(12)} />
+		</Profiler>);
+		const log = screen.getByRole("log");
+		log.scrollTop = 850;
+		fireEvent.scroll(log);
+		await act(async () => {});
+		commits.length = 0;
+		log.scrollTop = 940;
+		fireEvent.scroll(log);
+		const percent = Math.round(log.scrollTop * 100 / (log.scrollHeight - log.clientHeight));
+		expect(screen.getByTestId("chat-conversation-minimap")).toHaveAttribute("aria-valuenow", String(percent));
+		expect(commits).toHaveLength(0);
+	});
+
 	it("reuses anchor measurements while scrolling and refreshes after content mutations", () => {
 		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
