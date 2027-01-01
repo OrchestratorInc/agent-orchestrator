@@ -179,8 +179,18 @@ export class WorkspaceRequestError extends Error {
 
 // The cause keeps API ownership: the API client already reported (or chose
 // not to report) this response, so the query cache must not report it again.
-function workspaceRequestError(error: unknown, response: Response | undefined, fallback: string): WorkspaceRequestError {
+export function workspaceRequestError(error: unknown, response: Response | undefined, fallback: string): WorkspaceRequestError {
 	return new WorkspaceRequestError(apiErrorMessage(error, fallback), apiErrorCode(error), response?.status, error === undefined ? undefined : { cause: error });
+}
+
+export function canKeepWorkspaceData(error: Error): boolean {
+	if (error instanceof CloudArtifactAccessError) return false;
+	const code = apiErrorCode(error) ?? apiErrorCode(error.cause);
+	if (code && /NOT_FOUND|MISSING|DENIED|FORBIDDEN|UNAUTHORIZED|PERMISSION|NOT_ALLOWED|GONE|EACCES|ENOENT/.test(code)) return false;
+	if (error instanceof WorkspaceRequestError && error.status) {
+		return error.status >= 500 || error.status === 408 || error.status === 429 || ["SESSION_PAUSED", "SESSION_TERMINATED", "WORKER_UNAVAILABLE"].includes(code ?? "");
+	}
+	return true;
 }
 
 export function workspaceErrorCode(error: unknown): string | undefined {
@@ -197,7 +207,7 @@ export function isMissingWorkspaceError(error: unknown): boolean {
  * cause instead; the daemon sends this code only with a 404.
  */
 export function isWorkspaceNotFoundError(error: unknown): boolean {
-	if (error instanceof WorkspaceRequestError) return error.code === "SESSION_WORKSPACE_NOT_FOUND" && error.status === 404;
+	if (error instanceof WorkspaceRequestError) return error.code === "SESSION_WORKSPACE_NOT_FOUND" && (error.status === undefined || error.status === 404);
 	const cause: unknown = error instanceof Error ? error.cause : undefined;
 	return typeof cause === "object" && cause !== null && (cause as { code?: unknown }).code === "SESSION_WORKSPACE_NOT_FOUND";
 }
@@ -376,10 +386,10 @@ export async function resolveSessionWorkspacePath(sessionId: string, path: strin
 }
 
 async function fetchSessionPRFile(sessionId: string, number: number, sourceUrl: string, path: string, previousPath: string, errorMessage: string, commitSha?: string, hostId?: string): Promise<WorkspaceFileDetail> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/pr/{prNumber}/file", {
+	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/pr/{prNumber}/file", {
 		params: { path: { sessionId, prNumber: number }, query: { path, previousPath, sourceUrl, commitSha } },
 	});
-	if (error) throw apiErrorException(error, errorMessage);
+	if (error) throw workspaceRequestError(error, response, errorMessage);
 	if (!data) throw new Error(errorMessage);
 	return data as WorkspaceFileDetail;
 }
@@ -411,8 +421,10 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" })
 		: media ? await probeLocalMedia(contentUrl) : await fetch(contentUrl);
 	if (cloud && (response.status === 401 || response.status === 403)) throw new CloudArtifactAccessError(appI18n.t("artifacts.accessError"));
-	if (cloud && response.status === 404) throw new Error(appI18n.t("artifacts.unavailable"));
-	if (!response.ok) throw new Error(errorMessage);
+	if (!response.ok) {
+		const message = cloud && response.status === 404 ? appI18n.t("artifacts.unavailable") : errorMessage;
+		throw new WorkspaceRequestError(message, undefined, response.status);
+	}
 	const headSize = Number(response.headers.get("content-length")) || 0;
 	const sniffed = headOnly && !media ? await cloudArtifactText(contentUrl, headSize) : undefined;
 	const { binary, bytes, content, size, truncated } = sniffed
@@ -1022,11 +1034,11 @@ export function sessionWorkspaceSearchQueryOptions(
 	return {
 		queryKey: hostId ? ["session-workspace-search", hostId, sessionId, query, limit] as const : ["session-workspace-search", sessionId, query, limit] as const,
 		queryFn: async ({ signal }: { signal?: AbortSignal } = {}): Promise<WorkspaceFileSearchResponse> => {
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/search", {
+			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/search", {
 				params: { path: { sessionId }, query: { query, limit } },
 				signal,
 			});
-			if (error) throw apiErrorException(error, errorMessage);
+			if (error) throw workspaceRequestError(error, response, errorMessage);
 			if (!data) throw new Error(errorMessage);
 			return data;
 		},

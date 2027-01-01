@@ -9,6 +9,7 @@ import { Editor, type EditorFactory } from "@pierre/diffs/edit";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
 import { EditProvider } from "@pierre/diffs/react";
 import {
+	canKeepWorkspaceData,
 	sessionArtifactFileQueryOptions,
 	sessionMemoryFileQueryKey,
 	sessionWorkspaceFileQueryKey,
@@ -533,6 +534,8 @@ export function FileContentPane({
 	if (outsideWorkspace) {
 		return <PanelMessage>{t("files.error.outsideWorkspace")}</PanelMessage>;
 	}
+	const accessError = [query.error, canReadLiveText ? liveText.error : null].find(error => error && !canKeepWorkspaceData(error));
+	if (accessError) return <PanelMessage action={retryAction}>{accessError.message || t("files.error.loadFile")}</PanelMessage>;
 	if (annotationRange && canReadLiveText && liveText.error) {
 		return <PanelMessage action={retryAction}>{liveText.error.message || t("chat.fileAnnotationLoadFailed")}</PanelMessage>;
 	}
@@ -558,10 +561,7 @@ export function FileContentPane({
 	if (query.isPending) {
 		return <PanelMessage>{t("files.loadingDiff")}</PanelMessage>;
 	}
-	const cloudSessionUnavailable = ["SESSION_PAUSED", "SESSION_TERMINATED", "WORKER_UNAVAILABLE"].includes(apiErrorCode(query.error?.cause) ?? "");
-	const distantVideo = followsArtifactEvents && Boolean(hostId) && fileMediaKind(path) === "video";
-	// A document being written in, or a video its player reports on itself, stays through a failed refresh.
-	if (query.error && !((cloudSessionUnavailable || documentView || distantVideo) && query.data)) {
+	if (query.error && !query.data) {
 		return (
 			<PanelMessage action={retryAction}>
 				{query.error.message || t("files.error.loadFile")}
@@ -604,6 +604,7 @@ export function FileContentPane({
 		: moreText.isPending && moreText.isFetching ? <PanelMessage>{t("files.loading")}</PanelMessage>
 		: !detail.content && (moreText.error || moreText.data?.exists === false) ? <PanelMessage action={retryMore}>{moreText.error?.message || t("files.error.loadFile")}</PanelMessage>
 		: null;
+	const refreshNotice = query.error ? <p className="px-3 py-1 text-caption text-muted-foreground" role="status">{query.error.message || t("files.error.loadFile")}</p> : null;
 	const cutNotice = cut && !missingText && effectiveMode !== "diff" && detail.contentTruncated && detail.content ? (
 		<FirstPartNotice content={detail.content} size={detail.size} />
 	) : null;
@@ -851,6 +852,7 @@ export function FileContentPane({
 		return (
 			<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 				{toolbarNode}
+				{refreshNotice}
 				{cutNotice}
 				<EditProvider createEditor={createReviewEditor}>
 				{effectiveMode === "diff" ? (
@@ -884,6 +886,7 @@ export function FileContentPane({
 	return (
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
+			{refreshNotice}
 			{cutNotice}
 			<EditProvider createEditor={createReviewEditor}>
 			<div className="contents" data-artifact-find-content="" data-file-line-count={lineCount} data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>

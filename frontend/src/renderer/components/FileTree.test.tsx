@@ -59,6 +59,16 @@ describe("FileTree", () => {
 		Object.defineProperty(window, "ResizeObserver", { configurable: true, writable: true, value: CapturingResizeObserver });
 	});
 
+	it("keeps the tree during a failed refresh", async () => {
+		getMock.mockResolvedValue(treeResponse("", [{ name: "file.go", path: "file.go", type: "file", status: "modified" }]));
+		const { client } = renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="" />);
+		await findTreeRow("workspace-file-tree", "file.go");
+		getMock.mockRejectedValue(new Error("offline"));
+		await act(() => client.invalidateQueries());
+		expect(await screen.findByText("offline")).toBeInTheDocument();
+		expect(screen.getByTestId("workspace-file-tree")).toBeInTheDocument();
+	});
+
 	it("lists the root directory's entries", async () => {
 		getMock.mockResolvedValue(
 			treeResponse("", [

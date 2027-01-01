@@ -22,6 +22,7 @@ import {
 	sessionWorkspaceFilesQueryOptions,
 	clearMissingWorkspace,
 	isMissingWorkspaceError,
+	canKeepWorkspaceData,
 	isWorkspaceNotFoundError,
 	type FilesSource,
 	type WorkspaceFilesResponse,
@@ -155,6 +156,7 @@ function SessionFileExplorerContent({
 		if (filesQuery.data) markFileViewerPerformance("manifest-ready");
 	}, [filesQuery.data?.workspaceVersion]);
 	const filesData = filesQuery.data;
+	const refreshError = filesData && filesQuery.error && canKeepWorkspaceData(filesQuery.error) ? filesQuery.error : undefined;
 	const review = useFilesReviewSelection({
 		sessionId,
 		hostId,
@@ -574,10 +576,11 @@ function SessionFileExplorerContent({
 					{review.notice}
 				</p>
 			) : null}
+			{showChanges && refreshError ? <p className="shrink-0 px-3 py-1 text-caption text-muted-foreground" role="status">{refreshError.message || t("files.error.loadWorkspace")}</p> : null}
    {!showChanges && source.kind === "snapshot" && (review.target.state === "pending" || review.sourcePending) ? <PanelMessage>{t("files.loading")}</PanelMessage> : showChanges ? (
 				filesQuery.isPending ? (
 					<PanelMessage>{t("files.loading")}</PanelMessage>
-				) : filesQuery.isError ? (
+				) : filesQuery.isError && !refreshError ? (
 					<PanelMessage action={<RetryButton onClick={() => {
 						clearMissingWorkspace(sessionId, hostId);
 						void filesQuery.refetch();

@@ -1,3 +1,4 @@
+import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { focusManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isExpectedSentryError } from "../../../../packages/shared/telemetry/ao-error";
@@ -5,6 +6,8 @@ import { MANIFEST_MAX_FAILED_POLLS, manifestFailedPolls, manifestPollInterval, m
 import { markApiError, reserveException } from "../lib/reported-errors";
 import {
 	WorkspaceRequestError,
+	canKeepWorkspaceData,
+	sessionArtifactFileQueryOptions,
 	isMissingWorkspaceError,
 	isStaleWorkspaceSnapshotError,
 	isWorkspaceNotFoundError,
@@ -202,6 +205,15 @@ it("recognizes only the typed stale snapshot conflict", () => {
 describe("pull request file query keys", () => {
 	const source = { kind: "pull_request", number: 42, url: "https://example.test/pull/42", label: "PR #42", snapshot: "head-2" } as const;
 
+	it("hides cached pull request files when their revisions are no longer available", async () => {
+		localGet.mockResolvedValue({ error: { code: "PR_SOURCE_UNAVAILABLE" }, response: new Response(null, { status: 404 }) });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const options = sessionSourceFileQueryOptions("demo", source, "file.txt");
+		const error = await client.fetchQuery(options).catch((reason: Error) => reason);
+		expect(error).toBeInstanceOf(Error);
+		expect(canKeepWorkspaceData(error as Error)).toBe(false);
+	});
+
 	it("isolates detail and revision caches by snapshot", () => {
 		expect(sessionSourceFileQueryOptions("session-1", source, "README.md").queryKey).toContain("head-2");
 		expect(sessionSourceFileRevisionQueryOptions({ path: "README.md", scope: "combined", sessionId: "session-1", side: "after", source }).queryKey).toContain("head-2");
@@ -281,4 +293,15 @@ describe("recordWorkspaceResult", () => {
 	it("still reports a failure with no API error behind it", () => {
 		expect(reserveException(recordWorkspaceResult("session-unowned", undefined, undefined, undefined, "fallback"))).toBe(true);
 	});
+});
+
+vi.mock("../lib/cloud-cp/renderer-client", () => ({ cloudCpFetch: vi.fn() }));
+
+it.each([401, 403, 404, 503])("checks access before keeping a text artifact after HTTP %i", async (status) => {
+	vi.mocked(cloudCpFetch).mockResolvedValue(new Response(null, { status }));
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const options = sessionArtifactFileQueryOptions("demo", "note.txt", "https://example.test/note.txt", "failed", true);
+	const error = await client.fetchQuery(options).catch((reason: Error) => reason);
+	expect(error).toBeInstanceOf(Error);
+	expect(canKeepWorkspaceData(error as Error)).toBe(status === 503);
 });

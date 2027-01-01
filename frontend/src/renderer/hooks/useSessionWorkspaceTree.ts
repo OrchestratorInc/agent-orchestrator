@@ -1,8 +1,7 @@
 import { apiErrorCode } from "../lib/api-client";
-import { apiErrorException } from "../lib/api-error-exception";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
-import { snapshotQuery, WorkspaceRequestError, retryWorkspaceRead, type FilesSource, isChangedWorkspaceFile, type WorkspaceFileSummary } from "./useSessionWorkspaceFiles";
+import { snapshotQuery, workspaceRequestError, WorkspaceRequestError, retryWorkspaceRead, type FilesSource, isChangedWorkspaceFile, type WorkspaceFileSummary } from "./useSessionWorkspaceFiles";
 
 export type WorkspaceTreeEntry = components["schemas"]["WorkspaceTreeEntry"];
 export type WorkspaceTreeResponse = components["schemas"]["ListWorkspaceTreeResponse"];
@@ -19,14 +18,14 @@ async function fetchSessionWorkspaceTree(
 	filter?: string,
 	signal?: AbortSignal,
 ): Promise<WorkspaceTreeResponse> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/tree", {
+	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/tree", {
 		...(source?.kind === "snapshot" ? { signal } : {}),
 		params: {
 			path: { sessionId },
 			query: source?.kind === "snapshot" ? { path: dir || undefined, ...snapshotQuery(source), filter: filter || undefined } : dir ? { path: dir } : {},
 		},
 	});
-	if (error) throw apiErrorException(error, errorMessage);
+	if (error) throw workspaceRequestError(error, response, errorMessage);
  if(source?.kind === "snapshot" && !data?.snapshot) throw new WorkspaceRequestError("This host does not support snapshot tree browsing. Update its daemon to browse this revision.","WORKSPACE_SNAPSHOT_UNSUPPORTED",400);
 	return (data ?? { sessionId, path: dir, entries: [], truncated: false }) as WorkspaceTreeResponse;
 }

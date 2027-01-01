@@ -10,7 +10,7 @@ import {
 	type WorkspaceTreeEntry,
 } from "../hooks/useSessionWorkspaceTree";
 import { sessionUiKey } from "../lib/hosts";
-import { type FilesSource, isWorkspaceNotFoundError, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { type FilesSource, canKeepWorkspaceData, isWorkspaceNotFoundError, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { Button } from "./ui/button";
 import { EmptyState } from "./EmptyState";
@@ -383,7 +383,9 @@ function WorkspaceFileTree({
 	});
 	const directoryEntries = new Map<string, WorkspaceTreeEntry[]>();
 	requested.forEach((dir, index) => {
-		const entries = directoryQueries[index]?.data?.entries;
+		const query = directoryQueries[index];
+		if (query?.error && !canKeepWorkspaceData(query.error)) return;
+		const entries = query?.data?.entries;
 		if (entries) directoryEntries.set(dir, entries);
 	});
 	const lazyData = treeFromDirectories(rootQuery.data?.entries ?? [], directoryEntries);
@@ -402,6 +404,8 @@ function WorkspaceFileTree({
 	const data = normalizedFilter ? searchData : lazyData;
 	const isPending = normalizedFilter && !snapshot ? searchQuery.isPending : rootQuery.isPending;
 	const activeError = normalizedFilter && !snapshot ? searchQuery.error : rootQuery.error;
+	const refreshError = activeError && data.length && canKeepWorkspaceData(activeError) ? activeError : undefined;
+	const folderError = normalizedFilter ? undefined : directoryQueries.find(query => query.error)?.error;
 	const isEmpty = data.length === 0 && !isPending && !activeError;
 	const drawsEmpty = isEmpty && !normalizedFilter;
 	useEffect(() => {
@@ -413,7 +417,8 @@ function WorkspaceFileTree({
 	return (
 		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
 			{isPending ? <FileTreeSkeleton /> : null}
-			{activeError ? (
+			{refreshError || folderError ? <p className="px-3 py-1 text-caption text-muted-foreground" role="status">{(refreshError || folderError)?.message || t("files.error.loadWorkspaceTree")}</p> : null}
+			{activeError && !refreshError ? (
 				isWorkspaceNotFoundError(activeError) ? (
 					<div className="flex flex-col items-start gap-2 p-3 text-xs text-muted-foreground">
 						<p>{t("files.workspaceGone")}</p>
@@ -426,7 +431,7 @@ function WorkspaceFileTree({
 			{(rootQuery.data?.truncated || directoryQueries.some(query=>query.data?.truncated)) ? <p className="p-3 text-xs text-muted-foreground">{t("files.treeTruncated")}</p> : null}
 			{isEmpty && normalizedFilter ? <p className="p-3 text-xs text-muted-foreground">{t("files.explorer.noFilterMatches")}</p> : null}
 			{drawsEmpty ? <EmptyState className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y" scene="emptyFolder" size="panel" title={t("files.explorer.empty")} /> : null}
-			{!isPending && !activeError && !isEmpty ? (
+			{!isPending && (!activeError || refreshError) && !isEmpty ? (
 				<PierreTreeSurface
 					data={data}
 					expandAll={normalizedFilter.length > 0}
