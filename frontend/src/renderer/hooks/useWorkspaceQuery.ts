@@ -1189,6 +1189,7 @@ export function sharedSessionVia(share: WorkspaceShare, sessionId: string): stri
  * on every refresh of the shared list.
  */
 export const SHARED_ARTIFACT_RETRY_MS = 60_000;
+const SHARED_WORKSPACE_RETRIES = 1;
 
 /**
  * Per query client, for each shared session: the last files read for it, and
@@ -1390,13 +1391,14 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 		queryKey,
 		enabled: options.enabled !== false && ready && Boolean(userId),
 		subscribed: options.subscribed,
-		retry: 1,
+		retry: SHARED_WORKSPACE_RETRIES,
 		refetchInterval: 15_000,
 		queryFn: async (): Promise<WorkspaceSummary[]> => {
+			const finalAttempt = (queryClient.getQueryState(queryKey)?.fetchFailureCount ?? 0) >= SHARED_WORKSPACE_RETRIES;
 			const { shared } = await client.listSharedProjects().catch((error: unknown) => {
 				// A control plane without a shared list has nothing to share; a 404 on one project's sessions says nothing of the others.
 				if (error instanceof CloudCpError && error.status === 404) return { shared: [] };
-				restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId);
+				if (finalAttempt) restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId);
 				throw error;
 			});
 			const byProject = new Map<string, CloudCpSharedProject[]>();
@@ -1414,7 +1416,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 				const projectGeneration = (sharedReads.projectGenerations.get(projectKey) ?? 0) + 1;
 				sharedReads.projectGenerations.set(projectKey, projectGeneration);
 				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id).catch((error: unknown) => {
-					if (sharedReads.projectGenerations.get(projectKey) === projectGeneration) {
+					if (finalAttempt && sharedReads.projectGenerations.get(projectKey) === projectGeneration) {
 						restorePendingSharedArtifactErrors(queryClient, queryKey, baseUrl, userId, { orgId: item.project.orgId, id: item.project.id });
 					}
 					throw error;
