@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../lib/bridge";
-import type { CloudCpSlackBot, CloudCpSlackBotList, CloudCpSlackBotPlace } from "../lib/cloud-cp";
-import { slackBotsQueryKey, slackConnectionQueryKey, slackErrorMessage, startSlackAttempt } from "../lib/slack-connect";
+import type { CloudCpSlackBot, CloudCpSlackBotList, CloudCpSlackBotPlace, CloudCpSlackConnectionResponse } from "../lib/cloud-cp";
+import { slackBotsQueryKey, slackConnectionQueryKey, slackConnectionsOf, slackErrorMessage, startSlackAttempt } from "../lib/slack-connect";
 import { useCloudCp } from "./useCloudCp";
 import type { SlackComputer } from "./useSlackOrchestrators";
 
@@ -18,11 +18,11 @@ function useSlackScope(orgId: string) {
 	return { client, ready, scope, connectionKey: slackConnectionQueryKey(scope), botsKey: slackBotsQueryKey(scope), errorOf };
 }
 
-/** The person's Slack connection in an organization, and their bots. */
+/** The person's Slack workspaces in an organization, and their bots. */
 export function useSlack(orgId: string) {
 	const slack = useSlackScope(orgId);
 	const { client, ready, connectionKey, botsKey } = slack;
-	const connectionQuery = useQuery({
+	const connectionQuery = useQuery<CloudCpSlackConnectionResponse>({
 		queryKey: connectionKey,
 		enabled: ready && orgId !== "",
 		retry: false,
@@ -37,7 +37,7 @@ export function useSlack(orgId: string) {
 		refetchInterval: (query) => query.state.data?.bots.some((bot) => bot.state !== "active") ? BOT_POLL_MS : false,
 		queryFn: ({ signal }) => client.listSlackBots(orgId, { signal }),
 	});
-	return { ...slack, connectionQuery, botsQuery };
+	return { ...slack, connectionQuery, connections: slackConnectionsOf(connectionQuery.data), botsQuery };
 }
 
 export function samePlace(a: CloudCpSlackBotPlace, b: CloudCpSlackBotPlace) {
@@ -73,14 +73,14 @@ export function useSlackBotWrites(orgId: string) {
 	return { onMutate, setBot, reread };
 }
 
-/** Gives an orchestrator its bot in the person's workspace. */
+/** Gives an orchestrator its bot in one of the person's workspaces. */
 export function useAddSlackBot(orgId: string) {
 	const { client } = useSlackScope(orgId);
 	const { onMutate, setBot, reread } = useSlackBotWrites(orgId);
 	return useMutation({
-		mutationFn: (at: CloudCpSlackBotPlace) => client.createSlackBot(orgId, at),
+		mutationFn: ({ at, teamId }: { at: CloudCpSlackBotPlace; teamId: string }) => client.createSlackBot(orgId, at, teamId),
 		onMutate,
-		onSuccess: ({ bot: made }, at, started) => setBot(started, at, made),
+		onSuccess: ({ bot: made }, { at }, started) => setBot(started, at, made),
 		onError: reread,
 	});
 }

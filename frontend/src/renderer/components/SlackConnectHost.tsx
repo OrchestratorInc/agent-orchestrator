@@ -5,8 +5,9 @@ import type { SlackReturn } from "../../shared/deep-links";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { aoBridge } from "../lib/bridge";
+import type { CloudCpSlackConnectionResponse } from "../lib/cloud-cp";
 import { useCloudSession } from "../lib/cloud-session";
-import { slackConnectionQueryKey, slackErrorMessage, takeSlackAttempt } from "../lib/slack-connect";
+import { slackConnectionQueryKey, slackErrorMessage, takeSlackAttempt, withSlackConnection } from "../lib/slack-connect";
 import { useUiStore } from "../stores/ui-store";
 
 /**
@@ -56,12 +57,12 @@ export function SlackConnectHost() {
 			failed(t(answer.error === "access_denied" ? "settings.slack.canceled" : "settings.slack.slackRefused"));
 			return;
 		}
-		void client.connectSlack(attempt.orgId, { state: answer.state, code: answer.code }).then(async (response) => {
+		void client.connectSlack(attempt.orgId, { state: answer.state, code: answer.code }).then(async ({ connection }) => {
 			const queryKey = slackConnectionQueryKey(attempt);
 			await queryClient.cancelQueries({ queryKey });
-			queryClient.setQueryData(queryKey, response);
+			if (connection) queryClient.setQueryData<CloudCpSlackConnectionResponse>(queryKey, (known) => known && withSlackConnection(known, connection.teamId, connection));
 			void queryClient.invalidateQueries({ queryKey });
-			showGlobalToast(t("settings.slack.connectedToast", { team: response.connection?.teamName ?? "Slack" }), undefined, "success");
+			showGlobalToast(t("settings.slack.connectedToast", { team: connection?.teamName ?? "Slack" }), undefined, "success");
 		}, (error: unknown) => failed(slackErrorMessage(error, t, t("settings.slack.tryAgain"))));
 	}, [answer, settled, ready, client, baseUrl, userId, queryClient, showGlobalToast, t]);
 

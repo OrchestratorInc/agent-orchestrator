@@ -49,7 +49,18 @@ describe("SlackNeeded", () => {
 		world.client.listSlackBots.mockResolvedValue({ bots: [bot] });
 		await userEvent.click(add);
 		expect(await screen.findByText("Aria is in Slack. Ask again to send your message.")).toBeInTheDocument();
-		expect(world.client.createSlackBot).toHaveBeenCalledWith("org-1", { projectId: "p1" });
+		expect(world.client.createSlackBot).toHaveBeenCalledWith("org-1", { projectId: "p1" }, "T1");
+	});
+
+	it("adds the bot in the workspace picked, of those Slack still accepts", async () => {
+		const workspace = (teamId: string, teamName: string, reconnect = false) => ({ ...connection, teamId, teamName, reconnect });
+		world.client.getSlackConnection.mockResolvedValue({ connection, connections: [connection, workspace("T2", "Globex"), workspace("T3", "Initech", true)] });
+		show(<SlackNeeded projectId="p1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Add to Slack" }));
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Acme", "Globex"]);
+		expect(world.client.createSlackBot).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("menuitem", { name: "Globex" }));
+		await waitFor(() => expect(world.client.createSlackBot).toHaveBeenCalledWith("org-1", { projectId: "p1" }, "T2"));
 	});
 
 	it("does not take a failed read for not connected", async () => {

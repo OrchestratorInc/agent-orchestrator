@@ -6,7 +6,7 @@ import type { SlackReturn } from "../../../shared/deep-links";
 import { appI18n } from "../../i18n";
 import { aoBridge } from "../../lib/bridge";
 import { CloudCpError } from "../../lib/cloud-cp";
-import { startSlackAttempt } from "../../lib/slack-connect";
+import { startSlackAttempt, withSlackConnection } from "../../lib/slack-connect";
 import { useUiStore } from "../../stores/ui-store";
 import { SlackConnectHost } from "../SlackConnectHost";
 import { SlackSection, SlackSettings } from "./SlackSection";
@@ -157,6 +157,59 @@ describe("SlackSection", () => {
 		expect(await screen.findByRole("menuitemcheckbox", { name: "#secret (private)" })).not.toBeChecked();
 	});
 
+	it("disconnects only the workspace asked for, and connecting one keeps the others", async () => {
+		const globex = { ...connection, teamId: "T2", teamName: "Globex" };
+		const user = userEvent.setup();
+		const both = { connection, connections: [connection, globex], canConnectMore: false };
+		cloud.client.getSlackConnection.mockResolvedValueOnce(both).mockReturnValue(new Promise(() => undefined));
+		cloud.client.listSlackBots.mockResolvedValue({ bots: [] });
+		cloud.client.disconnectSlack.mockResolvedValue(undefined);
+		show(<SlackSection orgId="org-1" orchestrator={{ name: "Aria", place: { projectId: "p1" } }} />);
+		await user.click(await screen.findByRole("button", { name: "Disconnect: Globex" }));
+		await user.click(screen.getByRole("button", { name: "Disconnect" }));
+		await waitFor(() => expect(screen.queryByText("Globex")).toBeNull());
+		expect(screen.getByText("Acme")).toBeInTheDocument();
+		expect(cloud.client.disconnectSlack).toHaveBeenCalledWith("org-1", "T2");
+
+		expect(withSlackConnection({ connection, connections: [connection] }, "T2", globex).connections).toEqual([connection, globex]);
+		expect(withSlackConnection(both, "T1", { ...connection, teamName: "Acme 2" })).toMatchObject({ connection: { teamName: "Acme 2" }, connections: [{ teamId: "T1" }, { teamId: "T2" }] });
+		expect(withSlackConnection({ connection }, "T2", globex)).toEqual({ connection: globex });
+	});
+
+	it("pauses and renames a bot in its own workspace, and offers neither on an older control plane", async () => {
+		const globex = { ...connection, teamId: "T2", teamName: "Globex" };
+		let bots: object[] = [aria];
+		const user = userEvent.setup();
+		cloud.client.getSlackConnection.mockResolvedValue({ connection, connections: [connection, globex] });
+		cloud.client.listSlackBots.mockImplementation(async () => ({ bots }));
+		cloud.client.listSlackBotChannels.mockResolvedValue({ channels: [] });
+		const page = <SlackSection orgId="org-1" orchestrator={{ name: "Aria", place: { projectId: "p1" } }} />;
+		const older = show(page);
+		await screen.findByRole("switch", { name: "Answer in channels" });
+		expect(screen.queryByRole("switch", { name: "Pause in Slack" })).toBeNull();
+		expect(screen.queryByRole("button", { name: /Name in Slack/ })).toBeNull();
+		older.unmount();
+
+		bots = [{ ...aria, teamId: "T2", paused: false, pausedThreads: 2, appMessages: false, reinstall: true }];
+		cloud.client.updateSlackBot.mockImplementation(async (_org, _place, rules) => ({ bot: (bots = [{ ...bots[0], pausedThreads: 0, ...rules }])[0] }));
+		cloud.client.reinstallSlackBot.mockImplementation(async (_org, _place, { name }) => ({ bot: (bots = [{ ...bots[0], name, reinstall: false }])[0] }));
+		show(page);
+		expect(await screen.findByText("Send it a message or mention it in Globex.")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Resume" }));
+		await waitFor(() => expect(screen.queryByText("Paused threads: 2")).toBeNull());
+		const pause = screen.getByRole("switch", { name: "Pause in Slack" });
+		await user.click(pause);
+		await waitFor(() => expect(pause).toBeEnabled());
+		expect(screen.getByText("Paused in Slack.")).toBeInTheDocument();
+		expect(cloud.client.updateSlackBot.mock.calls.map((call) => call[2])).toEqual([{ paused: false }, { paused: true }]);
+
+		await user.click(screen.getByRole("button", { name: /Name in Slack/ }));
+		await user.clear(screen.getByRole("textbox", { name: "Name in Slack" }));
+		await user.keyboard(" Nova {Enter}");
+		await waitFor(() => expect(cloud.client.reinstallSlackBot.mock.calls.map((call) => call[2])).toEqual([{ name: "Nova" }]));
+		expect(await screen.findByRole("button", { name: /Name in Slack/ })).toHaveTextContent("Nova");
+	});
+
 	it.each([[[]], [[aria]]])("says when this computer could not be read, with bots %j", async (bots) => {
 		computers.value = { loading: false, error: new Error("The daemon is not answering."), computer: () => undefined, orchestrators: [] };
 		cloud.client.getSlackConnection.mockResolvedValue({ connection });
@@ -198,7 +251,7 @@ describe("SlackSection", () => {
 		expect(screen.queryByRole("button", { name: "Remove: Mini" })).toBeNull();
 		await user.click(screen.getByRole("button", { name: "Settings: Mini" }));
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "b", hostId: "mini", section: "slack" });
-		expect(cloud.client.createSlackBot).toHaveBeenCalledWith("org-1", { projectId: "b", hostId: "h2" });
+		expect(cloud.client.createSlackBot).toHaveBeenCalledWith("org-1", { projectId: "b", hostId: "h2" }, "T1");
 
 		expect(screen.getByText(/It can't answer until its computer is linked again/)).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Remove: Gone" }));

@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
-import type { CloudCpSlackAuthorization, CloudCpSlackBotPlace } from "./cloud-cp";
+import type { CloudCpSlackAuthorization, CloudCpSlackBotPlace, CloudCpSlackConnection, CloudCpSlackConnectionResponse } from "./cloud-cp";
 import { CloudCpError } from "./cloud-cp";
 import { describeCloudError } from "./cloud-error-copy";
 
@@ -47,6 +47,19 @@ export function takeSlackAttempt(state: string): SlackAttempt | undefined {
 export const slackConnectionQueryKey = ({ baseUrl, userId, orgId }: SlackAttempt) => ["cloud-slack-connection", baseUrl, userId, orgId] as const;
 
 export const slackBotsQueryKey = ({ baseUrl, userId, orgId }: SlackAttempt) => ["cloud-slack-bots", baseUrl, userId, orgId] as const;
+
+/** Every workspace the person connected. An older control plane knows only one. */
+export const slackConnectionsOf = (known: CloudCpSlackConnectionResponse | undefined): CloudCpSlackConnection[] =>
+	known?.connections ?? (known?.connection ? [known.connection] : []);
+
+/** What is known once a workspace was connected (made) or disconnected, keeping the others. */
+export function withSlackConnection(known: CloudCpSlackConnectionResponse, teamId: string, made: CloudCpSlackConnection | null): CloudCpSlackConnectionResponse {
+	if (!known.connections) return { connection: made };
+	const at = known.connections.findIndex((one) => one.teamId === teamId);
+	const connections = known.connections.filter((one) => one.teamId !== teamId);
+	if (made) connections.splice(at < 0 ? connections.length : at, 0, made);
+	return { ...known, connection: connections[0] ?? null, connections };
+}
 
 /** Slack's page for a bot, which opens the person's direct messages with it. */
 export const slackBotPage = (appId: string, teamId: string) => `https://slack.com/app_redirect?${new URLSearchParams({ app: appId, team: teamId })}`;

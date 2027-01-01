@@ -102,6 +102,7 @@ export type SlackAuthorization = Schemas["SlackAuthorization"];
 export type ConnectSlackInput = Schemas["ConnectSlackInput"];
 export type SlackBot = Schemas["SlackBot"];
 export type UpdateSlackBotInput = Schemas["UpdateSlackBotInput"];
+export type ReinstallSlackBotInput = Schemas["ReinstallSlackBotInput"];
 export type SlackBotList = Schemas["SlackBotList"];
 export type SlackChannel = Schemas["SlackChannel"];
 export type SlackChannelList = Schemas["SlackChannelList"];
