@@ -4146,6 +4146,9 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 	c.notifyInterrupt()
 	if err := c.conv.Interrupt(ctx, turn); err != nil {
 		if errors.Is(err, ports.ErrChatNoActiveTurn) {
+			if errors.Is(err, ports.ErrChatTurnSettling) && c.awaitTurnSettled(ctx, turn) {
+				return nil
+			}
 			// Serialize durable settlement, memory cleanup, and queue promotion so
 			// a message arriving after Stop cannot slip between those steps.
 			c.sendMu.Lock()
@@ -4299,6 +4302,34 @@ func (c *Controller) awaitTurnAcknowledged(ctx context.Context, turn string) boo
 		case <-c.stopped:
 			return true
 		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// turnSettleWait bounds a Stop's wait for an ended turn's completion before it settles the turn itself.
+const turnSettleWait = 10 * time.Second
+
+// awaitTurnSettled waits for the turn's completion to be projected and acknowledged; callers must not hold sendMu.
+func (c *Controller) awaitTurnSettled(ctx context.Context, turn string) bool {
+	deadline := time.NewTimer(turnSettleWait)
+	defer deadline.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		c.mu.Lock()
+		pending := c.pendingTurnID
+		c.mu.Unlock()
+		if pending != turn {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return true
+		case <-c.stopped:
+			return true
+		case <-deadline.C:
+			return false
+		case <-ticker.C:
 		}
 	}
 }
