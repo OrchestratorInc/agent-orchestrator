@@ -228,7 +228,8 @@ describe("BotQuestionCard", () => {
 
 	it("ticks a picked (Recommended) option in place, with no row of its own", () => {
 		const recommended = { ...repo, oneOf: [{ const: "alpha", title: "alpha (Recommended)" }, { const: "landing", title: "ao-landing" }] };
-		render(<AnsweredQuestions activity={asked({ question_0: recommended })} content={{ question_0: "alpha" }} ending="Cancelled" />);
+		render(<AnsweredQuestions activity={asked({ question_0: recommended })} content={{ question_0: "alpha" }} ending="Cancelled" answeredFrom="Answered from #dev in Slack" />);
+		expect(screen.getByText("Answered from #dev in Slack")).toBeInTheDocument();
 		const rows = [...document.querySelectorAll("[data-history-question] .chat-question-option")];
 		expect(rows.map((row) => [row.firstElementChild?.textContent, row.hasAttribute("data-checked")])).toEqual([["alpha", true], ["ao-landing", false]]);
 		// One choice reads by its tint, and "Picked" for a screen reader: no box or tick.
