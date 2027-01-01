@@ -9,6 +9,7 @@ import path from "node:path";
 import type { BrowserWindow, Dialog, IpcMain, WebContents } from "electron";
 import { isInlineArtifactUrl } from "../shared/agent-page-url";
 import type { SlidePdfRequest } from "../shared/slide-pdf";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { chatImageFileName } from "./chat-image-ipc";
 
 const WIDTH = 1920;
@@ -109,7 +110,7 @@ async function printSlides(window: BrowserWindow, { page, slides }: SlidePdfRequ
 	contents.debugger.attach("1.3");
 	await contents.debugger.sendCommand("Emulation.setEmulatedMedia", { media: "screen", features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
 	const pages: unknown = await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD_ID, [{ code: layoutScript(slides) }]);
-	if (pages !== slides.length) throw new Error("The deck no longer has the slides to export.");
+	if (pages !== slides.length) throw new AoError("SLIDES_EXPORT_DECK_CHANGED", "The deck no longer has the slides to export.");
 	return contents.printToPDF({
 		printBackground: true,
 		preferCSSPageSize: true,
@@ -133,7 +134,7 @@ async function renderPdf(deps: SlidePdfDeps, request: SlidePdfRequest): Promise<
 		return await Promise.race([
 			printing,
 			new Promise<never>((_resolve, reject) => {
-				deadline = setTimeout(() => reject(new Error("The deck took too long to export.")), DEADLINE_MS);
+				deadline = setTimeout(() => reject(new AoError("SLIDES_EXPORT_TIMED_OUT", "The deck took too long to export.")), DEADLINE_MS);
 			}),
 		]);
 	} finally {
@@ -146,9 +147,9 @@ async function renderPdf(deps: SlidePdfDeps, request: SlidePdfRequest): Promise<
 /** Saves the slides where the person picks: true once saved, false when they cancel. */
 export function registerSlidePdfIpc(deps: SlidePdfDeps): void {
 	deps.ipcMain.handle("slides:exportPdf", async (event, input: unknown): Promise<boolean> => {
-		if (!deps.isTrustedSender(event.sender)) throw new Error("Untrusted slide export request.");
+		if (!deps.isTrustedSender(event.sender)) throw new AoError("SLIDES_EXPORT_UNTRUSTED", "Untrusted slide export request.");
 		const request = readRequest(input, deps.daemonPort());
-		if (!request) throw new Error("Invalid slide export request.");
+		if (!request) throw new AoError("SLIDES_EXPORT_INVALID_REQUEST", "Invalid slide export request.");
 		const { canceled, filePath } = await deps.dialog.showSaveDialog({
 			defaultPath: path.join(deps.downloadsDirectory(), chatImageFileName(`${request.name}.pdf`)),
 			filters: [{ name: "PDF", extensions: ["pdf"] }],

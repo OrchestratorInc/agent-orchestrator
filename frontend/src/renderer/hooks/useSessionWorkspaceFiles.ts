@@ -1000,7 +1000,7 @@ export function saveSessionArtifactFileNow({ content, expectedFileFingerprint, p
 	}).then(async (response) => {
 		const data: unknown = await response.json().catch(() => null);
 		if (!response.ok) throw apiErrorException(data, "Unable to save artifact");
-		if (!data) throw new Error("Unable to save artifact");
+		if (!data) throw new AoError("ARTIFACT_SAVE_EMPTY_RESPONSE", "Unable to save artifact");
 		return data as components["schemas"]["ArtifactFileResponse"];
 	});
 	return { saved, survives };
