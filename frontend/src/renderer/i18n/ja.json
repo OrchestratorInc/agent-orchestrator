@@ -2117,6 +2117,7 @@
 	"pr.comments.none": "まだコメントはありません。",
 	"pr.comments.linkedMissing": "リンク先のコメントはここに表示されていません。",
 	"pr.comments.openOnProvider": "GitHub で開く",
+	"pr.comments.suggestedChange": "変更の提案",
 	"pr.comments.reply": "返信",
 	"pr.comments.cancel": "キャンセル",
 	"pr.comments.comment": "コメント",

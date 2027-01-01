@@ -2117,6 +2117,7 @@
 	"pr.comments.none": "아직 댓글이 없습니다.",
 	"pr.comments.linkedMissing": "링크된 댓글이 여기에 표시되지 않습니다.",
 	"pr.comments.openOnProvider": "GitHub에서 열기",
+	"pr.comments.suggestedChange": "제안된 변경 사항",
 	"pr.comments.reply": "답글",
 	"pr.comments.cancel": "취소",
 	"pr.comments.comment": "댓글 달기",
