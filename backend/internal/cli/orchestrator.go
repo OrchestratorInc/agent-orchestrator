@@ -114,7 +114,7 @@ func newOrchestratorObjectiveRulesCommand(ctx *commandContext) *cobra.Command {
 				on := morningBrief == "on"
 				req.MorningBrief = &on
 			}
-			if req == (setObjectiveRulesRequest{}) {
+			if req == (setObjectiveRulesRequest{}) && !cmd.Flags().Changed("pr-watch-limit") {
 				return usageError{errors.New("usage: set --rules, --pr-watch or --morning-brief; an empty --rules clears the rules")}
 			}
 			var res projectResult
@@ -131,6 +131,9 @@ func newOrchestratorObjectiveRulesCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&rules, "rules", "", "The whole new rules text; an empty string clears them")
 	cmd.Flags().StringVar(&morningBrief, "morning-brief", "", "on adds a daily 9 am brief, off removes the objective brief")
 	cmd.Flags().StringVar(&prWatch, "pr-watch", "", "on attaches the PR watch tool, off removes it")
+	// Orchestrators started with an earlier prompt still pass it.
+	cmd.Flags().String("pr-watch-limit", "", "Ignored: any number of PRs can be watched")
+	_ = cmd.Flags().MarkHidden("pr-watch-limit")
 	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
