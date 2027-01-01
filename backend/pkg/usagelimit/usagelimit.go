@@ -19,8 +19,22 @@ type Limit struct {
 	ResetsAt *time.Time
 }
 
-// Reached titles a refusal recognized by its error name; the provider's own text follows a blank line.
-const Reached = "Usage limit reached"
+const openCodeLead = "Usage limit reached for "
+
+// Titles for OpenCode 2 refusals recognized by error name. Its own text follows a blank line.
+const (
+	OpenCodeFreeTier  = openCodeLead + "OpenCode's free tier"
+	OpenCodeGo        = openCodeLead + "OpenCode Go"
+	OpenCodeWorkspace = openCodeLead + "your OpenCode workspace"
+	OpenCodeModel     = openCodeLead + "this model"
+)
+
+// OutsidePlan reports a refusal by a limit the account's plan usage does not
+// cover, so neither the plan's reset time nor another account's room applies.
+func OutsidePlan(message string) bool {
+	title, _, _ := strings.Cut(message, "\n")
+	return title == OpenCodeFreeTier || title == OpenCodeWorkspace || title == OpenCodeModel
+}
 
 var claudePrefixes = []string{
 	"You've hit your",
@@ -191,8 +205,8 @@ func StripErrorWrapper(text string) string {
 // counted without its text: credits, plan, weekly, daily, session, model or usage.
 func Kind(message string) string {
 	// The advice after the first sentence names other limits and models.
-	if detail, ok := strings.CutPrefix(message, Reached+"\n\n"); ok {
-		message, _, _ = strings.Cut(detail, ". ")
+	if strings.HasPrefix(message, openCodeLead) {
+		message, _, _ = strings.Cut(message, ". ")
 	}
 	m := strings.ToLower(message)
 	switch {

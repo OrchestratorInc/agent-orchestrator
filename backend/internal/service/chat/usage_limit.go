@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 // ErrUsageLimitAutoResumeInvalid rejects a source that cannot safely resume.
@@ -329,6 +330,9 @@ func usageLimitResetAt(limits domain.AgentAccountLimits, provider domain.AgentAc
 }
 
 func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.ConversationTurn, expectedAccount string) error {
+	if usagelimit.OutsidePlan(source.ErrorMessage) {
+		return nil
+	}
 	s.mu.RLock()
 	accounts := s.usageLimitAccounts
 	s.mu.RUnlock()

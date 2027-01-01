@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 func TestMain(m *testing.M) {
@@ -761,10 +762,12 @@ func TestPromptErrorFailureReadsOpenCodeUsageLimits(t *testing.T) {
 		return promptErrorFailure(&acpsdk.RequestError{Code: -32603, Message: "Internal error: Reworded by a later OpenCode.",
 			Data: map[string]any{"providerData": map[string]any{"service": "session", "errorName": name}}}, false)
 	}
-	for _, name := range []string{"provider.free-limit", "provider.go-active", "provider.go-limit", "provider.budget-limit", "provider.model-budget-limit"} {
+	for name, outsidePlan := range map[string]bool{"provider.free-limit": true, "provider.go-active": true, "provider.go-limit": false, "provider.budget-limit": true, "provider.model-budget-limit": true} {
 		got := failure(name)
 		if got == nil || domain.ParseConversationUsageLimit(got.Error(), nil) == nil || !strings.Contains(got.Error(), "Reworded by a later OpenCode.") {
 			t.Errorf("%s = %v, want a usage limit that keeps OpenCode's text", name, got)
+		} else if usagelimit.OutsidePlan(got.Error()) != outsidePlan {
+			t.Errorf("%s outside the Go plan = %v, want %v", name, !outsidePlan, outsidePlan)
 		}
 	}
 	for _, name := range []string{"provider.transport", "provider.rate-limit", ""} {

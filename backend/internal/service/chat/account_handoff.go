@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 // AccountHandoffEvent is the thread note event of an automatic usage-limit account move.
@@ -226,7 +227,7 @@ func (s *Service) claimAccountHandoffs(ctx context.Context, store accountHandoff
 		s.handoffMu.Lock()
 		_, seen := s.handoffs[turn.ID]
 		s.handoffMu.Unlock()
-		if seen {
+		if seen || usagelimit.OutsidePlan(turn.ErrorMessage) {
 			continue
 		}
 		record, found, err := s.sessions.GetSession(ctx, turn.HandledBySessionID)
