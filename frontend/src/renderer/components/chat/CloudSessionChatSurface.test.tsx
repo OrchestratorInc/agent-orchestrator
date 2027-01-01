@@ -1080,6 +1080,8 @@ describe("CloudSessionChatSurface", () => {
 			clientMessageId: "pending", kind: "message", payload: { text: "Just sent" }, createdAt: session.updatedAt,
 		}));
 		await waitFor(() => expect(snapshot().items).toMatchObject([{ text: "Old prompt" }, { text: "Old answer" }, { text: "Just sent" }]));
+		expect(snapshot().items[2].sequence).toBeGreaterThan(snapshot().items[1].sequence);
+		expect(snapshot().turns.at(-1).anchorSequence).toBe(snapshot().items[2].sequence);
 		await act(async () => settleCloudSend(client, "org-1", session.id, "pending"));
 		await waitFor(() => expect(snapshot().items).toHaveLength(2));
 		await act(async () => answer({ ...page, events: [{ ...events[0]!, payload: { turnId: "turn-1", text: "Edited" } }] }));

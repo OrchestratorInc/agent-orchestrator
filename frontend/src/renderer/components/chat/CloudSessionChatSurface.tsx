@@ -2620,8 +2620,12 @@ export function CloudSessionChatSurface({
 		const pending = shownSnapshot.items.filter(item => item.kind === "message" && item.turnId && log.sentIds.has(item.turnId)
 			&& !saved.items.some(previous => previous.id === item.id || previous.turnId === item.turnId));
 		if (!pending.length) return saved;
-		const turns = shownSnapshot.turns.filter(turn => pending.some(item => item.turnId === turn.id));
-		return { ...saved, items: [...saved.items, ...pending], turns: [...saved.turns, ...turns] };
+		const appended = pending.map((item, index) => ({ ...item, sequence: saved.latestSequence + (index + 1) / 1000 }));
+		const turns = shownSnapshot.turns.flatMap(turn => {
+			const first = appended.find(item => item.turnId === turn.id);
+			return first ? [{ ...turn, anchorSequence: first.sequence }] : [];
+		});
+		return { ...saved, items: [...saved.items, ...appended], turns: [...saved.turns, ...turns] };
 	}, [saved, shownSnapshot, sends, log.sentIds]);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
 	const failedLogin = latestFailedTurn && ownLogin && ready
