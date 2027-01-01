@@ -607,6 +607,9 @@ describe("Cloud project settings", () => {
 		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
 		const instructions = await screen.findByRole("textbox", { name: "Your instructions" });
+		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await screen.findByText(/^Saved/);
 		await userEvent.type(instructions, "Be brief.");
 		await userEvent.click(screen.getByRole("button", { name: "Agents" }));
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
@@ -615,10 +618,11 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(instructions).toBeDisabled());
 		await act(async () => fail());
 		await screen.findByText("forbidden");
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
 		await userEvent.click(screen.getByRole("button", { name: "Discard" }));
 		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "!");
 		await userEvent.click(screen.getByText("Orchestrator settings"));
-		await waitFor(() => expect(project.identity!.objective).toBe("Keep CI green.!"));
+		await waitFor(() => expect(project.identity!.objective).toBe("Keep CI green.!!"));
 		await screen.findByText(/^Saved/);
 		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
 	});
