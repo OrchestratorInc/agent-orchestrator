@@ -1,6 +1,7 @@
 import { Button, Form, HStack, Label, ProgressView, Section, Spacer, Text } from "@expo/ui/swift-ui";
 import { accessibilityIdentifier, foregroundStyle, listRowBackground, scrollContentBackground, tint } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet, View } from "react-native";
+import { controlsRowTypeSize } from "./model-controls.ios";
 import { ScreenHost } from "./native-host";
 import { NO_REVIEWERS, type ReviewerChoiceSheetProps } from "./reviewer-choice-sheet.types";
 import { ReviewerPicker } from "./reviewer-picker.ios";
@@ -18,7 +19,7 @@ export function ReviewerChoiceSheet({ alert, reviewer, loading, useDefault }: Re
 	return (
 		<View style={styles.fill}>
 			<ScreenHost style={styles.fill} colorScheme={scheme}>
-				<Form modifiers={[scrollContentBackground("hidden")]}>
+				<Form modifiers={[scrollContentBackground("hidden"), controlsRowTypeSize()]}>
 					{alert ? <Section><Label title={alert} systemImage={symbols.warning.ios} modifiers={[appFont("subheadline"), foregroundStyle(t.red), row]} /></Section> : null}
 					{reviewer ? <Section><ReviewerPicker {...reviewer} /></Section>
 						: loading ? <Section><HStack modifiers={[row]}><Text modifiers={[appFont("body")]}>Reviewer</Text><Spacer /><ProgressView /></HStack></Section>
