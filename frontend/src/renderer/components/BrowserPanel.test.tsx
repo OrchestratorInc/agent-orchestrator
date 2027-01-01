@@ -2382,6 +2382,54 @@ describe("BrowserPanel", () => {
 		},
 	);
 
+	it("uses the second submission's attachment offering while the first is sending", async () => {
+		let finish!: () => void;
+		const sendSessionMessage = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; })).mockResolvedValue({});
+		uploadCloudAttachment.mockReset().mockResolvedValue({ id: "screenshot", fileName: "capture.png" });
+		const hook = renderHook(({ attachments }) => useBrowserAnnotationQueue({
+			sessionId: "offering", navUrl: "https://agent.example/",
+			cloud: { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "first", orgId: "org-1", attachments },
+		}), { initialProps: { attachments: false } });
+		act(() => hook.result.current.enqueue(annotationPayload("First")));
+		hook.rerender({ attachments: true });
+		act(() => hook.result.current.enqueue({ ...annotationPayload("Second"), snapshot: { mimeType: "image/png", data: "cG5n" } }));
+		hook.rerender({ attachments: false });
+		act(() => finish());
+		await waitFor(() => expect(hook.result.current.status).toBe("sent"));
+		expect(sendSessionMessage.mock.calls[1][2]).toMatchObject({ attachmentIds: ["screenshot"], text: expect.stringContaining("capture.png") });
+	});
+
+	it("resolves a queued remote preview even when preview settings change before Retry", async () => {
+		const viewed = `https://ao-preview-${"a".repeat(32)}.localhost:4321/second`;
+		const mapped = "http://localhost:5173/second";
+		const resolve = vi.spyOn(aoBridge.remotes, "resolvePreviewUrl").mockImplementation(async (_, __, url) => url === viewed ? mapped : url);
+		let finish!: () => void;
+		postMock.mockImplementationOnce(() => new Promise(done => { finish = () => done({ data: {} }); }))
+			.mockResolvedValueOnce({ error: { message: "Away" } }).mockResolvedValue({ data: {} });
+		try {
+			const hook = renderHook(({ sourcePreviewUrl }) => useBrowserAnnotationQueue({
+				hostId: "host-1", sessionId: "preview", sourcePreviewUrl,
+			}), { initialProps: { sourcePreviewUrl: "" } });
+			act(() => hook.result.current.enqueue(annotationPayload("First")));
+			await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
+			hook.rerender({ sourcePreviewUrl: mapped });
+			const next = annotationPayload("Second");
+			next.session.page.url = viewed;
+			act(() => hook.result.current.enqueue(next));
+			act(() => finish());
+			await waitFor(() => expect(hook.result.current.status).toBe("error"));
+			hook.rerender({ sourcePreviewUrl: "" });
+			act(() => hook.result.current.retryQueued());
+			await waitFor(() => expect(hook.result.current.status).toBe("sent"));
+			for (const [, request] of postMock.mock.calls.slice(1)) {
+				expect(request.body.message).toContain(mapped);
+				expect(request.body.message).not.toContain(viewed);
+			}
+		} finally {
+			resolve.mockRestore();
+		}
+	});
+
 	it("keeps queued work and a late failure after the originating tab and route close", async () => {
 		let failPart!: (error: Error) => void;
 		const sendSessionMessage = vi.fn().mockResolvedValueOnce({})

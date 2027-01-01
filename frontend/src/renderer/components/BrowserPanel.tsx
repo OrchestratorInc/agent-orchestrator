@@ -220,7 +220,14 @@ export type BrowserAnnotationQueueModel = {
 	retryQueued: () => void;
 };
 
-type AnnotationWork = { payload: BrowserAnnotationSubmitPayload; delivery: AnnotationDelivery; discarded?: boolean };
+type AnnotationWork = {
+	payload: BrowserAnnotationSubmitPayload;
+	delivery: AnnotationDelivery;
+	sessionId: string;
+	hostId?: string;
+	cloud?: CloudAnnotationTarget;
+	discarded?: boolean;
+};
 type QueueState = Pick<BrowserAnnotationQueueModel, "status" | "error" | "queuedCount">;
 
 // A native draft and submitted work have independent lifetimes. Closing a tab
@@ -293,7 +300,6 @@ export function useBrowserAnnotationQueue({
 	sessionId,
 	hostId,
 	cloud,
-	sourcePreviewUrl,
 }: {
 	sessionId?: string;
 	hostId?: string;
@@ -307,13 +313,13 @@ export function useBrowserAnnotationQueue({
 	const deliveriesRef = useRef(new Map<string, AnnotationDelivery>());
 
 	const drainAnnotationQueue = useCallback(() => {
-		if (queue.active || !sessionId) return;
+		if (queue.active) return;
 		const work = queue.waiting.shift();
 		if (!work) return;
 		queue.active = work;
-		const { payload, delivery } = work;
-		const sendSessionId = sessionId;
-		const cloudTarget = cloud;
+		// The preceding send may have started before this batch's offering
+		// loaded. Use the submitting account's client and settings throughout.
+		const { payload, delivery, sessionId: sendSessionId, hostId, cloud: cloudTarget } = work;
 		const client = clientForSessionHost(hostId);
 		const previousTurn = delivery.turn;
 		let endTurn = (): void => undefined;
@@ -358,7 +364,9 @@ export function useBrowserAnnotationQueue({
 						screenshotPaths = staged.data.paths;
 					}
 					let sendPayload = payload;
-					if (hostId && sourcePreviewUrl) {
+					// Preview metadata can disappear before Retry. The host resolves
+					// its own URLs, passes ordinary URLs through and rejects other previews.
+					if (hostId) {
 						let pageUrl = "";
 						try {
 							pageUrl = await aoBridge.remotes.resolvePreviewUrl(hostId, sendSessionId, payload.session.page.url);
@@ -423,13 +431,14 @@ export function useBrowserAnnotationQueue({
 				else queue.refresh(sent);
 			}
 		})();
-	}, [cloud, hostId, queue, sessionId, sourcePreviewUrl]);
+	}, [queue]);
 
 	const beginPicking = useCallback(() => queue.show("picking"), [queue]);
 	const cancelPicking = useCallback(() => queue.refresh(), [queue]);
 	const failPicking = useCallback((message: string) => queue.show("error", message), [queue]);
 
 	const enqueue = useCallback((payload: BrowserAnnotationSubmitPayload) => {
+		if (!sessionId) return;
 		let deliveries = deliveriesRef.current;
 		if (payload.deliveryId) {
 			deliveries = nativeDeliveries.get(payload.deliveryId) ?? new Map<string, AnnotationDelivery>();
@@ -440,10 +449,10 @@ export function useBrowserAnnotationQueue({
 		const different = (work: AnnotationWork) => !sameDraft(payload, work.payload);
 		queue.failed = queue.failed.filter(different);
 		queue.waiting = queue.waiting.filter(different);
-		queue.waiting.push({ payload, delivery });
+		queue.waiting.push({ payload, delivery, sessionId, hostId, cloud });
 		queue.show("queued");
 		drainAnnotationQueue();
-	}, [drainAnnotationQueue, queue, scope]);
+	}, [cloud, drainAnnotationQueue, hostId, queue, scope, sessionId]);
 
 	const retryQueued = useCallback(() => {
 		const failed = queue.failed.shift();
