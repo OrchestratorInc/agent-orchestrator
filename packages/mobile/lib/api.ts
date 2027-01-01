@@ -10,11 +10,12 @@ import { AoError } from "../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, normalizeServerHost, type ServerConfig } from "./config";
 import type { DesktopTelemetryIdentity } from "./telemetry/telemetry";
 import { cachedInstallId, getInstallId } from "./installId";
+import { sameServerConfig } from "./sameConfig";
 import { apiOperation } from "./apiOperation";
 import { captureMobileApiError, httpCategory } from "./sentry";
 import { reportRequestTimed, requestStartedIn, transportOf } from "./telemetry/uiUsageRegistry";
 import { noteRequestAnswered } from "./answeredRequests";
-import { UnreachableError } from "./connectionError";
+import { isSessionGone, shouldKeepPolling, UnreachableError } from "./connectionError";
 import type { AttentionLevel } from "./theme";
 import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
@@ -274,7 +275,7 @@ export const ARCHIVE_PAGE_SIZE = 50;
 // Machines whose daemon answered the live-only poll without an archive summary.
 // They predate paging, so they are polled for the full list as before. Checked
 // again now and then, so a daemon upgraded under a running app is picked up.
-const legacyArchiveHosts = new Map<string, number>();
+const legacyArchiveHosts = new Map<string, number | symbol>();
 const LEGACY_ARCHIVE_RECHECK_MS = 15 * 60_000;
 
 /** Forget which machines answered like an older daemon. For tests. */
@@ -620,6 +621,10 @@ export class ApiError extends Error {
 	}
 }
 
+function abortError(): Error {
+	return Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+}
+
 /** A request's place in its host's lane (requestLanes.ts); see req. */
 export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload"; whileHostAnswers?: boolean };
 
@@ -630,12 +635,11 @@ export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload
 // with images): it goes out at once, counted so the native stack is not asked
 // for more than it runs, but never holding a slot reads need (requestLanes.ts).
 // `whileHostAnswers` gives up on it once the machine stops answering.
-async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: RequestLaneOptions): Promise<Response> {
+async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: RequestLaneOptions & { ifNoneMatch?: string }): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
 	// the call for the OS TCP timeout (~75-120s), or forever on Android, freezing
 	// Kill/send and the poll. lib/request.ts bounds it and honours init.signal.
-	const abortError = () => Object.assign(new Error("Request cancelled"), { name: "AbortError" });
 	if (init?.signal?.aborted) throw abortError();
 	// The request's one signal: the caller leaving, or (whileHostAnswers) losing
 	// the machine, which ends the request the way its timeout would: unreachable.
@@ -665,6 +669,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 				"Content-Type": "application/json",
 				...(installId ? { "X-AO-Install-Id": installId } : {}),
 				...(init?.headers ?? {}),
+				...(options?.ifNoneMatch ? { "If-None-Match": options.ifNoneMatch } : {}),
 			},
 		}, async (response) => {
 			received = response;
@@ -699,8 +704,9 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 	const res = received!;
 	// Once per answered request, by the kind of connection it went over. Timeouts
 	// and network failures were reported above; a cancelled request never is.
-	reportRequestTimed(headersMs, transportOf(cfg.endpointKind), res.ok, startedIn);
-	if (!res.ok) {
+	const ok = res.ok || (res.status === 304 && !!options?.ifNoneMatch);
+	reportRequestTimed(headersMs, transportOf(cfg.endpointKind), ok, startedIn);
+	if (!ok) {
 		// The daemon returns a locked JSON envelope: { error, code, message, requestId }.
 		let detail = "";
 		let code: string | undefined;
@@ -788,6 +794,75 @@ async function refreshOrchestratorMode(cfg: ServerConfig): Promise<void> {
 	}
 }
 
+type WorkerPage = { sessions: DashboardSession[]; archive: ArchiveSummary | null };
+type WorkerPoll = { config: ServerConfig; latest: symbol; cached?: { etag: string; page: WorkerPage; installId: string | null } };
+const workerPolls = new WeakMap<ServerConfig, WorkerPoll>();
+
+function workerETag(response: Response): string | null {
+	const tag = response.headers.get("ETag");
+	if (!tag || !/^(?:W\/)?"[!#-~]*"$/.test(tag)) return null;
+	return response.headers.get("Cache-Control")?.split(",").some((rule) => rule.trim().toLowerCase() === "no-store") ? null : tag;
+}
+
+async function getWorkerPage(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<WorkerPage> {
+	if (init?.signal?.aborted) throw abortError();
+	// The poll asks for live workers only, with the archive's size: the archive is
+	// most of a long-running machine's sessions, and over a tunnel the poll runs
+	// every two seconds. A daemon that predates paging leaves the summary out;
+	// that machine is then polled for everything, as before.
+	const hostKey = archiveHostKey(cfg);
+	const legacySince = legacyArchiveHosts.get(hostKey);
+	const tryPaged = typeof legacySince !== "number" || Date.now() - legacySince > LEGACY_ARCHIVE_RECHECK_MS;
+	const path = tryPaged ? `${API}/sessions?active=true&kind=worker` : `${API}/sessions`;
+	const latest = Symbol();
+	const previous = workerPolls.get(cfg);
+	const poll: WorkerPoll = previous && sameServerConfig(previous.config, cfg) ? previous : { config: { ...cfg }, latest };
+	const installId = cachedInstallId();
+	const cached = tryPaged && poll.cached?.installId === installId ? poll.cached : undefined;
+	poll.latest = latest;
+	workerPolls.set(cfg, poll);
+	if (tryPaged) legacyArchiveHosts.set(hostKey, latest);
+	const assertAuthorized = () => {
+		if (workerPolls.get(cfg) !== poll || !sameServerConfig(poll.config, cfg) || init?.signal?.aborted) throw abortError();
+	};
+	try {
+		let response = await req(cfg, path, init, undefined, { ifNoneMatch: cached?.etag });
+		if (cached && response.status === 304) {
+			assertAuthorized();
+			if (workerETag(response)?.replace(/^W\//, "") === cached.etag.replace(/^W\//, "")) return cached.page;
+			response = await req(cfg, path, init);
+		}
+		let data = await response.json();
+		assertAuthorized();
+		const archive = tryPaged ? wireArchiveSummary(data?.archived) : null;
+		if (tryPaged && !archive) {
+			if (legacyArchiveHosts.get(hostKey) === latest) legacyArchiveHosts.set(hostKey, Date.now());
+			// A daemon older still ignores `active` and has already sent everything,
+			// archived rows included; only one that filtered must be asked again.
+			const ignoredFilter = Array.isArray(data?.sessions) && data.sessions.some((s: WireSession) => s.isTerminated);
+			if (!ignoredFilter) {
+				data = await (await req(cfg, `${API}/sessions`, init)).json();
+				assertAuthorized();
+			}
+		}
+		const raw: WireSession[] = Array.isArray(data?.sessions) ? data.sessions : [];
+		const page = { sessions: raw.filter((s) => s.kind !== "orchestrator").map(mapSession), archive };
+		if (poll.latest === latest) {
+			const etag = archive && response.status === 200 ? workerETag(response) : null;
+			poll.cached = etag && Array.isArray(data?.sessions) ? { etag, page, installId } : undefined;
+		}
+		return page;
+	} catch (error) {
+		if (poll.latest === latest && workerPolls.get(cfg) === poll) {
+			poll.cached = undefined;
+			if (error instanceof ApiError && (!shouldKeepPolling(error.status) || error.status === 421 || isSessionGone(error.status))) workerPolls.delete(cfg);
+		}
+		throw error;
+	} finally {
+		if (legacyArchiveHosts.get(hostKey) === latest) legacyArchiveHosts.delete(hostKey);
+	}
+}
+
 export async function getSessions(cfg: ServerConfig, _projectId?: string, init?: Pick<RequestInit, "signal">): Promise<SessionsResponse> {
 	// The daemon exposes sessions and orchestrators as two lists. Fetch both,
 	// keep worker sessions for the board, and map orchestrators for their screen.
@@ -799,30 +874,7 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 	// ticks and make the user's next action, typically scanning a fresh pairing
 	// code, fail with 429 before the new password was ever checked. Probing first
 	// caps a bad-credential tick at a single failed attempt.
-	//
-	// The poll asks for live workers only, with the archive's size: the archive is
-	// most of a long-running machine's sessions, and over a tunnel the poll runs
-	// every two seconds. A daemon that predates paging leaves the summary out;
-	// that machine is then polled for everything, as before.
-	const hostKey = archiveHostKey(cfg);
-	const legacySince = legacyArchiveHosts.get(hostKey);
-	const tryPaged = legacySince === undefined || Date.now() - legacySince > LEGACY_ARCHIVE_RECHECK_MS;
-	let sessRes = await req(cfg, tryPaged ? `${API}/sessions?active=true&kind=worker` : `${API}/sessions`, init);
-	let sessData = await sessRes.json();
-	let archive = tryPaged ? wireArchiveSummary(sessData?.archived) : null;
-	if (tryPaged) {
-		if (archive) legacyArchiveHosts.delete(hostKey);
-		else {
-			legacyArchiveHosts.set(hostKey, Date.now());
-			// A daemon older still ignores `active` and has already sent everything,
-			// archived rows included; only one that filtered must be asked again.
-			const ignoredFilter = Array.isArray(sessData?.sessions) && sessData.sessions.some((s: WireSession) => s.isTerminated);
-			if (!ignoredFilter) {
-				sessRes = await req(cfg, `${API}/sessions`, init);
-				sessData = await sessRes.json();
-			}
-		}
-	}
+	const { sessions, archive } = await getWorkerPage(cfg, init);
 	// A failed /projects is reported as null rather than [] so a caller can tell
 	// "this daemon has no projects" from "we could not ask". It stays caught: an
 	// older daemon, or one blip on that one route, must not knock the board
@@ -836,10 +888,7 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 	const nameOf = new Map((projects ?? []).map((p) => [p.id, p.name]));
 	const identityOf = new Map((projects ?? []).flatMap((p) => (p.identity ? [[p.id, p.identity] as const] : [])));
 
-	const rawSessions: WireSession[] = Array.isArray(sessData?.sessions) ? sessData.sessions : [];
 	const rawOrchestrators: WireSession[] = Array.isArray(orchData?.sessions) ? orchData.sessions : [];
-
-	const sessions = rawSessions.filter((s) => s.kind !== "orchestrator").map(mapSession);
 
 	// The daemon returns EVERY orchestrator session per project (one per past
 	// kill/respawn), so pick a single one per project - preferring the live
