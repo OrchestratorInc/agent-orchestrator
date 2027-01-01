@@ -59,6 +59,7 @@ const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock,
       installSessionReviewerHarness: vi.fn(),
       listChatEvents: vi.fn(),
       listSessionPullRequests: vi.fn(),
+      getPullRequestDetails: vi.fn(),
       listUserAgentModels: vi.fn(),
       listUserProviderConnections: vi.fn(),
       mergePullRequest: vi.fn(),
@@ -382,6 +383,7 @@ beforeEach(() => {
   cloudCpMock.inspectSessionReviewerHarnesses.mockReset();
   cloudCpMock.installSessionReviewerHarness.mockReset();
   cloudCpMock.listSessionPullRequests.mockReset();
+  cloudCpMock.getPullRequestDetails.mockReset();
   cloudCpMock.mergePullRequest.mockReset();
   cloudCpMock.sendSessionMessage.mockReset();
   cloudCpMock.sendSessionReviewToWorker.mockReset();
@@ -7793,6 +7795,37 @@ describe("SessionInspector Cloud Desktop flag", () => {
 });
 
 describe("SessionInspector Cloud reviews", () => {
+  it("distinguishes a pending Cloud review block from failed details and retries only on request", async () => {
+    const listed = prSummary(7, "open");
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({
+      sessionId: "sess-1",
+      pullRequests: [listedCloudPR({ ...listed, url: listed.htmlUrl!, repository: listed.repo })],
+    });
+    const pending = Promise.withResolvers<never>();
+    cloudCpMock.getPullRequestDetails.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
+      detailsObservedAt: "2026-06-15T12:01:00Z", checks: [], threads: [], conversation: [], commits: [], requestedReviewers: [], labels: [],
+    });
+    renderWithQuery(
+      <SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />,
+      undefined,
+      (client) => client.setQueryData(["cloud-me", "https://cloud.example.test", undefined], {
+        user: { id: "reader" },
+        organizations: [{ id: "org-1", offering: { features: ["pull-request-actions"] } }],
+      }),
+    );
+    await openPanel("reviews");
+    const block = within(await screen.findByTestId("review-pr-block"));
+    expect(await block.findByText(/Loading reviews/)).toBeInTheDocument();
+    expect(block.queryByText(/Couldn't load/)).not.toBeInTheDocument();
+    pending.reject(new Error("unavailable"));
+    expect(await block.findByText(/Couldn't load this PR's details/)).toBeInTheDocument();
+    expect(block.queryByText(/No comments yet/)).not.toBeInTheDocument();
+    expect(block.getByText("Open on GitHub")).toBeInTheDocument();
+    expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledTimes(1);
+    await userEvent.click(block.getByRole("button", { name: "Retry" }));
+    expect(await block.findByText(/No comments yet/)).toBeInTheDocument();
+    expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledTimes(2);
+  });
   beforeEach(() => {
     cloudCpMockState.enabled = true;
     cloudCpMock.listChatEvents.mockReset();

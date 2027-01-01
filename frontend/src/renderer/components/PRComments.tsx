@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, MoreHorizontal, Reply } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { cloudPRDetailsRecovery } from "../hooks/useCloudPRDetails";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { usePRCommentWrites } from "../hooks/usePRCommentWrites";
@@ -25,6 +26,26 @@ import { Pressable } from "./ui/pressable";
 type Thread = NonNullable<SessionPRSummary["threads"]>[number];
 type Comment = Thread["comments"][number];
 type Review = NonNullable<SessionPRSummary["review"]["reviews"]>[number];
+
+export function CloudDetailsNotice({ read, pr }: { read: ReturnType<typeof cloudPRDetailsRecovery>; pr: SessionPRSummary }) {
+	const { t, i18n } = useTranslation();
+	const labels = new Map([
+		["reviews", t("inspector.reviewTab")], ["threads", t("pr.details.threads")], ["conversation", t("pr.tab.comments")],
+		["checks", t("pr.tab.checks")], ["requestedReviewers", t("pr.tab.reviewers")], ["labels", t("pr.labels")], ["commits", t("files.commits")],
+	]);
+	const sections = (pr.unavailableSections ?? []).flatMap((key) => labels.get(key) ?? []);
+	const message = read.githubLimited ? t("pr.details.githubLimit")
+		: sections.length ? t("pr.details.partial", { sections: new Intl.ListFormat(i18n.language).format(sections) })
+			: t("pr.description.unavailable");
+	const time = read.retryAt && read.retryAt > Date.now() ? new Date(read.retryAt).toLocaleTimeString(i18n.language) : undefined;
+	return (
+		<div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-3 text-control text-muted-foreground" role="alert">
+			<span>{message}{time ? ` ${t("pr.details.retryAfter", { time })}` : null}</span>
+			<Button loading={read.retrying} loadingLabel={t("chat.startup.retrying")} onClick={read.retry} size="sm" variant="secondary">{t("inspector.review.retry")}</Button>
+			<ProductExternalLink className="underline underline-offset-2" href={prBrowserUrl(pr)}>{t("pr.comments.openOnProvider")}</ProductExternalLink>
+		</div>
+	);
+}
 
 export function prCommentsIncomplete(pr: SessionPRSummary): boolean {
 	return pr.unavailableSections?.some((key) => key === "threads" || key === "reviews" || key === "conversation") ?? false;

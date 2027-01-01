@@ -38,7 +38,60 @@ const details: CloudCpPullRequestDetails = {
 const cloudSession = { id: "s-1", cloud: { orgId: "org-1" } } as unknown as WorkspaceSession;
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
 
+async function retryDetails(result: { current: ReturnType<typeof useCloudPRDetails> }, response: CloudCpPullRequestDetails | CloudCpError) {
+	const pending = Promise.withResolvers<CloudCpPullRequestDetails>();
+	cloudCp.getPullRequestDetails.mockReturnValueOnce(pending.promise);
+	act(() => result.current.retry());
+	await waitFor(() => expect(result.current.retrying).toBe(true));
+	if (response instanceof Error) pending.reject(response);
+	else pending.resolve(response);
+	await waitFor(() => expect(result.current.retrying).toBe(false));
+}
+
 describe("useCloudPRDetails", () => {
+	it.each(["reviews", "checks"] as const)("keeps the last verified %s time across an unavailable read", async (section) => {
+		const response = (second: number, sectionSecond: number, unavailableSections: string[]): CloudCpPullRequestDetails => {
+			const at = `2026-12-01T00:00:0${second}Z`;
+			const sectionAt = `2026-12-01T00:00:0${sectionSecond}Z`;
+			return {
+				...details, detailsObservedAt: at, unavailableSections,
+				summary: {
+					...live, observedAt: at, updatedAt: at,
+					review: { ...live.review, decision: second === 2 ? "changes_requested" : "approved" },
+					ciObservedAt: section === "checks" ? sectionAt : at,
+					reviewObservedAt: section === "reviews" ? sectionAt : at,
+				},
+			};
+		};
+		const first = response(2, 2, ["threads"]);
+		const partial = response(3, 1, [section]);
+		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce(first);
+		const { result } = renderHook(() => useCloudPRDetails(pr, cloudSession), { wrapper });
+		await waitFor(() => expect(result.current.pr?.detailsObservedAt).toBe(first.detailsObservedAt));
+		await retryDetails(result, partial);
+		expect(result.current.pr?.detailsObservedAt).toBe(partial.detailsObservedAt);
+		await retryDetails(result, response(4, 1, []));
+		expect(result.current.pr).toMatchObject({
+			detailsObservedAt: partial.detailsObservedAt, unavailableSections: [section], mergeability: { state: "unknown" },
+		});
+		await retryDetails(result, response(4, 2, []));
+		expect(result.current.pr?.mergeability.state).toBe("mergeable");
+	});
+
+	it.each(["none", "github"] as const)("keeps the %s merge restriction when a failure precedes a response without permissions", async (via) => {
+		const mergeAccess = { permission: "unknown", via } as const;
+		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce({
+			...details, summary: { ...live, mergeAccess }, unavailableSections: ["threads"],
+		});
+		const { result } = renderHook(() => useCloudPRDetails(pr, cloudSession), { wrapper });
+		await waitFor(() => expect(result.current.pr?.mergeAccess).toEqual(mergeAccess));
+		await retryDetails(result, new CloudCpError("denied", { status: 403 }));
+		expect(result.current.pr?.description).toBeUndefined();
+		await retryDetails(result, { ...details, summary: live, detailsObservedAt: "2026-12-01T00:00:02Z" });
+		expect(result.current.pr?.description).toBe(details.description);
+		expect(result.current.pr?.mergeAccess).toEqual(mergeAccess);
+	});
+
 	it("gives the PR the details the control plane read, in local AO's fields", async () => {
 		cloudCp.getPullRequestDetails.mockResolvedValue(details);
 		const { result } = renderHook(() => useCloudPRDetails(pr, cloudSession), { wrapper });
@@ -99,29 +152,20 @@ describe("useCloudPRDetails", () => {
 		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce(partial);
 		const { result, rerender } = renderHook((session) => useCloudPRDetails(pr, session), { wrapper, initialProps: cloudSession });
 		await waitFor(() => expect(result.current.pr?.headSha).toBe("def"));
-		const retry = async (response: CloudCpPullRequestDetails | CloudCpError) => {
-			const pending = Promise.withResolvers<CloudCpPullRequestDetails>();
-			cloudCp.getPullRequestDetails.mockReturnValueOnce(pending.promise);
-			act(() => result.current.retry());
-			await waitFor(() => expect(result.current.retrying).toBe(true));
-			if (response instanceof Error) pending.reject(response);
-			else pending.resolve(response);
-			await waitFor(() => expect(result.current.retrying).toBe(false));
-		};
 		for (const response of [read("abc", 1), read("abc", 2), read("def", 1), { ...read("abc", 1), detailsObservedAt: read("abc", 3).detailsObservedAt }]) {
-			await retry(response);
+			await retryDetails(result, response);
 			expect(result.current.pr).toMatchObject({
 				headSha: "def", description: "Head def", mergeAccess: { via: "none" }, mergeability: { state: "unknown" }, unavailableSections: partial.unavailableSections,
 			});
 		}
-		await retry(new CloudCpError("denied", { status: 403 }));
+		await retryDetails(result, new CloudCpError("denied", { status: 403 }));
 		expect(result.current.failed).toBe(true);
 		expect(result.current.pr?.description).toBeUndefined();
 		expect(result.current.pr?.mergeability.state).toBe("unknown");
-		await retry(read("abc", 1));
+		await retryDetails(result, read("abc", 1));
 		expect(result.current.pr?.description).toBeUndefined();
 		expect(result.current.pr?.mergeability.state).toBe("unknown");
-		await retry(read("def", 3));
+		await retryDetails(result, read("def", 3));
 		expect(result.current.pr?.mergeAccess?.via).toBe("ao");
 		expect(result.current.pr?.mergeability.state).toBe("mergeable");
 		cloudCp.getPullRequestDetails.mockResolvedValueOnce(read("abc", 1));

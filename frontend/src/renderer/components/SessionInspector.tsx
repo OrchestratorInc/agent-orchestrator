@@ -23,7 +23,7 @@ import { DevicePanel, useSessionDeviceOn } from "./DevicePanel";
 import { AppLink } from "./AppLink";
 import { buildReviewBlocks, type ReviewComment, type ReviewPRBlock } from "../lib/review-comments";
 import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../../../packages/shared/review/review-messages";
-import { ReviewCommentsSection, type ReviewCommentActions } from "./review/ReviewComments";
+import { ReviewCommentsSection, type CloudReviewRead, type ReviewCommentActions } from "./review/ReviewComments";
 import { ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -111,13 +111,13 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useSharedSelections } from "../hooks/useSharedSelections";
 import { SharedSelectionsContext } from "./SharedArtifactSelection";
 import { useCachedQueryData } from "../hooks/useCloudScriptRuns";
-import { cloudPRDetailsQueryKey, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails, useCloudPRDetailsOptions } from "../hooks/useCloudPRDetails";
+import { cloudPRDetailsQueryKey, cloudPRDetailsRecovery, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails, useCloudPRDetailsOptions } from "../hooks/useCloudPRDetails";
 import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prAwaitingChecks, prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prRepositoryLabels, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, sessionPRLookup, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
+import { canonicalPRUrl, prAwaitingChecks, prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prRepositoryLabels, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, sessionPRLookup, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -3572,10 +3572,17 @@ function CloudReviewsSection({
 	const reads = openPRSummaries.map(detailsOptions);
 	const openPRDetails = useQueries({ queries: reads });
 	// Only PRs whose Cloud details have arrived: a pending one would send the block's details read to this computer's daemon.
+	const cloudDetails = new Map<string, CloudReviewRead>();
 	const providerPRs = openPRSummaries.flatMap((pr, index) => {
-		const read = reads[index].enabled ? openPRDetails[index]?.data : undefined;
-		const merged = read?.details && mergeCloudPRDetails(pr, read.details, read.accepted?.denial);
-		return merged?.detailsObservedAt ? [merged] : [];
+		const query = openPRDetails[index];
+		if (!reads[index].enabled) return [];
+		const read = query.data;
+		const merged = read?.details && mergeCloudPRDetails(pr, read.details, read.accepted?.restriction);
+		if (merged?.detailsObservedAt) return [merged];
+		cloudDetails.set(canonicalPRUrl(pr.url) ?? pr.url, {
+			pr, recovery: read || query.isError ? cloudPRDetailsRecovery(reads[index].enabled, query) : undefined,
+		});
+		return [];
 	});
 	const cloudSession = {
 		...session,
@@ -3669,6 +3676,7 @@ function CloudReviewsSection({
 				}}
 			/>
 			<MergedReviewsSection
+				cloudDetails={cloudDetails}
 				githubPRs={providerPRs}
 				readOnly={guest}
 				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
@@ -3793,6 +3801,7 @@ function cloudReviewsToLocal(
  * ask a reviewer again.
  */
 function MergedReviewsSection({
+	cloudDetails,
 	githubPRs,
 	hostId,
 	readOnly = false,
@@ -3804,6 +3813,7 @@ function MergedReviewsSection({
 	runs,
 	session,
 }: {
+	cloudDetails?: ReadonlyMap<string, CloudReviewRead>;
 	/** The provider's PR summaries, with their threads once the details are read. */
 	githubPRs: SessionPRSummary[];
 	hostId?: string;
@@ -3924,7 +3934,7 @@ function MergedReviewsSection({
 		<ReviewCommentsSection
 			actions={actions}
 			blocks={blocks}
-			cloud={Boolean(session.cloud)}
+			cloudDetails={cloudDetails}
 			hostId={hostId}
 			loading={isLoading}
 			noPR={prsLoaded && blocks.length === 0}

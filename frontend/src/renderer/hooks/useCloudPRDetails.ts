@@ -1,4 +1,4 @@
-import { hashKey, useQuery, type QueryClient, type QueryFunctionContext } from "@tanstack/react-query";
+import { hashKey, useQuery, type QueryClient, type QueryFunctionContext, type UseQueryResult } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { CloudCpError, type CloudCpPullRequestDetails } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
@@ -51,7 +51,7 @@ function currentDetails(pr: PRObservation, details: CloudCpPullRequestDetails): 
 }
 
 /** An AO Cloud PR with the details the control plane read, as local AO's daemon stores them. */
-export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRequestDetails, priorDenial?: SessionPRSummary["mergeAccess"]): SessionPRSummary {
+export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRequestDetails, priorRestriction?: SessionPRSummary["mergeAccess"]): SessionPRSummary {
 	const live = details.summary;
 	const missing = details.unavailableSections ?? [];
 	if (!currentDetails(pr, details)) return pr;
@@ -68,7 +68,7 @@ export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRe
 			openedBy: fresh.openedBy ?? pr.openedBy,
 		};
 	}
-	const mergeAccess = live?.mergeAccess ?? priorDenial ?? pr.mergeAccess;
+	const mergeAccess = live?.mergeAccess ?? priorRestriction ?? pr.mergeAccess;
 	const route = prMergeRoute(pr);
 	const keepListedAccess = mergeAccess?.via !== "none"
 		&& (route === "maintainer" || (route === "github" && prMergeRoute({ mergeAccess }) === "ao"));
@@ -97,7 +97,7 @@ export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRe
 }
 
 type DetailsRead = {
-	accepted?: PRObservation & { denial?: SessionPRSummary["mergeAccess"] };
+	accepted?: PRObservation & { restriction?: SessionPRSummary["mergeAccess"] };
 	details?: CloudCpPullRequestDetails;
 	githubLimited?: boolean;
 	retryAt?: number;
@@ -133,14 +133,28 @@ export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) 
 				if (pending) return { ...pending, accepted };
 				try {
 					const details = await client.getPullRequestDetails(orgId!, session!.id, pr!.number, pr!.url);
-					const next = mergeCloudPRDetails(pr!, details, accepted?.denial);
+					const next = mergeCloudPRDetails(pr!, details, accepted?.restriction);
 					if (next === pr) return { accepted };
 					if (accepted && (!currentDetails(accepted, details) || (!details.summary && accepted.headSha !== next.headSha))) {
 						return previous?.details?.unavailableSections?.length ? previous : { accepted };
 					}
-					const { headSha, state, updatedAt, observedAt, ciObservedAt, reviewObservedAt, detailsObservedAt } = next;
-					const denial = prMergeRoute(next) === "maintainer" ? next.mergeAccess : undefined;
-					return { details, accepted: { headSha, state, updatedAt, observedAt, ciObservedAt, reviewObservedAt, detailsObservedAt, denial } };
+					const { headSha, state, updatedAt, observedAt, detailsObservedAt } = next;
+					const baseline = accepted ?? pr!;
+					const sectionTime = (section: "reviews" | "checks") => {
+						const field = section === "reviews" ? "reviewObservedAt" : "ciObservedAt";
+						const prior = baseline[field] || baseline.observedAt || baseline.updatedAt;
+						const incoming = next[field] || observedAt || updatedAt;
+						return details.unavailableSections?.includes(section) || Date.parse(prior) > Date.parse(incoming) ? prior : incoming;
+					};
+					const restriction = prMergeRoute(next) === "ao" ? undefined : next.mergeAccess;
+					return {
+						details,
+						accepted: {
+							headSha, state, updatedAt, observedAt, detailsObservedAt, restriction,
+							ciObservedAt: sectionTime("checks"),
+							reviewObservedAt: sectionTime("reviews"),
+						},
+					};
 				} catch (error) {
 					if (!(error instanceof CloudCpError)) return { accepted };
 					const seconds = error.details?.retryAfterSeconds;
@@ -156,19 +170,24 @@ export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) 
 	};
 }
 
+export function cloudPRDetailsRecovery(enabled: boolean, query: Pick<UseQueryResult<DetailsRead>, "data" | "refetch" | "isFetching">) {
+	const read = enabled ? query.data : undefined;
+	const retry = () => {
+		if (enabled && (!read?.retryAt || Date.now() >= read.retryAt)) void query.refetch({ cancelRefetch: false });
+	};
+	return { retry, retrying: query.isFetching, githubLimited: read?.githubLimited, retryAt: read?.retryAt };
+}
+
 export function useCloudPRDetails(pr: SessionPRSummary | undefined, session: WorkspaceSession | undefined) {
 	const detailsOptions = useCloudPRDetailsOptions(session);
 	const options = detailsOptions(pr);
 	const query = useQuery(options);
 	const read = options.enabled ? query.data : undefined;
-	const merged = useMemo(() => pr && read?.details ? mergeCloudPRDetails(pr, read.details, read.accepted?.denial) : pr, [pr, read]);
+	const merged = useMemo(() => pr && read?.details ? mergeCloudPRDetails(pr, read.details, read.accepted?.restriction) : pr, [pr, read]);
 	const failed = Boolean(read && merged === pr);
 	const unverified = options.enabled && merged === pr;
-	const retry = () => {
-		if (options.enabled && (!read?.retryAt || Date.now() >= read.retryAt)) void query.refetch({ cancelRefetch: false });
-	};
 	return {
 		pr: pr && unverified ? { ...pr, mergeability: { ...pr.mergeability, state: "unknown" as const } } : merged,
-		failed, retry, retrying: query.isFetching, githubLimited: read?.githubLimited, retryAt: read?.retryAt,
+		failed, ...cloudPRDetailsRecovery(options.enabled, query),
 	};
 }

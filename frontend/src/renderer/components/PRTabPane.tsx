@@ -26,7 +26,7 @@ import { blockReasonLabel, PRActionButton, PRMergeOutsideAO, PRStateMenu, stackB
 import { AppLink } from "./AppLink";
 import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } from "./PRCardDetails";
 import { Button } from "./ui/button";
-import { PRAvatar, PRComments, prCommentCount, prCommentsIncomplete, prShowsComment } from "./PRComments";
+import { CloudDetailsNotice, PRAvatar, PRComments, prCommentCount, prCommentsIncomplete, prShowsComment } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 import { PRFiles } from "./PRFiles";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
@@ -356,26 +356,6 @@ function usePrefetchPRFiles({ enabled, hostId, pr, sessionId }: { enabled: boole
 		if (!enabled || number === undefined || !url) return;
 		void prefetchPRReview(queryClient, { errorMessage, hostId, ignoreWhitespace, pr: { headSha: headSha ?? "", number, sourceBranch: sourceBranch ?? "", url }, sessionId }).catch(() => {});
 	}, [enabled, errorMessage, headSha, hostId, ignoreWhitespace, number, queryClient, sessionId, sourceBranch, url]);
-}
-
-function CloudDetailsNotice({ read, pr }: { read: ReturnType<typeof useCloudPRDetails>; pr: SessionPRSummary }) {
-	const { t, i18n } = useTranslation();
-	const labels = new Map([
-		["reviews", t("inspector.reviewTab")], ["threads", t("pr.details.threads")], ["conversation", t("pr.tab.comments")],
-		["checks", t("pr.tab.checks")], ["requestedReviewers", t("pr.tab.reviewers")], ["labels", t("pr.labels")], ["commits", t("files.commits")],
-	]);
-	const sections = (pr.unavailableSections ?? []).flatMap((key) => labels.get(key) ?? []);
-	const message = read.githubLimited ? t("pr.details.githubLimit")
-		: sections.length ? t("pr.details.partial", { sections: new Intl.ListFormat(i18n.language).format(sections) })
-			: t("pr.description.unavailable");
-	const time = read.retryAt && read.retryAt > Date.now() ? new Date(read.retryAt).toLocaleTimeString(i18n.language) : undefined;
-	return (
-		<div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-3 text-control text-muted-foreground" role="alert">
-			<span>{message}{time ? ` ${t("pr.details.retryAfter", { time })}` : null}</span>
-			<Button loading={read.retrying} loadingLabel={t("chat.startup.retrying")} onClick={read.retry} size="sm" variant="secondary">{t("inspector.review.retry")}</Button>
-			<ProductExternalLink className="underline underline-offset-2" href={prBrowserUrl(pr)}>{t("pr.comments.openOnProvider")}</ProductExternalLink>
-		</div>
-	);
 }
 
 const numberFormat = new Intl.NumberFormat();
