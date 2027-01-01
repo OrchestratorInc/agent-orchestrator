@@ -415,6 +415,37 @@ func TestListIssuesTheSameStatementsForAnySessionCount(t *testing.T) {
 	t.Logf("a list read runs %d SQL statements for %d and for %d sessions", large, len(settledShapes()), 8*len(settledShapes()))
 }
 
+func TestOrchestratorPageCountsArchivedOrchestratorsOnly(t *testing.T) {
+	ctx := context.Background()
+	store, dataDir := openCountingStore(t, &atomic.Int64{})
+	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
+		rec, err := store.CreateSession(ctx, domain.SessionRecord{
+			ProjectID: "mer", Kind: kind, Harness: domain.HarnessClaudeCode, CreatedAt: listFixtureTime, UpdatedAt: listFixtureTime,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.IsTerminated = true
+		if err := store.UpdateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, CreatedAt: listFixtureTime, UpdatedAt: listFixtureTime,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newListFixtureService(store, dataDir, nil)
+	page, err := svc.ListPage(ctx, ListFilter{OrchestratorOnly: true, Active: boolPtr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Sessions) != 1 || page.Sessions[0].ID != live.ID || page.Archived == nil || page.Archived.Total != 1 || page.Archived.ByProject["mer"] != 1 {
+		t.Fatalf("expected the current orchestrator and one in the archive, got %+v", page)
+	}
+}
+
 // The merged list reads the real store: archived sessions whose PR merged,
 // newest merge first by the provider's merge time, not by when the session
 // last changed. An archived open PR and a live merged one stay out.

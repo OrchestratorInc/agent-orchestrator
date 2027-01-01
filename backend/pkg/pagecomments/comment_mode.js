@@ -10,7 +10,8 @@
 // notify(method, params) posts to the host; zoomOf() is the page's own zoom
 // (the bootstrap scales the page; a page the host zooms from outside is at 1).
 // It returns { apply(comments), picking() }, and for a page others look at too
-// { selectedText(), quotedRange(quote, occurrence), boxOf(rect) }.
+// { selectedText(), quotedRange(quote, occurrence), boxOf(rect) }, and for text
+// editing { pathOf(element) }.
 function createCommentMode(notify, zoomOf) {
     // Comments on a local artifact page, for the artifact viewer only (it asks
     // through host-context-changed). In comment mode the element under the
@@ -713,5 +714,6 @@ function createCommentMode(notify, zoomOf) {
     selectedText: selectedText,
     quotedRange: quotedRange,
     boxOf: boxOf,
+    pathOf: pathOf,
   };
 }

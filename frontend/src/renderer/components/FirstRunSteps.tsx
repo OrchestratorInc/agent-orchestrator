@@ -4,9 +4,8 @@ import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import aoMascot from "../../../assets/ao-mascot.svg";
 import { useCloseShellTerminal } from "../hooks/useShellTerminals";
-import { useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
+import { isConfirmedGitHubSignOut, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
 import {
 	completeOnboardingStepIfViewed,
@@ -26,6 +25,7 @@ import { TerminalPane } from "./TerminalPane";
 import { GitHubRepoPicker, preloadGitHubRepos } from "./GitHubRepoPicker";
 import { GitHubIcon } from "./GitHubIcon";
 import { AgentAvatar } from "./AgentAvatar";
+import { AOMascot } from "./AOMascot";
 import { InstallAction, useInstallRunner } from "./InstallDependencyDialog";
 import { FolderImport } from "./SessionImportDialog";
 import { Button } from "./ui/button";
@@ -60,7 +60,7 @@ export function FirstRunWelcome({ disabled, onNext }: { disabled?: boolean; onNe
 	}, []);
 	return (
 		<div className="flex flex-col items-center px-6 pb-6 pt-8 text-center">
-			<img alt="" className="size-16" draggable={false} src={aoMascot} />
+			<AOMascot className="size-16" />
 			<DialogTitle className="mt-5 text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{t("firstRun.welcomeTitle")}</DialogTitle>
 			<DialogDescription className="mt-2 max-w-[34ch] text-pretty text-control leading-5 text-muted-foreground">{t("firstRun.welcomeBody")}</DialogDescription>
 			<Button type="button" variant="primary" className="mt-6 w-full" autoFocus disabled={disabled} onClick={onNext}>{t("firstRun.getStarted")}</Button>
@@ -170,7 +170,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 		// The attempt this login belonged to, so a retry started before the check answers is left alone.
 		const attempt = ownAttempt.current;
 		void authRefetch.current().then((result) => {
-			if (attempt !== undefined && result.data && !result.data.satisfied) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
+			if (attempt !== undefined && isConfirmedGitHubSignOut(result)) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
 		});
 	}, [terminalState]);
 	const signIn = () => {

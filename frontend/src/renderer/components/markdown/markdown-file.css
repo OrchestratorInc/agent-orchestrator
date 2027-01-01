@@ -78,3 +78,14 @@
 	margin-block: 2em;
 	background-color: var(--color-border);
 }
+
+/* A hover card shows a document's first lines at reading size, not a shrunken page. */
+[data-markdown-excerpt] .markdown-body.ao-markdown {
+	padding: var(--space-2) var(--space-3);
+	font-size: var(--font-size-sm);
+	line-height: 1.5;
+}
+
+[data-markdown-excerpt] .markdown-body.ao-markdown :is(h1, h2, h3, h4, h5, h6) { font-size: var(--font-size-md); }
+[data-markdown-excerpt] .markdown-body.ao-markdown h1 { font-size: var(--font-size-subtitle); }
+[data-markdown-excerpt] .markdown-body.ao-markdown :is(th, td) { padding: var(--space-1) var(--space-2); }

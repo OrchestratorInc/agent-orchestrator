@@ -610,7 +610,7 @@ describe("ChatWorkspace subagents", () => {
 		expect(panel.getByRole("group", { name: "Finished" })).toHaveTextContent("Audit: testing gaps");
 
 		unmount();
-		expect(onAvailableChange).toHaveBeenLastCalledWith(false);
+		expect(onAvailableChange).toHaveBeenLastCalledWith(undefined);
 		tabBody.remove();
 	});
 

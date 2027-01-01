@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { ActivityTimeline, PRSummaryCard, resetPRFocus, SessionInspector } from "./SessionInspector";
 import { subscribeChatComposerText } from "../lib/chat-context-bus";
+import { clearChatFlash } from "../lib/chat-flash";
 import { sessionUiKey } from "../lib/hosts";
 import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { resetPRMergeMethods } from "./PRActions";
@@ -307,12 +308,19 @@ function commonGetsResponder(
 }
 
 /** Opens the reviewer pill and, given a row, that row's side menu (Agent, Model, Mode, or Effort). */
-async function openReviewerMenu(row?: "Agent" | "Model" | "Mode" | "Effort") {
+async function openReviewerMenu(row?: "Effort") {
   const pill = await screen.findByRole("button", { name: /Select reviewer agent/ });
   // A save locks the reviewer controls (and shuts the menu) until it finishes.
   await waitFor(() => expect(pill).toBeEnabled());
   await userEvent.click(pill);
-  if (row) await userEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${row}`) }));
+  if (row === "Effort") await userEvent.click(await screen.findByRole("menuitem", { name: /^Effort/ }));
+}
+
+/** Picks an agent on the reviewer menu's rail; the pick is saved when the menu closes. */
+async function pickReviewerAgent(name: string | RegExp) {
+  await openReviewerMenu();
+  await userEvent.click(await screen.findByRole("radio", { name }));
+  await closeReviewerMenu();
 }
 
 /** Closes the reviewer menu if it is still open; an open menu swallows an outside click. */
@@ -508,8 +516,8 @@ describe("SessionInspector tabs", () => {
 
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
     await openPanel("artifacts");
-    expect(screen.getByText("direct.html")).toBeInTheDocument();
-    expect(screen.getByText("chart.html")).toBeInTheDocument();
+    expect(screen.getByText("Direct")).toBeInTheDocument();
+    expect(screen.getByText("Chart")).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Files" })).not.toBeInTheDocument();
   });
 
@@ -1046,6 +1054,53 @@ describe("SessionInspector PR section", () => {
       (client) => seedPRSummaries(client, [summary]),
     );
   };
+
+  it("pauses a video in the description when another section of the PR opens", async () => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", description: "https://github.com/user-attachments/assets/1a", detailsObservedAt: "2026-06-15T12:00:00Z" }));
+    const video = (await screen.findByTestId("pr-description")).querySelector("video")!;
+    Object.defineProperty(video, "paused", { value: false });
+    await userEvent.click(screen.getByRole("tab", { name: /Comments/ }));
+    expect(pause.mock.contexts).toContain(video);
+    pause.mockRestore();
+  });
+
+  it.each(["pr", "reviews"] as const)("pauses a video in the %s tab when the side panel closes", async (tab) => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const asset = "https://github.com/user-attachments/assets/1a";
+    const summary = prSummary(3, "open", { url: "https://github.com/acme/repo/pull/3", description: asset, detailsObservedAt: "2026-06-15T12:00:00Z" });
+    mockCommonGets([], "reviewer-pane", [{ ...reviewState(3, "up_to_date", "abc123"), latestRun: { ...approvedReview, body: asset } }]);
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => path === "/api/v1/sessions/{sessionId}/pr" ? { data: { prs: [summary], linkedPrs: [] } } : respond(path, ...rest));
+    let close = () => {};
+    function Panel() {
+      const [visible, setVisible] = useState(true);
+      close = () => setVisible(false);
+      return <SessionInspector isInspectorVisible={visible} session={session([pr(3, "open", { url: summary.url })])} view={tab === "pr" ? `pr:${summary.url}` : "reviews"} />;
+    }
+    renderWithQuery(<Panel />, undefined, (client) => seedPRSummaries(client, [summary]));
+    if (tab === "reviews") await userEvent.click(within(await screen.findByTestId("review-comment")).getAllByRole("button")[0]!);
+    const video = await waitFor(() => {
+      const found = document.querySelector("video");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    Object.defineProperty(video, "paused", { value: false });
+    act(() => close());
+    expect(video).toBeInTheDocument();
+    expect(pause.mock.contexts).toContain(video);
+    pause.mockRestore();
+  });
+
+  it("pauses a video when its comment collapses", async () => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const body = `${"Long text. ".repeat(40)}\n\nhttps://github.com/user-attachments/assets/1a`;
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", detailsObservedAt: "2026-06-15T12:00:00Z", conversation: [{ id: "IC_1", author: "grace", isBot: false, body, createdAt: "2026-06-15T09:00:00Z" }] }));
+    const comments = await screen.findByTestId("pr-comments");
+    await userEvent.click(within(comments).getByRole("button", { name: "Collapse" }));
+    expect(pause.mock.contexts).toContain(comments.querySelector("video"));
+    pause.mockRestore();
+  });
 
   // The observer reads details only for the open PRs it follows, so a PR merged
   // before then asks the daemon for them, and says so once that can't work.
@@ -2065,6 +2120,83 @@ describe("SessionInspector PR section", () => {
     expect(pane.getByRole("tab", { name: /^Comments/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  describe("a link to a comment", () => {
+    const issueComment = (id: number, body = "Later note.") => ({ id: `IC_${id}`, author: "grace", isBot: false, body, createdAt: "2026-06-15T09:40:00Z", url: `https://github.com/acme/repo/pull/7#issuecomment-${id}` });
+    const reply = { id: "PRRC_4", author: "ada", isBot: false, body: Array.from({ length: 9 }, (_, line) => `Line ${line}`).join("\n"), createdAt: "2026-06-14T11:00:00Z", url: "https://github.com/acme/repo/pull/7#discussion_r4" };
+    const linkedPR = (): SessionPRSummary => {
+      const summary = conversationPR();
+      return { ...summary, htmlUrl: "https://github.com/acme/repo/pull/7", threads: summary.threads!.map((thread) => thread.resolved ? { ...thread, comments: [...thread.comments, reply] } : thread) };
+    };
+    const flashed = () => document.querySelector("[data-chat-flash]");
+    const renderLink = (summary: SessionPRSummary, first: string) => {
+      let current = summary;
+      let client!: QueryClient;
+      let ask!: (comment: string) => void;
+      const respond = commonGetsResponder();
+      getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr" ? { data: { prs: [current], linkedPrs: [] } } : respond(path));
+      const tabSession = session([pr(7, "open", { url: summary.url })]);
+      function Linked() {
+        const [request, setRequest] = useState({ section: "comments" as const, key: 1, comment: first });
+        ask = (comment) => setRequest({ ...request, key: request.key + 1, comment });
+        return <PRTabPane request={request} session={tabSession} url={summary.url} variant="sidebar" />;
+      }
+      renderWithQuery(<Linked />, undefined, (seeded) => { client = seeded; seedPRSummaries(seeded, [summary]); });
+      return {
+        ask: (comment: string) => act(() => ask(comment)),
+        update: (next: SessionPRSummary) => act(() => { current = next; seedPRSummaries(client, [next]); }),
+      };
+    };
+
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(private callback: () => void) {}
+        observe() { queueMicrotask(() => act(() => this.callback())); }
+        unobserve() {}
+        disconnect() { this.callback = () => {}; }
+      });
+    });
+    afterEach(() => {
+      clearChatFlash();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it("opens the resolved thread and long reply it is in, once per click", async () => {
+      const summary = linkedPR();
+      const { ask, update } = renderLink(summary, "discussion_r4");
+      await waitFor(() => expect(flashed()).toHaveAttribute("data-pr-comment", "discussion_r4"));
+      expect(screen.getByRole("button", { name: "Resolved · 1" })).toHaveAttribute("aria-expanded", "true");
+      expect(within(flashed() as HTMLElement).getByRole("button", { name: "Show less" })).toBeInTheDocument();
+
+      clearChatFlash();
+      await update({ ...summary, conversation: [...summary.conversation!, issueComment(3)] });
+      await screen.findByText("Later note.");
+      expect(flashed()).toBeNull();
+
+      await ask("issuecomment-3");
+      await waitFor(() => expect(flashed()).toHaveAttribute("data-pr-comment", "issuecomment-3"));
+      clearChatFlash();
+      await ask("issuecomment-3");
+      await waitFor(() => expect(flashed()).toHaveAttribute("data-pr-comment", "issuecomment-3"));
+    });
+
+    it.each([false, true])("offers GitHub for a comment it lacks, and jumps when it arrives unless the reader moved on (%s)", async (moved) => {
+      const summary = linkedPR();
+      const { update } = renderLink(summary, "issuecomment-3");
+      const notice = await screen.findByTestId("pr-comment-missing");
+      expect(within(notice).getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", "https://github.com/acme/repo/pull/7#issuecomment-3");
+      expect(flashed()).toBeNull();
+      if (moved) fireEvent.wheel(screen.getByTestId("pr-tab-scroll"));
+      await update({ ...summary, conversation: [...summary.conversation!, issueComment(3)] });
+      await screen.findByText("Later note.");
+      expect(screen.queryByTestId("pr-comment-missing")).not.toBeInTheDocument();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      if (moved) expect(flashed()).toBeNull();
+      else expect(flashed()).toHaveAttribute("data-pr-comment", "issuecomment-3");
+    });
+  });
+
   describe("focus on an explicit open", () => {
     function Opening({ tabSession, url, variant }: { tabSession: WorkspaceSession; url: string; variant?: "sidebar" }) {
       const [key, setKey] = useState<number | undefined>(undefined);
@@ -2629,7 +2761,8 @@ describe("SessionInspector PR section", () => {
     expect(screen.queryByRole("button", { name: "Open worker" })).not.toBeInTheDocument();
 
     rerender(inspector([], false));
-    await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 
   it("adds a comment to the session's chat as a quote to build on", async () => {
@@ -3139,8 +3272,8 @@ describe("SessionInspector Artifacts section", () => {
     );
 
     expect(screen.getByText("Artifacts (2)")).toBeInTheDocument();
-    expect(screen.getByText("notes.md")).toBeInTheDocument();
-    expect(screen.getByText("report.html")).toBeInTheDocument();
+    expect(screen.getByText("Notes")).toBeInTheDocument();
+    expect(screen.getByText("Report")).toBeInTheDocument();
     expect(
       screen.queryByText("No pull request opened yet."),
     ).not.toBeInTheDocument();
@@ -3166,7 +3299,7 @@ describe("SessionInspector Artifacts section", () => {
     expect(screen.getByText("Pull request")).toBeInTheDocument();
     expect(screen.getByText("Artifact")).toBeInTheDocument();
     expect(screen.getAllByText("PR #7").length).toBeGreaterThan(0);
-    expect(screen.getByText("notes.md")).toBeInTheDocument();
+    expect(screen.getByText("Notes")).toBeInTheDocument();
   });
 
   it("opens an html artifact in the Artifacts tab", async () => {
@@ -3188,7 +3321,7 @@ describe("SessionInspector Artifacts section", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("report.html"));
+    fireEvent.click(screen.getByText("Report"));
 
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "report.html" });
     expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
@@ -3215,7 +3348,7 @@ describe("SessionInspector Artifacts section", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("report.html"));
+    fireEvent.click(screen.getByText("Report"));
 
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "report.html" });
     expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
@@ -3233,7 +3366,7 @@ describe("SessionInspector Artifacts section", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("notes.md"));
+    fireEvent.click(screen.getByText("Notes"));
 
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "notes.md" });
     expect(postMock).not.toHaveBeenCalledWith(
@@ -4311,13 +4444,13 @@ describe("SessionInspector tabs", () => {
     mockCommonGets([], "", []);
     const onViewChange = vi.fn();
     const inspector = (subagentsView?: ReactNode) => (
-      <SessionInspector session={session([])} sideChatView={<div />} subagentsView={subagentsView} view="subagents" onViewChange={onViewChange} />
+      <SessionInspector session={session([], { mode: "chat" })} sideChatView={<div />} subagentsView={subagentsView} view="subagents" onViewChange={onViewChange} />
     );
     const { rerender, queryClient } = renderWithQuery(inspector());
 
-    // Back on the session, the chat has not listed its subagents yet: Summary shows
-    // through the gap, but the reader's choice is not overwritten.
-    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+    // Back on the session, the chat has not listed its subagents yet: the tab stays, loading.
+    expect(screen.getByRole("tab", { name: "Subagents" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("status", { name: "Loading…" })).toBeInTheDocument();
     expect(onViewChange).not.toHaveBeenCalled();
 
     rerender(
@@ -4623,8 +4756,8 @@ describe("SessionInspector summary reviews", () => {
 
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Manage agents…" }));
+    await openReviewerMenu();
+    await userEvent.click(await screen.findByRole("button", { name: "Manage agents…" }));
     await waitFor(() => expect(useUiStore.getState().settingsModal).not.toBeNull());
 
     expect(useUiStore.getState().settingsModal).toEqual({
@@ -4915,7 +5048,7 @@ describe("SessionInspector summary reviews", () => {
   });
 
   it("shows an empty Comments list for a PR nobody has reviewed", async () => {
-    mockCommonGets([], "", [reviewState(3, "needs_review", "abc123")]);
+    serveProviderPR(prSummary(3, "open", { detailsObservedAt: "2026-06-15T12:00:00Z" }), [reviewState(3, "needs_review", "abc123")]);
 
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
@@ -5512,10 +5645,7 @@ describe("SessionInspector summary reviews", () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
 
-    await openReviewerMenu("Agent");
-    await userEvent.click(
-      await screen.findByRole("menuitemradio", { name: /^opencode$/i }),
-    );
+    await pickReviewerAgent(/^opencode$/i);
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith(
         "/api/v1/sessions/{sessionId}/reviews/switch",
@@ -5536,6 +5666,37 @@ describe("SessionInspector summary reviews", () => {
         body: { harness: "opencode" },
       },
     );
+  });
+
+  it("reviews only the chosen pull request with a focus that ends with its pass", async () => {
+    const other = { ...reviewState(3, "needs_review", "sha-9"), prUrl: "https://github.com/acme/other/pull/3" };
+    const here = { ...reviewState(3, "needs_review", "sha-1"), prUrl: "https://github.com/acme/app/pull/3" };
+    mockCommonGets([], "reviewer-pane", [here, other]);
+    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [{ ...here, status: "running", latestRun: { status: "running" } }] }, response: { status: 201 } });
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open", { url: here.prUrl }), pr(3, "open", { url: other.prUrl })])} />);
+    await openReviewsSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Pull request" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /other#3/ }));
+    const focus = screen.getByRole("textbox", { name: "Review focus" });
+    await userEvent.type(focus, "  Permissions and restarts ");
+    await userEvent.click(screen.getByRole("button", { name: "Review now" }));
+
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")).toHaveLength(1));
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")[0]?.[1].body).toEqual({ prUrl: other.prUrl, instructions: "Permissions and restarts" });
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Review focus" })).toHaveValue(""));
+  });
+
+  it("never widens a review to other pull requests when the chosen one closes", async () => {
+    const other = { ...reviewState(4, "needs_review", "sha-9") };
+    mockCommonGets([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1"), other]);
+    const view = renderWithQuery(<SessionInspector session={session([pr(3, "open"), pr(4, "open")])} />);
+    await openReviewsSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Pull request" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /#4/ }));
+    view.rerender(<QueryClientProvider client={view.queryClient}><TooltipProvider><SessionInspector session={session([pr(3, "open"), pr(4, "merged")])} /></TooltipProvider></QueryClientProvider>);
+    expect(await screen.findByRole("button", { name: "Pull request" })).toHaveTextContent("Closed. Choose another");
+    expect(screen.getByRole("button", { name: "Review now" })).toBeDisabled();
   });
 
   it("preserves hidden reviewer config fields when saving a session reviewer model", async () => {
@@ -5575,7 +5736,7 @@ describe("SessionInspector summary reviews", () => {
     );
     await openReviewsSection();
 
-    await openReviewerMenu("Model");
+    await openReviewerMenu();
     await waitFor(() =>
       expect(screen.getByRole("menuitemradio", { name: /GPT-5 Mini/ })).toBeInTheDocument(),
     );
@@ -5632,13 +5793,13 @@ describe("SessionInspector summary reviews", () => {
 
     // One pill, like the chat box: the agent (named for screen readers) and its model.
     const picker = await screen.findByRole("button", { name: /Select reviewer agent/ });
-    expect(picker).toHaveTextContent("Codex");
+    expect(picker).toHaveAccessibleName("Select reviewer agent: Codex");
     await waitFor(() => expect(picker).toHaveTextContent("GPT-5 Mini"));
     await openReviewerMenu();
     // Nothing chosen yet: the Effort row names the model's reported default.
     expect(await screen.findByRole("menuitem", { name: /^Effort/ })).toHaveTextContent("Low");
     await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
-    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Low", "Medium", "High"]);
+    expect(["Low", "Medium", "High"].map((name) => screen.getByRole("menuitemradio", { name }))).toHaveLength(3);
     await userEvent.click(screen.getByRole("menuitemradio", { name: "High" }));
 
     await waitFor(() =>
@@ -5685,25 +5846,7 @@ describe("SessionInspector summary reviews", () => {
       return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
     });
 
-  it("keeps the reviewer effort when the picked mode offers it, though the default mode does not", async () => {
-    modeCatalogGets();
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { effort: "max" } })} />);
-    await openReviewsSection();
-
-    await openReviewerMenu("Mode");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Plan/ }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { mode: "plan", effort: "max" } },
-      }),
-    );
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
-  });
-
-  it("drops the reviewer effort when switching to the default mode, which does not offer it", async () => {
+  it("saves a picked reviewer mode by name with no effort, as a new session's picker does", async () => {
     modeCatalogGets();
     postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
 
@@ -5712,8 +5855,8 @@ describe("SessionInspector summary reviews", () => {
     );
     await openReviewsSection();
 
-    // A picked mode is saved by name, the default one too; Max goes because Agent lacks it.
-    await openReviewerMenu("Mode");
+    // The default mode is saved by name too, or the project's would apply; an agent with modes has no levels.
+    await openReviewerMenu();
     await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Agent/ }));
     await waitFor(() =>
       expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
@@ -5724,7 +5867,7 @@ describe("SessionInspector summary reviews", () => {
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
   });
 
-  it("keeps the reviewer effort when the new model offers it and drops it when not", async () => {
+  it("starts a picked reviewer model at its own default when it lacks the saved effort", async () => {
     getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
       if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
         return {
@@ -5752,13 +5895,13 @@ describe("SessionInspector summary reviews", () => {
     );
     await openReviewsSection();
 
-    // GPT-5 Mini has no High, so picking it drops the effort; a model pick saves once.
-    await openReviewerMenu("Model");
+    // GPT-5 Mini has no High, so picking it starts at its default; a model pick saves once.
+    await openReviewerMenu();
     await userEvent.click(await screen.findByRole("menuitemradio", { name: /GPT-5 Mini/ }));
     await waitFor(() =>
       expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
         params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { model: "gpt-5-mini" } },
+        body: { harness: "codex", agentConfig: { model: "gpt-5-mini", effort: "low" } },
       }),
     );
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
@@ -5874,7 +6017,8 @@ describe("SessionInspector summary reviews", () => {
     // GPT-5 Mini's reported default, not GPT-5's.
     expect(effortRow).toHaveTextContent("Medium");
     await userEvent.click(effortRow);
-    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Low", "Medium", "Max"]);
+    expect(["Low", "Medium", "Max"].map((name) => screen.getByRole("menuitemradio", { name }))).toHaveLength(3);
+    expect(screen.queryByRole("menuitemradio", { name: "High" })).not.toBeInTheDocument();
   });
 
   it("saves the catalog's default mode by name when the project reviews in another mode", async () => {
@@ -5889,36 +6033,12 @@ describe("SessionInspector summary reviews", () => {
     await openReviewsSection();
 
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Plan"));
-    await openReviewerMenu("Mode");
+    await openReviewerMenu();
     await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Agent/ }));
     await waitFor(() =>
       expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
         params: { path: { sessionId: "sess-1" } },
         body: { harness: "codex", agentConfig: { mode: "agent" } },
-      }),
-    );
-  });
-
-  it("checks the effort against the project's model when the agent model is chosen", async () => {
-    // "Use agent model" runs the project's GPT-5 Mini, which offers Max; the catalog default does not.
-    projectReviewerEffortGets({ model: "gpt-5-mini" }, [
-      { id: "gpt-5", label: "GPT-5", isDefault: true, efforts: ["low"] },
-      { id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low", "max"] },
-      { id: "gpt-5-max", label: "GPT-5 Max", efforts: ["max"] },
-    ]);
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(
-      <SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { model: "gpt-5-max", effort: "max" } })} />,
-    );
-    await openReviewsSection();
-
-    await openReviewerMenu("Model");
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Use agent model" }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { effort: "max" } },
       }),
     );
   });
@@ -5934,7 +6054,7 @@ describe("SessionInspector summary reviews", () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex" })} />);
     await openReviewsSection();
 
-    await openReviewerMenu("Model");
+    await openReviewerMenu();
     await userEvent.click(await screen.findByRole("menuitemradio", { name: /GPT-5 Mini/ }));
     await waitFor(() =>
       expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
@@ -5944,7 +6064,7 @@ describe("SessionInspector summary reviews", () => {
     );
   });
 
-  it("shuts the reviewer menu and locks it while a reviewer save is in flight", async () => {
+  it("locks the reviewer menu while a reviewer save is in flight", async () => {
     projectReviewerEffortGets();
     // The save never finishes, so the reviewer controls stay locked.
     postMock.mockImplementation(() => new Promise(() => undefined));
@@ -5954,7 +6074,7 @@ describe("SessionInspector summary reviews", () => {
 
     await openReviewerMenu("Effort");
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "Low" }));
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    await closeReviewerMenu();
     expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toBeDisabled();
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
   });
@@ -6005,7 +6125,7 @@ describe("SessionInspector summary reviews", () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex" })} />);
     await openReviewsSection();
 
-    await openReviewerMenu("Model");
+    await openReviewerMenu();
     const unavailable = await screen.findByRole("menuitemradio", { name: /GPT-5 Pro/ });
     expect(unavailable).toHaveAttribute("aria-disabled", "true");
     expect(unavailable).toHaveTextContent("Needs Codex 0.50 or later");
@@ -6014,7 +6134,7 @@ describe("SessionInspector summary reviews", () => {
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
   });
 
-  it("hides the reviewer effort row for a model that reports no effort levels", async () => {
+  it("offers no reviewer effort for a model that reports no effort levels", async () => {
     getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
       if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
         return {
@@ -6038,8 +6158,7 @@ describe("SessionInspector summary reviews", () => {
 
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("GPT-5"));
     await openReviewerMenu();
-    expect(await screen.findByRole("menuitem", { name: /^Model/ })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /^Effort/ })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("sends the session's saved reviewer effort with the run", async () => {
@@ -6102,7 +6221,7 @@ describe("SessionInspector summary reviews", () => {
     );
     await openReviewsSection();
 
-    await openReviewerMenu("Model");
+    await openReviewerMenu();
     await waitFor(() =>
       expect(screen.getByRole("menuitemradio", { name: /GPT-5 Mini/ })).toBeInTheDocument(),
     );
@@ -6148,8 +6267,7 @@ describe("SessionInspector summary reviews", () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
 
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^opencode$/i }));
+    await pickReviewerAgent(/^opencode$/i);
 
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith(
@@ -6210,8 +6328,7 @@ describe("SessionInspector summary reviews", () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
 
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^opencode$/i }));
+    await pickReviewerAgent(/^opencode$/i);
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith(
         "/api/v1/sessions/{sessionId}/reviews/switch",
@@ -6222,7 +6339,7 @@ describe("SessionInspector summary reviews", () => {
       ),
     );
     // The save shuts the menu; reopened, its Model row lists the new agent's models.
-    await openReviewerMenu("Model");
+    await openReviewerMenu();
     expect(await screen.findByRole("menuitemradio", { name: /Suggested A/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitemradio", { name: /Suggested B/ })).toBeInTheDocument();
   });
@@ -6255,8 +6372,7 @@ describe("SessionInspector summary reviews", () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
 
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^opencode$/i }));
+    await pickReviewerAgent(/^opencode$/i);
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith(
         "/api/v1/sessions/{sessionId}/reviews/switch",
@@ -6300,7 +6416,7 @@ describe("SessionInspector summary reviews", () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
 
-    await openReviewerMenu("Model");
+    await openReviewerMenu();
 
     await waitFor(() =>
       expect(screen.getByRole("menuitemradio", { name: /GPT-5 Mini/ })).toBeInTheDocument(),
@@ -6337,9 +6453,9 @@ describe("SessionInspector summary reviews", () => {
     );
     await openReviewsSection();
 
-    // Codex is both the saved agent and the project default: its "Default" row returns to following the project.
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /codex/i }));
+    // Codex is both the saved agent and the project default: "Use default reviewer" returns to following the project.
+    await openReviewerMenu();
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^Use default reviewer/ }));
 
     await waitFor(() =>
       expect(postMock).toHaveBeenLastCalledWith(
@@ -6365,8 +6481,7 @@ describe("SessionInspector summary reviews", () => {
     await openReviewsSection();
 
     const picker = await screen.findByRole("button", { name: /Select reviewer agent/ });
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /codex/i }));
+    await pickReviewerAgent(/codex/i);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
     expect(picker).toHaveTextContent("High");
@@ -6381,8 +6496,7 @@ describe("SessionInspector summary reviews", () => {
     );
     await openReviewsSection();
 
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^opencode$/i }));
+    await pickReviewerAgent(/^opencode$/i);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
   });
@@ -7212,12 +7326,10 @@ describe("SessionInspector summary reviews", () => {
     );
     await openReviewsSection();
 
-    await openReviewerMenu("Agent");
-    expect(screen.getAllByRole("menuitemradio", { name: /codex/i })).toHaveLength(1);
-    expect(
-      screen.getByRole("menuitemradio", { name: /^opencode$/i }),
-    ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("menuitemradio", { name: /^opencode$/i }));
+    await openReviewerMenu();
+    expect(screen.getAllByRole("radio", { name: /codex/i })).toHaveLength(1);
+    await userEvent.click(screen.getByRole("radio", { name: /^opencode$/i }));
+    await closeReviewerMenu();
 
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith(
@@ -7229,10 +7341,10 @@ describe("SessionInspector summary reviews", () => {
       ),
     );
 
-    // The save shuts the menu; reopen it for the next pick.
-    await openReviewerMenu("Agent");
-    expect(screen.getAllByRole("menuitemradio", { name: /codex/i })).toHaveLength(1);
-    await userEvent.click(screen.getByRole("menuitemradio", { name: /codex/i }));
+    await openReviewerMenu();
+    expect(screen.getAllByRole("radio", { name: /codex/i })).toHaveLength(1);
+    await userEvent.click(screen.getByRole("radio", { name: /codex/i }));
+    await closeReviewerMenu();
 
     await waitFor(() =>
       expect(postMock).toHaveBeenLastCalledWith(
@@ -7280,7 +7392,7 @@ describe("SessionInspector summary reviews", () => {
     expect(screen.queryByText(/Reviewing #3/)).not.toBeInTheDocument();
   });
 
-  it("opens a PR's comments by default and keeps a PR with none to one row", async () => {
+  it("opens a PR's comments by default and keeps a PR awaiting details to one loading row", async () => {
     serveProviderPR(
       prSummary(3, "open", { threads: [mayaThread("t1", "src/search.ts", 12, "Rename this.")] }),
       [reviewState(3, "needs_review", "sha-a"), reviewState(4, "needs_review", "sha-b")],
@@ -7290,10 +7402,10 @@ describe("SessionInspector summary reviews", () => {
     await openPanel("reviews");
 
     await waitFor(() => expect(screen.getAllByTestId("review-pr-row")[0]).toHaveAttribute("aria-expanded", "true"));
-    const [withComments, empty] = screen.getAllByTestId("review-pr-row");
+    const [withComments, pending] = screen.getAllByTestId("review-pr-row");
     expect(withComments).not.toHaveTextContent("No comments yet");
-    expect(empty).toHaveTextContent("No comments yet");
-    expect(empty).not.toHaveAttribute("aria-expanded");
+    expect(pending).toHaveTextContent("#4 · Loading reviews...");
+    expect(pending).not.toHaveAttribute("aria-expanded");
   });
 
   it("locks the reviewer choice while one is running", async () => {
@@ -7627,7 +7739,7 @@ describe("SessionInspector summary reviews", () => {
     );
     expect(screen.queryByRole("tab", { name: "Reviews" })).not.toBeInTheDocument();
     expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
-    await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 });
 
@@ -7840,7 +7952,7 @@ describe("SessionInspector Cloud reviews", () => {
     await waitFor(() =>
       expect(cloudCpMock.triggerSessionReviews).toHaveBeenCalledWith(
         "org-1",
-        "sess-1",
+        "sess-1", undefined
       ),
     );
     expect(
@@ -7870,12 +7982,11 @@ describe("SessionInspector Cloud reviews", () => {
     const picker = await screen.findByRole("button", { name: /Select reviewer agent/ });
     await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled());
     expect(picker).not.toHaveTextContent("Needs setup");
-    // The agents are under Agent, as in a local session's picker.
-    await openReviewerMenu("Agent");
-    expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).not.toHaveTextContent("Needs setup");
+    await openReviewerMenu();
+    expect(await screen.findByRole("radio", { name: "Claude Code" })).toBeInTheDocument();
     // Only the agents the owner is signed in to are offered.
-    expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitemradio", { name: /^Cursor/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /^Codex/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /^Cursor/ })).not.toBeInTheDocument();
   });
   it("selects Agy as a Cloud reviewer and reads the saved selection back", async () => {
     cloudCpMock.getSessionReviewState.mockResolvedValue({
@@ -7891,8 +8002,7 @@ describe("SessionInspector Cloud reviews", () => {
     const cloudSession = session([], { cloud: { orgId: "org-1" } });
     const view = renderWithQuery(<SessionInspector session={cloudSession} />);
     await openPanel("reviews");
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^AGY$/ }));
+    await pickReviewerAgent(/^AGY$/);
     await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("org-1", "sess-1", { reviewerHarness: "agy" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: AGY"));
     view.unmount();
@@ -7903,8 +8013,8 @@ describe("SessionInspector Cloud reviews", () => {
     renderWithQuery(<SessionInspector session={{ ...cloudSession, reviewerHarness: "agy" }} />);
     await openPanel("reviews");
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: AGY"));
-    await openReviewerMenu("Agent");
-    expect(await screen.findByRole("menuitemradio", { name: /^AGY$/ })).toHaveAttribute("aria-checked", "true");
+    await openReviewerMenu();
+    expect(await screen.findByRole("radio", { name: /^AGY$/ })).toHaveAttribute("aria-checked", "true");
   });
 
   it("does not offer an Agy reviewer without an available owner credential", async () => {
@@ -7917,9 +8027,9 @@ describe("SessionInspector Cloud reviews", () => {
     });
     renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
     await openPanel("reviews");
-    await openReviewerMenu("Agent");
-    expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitemradio", { name: /^AGY/ })).not.toBeInTheDocument();
+    await openReviewerMenu();
+    expect(await screen.findByRole("radio", { name: /^Claude Code/ })).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /^AGY/ })).not.toBeInTheDocument();
     expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
   });
 
@@ -7964,15 +8074,8 @@ describe("SessionInspector Cloud reviews", () => {
     );
 
     await openPanel("reviews");
-    await openReviewerMenu("Agent");
-    // Only signed-in agents are offered; one not on the runtime yet says so.
-    expect(await screen.findByRole("menuitemradio", { name: new RegExp(`^${label}`) })).toHaveTextContent("Needs install");
-    expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
-    await userEvent.click(
-      await screen.findByRole("menuitemradio", {
-        name: new RegExp(`^${label}`),
-      }),
-    );
+    expect(screen.queryByRole("radio", { name: /^Codex/ })).not.toBeInTheDocument();
+    await pickReviewerAgent(label);
 
     // The pill's accessible name carries the agent, not only the label.
     expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName(
@@ -8035,13 +8138,13 @@ describe("SessionInspector Cloud reviews", () => {
     // The pill shows what the review runs with: the inherited model.
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Sonnet 4.5"));
     expect(cloudCpMock.listUserAgentModels).toHaveBeenCalledWith("org-1", "claude-code", expect.anything());
-    await openReviewerMenu("Model");
+    await openReviewerMenu();
     expect(screen.getByRole("menuitemradio", { name: /^Sonnet 4\.5/ })).toHaveAttribute("aria-checked", "true");
     await userEvent.click(screen.getByRole("menuitemradio", { name: /^Opus 4\.1/ }));
     await waitFor(() =>
       expect(cloudCpMock.updateSessionPreferences).toHaveBeenLastCalledWith("org-1", "sess-1", {
         reviewerModel: "claude-opus-4-1",
-        reviewerEffort: "",
+        reviewerEffort: "high",
       }),
     );
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Opus 4.1"));
@@ -8070,10 +8173,10 @@ describe("SessionInspector Cloud reviews", () => {
 
     renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" }, reviewerHarness: "codex" })} />);
     await openPanel("reviews");
-    await openReviewerMenu("Agent");
+    await openReviewerMenu();
 
-    expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("menuitemradio", { name: /^Codex/ })).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("radio", { name: /^Claude Code/ })).not.toBeInTheDocument();
   });
   it("hides a cloud reviewer's model rows after an agent switch until its review state arrives", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
@@ -8098,8 +8201,7 @@ describe("SessionInspector Cloud reviews", () => {
     renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
     await openPanel("reviews");
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Sonnet 4.5"));
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Codex/ }));
+    await pickReviewerAgent(/^Codex/);
     await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("org-1", "sess-1", { reviewerHarness: "codex" }));
 
     // Claude's inherited Sonnet and Max never show under Codex.
@@ -8107,8 +8209,8 @@ describe("SessionInspector Cloud reviews", () => {
     await waitFor(() => expect(picker).toHaveAccessibleName("Select reviewer agent: Codex"));
     await closeReviewerMenu();
     await openReviewerMenu();
-    expect(screen.queryByRole("menuitem", { name: /^Model/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: /Sonnet/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Max")).not.toBeInTheDocument();
   });
   it("clears a saved cloud reviewer model when the model list does not load", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
@@ -8130,8 +8232,8 @@ describe("SessionInspector Cloud reviews", () => {
     renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
     await openPanel("reviews");
     await waitFor(() => expect(cloudCpMock.listUserAgentModels).toHaveBeenCalled());
-    await openReviewerMenu("Model");
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Use agent model" }));
+    await openReviewerMenu();
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^Use default reviewer/ }));
 
     await waitFor(() =>
       expect(cloudCpMock.updateSessionPreferences).toHaveBeenLastCalledWith("org-1", "sess-1", { reviewerModel: "", reviewerEffort: "" }),
@@ -8151,10 +8253,36 @@ describe("SessionInspector Cloud reviews", () => {
     await openPanel("reviews");
     await openReviewerMenu();
 
-    expect(await screen.findByRole("menuitem", { name: /^Agent/ })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /^Model/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: "Claude Code" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
     expect(cloudCpMock.listUserAgentModels).not.toHaveBeenCalled();
+  });
+  it("scopes a cloud review only where the control plane honors it", async () => {
+    const urls = ["https://github.com/acme/repo/pull/7", "https://github.com/acme/api/pull/7"];
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({
+      sessionId: "sess-1",
+      pullRequests: urls.map((url) => listedCloudPR({ url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" })),
+    });
+    const state = {
+      sessionId: "sess-1", reviewerHarness: "claude-code", availableReviewerHarnesses: ["claude-code"], runs: [],
+      reviews: urls.map((pullRequestUrl) => ({ pullRequestUrl, pullRequestNumber: 7, title: "PR 7", targetSha: "head-7", status: "needs_review" })),
+    };
+    cloudCpMock.getSessionReviewState.mockResolvedValue(state);
+    cloudCpMock.triggerSessionReviews.mockResolvedValue({ ...state, scopedReviews: true });
+    const view = renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+    await openPanel("reviews");
+    await screen.findByRole("button", { name: "Review now" });
+    expect(screen.queryByRole("textbox", { name: "Review focus" })).not.toBeInTheDocument();
+    view.unmount();
+
+    cloudCpMock.getSessionReviewState.mockResolvedValue({ ...state, scopedReviews: true });
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+    await openPanel("reviews");
+    await userEvent.click(await screen.findByRole("button", { name: "Pull request" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /api#7/ }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Review focus" }), "Recovery");
+    await userEvent.click(screen.getByRole("button", { name: "Review now" }));
+    await waitFor(() => expect(cloudCpMock.triggerSessionReviews).toHaveBeenCalledWith("org-1", "sess-1", { pullRequestUrl: urls[1], instructions: "Recovery" }));
   });
   it("sends a cloud review summary to the worker through the control plane", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
@@ -8356,7 +8484,7 @@ describe("SessionInspector Cloud reviews", () => {
     await waitFor(() =>
       expect(cloudCpMock.triggerSessionReviews).toHaveBeenCalledWith(
         "org-1",
-        "sess-1",
+        "sess-1", undefined
       ),
     );
     expect(onOpenReviewerTerminal).not.toHaveBeenCalled();
@@ -9576,14 +9704,17 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", () => {
+  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", async () => {
     const key = sessionUiKey("sess-1");
     const row = pr(7, "open");
     function Host() {
       const state = useUiStore((ui) => ui.inspectorSessions[key]);
+      // Closed, the panel stays visible while it slides shut.
+      const [shown, setShown] = useState(false);
+      if (state?.isOpen && !shown) setShown(true);
       return (
         <SessionInspector
-          isInspectorVisible={state?.isOpen ?? false}
+          isInspectorVisible={shown}
           onViewChange={(view) => useUiStore.getState().setInspectorView(key, view)}
           session={session([row], { outputType: "pr" })}
           view={state?.view ?? "summary"}
@@ -9592,16 +9723,54 @@ describe("SessionInspector modular sidebar", () => {
     }
     const show = () => renderWithQuery(<Host />, undefined, (client) => client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" }));
     const openTabs = () => useUiStore.getState().inspectorSessions[key]?.openTabs ?? [];
+    let listed: SessionPRSummary[] = [];
+    let held = Promise.resolve();
+    const respond = commonGetsResponder();
+    getMock.mockImplementation((path: string) => {
+      const prs = listed;
+      if (path === "/api/v1/sessions/{sessionId}/pr") return held.then(() => ({ data: { prs, linkedPrs: [] } }));
+      return path === "/api/v1/settings" ? Promise.resolve({ data: { orchestratorMode: "v2" } }) : respond(path);
+    });
 
     const first = show();
     act(() => openPR(key, row.url));
     expect(openTabs()).toEqual([`pr:${row.url}`]);
+
+    // Closing that last tab leaves no Files tab for the next PR to join.
+    await userEvent.click(screen.getByRole("button", { name: /^Close Pull request #7,/ }));
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(false);
+    act(() => openPR(key, row.url));
+    expect(openTabs()).toEqual([`pr:${row.url}`]);
     first.unmount();
+
+    // A PR newer than the list this page last read, or is reading, is looked up, not swapped for Files.
+    useUiStore.setState({ inspectorSessions: {} });
+    const late = { ...prSummary(15, "open"), url: "https://github.com/acme/repo/pull/15" };
+    let queries: QueryClient | undefined;
+    const second = renderWithQuery(<Host />, undefined, (client) => {
+      queries = client;
+      client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" });
+      seedPRSummaries(client, []);
+    });
+    await act(async () => {});
+    let answer = () => {};
+    held = new Promise<void>((resolve) => { answer = resolve; });
+    await act(async () => { void queries?.invalidateQueries({ queryKey: sessionScmSummaryQueryKey("sess-1") }); });
+    listed = [late];
+    act(() => openPR(key, late.url));
+    expect(screen.getByRole("tab", { name: "Loading pull request…" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("pr-tab-pane")).toHaveTextContent("Loading pull request…");
+    answer();
+    expect(await screen.findByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
+    expect(openTabs()).toEqual([`pr:${late.url}`]);
+    second.unmount();
 
     useUiStore.setState({ inspectorSessions: {} });
     show();
     act(() => useUiStore.getState().setInspectorOpen(key, true));
-    expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("files");
+    expect(await screen.findByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("summary");
+    expect(openTabs()).not.toContain("files");
   });
 
   it("names an orchestrator's Summary after its bot, in the tab and the + menu, with the bot's details on top", async () => {
@@ -9782,15 +9951,15 @@ describe("SessionInspector modular sidebar", () => {
   it("keeps the + menu open when an unavailable view falls back to Summary", async () => {
     useUiStore.setState({ developerMode: true });
     const onViewChange = vi.fn();
-    const inspector = (view: "sideChat" | "summary", withSideChat: boolean) => (
+    const inspector = (withSideChat: boolean) => (
       <SessionInspector
         onViewChange={onViewChange}
         session={session([], { outputType: "pr" })}
         sideChatView={withSideChat ? <div>side chat</div> : undefined}
-        view={view}
+        view="sideChat"
       />
     );
-    const { queryClient, rerender } = renderWithQuery(inspector("sideChat", true));
+    const { queryClient, rerender } = renderWithQuery(inspector(true));
     const wrap = (node: ReactNode) => (
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>{node}</TooltipProvider>
@@ -9801,9 +9970,9 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
 
     // Side chat stops being available: the inspector falls back to Summary on its own.
-    rerender(wrap(inspector("sideChat", false)));
-    expect(onViewChange).toHaveBeenLastCalledWith("summary");
-    rerender(wrap(inspector("summary", false)));
+    rerender(wrap(inspector(false)));
+    expect(screen.getByRole("tab", { name: "Summary", hidden: true })).toHaveAttribute("aria-selected", "true");
+    expect(onViewChange).not.toHaveBeenCalled();
     expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
   });
 
@@ -9953,6 +10122,85 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("lists the session's PRs in a Pull requests submenu that → opens and ← closes, and opens the PR picked", async () => {
+    useUiStore.setState({ developerMode: true });
+    const key = sessionUiKey("sess-1");
+    const Inspector = () => {
+      const view = useUiStore((state) => state.inspectorSessions[key]?.view);
+      return <SessionInspector onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)} session={session([pr(12, "open"), pr(13, "merged")])} view={view} />;
+    };
+    renderWithQuery(<Inspector />);
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    const trigger = screen.getByTestId("inspector-launcher-item-pullRequests");
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveTextContent("Pull requests2");
+    expect(screen.queryByTestId("inspector-pull-requests-menu")).not.toBeInTheDocument();
+
+    act(() => trigger.focus());
+    await userEvent.keyboard("{ArrowRight}");
+    const submenu = await screen.findByTestId("inspector-pull-requests-menu");
+    const rows = within(submenu).getAllByRole("menuitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent(/^Merged.+#13$/);
+    expect(rows[1]).toHaveTextContent(/^Open.+#12$/);
+    expect(rows[0]!.querySelector('[data-pr-state="merged"]')).toHaveClass("text-status-merged!");
+
+    await userEvent.keyboard("{ArrowLeft}");
+    await waitFor(() => expect(screen.queryByTestId("inspector-pull-requests-menu")).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+    expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
+
+    await userEvent.keyboard("{ArrowRight}");
+    await screen.findByTestId("inspector-pull-requests-menu");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(screen.queryByTestId("inspector-tab-menu")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("pull-request-list-row")).not.toBeInTheDocument();
+  });
+
+  it("keeps Enter on the Pull requests row opening its list tab", async () => {
+    useUiStore.setState({ developerMode: true });
+    renderWithQuery(<SessionInspector session={session([pr(12, "open")])} />);
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    act(() => screen.getByTestId("inspector-launcher-item-pullRequests").focus());
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByTestId("inspector-tab-menu")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-pull-requests-menu")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("pull-request-list-row")).toHaveLength(1);
+  });
+
+  it("lists changed files in a Files submenu that filters as you type and opens the file picked", async () => {
+    const files = [
+      { path: "src/App.tsx", status: "modified", additions: 2, deletions: 1, size: 120, binary: false },
+      { path: "src/lib/util.ts", status: "added", additions: 4, deletions: 0, size: 60, binary: false },
+      { path: "README.md", status: "unmodified", additions: 0, deletions: 0, size: 80, binary: false },
+    ];
+    const respond = commonGetsResponder();
+    getMock.mockImplementation((path: string) => path === "/api/v1/sessions/{sessionId}/workspace/manifest"
+      ? Promise.resolve({ data: { sessionId: "sess-1", files, truncated: false }, error: undefined })
+      : respond(path));
+    const onOpenReviewFile = vi.fn();
+    renderWithQuery(
+      <SessionInspector onOpenReviewFile={onOpenReviewFile} session={session([])} />,
+      undefined,
+      (client) => client.setQueryData(sessionWorkspaceFilesQueryKey("sess-1"), { sessionId: "sess-1", truncated: false, files }),
+    );
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    act(() => screen.getByTestId("inspector-launcher-item-files").focus());
+    await userEvent.keyboard("{ArrowRight}");
+    const submenu = await screen.findByTestId("inspector-files-menu");
+    expect(within(submenu).getAllByRole("menuitem").map((row) => row.getAttribute("data-changed-file"))).toEqual(["src/App.tsx", "src/lib/util.ts"]);
+
+    await userEvent.keyboard("util");
+    expect(within(submenu).getByRole("searchbox", { name: "Filter files" })).toHaveValue("util");
+    expect(within(submenu).getAllByRole("menuitem").map((row) => row.getAttribute("data-changed-file"))).toEqual(["src/lib/util.ts"]);
+    await userEvent.keyboard("{Enter}");
+    expect(onOpenReviewFile).toHaveBeenCalledWith({ path: "src/lib/util.ts" });
+    expect(screen.queryByTestId("inspector-tab-menu")).not.toBeInTheDocument();
+  });
+
   it("closes the + menu when a PR is asked for while its tab is showing", async () => {
     useUiStore.setState({ developerMode: true });
     renderWithQuery(<SessionInspector session={session([pr(12, "open")])} view="pr" />);
@@ -9967,8 +10215,9 @@ describe("SessionInspector modular sidebar", () => {
     const onViewChange = vi.fn();
     renderWithQuery(<SessionInspector onViewChange={onViewChange} session={target} view="pr" />);
     expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
-    // With no PR listed yet, the view waits for the PR list before falling back.
-    await waitFor(() => expect(onViewChange).toHaveBeenLastCalledWith("summary"));
+    // With no PR listed yet, the view waits for the PR list before showing its neighbour.
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true"));
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 
   it("shows a Cloud session's PR in the sidebar's PR tab, read from its control plane", async () => {
@@ -10063,8 +10312,12 @@ describe("SessionInspector modular sidebar", () => {
     useUiStore.getState().setInspectorOpen(key, true);
     useUiStore.getState().setInspectorView(key, "browser");
 
+    let setActivity!: (activity: BrowserViewProp["agentBrowserActivity"]) => void;
     function Controlled() {
+      const [activity, setActivityState] = useState<BrowserViewProp["agentBrowserActivity"]>(null);
+      setActivity = setActivityState;
       const view = useUiStore((state) => state.inspectorSessions[key]?.view ?? "summary");
+      const visible = useUiStore((state) => state.inspectorSessions[key]?.isOpen === true);
       const [browserTabs, setBrowserTabs] = useState(initialTabs);
       const [activeId, setActiveId] = useState("t1");
       selectTab.mockImplementation(async (tabId: string) => {
@@ -10090,8 +10343,8 @@ describe("SessionInspector modular sidebar", () => {
       return (
         <SessionInspector
           browserAnnotationQueue={annotationQueue}
-          browserView={makeBrowserView(browserTabs, activeId)}
-          isInspectorVisible
+          browserView={{ ...makeBrowserView(browserTabs, activeId), agentBrowserActivity: activity }}
+          isInspectorVisible={visible}
           onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)}
           session={session([], { outputType: "pr" })}
           view={view}
@@ -10119,6 +10372,14 @@ describe("SessionInspector modular sidebar", () => {
     expect(selectTab).toHaveBeenCalledWith("t2");
     expect(screen.getByRole("tab", { name: "Sign in - Google" })).toHaveAttribute("aria-selected", "true");
 
+    await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    act(() => useUiStore.getState().setInspectorOpen(key, false));
+    act(() => useUiStore.getState().setInspectorOpen(key, true));
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+    expect(screen.getByRole("tab", { name: "Sign in - Google" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
     await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
     expect(openTab).toHaveBeenCalledTimes(1);
@@ -10141,6 +10402,18 @@ describe("SessionInspector modular sidebar", () => {
       "Sign in - Google",
       "Docs",
     ]);
+
+    // The agent's tab is ringed: turning while a command runs, steady between commands, gone after the turn.
+    const rings = () => [...document.querySelectorAll(".browser-panel__tab-agent-ring")].map((ring) => [
+      ring.closest("[data-testid]")?.getAttribute("data-testid"),
+      ring.classList.contains("browser-panel__tab-agent-ring--steady"),
+    ]);
+    act(() => setActivity({ startObserved: true, viewId: "view-1", active: true, action: "run", tabId: "t2", turnTabId: "t1" }));
+    expect(rings()).toEqual([["inspector-tab-browser:t2", false]]);
+    act(() => setActivity({ startObserved: true, viewId: "view-1", active: false, action: "run", turnTabId: "t2" }));
+    expect(rings()).toEqual([["inspector-tab-browser:t2", true]]);
+    act(() => setActivity({ startObserved: true, viewId: "view-1", active: false, action: "turn" }));
+    expect(rings()).toEqual([]);
 
     // Switching away to Summary and back to a browser tab does not steal focus back to the URL input.
     await userEvent.click(screen.getByRole("tab", { name: "Summary" }));

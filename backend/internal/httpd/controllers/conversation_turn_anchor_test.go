@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -61,4 +62,20 @@ func TestReleasedTurnAnchorLeavesAnOrdinaryTurnAlone(t *testing.T) {
 
 func snapshotOfTurns(turns ...domain.ConversationTurn) chatsvc.Snapshot {
 	return chatsvc.Snapshot{Turns: turns}
+}
+
+// An answer recorded before its reaction is told apart only by when it began, often within the same second.
+func TestSnapshotItemTimesKeepMillisecondsAndSortAsText(t *testing.T) {
+	at := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	got := conversationSnapshotResponse(chatsvc.Snapshot{
+		Messages: []domain.ConversationMessage{{ID: "answer", Sequence: 1, CreatedAt: at.Add(700 * time.Millisecond)}},
+		Activities: []domain.ConversationActivity{{ID: "reaction", Sequence: 2, Kind: domain.ActivityKindSystem, CreatedAt: at,
+			Detail: []byte(`{"event":"steer","sentAt":"2027-01-01T09:00:00.5Z"}`)}},
+	})
+	if answer, reaction := got.Messages[0].CreatedAt, got.Activities[0].CreatedAt; answer != "2027-01-01T09:00:00.700Z" || reaction != "2027-01-01T09:00:00.000Z" {
+		t.Fatalf("createdAt = %q and %q", answer, reaction)
+	}
+	if sent := got.Activities[0].Detail["sentAt"]; sent != "2027-01-01T09:00:00.5Z" {
+		t.Fatalf("sentAt = %v", sent)
+	}
 }

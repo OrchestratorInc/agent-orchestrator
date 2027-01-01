@@ -4,6 +4,7 @@ import { TriangleAlert } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCoderTemplates } from "../hooks/useCoderTemplates";
 import { useCoderTemplateParameters } from "../hooks/useCoderTemplateParameters";
@@ -13,11 +14,11 @@ import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useProviderConnections } from "../hooks/useProviderConnections";
 import { cloudProjectsQueryKey, useCloudProjectsQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
-import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope, offeredCloudAgentProviders } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
-import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
+import { CODER_PROVIDER, ORCHESTRATOR_ON_CODER_FEATURE, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
+import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName, MAX_PROJECT_RULES_BYTES, utf8Bytes } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
 import { AgentAvatar } from "./AgentAvatar";
@@ -25,6 +26,7 @@ import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSectio
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
 import { OrchestratorObjectiveSettings } from "./projectbots/OrchestratorObjectiveSettings";
 import { OrchestratorLookSettings } from "./projectbots/OrchestratorLookSettings";
+import { OrchestratorInstructionsField } from "./ProjectInstructionsSettings";
 import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { AgentSelectMenuItem } from "./settings/AgentSelectMenuItem";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
@@ -85,11 +87,17 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// repository (the local daemon's AO_TRACKER_INTAKE gate is about its own
 	// poller); a project without a repository has no issues.
 	const intakeVisible = !standalone;
+	const { org } = useCloudOrg();
+	const instructionsReadOnly = org?.id === project.orgId && org.role !== undefined && !canManageBilling(org) && !project.privateOrchestrator;
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	if (section === "sandbox") return <CloudProjectSandboxSettings project={project} showDocker={usesCoder} />;
 	const publish = (updated: CloudCpProject) => {
 		queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), updated);
 		void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+	};
+	const publishLatest = async (updated: CloudCpProject) => {
+		await queryClient.cancelQueries({ queryKey: cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), exact: true });
+		publish(updated);
 	};
 	const save = async (values: ProjectSettingsDraft) => {
 		const patch = cloudProjectSettingsPatch(saved.current, { ...toCloudDraft(values), ...(asOrchestrator ? { displayName: saved.current.displayName } : {}) });
@@ -129,6 +137,18 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		{intakeVisible ? <CloudIntakeStatus project={project} /> : null}
 		{usesCoder ? <CloudProjectCoderSettings project={project} /> : null}
 	</> : undefined;
+	const instructionsField = (field: "agentRules" | "orchestratorRules") => asOrchestrator ? <OrchestratorInstructionsField
+		field={field}
+		draftKey={`${project.orgId}/${project.id}`}
+		value={projectConfigText(project.config, field)}
+		readOnlyMessage={instructionsReadOnly ? t("settings.cloudProject.instructionsAdminOnly") : undefined}
+		validate={(text) => utf8Bytes(text) > MAX_PROJECT_RULES_BYTES ? t("settings.cloudProject.instructionsTooLong") : undefined}
+		save={async (config) => {
+			const { project: updated } = await client.updateProjectSettings(project.orgId, project.id, { config });
+			await publishLatest(updated);
+			return projectConfigText(updated.config, field);
+		}}
+	/> : undefined;
 	// An orchestrator made without a repository has pull requests once one is added.
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
@@ -146,11 +166,13 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		]}
 		workspaceRepos={workspace ? projectRepositoryUrls(project).map((url) => ({ name: repoDirName(url), relativePath: repoDirName(url), repo: url })) : undefined}
 		generalExtra={extra} orchestratorExtra={extra}
-		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} name={project.identity?.name ?? project.displayName} look={project.identity?.color}
+		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} look={project.identity?.color}
 			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
 		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={project.id} target={{ cloudOrgId: project.orgId }} identity={project.identity}
-			editsRules={offering.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)}
-			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
+			readOnlyMessage={instructionsReadOnly ? t("settings.cloudProject.objectiveAdminOnly") : undefined}
+			onSaved={async (updated) => { if (updated) await publishLatest(updated as CloudCpProject); }} /> : undefined}
+		instructions={instructionsField("orchestratorRules")}
+		workerInstructions={instructionsField("agentRules")}
 		repositories={!asOrchestrator ? undefined : row
 			? <OrchestratorReposSettings workspace={row} name={project.identity?.name ?? project.displayName} color={project.identity?.color} target={{ cloudOrgId: project.orgId }} />
 			: projectList.isLoading
@@ -508,7 +530,11 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 	const { t } = useTranslation();
 	// Show the agent a reviewer actually runs with when none is chosen.
 	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");
-	const agents = CLOUD_AGENT_PROVIDERS.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative /> }));
+	const { chatHarnesses } = useCloudOffering();
+	const offered = offeredCloudAgentProviders(chatHarnesses).filter((agent) => role !== "reviewer" || agent !== "grok");
+	const agents = CLOUD_AGENT_PROVIDERS.filter((agent) => offered.includes(agent) || agent === shown).map((agent) => ({
+		value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative />, disabled: !offered.includes(agent),
+	}));
 	const label = role === "orchestrator" ? t("settings.project.defaultOrchestrator") : role === "worker" ? t("settings.project.defaultWorker") : `${t(`settings.models.${role}Role`)} ${t("settings.project.agent").toLocaleLowerCase()}`;
 	return <SettingsOptionMenu aria-label={label}
 		disabled={disabled} value={shown} placeholder={t("settings.cloudProject.sessionSelection")}
@@ -533,6 +559,9 @@ function toEditorDraft(values: CloudProjectSettingsDraft): ProjectSettingsDraft 
 	};
 }
 
+const CLOUD_PROJECT_EFFORTS = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const satisfies readonly CloudProjectRoleDraft["agentConfig"]["effort"][];
+const isCloudProjectEffort = (effort: string): effort is (typeof CLOUD_PROJECT_EFFORTS)[number] => (CLOUD_PROJECT_EFFORTS as readonly string[]).includes(effort);
+
 function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 	const role = (name: "worker" | "orchestrator" | "reviewer"): CloudProjectRoleDraft => {
 		const agent = name === "reviewer" ? values.reviewerHarness : values[`${name}Agent`];
@@ -543,7 +572,7 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 		const provider = agent === "" ? "" : CLOUD_AGENT_PROVIDERS.find((provider) => provider === agent);
 		if (provider === undefined) throw new Error("Unsupported Cloud agent");
 		if (mode !== "" && mode !== "plan" && mode !== "ask") throw new Error("Unsupported Cloud mode");
-		if (effort !== "" && effort !== "low" && effort !== "medium" && effort !== "high" && effort !== "xhigh" && effort !== "max") throw new Error("Unsupported Cloud effort");
+		if (!isCloudProjectEffort(effort)) throw new Error("Unsupported Cloud effort");
 		if (permissions !== "" && permissions !== "default" && permissions !== "auto" && permissions !== "accept-edits" && permissions !== "bypass-permissions") throw new Error("Unsupported Cloud permissions");
 		return { agent: provider, agentConfig: { model, mode, effort, permissions } };
 	};

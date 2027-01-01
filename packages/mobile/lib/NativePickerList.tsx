@@ -1,18 +1,17 @@
 import { FieldGroup, ListItem } from "@expo/ui";
-import { ListItem as ComposeListItem, RadioButton, RNHostView, Surface, Text as ComposeText } from "@expo/ui/jetpack-compose";
-import { alpha, fillMaxWidth, selectable } from "@expo/ui/jetpack-compose/modifiers";
 import { Text as SwiftUIText } from "@expo/ui/swift-ui";
-import { accessibilityAddTraits, disabled as disabledModifier, font, foregroundStyle, refreshable, scrollContentBackground } from "@expo/ui/swift-ui/modifiers";
-import { type ReactElement, type ReactNode } from "react";
-import { FlatList, Platform, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { accessibilityAddTraits, disabled as disabledModifier, font, foregroundStyle, refreshable, scrollContentBackground, scrollIndicators } from "@expo/ui/swift-ui/modifiers";
+import { memo, type ReactElement, type ReactNode } from "react";
+import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { keyboardClearance } from "./keyboardClearance";
 import { refreshControlColors } from "./refreshControlColors";
 import { secondaryForeground } from "./swiftUIStyles";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
-import { iconSize, sheetInset, space, stateOpacity, type } from "./tokens";
-import { InlineHost, ScreenHost } from "./native-host";
+import { duration, iconSize, sheetInset, space, stateOpacity, type } from "./tokens";
+import { ScreenHost } from "./native-host";
+import { usePressFeedback } from "./pressFeedback";
 
 export type PickerOption = {
 	id: string;
@@ -42,12 +41,11 @@ export function pickerSections(options: readonly PickerOption[]): { title?: stri
 
 /**
  * A single choice in a sheet, as each platform draws one: on iOS a Form whose
- * current row carries a checkmark, on Android Material list items led by a
+ * current row carries a checkmark, on Android a list of rows led by a
  * radio button. Pull down on either to refresh.
  *
- * `header` is React Native and sits above the rows. `footer` follows them and
- * is native: SwiftUI `FieldGroup.Section`s on iOS, a React Native element
- * (holding its own Compose host) on Android.
+ * `header` is React Native and sits above the rows. `footer` follows them as
+ * SwiftUI `FieldGroup.Section`s on iOS or a React Native element on Android.
  */
 export function NativePickerList({ header, options, selected, onSelect, refreshing, onRefresh, empty, footer }: {
 	header: ReactNode;
@@ -69,14 +67,14 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 			<View style={styles.screen}>
 				<View style={styles.header}>{header}</View>
 				<ScreenHost style={styles.form} colorScheme={scheme}>
-					<FieldGroup modifiers={[scrollContentBackground("hidden"), refreshable(onRefresh), keyboardClearance()]}>
+					<FieldGroup modifiers={[scrollContentBackground("hidden"), scrollIndicators("hidden"), refreshable(onRefresh), keyboardClearance()]}>
 						{options.length === 0 ? (
 							<FieldGroup.Section>
 								{empty ? <SwiftUIText modifiers={[secondaryForeground]}>{empty}</SwiftUIText> : null}
 							</FieldGroup.Section>
 						) : pickerSections(options).map((section, index) => (
 							<FieldGroup.Section key={`${index}:${section.title ?? ""}`} title={section.title}>
-								{section.options.map((option) => <OptionRow key={option.id} option={option} selected={option.id === selected} onSelect={onSelect} />)}
+								{section.options.map((option) => <IOSOption key={option.id} option={option} selected={option.id === selected} onSelect={onSelect} />)}
 							</FieldGroup.Section>
 						))}
 						{footer}
@@ -103,11 +101,7 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 			ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
 			ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : undefined}
 			renderItem={({ item, index }) => {
-				const row = (
-					<InlineHost matchContents={{ vertical: true }} style={styles.row} colorScheme={scheme}>
-						<OptionRow option={item} selected={item.id === selected} onSelect={onSelect} />
-					</InlineHost>
-				);
+				const row = <AndroidOption option={item} selected={item.id === selected} onSelect={onSelect} />;
 				// A group's title rides on its first row.
 				if (!item.section || options[index - 1]?.section === item.section) return row;
 				return (
@@ -121,49 +115,56 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 	);
 }
 
-function OptionRow({ option, selected, onSelect }: { option: PickerOption; selected: boolean; onSelect(id: string): void }) {
+type OptionProps = { option: PickerOption; selected: boolean; onSelect(id: string): void };
+
+function IOSOption({ option, selected, onSelect }: OptionProps) {
 	const t = useTheme();
-	if (Platform.OS === "ios") {
-		// Every detail at one size: a bare string falls back to body size, and a
-		// sheet mixing it with an amber one (accounts with their usage) read uneven.
-		const detail = option.detail
-			? <SwiftUIText modifiers={[font({ textStyle: "footnote" }), foregroundStyle(option.warn ? t.amber : { type: "color", color: "secondaryLabel" })]}>{option.detail}</SwiftUIText>
-			: undefined;
-		return (
-			<ListItem
-				onPress={option.disabled ? undefined : () => onSelect(option.id)}
-				leading={option.mark}
-				trailing={selected ? <AppSymbol name="checkmark" size={iconSize.md} color={t.accent} /> : undefined}
-				supportingText={detail}
-				modifiers={[
-					...(selected ? [accessibilityAddTraits(["isSelected"])] : []),
-					...(option.disabled ? [disabledModifier(true)] : []),
-				]}
-			>
-				{option.title}
-			</ListItem>
-		);
-	}
-	const row = (
-		// The row is one radio choice: the whole item selects, and TalkBack hears
-		// a radio button and whether it is checked.
-		<ComposeListItem
-			colors={{ containerColor: "transparent" }}
-			modifiers={option.disabled ? [alpha(stateOpacity.disabled)] : [selectable(selected, () => onSelect(option.id), "radioButton")]}
+	// Every detail at one size: a bare string falls back to body size, and a
+	// sheet mixing it with an amber one (accounts with their usage) read uneven.
+	const detail = option.detail
+		? <SwiftUIText modifiers={[font({ textStyle: "footnote" }), foregroundStyle(option.warn ? t.amber : { type: "color", color: "secondaryLabel" })]}>{option.detail}</SwiftUIText>
+		: undefined;
+	return (
+		<ListItem
+			onPress={option.disabled ? undefined : () => onSelect(option.id)}
+			leading={option.mark}
+			trailing={selected ? <AppSymbol name="checkmark" size={iconSize.md} color={t.accent} /> : undefined}
+			supportingText={detail}
+			modifiers={[
+				...(selected ? [accessibilityAddTraits(["isSelected"])] : []),
+				...(option.disabled ? [disabledModifier(true)] : []),
+			]}
 		>
-			<ComposeListItem.LeadingContent><RadioButton selected={selected} /></ComposeListItem.LeadingContent>
-			<ComposeListItem.HeadlineContent><ComposeText>{option.title}</ComposeText></ComposeListItem.HeadlineContent>
-			{option.detail ? <ComposeListItem.SupportingContent><ComposeText color={option.warn ? t.amber : undefined}>{option.detail}</ComposeText></ComposeListItem.SupportingContent> : null}
-			{option.mark ? <ComposeListItem.TrailingContent><RNHostView matchContents>{option.mark}</RNHostView></ComposeListItem.TrailingContent> : null}
-		</ComposeListItem>
+			{option.title}
+		</ListItem>
 	);
-	if (!option.disabled) return row;
-	// A disabled click target, never pressed: Compose merges the row into one
-	// node, so TalkBack reads the title with its status and says it is disabled.
-	return <Surface onClick={ignore} enabled={false} color="transparent" modifiers={[fillMaxWidth()]}>{row}</Surface>;
 }
 
-function ignore() {}
+const AndroidOption = memo(function AndroidOption({ option, selected, onSelect }: OptionProps) {
+	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
+	return (
+		<Pressable
+			accessibilityRole="radio"
+			accessibilityLabel={option.detail ? `${option.title}, ${option.detail}` : option.title}
+			accessibilityState={{ checked: selected, disabled: Boolean(option.disabled) }}
+			disabled={option.disabled}
+			onPress={option.disabled ? undefined : () => onSelect(option.id)}
+			android_ripple={feedback.android_ripple}
+			unstable_pressDelay={duration.fast}
+			style={[styles.row, !!option.detail && styles.twoLines, option.disabled && styles.disabled]}
+		>
+			<View style={[styles.radio, selected && styles.checked]}>
+				{selected ? <View style={styles.dot} /> : null}
+			</View>
+			<View style={styles.labels}>
+				<Text style={styles.label}>{option.title}</Text>
+				{option.detail ? <Text style={[styles.label, option.warn ? styles.warn : styles.detail]}>{option.detail}</Text> : null}
+			</View>
+			{option.mark}
+		</Pressable>
+	);
+});
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	// iOS sets the form's rows on the grouped background they are drawn for.
@@ -172,9 +173,16 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	form: { flex: 1 },
 	list: { flex: 1, backgroundColor: t.bgSurface },
 	content: { paddingBottom: sheetInset.bottom },
-	// Stretched by the list, not given a percentage width, which a Compose host
-	// cannot take as a layout value.
-	row: { alignSelf: "stretch" },
+	row: { flexDirection: "row", alignItems: "center", minHeight: 56, gap: space.lg, paddingVertical: space.sm, paddingHorizontal: space.lg },
+	twoLines: { minHeight: 72 },
+	disabled: { opacity: stateOpacity.disabled },
+	radio: { marginHorizontal: 2, width: iconSize.lg, height: iconSize.lg, borderRadius: 10, borderWidth: 2, borderColor: t.textSecondary, alignItems: "center", justifyContent: "center" },
+	checked: { borderColor: t.accent },
+	dot: { height: 10, width: 10, borderRadius: 5, backgroundColor: t.accent },
+	labels: { flex: 1 },
+	label: { ...type.subheadline, includeFontPadding: false, lineHeight: type.callout.lineHeight, color: t.textPrimary },
+	detail: { color: t.textSecondary },
+	warn: { color: t.amber },
 	footer: { paddingHorizontal: sheetInset.horizontal, paddingTop: space.lg },
 	section: { fontFamily: type.footnote.fontFamily, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: sheetInset.horizontal, paddingTop: space.lg, paddingBottom: space.xs },
 	empty: { fontFamily: type.footnote.fontFamily, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: sheetInset.horizontal, paddingVertical: space.md },

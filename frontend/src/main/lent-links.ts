@@ -105,13 +105,6 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 	};
 
 	const dial = (link: Link) => {
-		const { url, headers } = deps.connection(link.host);
-		const me = deps.identity();
-		const target = remoteUrl({ url }, "/api/v1/lend");
-		target.protocol = target.protocol === "https:" ? "wss:" : "ws:";
-		target.searchParams.set("macHostId", me.hostId);
-		target.searchParams.set("macName", me.name);
-		target.searchParams.set("takeover", link.takeover ? "1" : "0");
 		const outgoing = new PassThrough();
 		let tunnel: Duplex | undefined;
 		const stream = new Duplex({
@@ -130,6 +123,13 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 		readRemoteIdentity(link.host).then((actual) => {
 			if (actual !== link.hostId) throw new AoError("REMOTE_IDENTITY_CHANGED", "remote host identity changed");
 			if (stream.destroyed) return;
+			const { url, headers } = deps.connection(link.host);
+			const me = deps.identity();
+			const target = remoteUrl({ url }, "/api/v1/lend");
+			target.protocol = target.protocol === "https:" ? "wss:" : "ws:";
+			target.searchParams.set("macHostId", me.hostId);
+			target.searchParams.set("macName", me.name);
+			target.searchParams.set("takeover", link.takeover ? "1" : "0");
 			const socket = new WebSocket(target, { headers, perMessageDeflate: false, handshakeTimeout: 10_000 });
 			socket.once("close", (code: number, reason: Buffer) => {
 				const text = reason.toString();

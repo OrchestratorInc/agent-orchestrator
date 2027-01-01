@@ -36,7 +36,7 @@ vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () =
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() } }));
-vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (factory: (theme: object) => unknown) => factory({}) }));
+vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (factory: (theme: object) => unknown) => factory({ bgBase: "#0a0a0a" }) }));
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: vi.fn() }));
@@ -224,6 +224,11 @@ describe("over a request card", () => {
 		expect(retry).toHaveLength(1);
 		await act(async () => { retry[0].props.onPress(); });
 		expect(onRetryMachine).toHaveBeenCalledOnce();
+		await act(async () => { renderer.update(<ChatComposer {...props("completed")} request={approval} machineState={down} onRetryMachine={onRetryMachine} retryingMachine />); });
+		const checking = roundButton("Checking connection");
+		expect(checking).toHaveLength(1);
+		expect(checking[0].props.accessibilityState).toEqual({ disabled: true, busy: true });
+		expect(roundButton("Retry connection")).toHaveLength(0);
 	});
 
 	it("has nothing to retry while reconnecting, and nothing to say when live", async () => {

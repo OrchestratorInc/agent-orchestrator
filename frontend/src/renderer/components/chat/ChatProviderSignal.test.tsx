@@ -2,11 +2,15 @@ import { render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ActivityRow, OriginMessage, SteerMessage } from "./ChatTimelineItems";
+import { ActivityRow, BubbleReplies, OriginMessage, SteerMessage } from "./ChatTimelineItems";
+import { ChatImageSourceProvider } from "./chat-image-source";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import type { ConversationActivity, ConversationMessage } from "../../types/conversation";
 import { aoBridge } from "../../lib/bridge";
 import { TooltipProvider } from "../ui/tooltip";
+
+const fetchOutput = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/useConversation", async (original) => ({ ...(await original<object>()), fetchActivityOutput: fetchOutput }));
 
 function render(ui: ReactElement) {
 	return rtlRender(
@@ -143,6 +147,29 @@ describe("MCP tool call", () => {
 		);
 		await userEvent.click(screen.getByRole("button"));
 		expect(screen.getByText("connection refused")).toBeInTheDocument();
+	});
+
+	it("shows a long failed browser result and reads the whole of it on request", async () => {
+		const whole = `first line\n${"x".repeat(13_232)}\nBrowserEngineError: ref is stale`;
+		fetchOutput.mockResolvedValueOnce(whole);
+		render(
+			<ChatImageSourceProvider sessionId="s1">
+				<ActivityRow
+					activity={activity({
+						activityKind: "mcp_tool",
+						status: "failed",
+						sequence: 7,
+						detail: { server: "ao", toolName: "browser_run", output: "first line\n…\nref is stale", outputBytes: whole.length, outputSource: "tool" },
+					})}
+				/>
+			</ChatImageSourceProvider>,
+		);
+		expect(screen.getByText("failed")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.queryByText(/larger than Orchestrator stores/i)).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Show the whole output (13 KB)" }));
+		expect(await screen.findByText((_, node) => node?.tagName === "PRE" && node.textContent === whole)).toBeInTheDocument();
+		expect(fetchOutput).toHaveBeenCalledWith("s1", undefined, 7, "act-1");
 	});
 
 	// A payload the daemon could not store arrives as a stand-in. Printing it as the
@@ -577,11 +604,11 @@ describe("provider error", () => {
 		expect(screen.queryByText(/codexErrorInfo/i)).not.toBeInTheDocument();
 	});
 
-	it("renders an arbitrary provider web URL literally and opens it externally", async () => {
+	it.each([false, true])("renders an arbitrary provider web URL literally, or as its site's chip in a bot's chat, and opens it externally (bubbles: %s)", async (bubbles) => {
 		const user = userEvent.setup();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(
-			<ActivityRow
+			<BubbleReplies.Provider value={bubbles}><ActivityRow
 				activity={activity({
 					activityKind: "error",
 					status: "failed",
@@ -591,10 +618,13 @@ describe("provider error", () => {
 						error: "Review the provider account at http://billing.example.test/renew.",
 					},
 				})}
-			/>,
+			/></BubbleReplies.Provider>,
 		);
 
 		const link = screen.getByRole("link", { name: "http://billing.example.test/renew" });
+		// The chip shows the site; the whole address is its tooltip, so two pages on one site tell apart.
+		expect(link.textContent).toBe(bubbles ? "billing.example.test" : "http://billing.example.test/renew");
+		expect(link.getAttribute("title")).toBe(bubbles ? "http://billing.example.test/renew" : null);
 		expect(link).toHaveAttribute("href", "http://billing.example.test/renew");
 		await user.click(link);
 		expect(openExternal).toHaveBeenCalledWith("http://billing.example.test/renew");

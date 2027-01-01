@@ -34,7 +34,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudPlanUsage } from "./CloudPlanUsage";
 import { CloudTokenUsage } from "./CloudTokenUsage";
 import { CloudUsageLimits } from "./CloudUsageLimits";
-import { useCursorSignedIn } from "./CursorLimits";
 import { UsageLimits } from "./UsageLimits";
 import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
@@ -101,7 +100,6 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const accounts = useAgentAccounts(!isCloud && view === "limits");
 	const accountActions = useAgentAccountActions();
 	const isLimits = !isCloud && view === "limits";
-	const cursorSignedIn = useCursorSignedIn(isLimits);
 	const showPeriod = view === "spend";
 	const periodChosen = days !== DEFAULT_DAYS || offset !== 0;
 	// AO Cloud's subscription logins and their plan limits: Cloud's Limits view.
@@ -148,17 +146,12 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
 	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
 	const cloudLimitsError = cloudLimitsView ? cloudAccounts.error ?? cloudLimits.error : null;
-	const cloudCursorAccounts = (cloudAccounts.data ?? []).filter((account) => account.agent === "cursor");
 	const cloudLimitsBody = cloudLimits.data === null ? (
 		// The control plane keeps accounts but doesn't report their limits.
-		<>
-			{staleError(cloudLimitsError)}
-			<EmptyState className={cloudCursorAccounts.length > 0 ? "py-16" : "flex-1 justify-center pb-empty-offset-y"} description={t("usage.cloudLimits.unavailable.body")} title={t("usage.cloudLimits.unavailable.title")} />
-			{cloudCursorAccounts.length > 0 ? <CloudUsageLimits accounts={cloudCursorAccounts} limits={[]} now={now} /> : null}
-		</>
+		<EmptyState className="flex-1 justify-center pb-empty-offset-y" description={t("usage.cloudLimits.unavailable.body")} title={t("usage.cloudLimits.unavailable.title")} />
 	) : cloudAccounts.data ? (
 		<>
-			{staleError(cloudLimitsError)}
+			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
 			<CloudUsageLimits accounts={cloudAccounts.data} illustration={!cloudLimitsError} limits={cloudLimits.data ?? []} now={now} />
 		</>
 	) : cloudAccounts.error ? (
@@ -286,17 +279,14 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 								accounts.data ? (
 									<>
 										{staleError(accounts.error)}
-										<UsageLimits accounts={accounts.data} cursorSignedIn={cursorSignedIn} illustration={!accounts.error} now={now} />
+										<UsageLimits accounts={accounts.data} illustration={!accounts.error} now={now} />
 									</>
 								) : accounts.isLoading ? (
 									loading
 								) : accounts.error ? (
-									<>
-										{failed(accounts.error)}
-										{cursorSignedIn ? <UsageLimits accounts={[]} cursorSignedIn now={now} /> : null}
-									</>
+									failed(accounts.error)
 								) : (
-									<UsageLimits accounts={[]} cursorSignedIn={cursorSignedIn} now={now} />
+									<UsageLimits accounts={[]} now={now} />
 								)
 							) : report.data && report.data.rows.length > 0 ? (
 								<>

@@ -1,3 +1,4 @@
+import { LoadingState } from "../lib/LoadingState";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -7,6 +8,7 @@ import { pingServer } from "../lib/api";
 import { AppSymbol } from "../lib/AppSymbol";
 import { pickNormalLens } from "../lib/cameraLens";
 import { saveConfig } from "../lib/config";
+import { confirmAddresses } from "../lib/confirmAddresses";
 import {
 	classifyConnectionFailure,
 	describeConnectionFailure,
@@ -205,7 +207,7 @@ export default function PairScreen() {
 				setFailure({
 					title: "Couldn't pair",
 					icon: "alert-circle",
-					message: "Something went wrong on this phone. Try again.",
+					message: "Something went wrong on this phone.",
 					showLocalNetworkHint: false,
 				});
 			}
@@ -243,6 +245,7 @@ export default function PairScreen() {
 			// A scan of a machine already in the list is an in-place refresh that
 			// keeps its name, whichever screen it started from.
 			findHost,
+			confirmAddresses,
 			saveHost,
 			setActiveHost,
 		}, { repairHost: repairHost ?? undefined, accountId });
@@ -252,6 +255,12 @@ export default function PairScreen() {
 			if (result.reason === "cancelled") {
 				pendingCode.current = null;
 				gate.cancelled();
+				setBusy(false);
+				return;
+			}
+			if (result.reason === "address-kept") {
+				pendingCode.current = null;
+				gate.failed(code, Date.now());
 				setBusy(false);
 				return;
 			}
@@ -331,7 +340,7 @@ export default function PairScreen() {
 
 	const back = () => backOr(router);
 	if (repairHost === undefined) {
-		return <View style={styles.center}><Spinner /></View>;
+		return <View style={styles.center}><LoadingState label="Loading machine" /></View>;
 	}
 	if (repairHostId && !repairHost) {
 		return (
