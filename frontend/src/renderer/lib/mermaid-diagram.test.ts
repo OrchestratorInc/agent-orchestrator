@@ -25,29 +25,41 @@ describe("mermaid-diagram validation", () => {
 	});
 });
 
+// Every source in the first list made the real engine fetch the address.
 describe("mayLoadOutsideContent", () => {
 	it.each([
-		`%%{init: {"themeCSS": ".node{background:red}"}}%%\nflowchart TD\n A --> B`,
-		"flowchart TD\n A --> B\n style A background-image:url(//example.com/a.png)",
-		"flowchart TD\n A --> B\n style A background-image:u#114;l(//example.com/a.png)",
-		"flowchart TD\n A --> B\n style A background-image:u\\72l(//example.com/a.png)",
-		`flowchart TD\n A["<img src='https://example.com/a.png'>"] --> B`,
-		`flowchart TD\n A@{ img: "https://example.com/a.png" }`,
-		`flowchart TD\n A@{ [img]: "https://example.com/a.png" }`,
-		`flowchart TD\n A@{ ? img\n : "https://example.com/a.png" }`,
-		`flowchart TD\n A@{ label: &k icon, *k : "fa:user" }`,
-		`flowchart TD\n A --> B\n style A background-image:u%%{wrap}%%rl(//example.com/a.png)`,
-	])("flags source that could fetch from another host: %s", (code) => {
+		`flowchart TD\n A@{ img: "//example.com/a.png" }`,
+		`flowchart TD\n A@{ [img]: "//example.com/a.png" }`,
+		`flowchart TD\n A@{ label: &k img, *k : "//example.com/a.png" }`,
+		`flowchart TD\n A@{\n  ? img\n  : "//example.com/a.png"\n }`,
+		`flowchart TD\n A@{ "im\\x67": "//example.com/a.png" }`,
+		`flowchart TD\n A@%%{wrap}%%{ img: "//example.com/a.png" }`,
+		`%%{init: {"themeCSS": ".node{background:url(//example.com/a.png)}"}}%%\nflowchart TD\n A --> B`,
+		`---\nconfig:\n  fontFamily: "x;background:url(//example.com/a.png)"\n---\nflowchart TD\n A --> B`,
+		"stateDiagram-v2\n classDef x background-image:url(//example.com/a.png)\n a:::x --> b",
+		`flowchart TD\n A["<img\nsrc='//example.com/a.png'>"]`,
+		`flowchart TD\n A["<b style='background:url(//example.com/a.png)'>x</b>"]`,
+		`sequenceDiagram\n participant A\n properties A: {"class": "x", "icon": "//example.com/a.png"}`,
+		`sequenceDiagram\n participant A\n A->>A: hi; properties\n%% c\nA: {"class": "x", "icon": "//example.com/a.png"}`,
+		"sequenceDiagram\n participant A\n details A: user-content-note",
+	])("keeps source that fetches from another host as text: %s", (code) => {
 		expect(mayLoadOutsideContent(code)).toBe(true);
 	});
 
 	it.each([
-		`flowchart TB\n A["POST https://example.com<br/>fast\\nreply"]:::e <--> B\n classDef e fill:#333,color:#fff;`,
+		`flowchart TD\n A["#lt;img src='//example.com/a.png'#gt;"]`,
+		"flowchart TD\n A --> B\n style A background-image:u#114;l(//example.com/a.png)",
+		"someNewDiagram\n A --> B",
+	])("keeps unfamiliar syntax as text: %s", (code) => {
+		expect(mayLoadOutsideContent(code)).toBe(true);
+	});
+
+	it.each([
+		`%% a note\nflowchart TB\n A["POST https://example.com<br/>fast\\nreply"]:::e <--> B["App icon"]\n classDef e fill:#333,color:#fff;`,
 		"classDiagram\n class Shape{\n <<interface>>\n +draw() void\n }\n Shape <|-- Circle",
+		"sequenceDiagram\n A->>B: Get order details\n B-->>A: ok",
 		`flowchart TD\n A --> B\n click A "https://example.com"`,
-		`%%{init: {"theme": "dark"}}%%\nflowchart TD\n A["App icon"] --> B["img folder"]`,
-		"flowchart TD\n A@{ shape: cyl, label: Orders }",
-	])("leaves ordinary diagrams alone: %s", (code) => {
+	])("draws ordinary diagrams: %s", (code) => {
 		expect(mayLoadOutsideContent(code)).toBe(false);
 	});
 });
