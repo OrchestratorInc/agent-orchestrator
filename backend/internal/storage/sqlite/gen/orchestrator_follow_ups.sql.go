@@ -776,7 +776,16 @@ SELECT pr.url, p.id AS project_id, CAST((
     SELECT o.id FROM sessions AS o
     WHERE o.project_id = s.project_id AND o.kind = 'orchestrator' AND o.is_terminated = 0
     ORDER BY o.created_at DESC LIMIT 1
-) AS TEXT) AS orchestrator_id
+) AS TEXT) AS orchestrator_id,
+    CAST(s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review) AS BOOLEAN) AS fixing,
+    CAST(COALESCE((SELECT f.status FROM orchestrator_follow_ups AS f
+      WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
+        AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
+      ORDER BY f.created_at DESC, f.id DESC LIMIT 1), '') AS TEXT) AS last_status,
+    CAST(COALESCE((SELECT f.pr_seen FROM orchestrator_follow_ups AS f
+      WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
+        AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
+      ORDER BY f.created_at DESC, f.id DESC LIMIT 1), '') AS TEXT) AS last_seen
 FROM pr
 JOIN sessions AS s ON s.id = pr.session_id
 JOIN projects AS p ON p.id = s.project_id
@@ -784,9 +793,7 @@ WHERE s.kind = 'worker' AND s.branch != '' AND p.archived_at IS NULL
   AND pr.pr_state NOT IN ('merged', 'closed')
   AND s.started_by_user = 0 AND s.requested_output != 'routine'
   AND ((s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review)) OR (
-      SELECT f.status = 'fired' AND COALESCE(json_extract(NULLIF(f.pr_seen, ''), '$.needs.worked'), 0) = 1
-        AND COALESCE(json_extract(NULLIF(f.pr_seen, ''), '$.misses'), 0) = 0
-      FROM orchestrator_follow_ups AS f
+      SELECT f.status = 'fired' FROM orchestrator_follow_ups AS f
       WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
         AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
       ORDER BY f.created_at DESC, f.id DESC LIMIT 1
@@ -804,6 +811,9 @@ type ListWorkerPRsWithoutWatchRow struct {
 	URL            string
 	ProjectID      domain.ProjectID
 	OrchestratorID string
+	Fixing         bool
+	LastStatus     string
+	LastSeen       string
 }
 
 // Open PRs an orchestrator's workers are fixing that no open needs_user watch of that orchestrator follows. A worker the
@@ -818,7 +828,14 @@ func (q *Queries) ListWorkerPRsWithoutWatch(ctx context.Context) ([]ListWorkerPR
 	items := []ListWorkerPRsWithoutWatchRow{}
 	for rows.Next() {
 		var i ListWorkerPRsWithoutWatchRow
-		if err := rows.Scan(&i.URL, &i.ProjectID, &i.OrchestratorID); err != nil {
+		if err := rows.Scan(
+			&i.URL,
+			&i.ProjectID,
+			&i.OrchestratorID,
+			&i.Fixing,
+			&i.LastStatus,
+			&i.LastSeen,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -833,7 +850,7 @@ func (q *Queries) ListWorkerPRsWithoutWatch(ctx context.Context) ([]ListWorkerPR
 }
 
 const listWorkerTrackedPRs = `-- name: ListWorkerTrackedPRs :many
-SELECT pr.url, pr.session_id, pr.number, pr.pr_state, pr.review_decision, pr.ci_state, pr.mergeability, pr.updated_at, pr.provider, pr.host, pr.repo, pr.source_branch, pr.target_branch, pr.head_sha, pr.title, pr.additions, pr.deletions, pr.changed_files, pr.author, pr.base_sha, pr.merge_commit_sha, pr.is_draft, pr.is_merged, pr.is_closed, pr.provider_state, pr.provider_mergeable, pr.provider_merge_state_status, pr.html_url, pr.created_at_provider, pr.updated_at_provider, pr.merged_at_provider, pr.closed_at_provider, pr.metadata_hash, pr.ci_hash, pr.review_hash, pr.observed_at, pr.ci_observed_at, pr.review_observed_at, pr.last_nudge_signature, pr.state_changed_at, pr.auto_inject_ci, pr.provider_id, pr.author_avatar_url, pr.review_partial, pr.head_from_fork, pr.head_is_default_branch, pr.merge_queue_required, pr.merge_queue_entry, s.id AS worker_id, s.activity_state,
+SELECT pr.url, pr.session_id, pr.number, pr.pr_state, pr.review_decision, pr.ci_state, pr.mergeability, pr.updated_at, pr.provider, pr.host, pr.repo, pr.source_branch, pr.target_branch, pr.head_sha, pr.title, pr.additions, pr.deletions, pr.changed_files, pr.author, pr.base_sha, pr.merge_commit_sha, pr.is_draft, pr.is_merged, pr.is_closed, pr.provider_state, pr.provider_mergeable, pr.provider_merge_state_status, pr.html_url, pr.created_at_provider, pr.updated_at_provider, pr.merged_at_provider, pr.closed_at_provider, pr.metadata_hash, pr.ci_hash, pr.review_hash, pr.observed_at, pr.ci_observed_at, pr.review_observed_at, pr.last_nudge_signature, pr.state_changed_at, pr.auto_inject_ci, pr.provider_id, pr.author_avatar_url, pr.review_partial, pr.head_from_fork, pr.head_is_default_branch, pr.merge_queue_required, pr.merge_queue_entry, s.id AS worker_id, s.project_id, s.activity_state,
     CAST(s.auto_inject_ci OR s.auto_inject_review AS BOOLEAN) AS handled
 FROM pr
 JOIN sessions AS s ON s.id = pr.session_id
@@ -850,6 +867,7 @@ ORDER BY pr.url
 type ListWorkerTrackedPRsRow struct {
 	PR            PR
 	WorkerID      domain.SessionID
+	ProjectID     *domain.ProjectID
 	ActivityState domain.ActivityState
 	Handled       bool
 }
@@ -914,6 +932,7 @@ func (q *Queries) ListWorkerTrackedPRs(ctx context.Context) ([]ListWorkerTracked
 			&i.PR.MergeQueueRequired,
 			&i.PR.MergeQueueEntry,
 			&i.WorkerID,
+			&i.ProjectID,
 			&i.ActivityState,
 			&i.Handled,
 		); err != nil {

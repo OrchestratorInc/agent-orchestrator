@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { orchestratorModeSnapshot } from "../lib/orchestrator-mode-snapshot";
 import { settingsQueryKey, useSettings } from "./useSettings";
 
 export type OrchestratorMode = "v1" | "v2";
@@ -13,6 +14,12 @@ export type OrchestratorMode = "v1" | "v2";
 export function useOrchestratorMode(enabled = true): OrchestratorMode {
 	const { settings } = useSettings(undefined, enabled);
 	return enabled && settings?.orchestratorMode === "v2" ? "v2" : "v1";
+}
+
+/** The mode the app shows: the settings once read, the mode last read before that. */
+export function useShownOrchestratorMode(): OrchestratorMode {
+	const { settings } = useSettings();
+	return (settings ? settings.orchestratorMode : orchestratorModeSnapshot()) === "v2" ? "v2" : "v1";
 }
 
 /** V2 from the settings already loaded, without a fetch of its own. */

@@ -203,6 +203,7 @@ type AppSetting struct {
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	BrowserScripts                    bool
 	BackgroundCI                      bool
 }
 
@@ -525,6 +526,7 @@ type ConversationTurn struct {
 	ReasoningEffort                string
 	UsageLimitArmVersion           int64
 	UsageLimitRequiresVerification int64
+	QuickRepliesJson               string
 }
 
 type DeletedSessionAccountUsage struct {
@@ -1054,6 +1056,7 @@ type SessionArtifact struct {
 	FileMtime      int64
 	PreviousPaths  string
 	CreatedAt      time.Time
+	SavedAt        sql.NullTime
 }
 
 type SessionArtifactVersion struct {
@@ -1144,6 +1147,8 @@ type SessionInterfaceTransition struct {
 	SourceAccountID      string
 	TargetAccountID      string
 	DegradedKind         string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 type SessionInterfaceTransitionMessage struct {

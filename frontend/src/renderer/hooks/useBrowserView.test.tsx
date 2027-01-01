@@ -172,6 +172,8 @@ function setupBridge() {
 		showProfileMenu: vi.fn(),
 		selectProfile: vi.fn(),
 		reconnectRuntime: vi.fn(async () => undefined),
+		giveBack: vi.fn(async () => undefined),
+		setAgentTurns: vi.fn(async () => undefined),
 		getRuntimeState: vi.fn(async () => ({ connected: false, connecting: false, rejected: false })),
 		historySuggestions: vi.fn(async () => []),
 		historyFavicon: vi.fn(async () => undefined),
@@ -732,6 +734,26 @@ describe("useBrowserView", () => {
 
 		expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "http://localhost:5173/" });
 		expect(bridge.openTab).not.toHaveBeenCalledWith({ viewId: "42:sess-1", url: "http://localhost:5173/" });
+	});
+
+	it("opens a chat link in a new tab over a popup its page wrote into", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+
+		await waitFor(() => expect(result.current.tabs.map((tab) => tab.id)).toEqual(["t1"]));
+		const withPopup: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t2",
+			tabs: [
+				{ id: "t1", url: "https://shop.example/", title: "Shop", active: false },
+				{ id: "t2", url: "about:blank", title: "Receipt", active: true, blankPopup: true },
+			],
+		};
+		bridge.getTabs.mockResolvedValue(withPopup);
+
+		await act(() => result.current.openLink("https://example.com/"));
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://example.com/" });
 	});
 
 	it("selects an existing matching tab instead of opening a duplicate", async () => {

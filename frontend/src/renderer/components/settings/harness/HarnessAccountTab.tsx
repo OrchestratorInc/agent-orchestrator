@@ -117,7 +117,7 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 	const canStartUnknownLogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && details.authStatus === "unknown");
 	const accountAction = authBusy ? authBusyAction
 		: details.busy ? null
-		: details.needsLogin || details.showSetup ? <Button type="button" data-harness-primary-action="" data-terminal-focus-handoff="true" size="default" className="min-w-20" disabled={!authPlan?.available || authWorkflowActive} onClick={onLogin}>
+		: details.needsLogin || details.showSetup ? <Button type="button" data-harness-primary-action="" data-terminal-focus-handoff="true" size="default" variant={details.cannotStart ? "secondary" : undefined} className="min-w-20" disabled={!authPlan?.available || authWorkflowActive} onClick={onLogin}>
 			{t(details.isDocumentationAction ? "settings.harness.viewDocumentation" : details.isSetupAction ? "settings.harness.setup" : details.authState?.error ? "settings.harness.retryLogin" : "settings.harness.login")}
 		</Button>
 		: details.canConnect ? <Button type="button" data-harness-primary-action="" data-terminal-focus-handoff="true" size="default" className="min-w-20" disabled={authWorkflowActive} onClick={onConnect}>{t("settings.harness.perplexityConnect")}</Button>
@@ -137,6 +137,9 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 		{/* Always mounted, so the change is announced. A bare live region, not
 		    role="status": the tab's own progress statuses stay the only ones. */}
 		<p aria-live="polite" data-signed-in-announcer="" className="sr-only">{showSignedIn ? t("settings.harness.loginUi.connected") : ""}</p>
+		{details.cannotStart ? <HarnessDetailGroup title={t("settings.harness.health.status")}>
+			<HarnessDetailRow label={details.cannotStart.label} description={details.cannotStart.description} />
+		</HarnessDetailGroup> : null}
 		<HarnessDetailGroup title={t("settings.harness.installation")}>
 			<HarnessDetailRow
 				label={details.isBuiltIn ? t("settings.harness.builtIn") : isInstalled ? t(details.versionUnverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")
@@ -170,6 +173,7 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 				{accountAction}
 				{isInstalled && authPlan?.logoutCommand && authPlan.available && (details.authStatus === "authorized" || details.authStatus === "configured") ? <Button type="button" size="sm" variant="secondary" disabled={details.busy || authWorkflowActive} onClick={onLogout}><LogOut aria-hidden="true" />{t("settings.harness.logout")}</Button> : null}
 			</HarnessDetailRow>}
+			{details.accountUsage && !loginPanel && !authBusy ? <HarnessDetailRow label={t("settings.harness.usage")} description={details.accountUsage} /> : null}
 			{loginPanel}
 			{isInstalled && details.agentId === "grok" ? <GrokPlanLimits hostId={hostId} /> : null}
 		</HarnessDetailGroup> : null}
@@ -183,6 +187,7 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 		{details.loginUnconfirmed && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{t("settings.harness.loginUnconfirmedHint")}</p> : null}
 		{details.perplexityNotConnected && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{hostId ? t(details.canConnect ? "settings.harness.perplexityConnectHintRemote" : "settings.harness.perplexityNotConnectedHintRemote", { host: labelForHost(hostId) ?? hostId }) : t(details.canConnect ? "settings.harness.perplexityConnectHint" : "settings.harness.perplexityNotConnectedHint")}</p> : null}
 		{details.perplexityFolderMissing && !authBusy ? <p className="-mt-3 text-xs text-muted-foreground">{t("settings.harness.perplexityFolderMissingHint")}</p> : null}
+		{authPlan?.connectCommand && (loginPanel || rowAuthWorkflow?.action === "login" || (details.needsLogin && !authBusy)) ? <p className="-mt-3 text-xs text-muted-foreground">{hostId ? t("settings.harness.perplexityConnectAccessRemote", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.perplexityConnectAccess")}</p> : null}
 		{authPlan?.action === "instructions" && authPlan.documentationUrl ? <div><Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(authPlan.documentationUrl)}><BookOpen aria-hidden="true" />{t("settings.harness.instructions")}</Button></div> : null}
 		{rowAuthWorkflow && !accountProvider ? authTerminal : null}
 		{keyWarning ? <div role="status"><KeyWarning>{keyWarning}</KeyWarning></div> : null}

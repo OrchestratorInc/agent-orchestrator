@@ -20,5 +20,5 @@ func (m *Manager) sourceRuntimeEnv(rec domain.SessionRecord, l launchSource, har
 
 // launchSystemPrompt is rec's standing instructions from its project.
 func (m *Manager) launchSystemPrompt(ctx context.Context, rec domain.SessionRecord, _ launchSource, chat bool) (string, error) {
-	return m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, chat)
+	return m.buildSystemPrompt(withPromptHarness(ctx, rec.Harness), rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, chat)
 }

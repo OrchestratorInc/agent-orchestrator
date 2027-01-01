@@ -1,6 +1,7 @@
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../chat/types";
 import { cloudConversationSnapshot as projectCloudConversation } from "../../../shared/cloud/conversation";
 import type { ScriptRun } from "../../../shared/cloud/script-runs";
+import { namesCloudModel } from "../../../shared/models/agent-model-choices";
 import { cloudAgentLabel } from "./agents";
 import { effortLabel } from "../modelEffort";
 import { readCloudRenderRef } from "../chat/renderFrameModel";
@@ -19,12 +20,13 @@ export { appendCloudEvents, mergeCloudEvents } from "../../../shared/cloud/chat-
  * the model it launched with; "" for the agent's own default), as the desktop
  * reads it (cloudOrchestratorModel). Only a control plane that predates the
  * field leaves it out, and then the launch model stands in. Undefined is the
- * agent's default, which the chat names from its worker's list.
+ * agent's default, which the chat names from its worker's list. Grok's Auto,
+ * whose id is "default", is a model of its own.
  */
-export function cloudSessionModel(session: Pick<CloudSession, "model" | "currentModel">): string | undefined {
+export function cloudSessionModel(session: Pick<CloudSession, "model" | "currentModel"> & { harness?: string }): string | undefined {
 	const raw = Object.prototype.hasOwnProperty.call(session, "currentModel") ? session.currentModel : session.model;
 	const model = raw?.trim() ?? "";
-	return model && model.toLowerCase() !== "default" ? model : undefined;
+	return namesCloudModel(session.harness, model) ? model : undefined;
 }
 export type CloudSnapshotOptions = {
 	/** The viewer's own model and settings for the composer (stored per session on the phone). */

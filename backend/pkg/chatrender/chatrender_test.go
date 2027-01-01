@@ -7,8 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // The control plane's tool server offers html_render alone, with the
@@ -80,10 +84,17 @@ func TestServeMCPOffersHTMLRenderAndPublishesThroughThePublisher(t *testing.T) {
 
 func serveLines(t *testing.T, publish Publisher, lines ...string) []string {
 	t.Helper()
+	return exchangeLines(t, func(in io.Reader, out io.Writer) error {
+		return ServeMCP(context.Background(), in, out, publish, "test")
+	}, lines...)
+}
+
+func exchangeLines(t *testing.T, serve func(io.Reader, io.Writer) error, lines ...string) []string {
+	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	go func() {
-		_ = ServeMCP(context.Background(), inR, outW, publish, "test")
+		_ = serve(inR, outW)
 		_ = outW.Close()
 	}()
 	scanner := bufio.NewScanner(outR)
@@ -160,5 +171,35 @@ func TestServeMCPHandsArtifactToThePublisher(t *testing.T) {
 	if result.Result.IsError || len(result.Result.Content) == 0 || line == "" ||
 		!strings.Contains(result.Result.Content[len(result.Result.Content)-1].Text, line) {
 		t.Fatalf("call result = %+v, want %q", result.Result, line)
+	}
+}
+
+func TestServeToolsHandsQuickRepliesToTheSuggester(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "session/1")
+	var gotSession string
+	var got quickreply.Request
+	tools := Tools{
+		Ask: func(context.Context, string, askuser.Request) (askuser.Response, error) {
+			return askuser.Response{}, nil
+		},
+		Suggest: func(_ context.Context, sessionID string, req quickreply.Request) error {
+			gotSession, got = sessionID, req
+			return nil
+		},
+	}
+	replies := exchangeLines(t, func(in io.Reader, out io.Writer) error {
+		return ServeTools(context.Background(), in, out, tools, "test")
+	},
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"suggest_replies","arguments":{"replies":[{"label":"Yes"},{"label":"No"}]}}}`,
+	)
+	if !strings.Contains(replies[1], `"name":"suggest_replies"`) || !strings.Contains(replies[1], `"name":"ask_user"`) {
+		t.Fatalf("tools = %s", replies[1])
+	}
+	want := []quickreply.Reply{{Label: "Yes", Text: "Yes"}, {Label: "No", Text: "No"}}
+	if gotSession != "session/1" || !reflect.DeepEqual(got.Replies, want) || strings.Contains(replies[2], `"isError":true`) {
+		t.Fatalf("suggested %q %+v, answered %s", gotSession, got, replies[2])
 	}
 }
