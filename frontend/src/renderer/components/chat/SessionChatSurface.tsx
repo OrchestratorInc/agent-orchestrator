@@ -864,7 +864,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		onConversationWorkChange?.({ controllerBusy: controllerBusy || sideWork, hasRunningTurn: hasRunningTurn || sideWork, queuedTurnCount });
 	}, [controllerBusy, conversationWorkKnown, hasRunningTurn, onConversationWorkChange, queuedTurnCount, sideWork]);
 	const reportSubagents = useCallback(
-		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		(available: boolean | undefined) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
 		[uiSessionId],
 	);
 	const subagentPanel = useMemo(

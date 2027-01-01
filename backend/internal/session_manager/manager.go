@@ -2098,11 +2098,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
 		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project, strings.TrimSpace(cfg.BaseBranch) != "")
-		m.fetchRequestedBranchBestEffort(ctx, project, cfg.Branch)
-		fetched(nil)
-		created := BeginSpawnStep(ctx, SpawnStepWorktree)
-		ws, workspaceProject, err = m.createSessionWorkspace(ctx, project, cfg, id, branch, baseRefs)
-		created(err)
+		err = m.fetchRequestedBranch(ctx, project, cfg)
+		fetched(err)
+		if err == nil {
+			created := BeginSpawnStep(ctx, SpawnStepWorktree)
+			ws, workspaceProject, err = m.createSessionWorkspace(ctx, project, cfg, id, branch, baseRefs)
+			created(err)
+		}
 	}
 	if err != nil {
 		if ws.Path != "" {
@@ -3101,24 +3103,31 @@ type defaultBranchRefreshTarget struct {
 	waitForFetch     bool
 }
 
-// fetchRequestedBranchBestEffort updates origin/<branch> for a branch the
-// caller named. Without it, a branch pushed from another machine but not yet
-// fetched here is treated as new and seeded from the default branch.
-func (m *Manager) fetchRequestedBranchBestEffort(ctx context.Context, project domain.ProjectRecord, branch string) {
+// fetchRequestedBranch updates origin/<branch> for a branch the caller named.
+// Without it, a branch pushed from another machine but not yet fetched here is
+// treated as new and seeded from the default branch. It fails only when that
+// could still happen: the branch is unknown here, the remote could not be
+// asked, and the caller did not say the branch is new.
+func (m *Manager) fetchRequestedBranch(ctx context.Context, project domain.ProjectRecord, cfg ports.SpawnConfig) error {
+	branch := cfg.Branch
 	if strings.TrimSpace(branch) == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo || strings.TrimSpace(project.Path) == "" {
-		return
+		return nil
 	}
 	refresher, ok := m.workspace.(ports.WorkspaceDefaultBranchRefresher)
 	if !ok {
-		return
+		return nil
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, m.defaultBranchRefreshTimeout)
 	defer cancel()
-	target := ports.WorkspaceDefaultBranch{Remote: "origin", Branch: branch, BaseRef: "refs/remotes/origin/" + branch}
+	target := ports.WorkspaceDefaultBranch{Remote: "origin", Branch: branch, BaseRef: "refs/remotes/origin/" + branch, Requested: true}
 	if err := refresher.FetchDefaultBranch(fetchCtx, project.Path, target); err != nil {
+		if errors.Is(err, ports.ErrWorkspaceBranchNotFetched) && !cfg.RequireNewBranch {
+			return errors.Join(ctx.Err(), err)
+		}
 		m.logger.Debug("spawn: requested branch fetch failed; continuing with local refs",
 			"projectID", project.ID, "branch", branch, "error", err)
 	}
+	return nil
 }
 
 func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project domain.ProjectRecord, explicitBaseOverride bool) map[string]string {
