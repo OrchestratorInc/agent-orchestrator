@@ -5022,6 +5022,7 @@ func projectOperations() []operation {
 			summary: "List all registered projects (active + degraded)",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListProjectsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
@@ -6945,6 +6946,7 @@ func sessionOperations() []operation {
 			summary: "List orchestrator sessions across projects",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListSessionsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
