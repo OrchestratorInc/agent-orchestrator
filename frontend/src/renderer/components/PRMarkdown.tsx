@@ -135,6 +135,8 @@ export const PRUrlContext = createContext<string | undefined>(undefined);
 
 const REMARK_PLUGINS = [remarkGfm, remarkGitHubMath, remarkSoftBreaks];
 
+const COLOR = /^(?:#[\da-f]{6}|(?:rgb|hsl)a?\([\d\s.,%]+\))$/i;
+
 // The body's own code styles would outrank a box's.
 const boxClass = cn(
 	"my-3 [&>*]:my-0",
@@ -214,7 +216,7 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 			code: ({ node: _node, className, children, ...props }) => {
 				const text = typeof children === "string" ? children : "";
 				if (className === "language-math") return <MathFormula tex={text} />;
-				return <code className={className} {...props}>{children}</code>;
+				return <code className={className} {...props}>{children}{COLOR.test(text) ? <span aria-hidden="true" className="ml-1 inline-block size-2 rounded-full border border-border" style={{ backgroundColor: text }} /> : null}</code>;
 			},
 			pre: ({ node, children, ...props }) => {
 				const fence = fenceOf(children);
