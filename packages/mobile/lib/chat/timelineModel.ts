@@ -105,15 +105,7 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
 	const askingTurns = new Set(snapshot.items.flatMap((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" ? [item.turnId ?? ""] : []));
-	// A delivered answer reads under its question, once; one that failed, was cancelled or was edited in the queue keeps its own row.
-	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
-	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
-	const edited = new Set(snapshot.items.flatMap((item) => ((item.kind === "message" ? item.revision > 0 : item.detail?.answerEdited) ? answeredQuestionRequestId(item) ?? [] : [])));
-	const shownUnderQuestion = (item: ConversationItem) => {
-		const answers = answeredQuestionRequestId(item);
-		return Boolean(answers && questions.has(answers) && !edited.has(answers) && !(item.turnId && undelivered.has(item.turnId)));
-	};
-	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => !shownUnderQuestion(item)).filter((item) => item.kind === "message" || (
+	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// Claude reports the same question as a tool call too; the pending question is it.
@@ -215,12 +207,14 @@ export function groupConversationByTurn(
 	for (const item of snapshot.items) if (item.turnId && !firstSequence.has(item.turnId)) firstSequence.set(item.turnId, item.sequence);
 	// A turn's rows above a seam, each with when the rows below it begin.
 	const cutAt = new Map<ConversationGroup, string>();
+	let lastAnswer = -Infinity;
 	for (const item of items) {
+		if (answeredQuestionRequestId(item)) lastAnswer = item.sequence;
 		const seam = seams.has(item.id);
 		const turnId = drawnTurnId(item, carried);
 		if (!turnId) {
 			const previous = groups.at(-1);
-			if (previous && !previous.turnId && !seam) previous.items.push(item);
+			if (previous && !previous.turnId && !seam && previous.anchor > lastAnswer) previous.items.push(item);
 			else groups.push({ key: `loose-${item.sequence}`, anchor: item.sequence, items: [item] });
 			continue;
 		}
@@ -243,7 +237,17 @@ export function groupConversationByTurn(
 	groups.sort((left, right) => left.anchor - right.anchor);
 	// The plan draws under the turn's last rows, below any seam.
 	attachCurrentPlans(cutAt.size ? groups.filter((group) => !cutAt.has(group)) : groups);
-	const parts = groups.flatMap((group) => splitAtSteers(group, cutAt.get(group)));
+	const answerPositions = new Map<string, number>();
+	const parts = groups.flatMap((group) => {
+		const segments = splitAtSteers(group, cutAt.get(group));
+		for (const segment of segments) {
+			const first = segment.items[0];
+			if (first && answeredQuestionRequestId(first) && segment.turnId) answerPositions.set(segment.turnId, first.sequence);
+			if (segment.turnId) segment.anchor = answerPositions.get(segment.turnId) ?? group.anchor;
+		}
+		return segments;
+	});
+	if (answerPositions.size) parts.sort((a, b) => a.anchor - b.anchor);
 	const replyStartFor = indexSplitReplies(snapshot.items);
 	for (const part of parts) part.replyStart = replyStartFor(part.items);
 	return mergeQueuedPullRequestFeedback(parts);
@@ -366,7 +370,7 @@ function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGr
 	for (let index = 0; index < group.items.length; index += 1) {
 		const item = group.items[index];
 		if (isHumanSteer(item)) {
-			if (index === 0 || segmentHasWork) {
+			if (index === 0 || segmentHasWork || answeredQuestionRequestId(item)) {
 				starts.push(index);
 				segmentHasWork = false;
 			}

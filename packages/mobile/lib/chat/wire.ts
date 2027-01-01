@@ -36,7 +36,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			kind: "activity",
 			activityKind: activity.activityKind as ActivityKind,
 			status: activity.status as ActivityStatus,
-			detail,
+			detail: detail.event === "input_answer" ? { ...detail, event: "steer" } : detail,
 			decisions: readDecisions(detail),
 			inputResponse: activity.activityKind === "user_input" ? readInputResponse(detail) : undefined,
 		};

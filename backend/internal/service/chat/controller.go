@@ -194,6 +194,7 @@ type Store interface {
 	UpsertActivity(ctx context.Context, conversationID, providerTurnID string, activity domain.ConversationActivity, now time.Time) error
 	ReconcileSpanningPlans(ctx context.Context, conversationID string, now time.Time) error
 	MarkCompacted(ctx context.Context, conversationID string, at time.Time) error
+	ResolveHeldInput(ctx context.Context, conversationID, requestID, detailJSON string, answer domain.ConversationActivity, now time.Time) error
 	ResolveApproval(ctx context.Context, conversationID, requestID, detailJSON string, now time.Time) error
 	UpdatePendingInput(ctx context.Context, conversationID, requestID, summary, detailJSON string, now time.Time) (bool, error)
 	RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error

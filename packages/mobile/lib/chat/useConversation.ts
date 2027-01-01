@@ -1,3 +1,4 @@
+import { useAnswerEcho } from "../chat/useAnswerEcho";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { isAppActive } from "../appStatePoll";
@@ -1455,8 +1456,10 @@ export function useMobileConversation(
 	}, [cacheKey, cfg, hasConversation, models, scheduleRefresh, sessionId, unavailable]);
 	syncTurnSettingsRef.current = syncTurnSettings;
 
+	const [shown, answer] = useAnswerEcho(snapshot, resolveInputAction);
 	return {
-		snapshot,
+		snapshot: shown ?? undefined,
+		resolveInput: answer,
 		liveReplies,
 		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
 		shownReplyAt: shownReply?.key === cacheKey ? shownReply.replyAt : undefined,
@@ -1492,7 +1495,6 @@ export function useMobileConversation(
 		cancelQueuedTurn,
 		interrupt,
 		resolveApproval: resolveApprovalAction,
-		resolveInput: resolveInputAction,
 		compact,
 		rollback,
 		retryTurn,

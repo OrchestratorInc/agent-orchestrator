@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
 import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
 import { retryableTurnIds } from "../chat/turnRetry";
-import { groupConversationByTurn, nextPageSeams, type PageSeams, queuedConversationMessages, readableConversationItems } from "../chat/timelineModel";
+import { answeredQuestionRequestId, groupConversationByTurn, nextPageSeams, type PageSeams, queuedConversationMessages, readableConversationItems } from "../chat/timelineModel";
 import { appendCloudEvents, cloudConversationProjector, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import { queuedMessageActions } from "./queuedMessages";
 import { waitsOnReader } from "../chat/liveStep";
@@ -595,7 +595,7 @@ describe("a Cloud V2 orchestrator's chat", () => {
 			event("chat.turn_completed", { turnId: "wake" }),
 		].map((item, index) => ({ ...item, sequence: index + 1 })));
 		const shown = orchestratorV2Items(readableConversationItems(snapshot, undefined, true), snapshot.turns, true, snapshot.items);
-		expect(shown.map((item) => item.kind === "message" ? item.text : item.activityKind)).toEqual(["Pick a database", "user_input", "Postgres it is."]);
+		expect(shown.map((item) => item.kind === "message" ? item.text : item.activityKind)).toEqual(["Pick a database", "user_input", "system", "Postgres it is."]);
 	});
 });
 
@@ -618,12 +618,35 @@ describe("where an orchestrator's question card sits when nothing waits for its 
 	};
 	const held = [...prompt("t1", "Order"), reply("t1", "a", "Let me ask."), ask("t1"), answer("t1"), reply("t1", "b", "Tea.")];
 
+	it("places the answer after intervening messages and ahead of the reply on replay", () => {
+		const events = numbered([...held.slice(0, 4), ...prompt("other", "Also check the price").slice(0, 1), ...held.slice(4), end("t1"), end("other")]);
+		expect(groupsOf(events).rows).toEqual(["Order", "Let me ask.", "card resolved", "Also check the price", "Tea", "Tea."]);
+	});
+
+	it("shows one answer while a queued message becomes a steer, including a reconnect between events", () => {
+		const message = { text: "Tea", clientMessageId: "input-answer:q1" };
+		const steer = { ...message, turnId: "t1", queuedTurnId: "next" };
+		const events = numbered([...held.slice(0, 4), event("chat.user_message", { ...message, turnId: "next" }),
+			event("chat.turn_steer_requested", steer), answer("t1"), event("chat.turn_steered", steer),
+			event("chat.turn_interrupted", { turnId: "next", reason: "steered" })]);
+		for (let length = 5; length <= events.length; length++) {
+			const snapshot = cloudConversationSnapshot(session(), events.slice(0, length), { now: 0 });
+			const rows = [...readableConversationItems(snapshot), ...queuedConversationMessages(snapshot).map(({ message }) => message)];
+			expect(rows.filter((item) => answeredQuestionRequestId(item) === "q1"), String(length)).toHaveLength(1);
+		}
+	});
+
+	it("keeps a repeated resolution and a reused reply id from moving the answer", () => {
+		const events = numbered([...held.slice(0, 5), answer("t1"), reply("t1", "a", "Here you go."), end("t1")]);
+		expect(groupsOf(events).rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea", "Here you go."]);
+	});
+
 	it("keeps an answered card before the reply in the turn that asked", () => {
 		const later = [end("t1"), ...prompt("t2", "Thanks"), reply("t2", "c", "Welcome."), end("t2")];
-		expect(groupsOf(numbered(held)).rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea."]);
-		expect(groupsOf(numbered([...held, ...later])).rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea.", "Thanks", "Welcome."]);
+		expect(groupsOf(numbered(held)).rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea", "Tea."]);
+		expect(groupsOf(numbered([...held, ...later])).rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea", "Tea.", "Thanks", "Welcome."]);
 		expect(groupsOf(numbered([...held, ask("t1", "q2"), answer("t1", "q2"), reply("t1", "c", "Noted."), end("t1")])).rows)
-			.toEqual(["Order", "Let me ask.", "card resolved", "Tea.", "card resolved", "Noted."]);
+			.toEqual(["Order", "Let me ask.", "card resolved", "Tea", "Tea.", "card resolved", "Tea", "Noted."]);
 	});
 
 	it("draws an open card where it was asked and answers it in place", () => {
@@ -685,13 +708,13 @@ describe("where an orchestrator's question card sits when nothing waits for its 
 		for (let from = 1; from < held.length; from++) {
 			const page = groupsOf(events.slice(from), { partial: true });
 			const full = groupsOf(events, { seams: page.seams });
-			expect(full.rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea."]);
+			expect(full.rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea", "Tea."]);
 			expect(full.keys.slice(-page.keys.length)).toEqual(page.keys);
 		}
 	});
 
-	it("leaves other Cloud chats as they are", () => {
-		expect(groupsOf(numbered(held), { kind: "worker" }).rows).toEqual(["Order", "Let me ask.", "Tea.", "card resolved"]);
+	it("places the answer in sequence in a worker chat too", () => {
+		expect(groupsOf(numbered(held), { kind: "worker" }).rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea", "Tea."]);
 	});
 });
 

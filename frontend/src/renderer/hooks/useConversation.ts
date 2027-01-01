@@ -5065,7 +5065,7 @@ function toActivity(wire: WireActivity): ConversationActivity {
 		// provider will reject.
 		decisions: readDecisions(detail),
 		inputResponse: wire.activityKind === "user_input" ? readInputResponse(detail) : undefined,
-		detail: detail as ConversationActivity["detail"],
+		detail: (detail.event === "input_answer" ? { ...detail, event: "steer" } : detail) as ConversationActivity["detail"],
 		createdAt: wire.createdAt,
 	};
 }

@@ -2574,11 +2574,11 @@ describe("Orchestrator V2 chat", () => {
 			const chat = [human("t2", 2, "Pick a database"), asked, wake, busy, { ...reply("t3", 3, "Noted privately."), sequence: 40 }];
 			const settled = (list: ConversationItem[]) => snapshot(list);
 
-			it.each([["bubbles", true], ["plain", false]])("shows what follows it, live and settled, with the answer only under its question (%s)", (_name, bubbles) => {
+			it.each([["bubbles", true], ["plain", false]])("shows what follows it, live and settled, with one answer row (%s)", (_name, bubbles) => {
 				const view = show(running("t3", [...chat, answered(50)]), {}, bubbles);
 				expect(workingRows()).toHaveLength(1);
 				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
-				expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
+				expect(screen.getByText("Which one?: A")).toBeInTheDocument();
 				view.unmount();
 				for (const value of [
 					running("t3", [...chat, answered(50), { ...typed("t3", "Using A from here."), sequence: 60 }]),
@@ -2587,7 +2587,7 @@ describe("Orchestrator V2 chat", () => {
 					const next = show(value, {}, bubbles);
 					expect(screen.getAllByText("Using A from here.")).toHaveLength(1);
 					expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
-					expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
+					expect(screen.getByText("Which one?: A")).toBeInTheDocument();
 					next.unmount();
 				}
 			});
@@ -2600,16 +2600,16 @@ describe("Orchestrator V2 chat", () => {
 				const opener: ConversationMessage = { ...human("t4", 4, "Which one?: A"), revision: 0, clientMessageId: "input-answer:ask:1" };
 				show(running("t4", [human("t2", 2, "Pick a database"), asked, opener]));
 				expect(workingRows()).toHaveLength(1);
-				expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
+				expect(screen.getByText("Which one?: A")).toBeInTheDocument();
 			});
 
-			it("draws nothing for a wake that ended without a reply to it", () => {
+			it("keeps the answer when a wake ends without replying", () => {
 				show(settled([...chat, answered(50)]));
 				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
-				expect([...document.querySelectorAll("[data-chat-turn]")].map((turn) => turn.getAttribute("data-chat-turn"))).toEqual(["t2-20"]);
+				expect(screen.getByText("Which one?: A")).toBeInTheDocument();
 			});
 
-			it.each([["bubbles", true], ["plain", false]])("changes nothing in a turn the answer did not make the user's (%s)", (_name, bubbles) => {
+			it.each([["bubbles", true], ["plain", false]])("keeps one answer when the user already owned the turn (%s)", (_name, bubbles) => {
 				const own = question("t3", 45, "accept");
 				let rendered = 0;
 				const told: ConversationActivity = { kind: "activity", id: "t3-told", turnId: "t3", sequence: 42, revision: 0, activityKind: "system", status: "completed", summary: "CI is green.", createdAt: at(4), detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "CI is green." } } };
@@ -2618,9 +2618,9 @@ describe("Orchestrator V2 chat", () => {
 				const drawn = (items: ConversationItem[], state: "completed" | "interrupted" | "running", list = items) => {
 					const value = { ...(state === "running" ? running("t3", list) : snapshot(list)), items, sessionId: `joined-${rendered += 1}` };
 					const view = show({ ...value, turns: value.turns.map((turn) => ({ ...turn, providerTurnId: `p-${turn.id}`, ...(turn.id === "t3" ? { state } : {}) })) }, { onRollback: vi.fn() }, bubbles);
-					const html = [...view.container.querySelectorAll("[data-chat-turn]")].map((turn) => turn.outerHTML.replace(/_r_\w+_/g, "")).join("\n");
+					expect(within(view.container).getByText("Which one?: A")).toBeInTheDocument();
+					expect(within(view.container).queryByText("Noted privately.")).not.toBeInTheDocument();
 					view.unmount();
-					return html;
 				};
 				for (const [before, after] of [
 					[[...mine, own], []],
@@ -2630,12 +2630,12 @@ describe("Orchestrator V2 chat", () => {
 					[[wake, { ...reply("t3", 3, "Two ways."), sequence: 40 }, own], []],
 					[[wake, { ...reply("t3", 3, "Two ways."), sequence: 40 }, own], [interim, later(70, busy)]],
 				] as [ConversationItem[], ConversationItem[]][]) {
-					for (const state of ["completed", "interrupted", "running"] as const) expect(drawn([...before, answered(50), ...after], state, [...before, ...after])).toBe(drawn([...before, ...after], state));
+					for (const state of ["completed", "interrupted", "running"] as const) drawn([...before, answered(50), ...after], state, [...before, ...after]);
 				}
-				for (const state of ["completed", "interrupted"] as const) expect(drawn([...chat, told, answered(50)], state, [...chat, told])).toBe(drawn([...chat, told], state));
+				for (const state of ["completed", "interrupted"] as const) drawn([...chat, told, answered(50)], state, [...chat, told]);
 			});
 
-			it("keeps a wake that several answers joined in one piece, and says it is working after each", () => {
+			it("splits a wake at each answer, and says it is working after each", () => {
 				const second = { ...question("t2", 26, "accept"), id: "t2-question-2", requestId: "ask:2" };
 				const list = [...chat.slice(0, 2), second, ...chat.slice(2), answered(50), later(55, reply("t3", 5, "Using A from here.")), answered(60, "ask:2")];
 				const live = show(running("t3", list));
@@ -2644,9 +2644,9 @@ describe("Orchestrator V2 chat", () => {
 				const value = settled(list);
 				show({ ...value, turns: value.turns.map((turn) => ({ ...turn, providerTurnId: `p-${turn.id}` })) }, { onRollback: vi.fn() }, false);
 				const turns = [...document.querySelectorAll<HTMLElement>("[data-chat-turn]")];
-				expect(turns).toHaveLength(2);
+				expect(turns).toHaveLength(3);
 				expect(within(turns[1]!).getByText("Using A from here.")).toBeInTheDocument();
-				expect(within(turns[1]!).getByRole("button", { name: /undo|roll back/i })).toBeInTheDocument();
+				expect(within(turns[2]!).getByRole("button", { name: /undo|roll back/i })).toBeInTheDocument();
 			});
 
 			it("shows the reply to an answer given while the wake that asked still runs", () => {

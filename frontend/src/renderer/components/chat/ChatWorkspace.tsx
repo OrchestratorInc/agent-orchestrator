@@ -276,6 +276,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredAutomation, steeredAutomationOf, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
+import { pendingAnswer, withPendingAnswer, type PendingAnswer } from "../../../../../packages/shared/chat/input-answer";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
 import { SLACK_NEEDED_EVENT, slackPlaceOf } from "../../../../../packages/shared/chat/slack";
 import { accountFailure, daemonTurnIds, drawnText, isDeliveredSteer, isHumanSteer, isSlackRecord, joiningAnswer, offeredReplies, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
@@ -1104,7 +1105,7 @@ function ChatWorkspaceContent({
 	onAnnotationNavigationHandled,
 	findRequest,
 	onFindRequestHandled,
-	snapshot: sourceSnapshot,
+	snapshot: receivedSnapshot,
 	promptSuggestion,
 	timelineEnd,
 	timelineStart,
@@ -1173,7 +1174,7 @@ function ChatWorkspaceContent({
 	onSend,
 	freshSessionEnabled = false,
 	onDecide,
-	onResolveInput,
+	onResolveInput: resolveInput,
 	onInterrupt,
 	canInterrupt = true,
 	stoppingTurn,
@@ -1323,6 +1324,21 @@ function ChatWorkspaceContent({
 	onRetryDraftPersistence?: () => void;
 	welcomeHeadingSeed: number;
 }) {
+	const [sendingAnswer, setSendingAnswer] = useState<PendingAnswer>();
+	const sourceSnapshot = useMemo<ConversationSnapshot>(() => {
+		const items = withPendingAnswer(receivedSnapshot.items, sendingAnswer, answeredQuestionRequestId);
+		return items === receivedSnapshot.items ? receivedSnapshot : { ...receivedSnapshot, items };
+	}, [receivedSnapshot, sendingAnswer]);
+	const onResolveInput = useMemo<ChatWorkspaceProps["onResolveInput"]>(() => resolveInput && (async (id, action, content) => {
+		const row = action === "accept" && content ? pendingAnswer(receivedSnapshot.items, id, content) : undefined;
+		if (row) setSendingAnswer(row);
+		try {
+			return await resolveInput(id, action, content);
+		} catch (error) {
+			setSendingAnswer((current) => current === row ? undefined : current);
+			throw error;
+		}
+	}), [receivedSnapshot.items, resolveInput]);
 	const bot = Boolean(useContext(ChatBotIdentity));
 	const { snapshot, localEchos, reactionEntries, joinedReactions } = useMemo(() => {
 		if (!bot) return { snapshot: sourceSnapshot, localEchos: sourceEchos, reactionEntries: [], joinedReactions: [] };
@@ -4170,13 +4186,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.map((item) => item.turnId || ""),
 	);
 	const replaced = replacedBotNotices(snapshot.items);
-	// A delivered answer reads under its question, once; one queued, failed, cancelled or edited in the queue keeps its own row.
-	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
-	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "queued" || turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
-	const edited = new Set(snapshot.items.flatMap((item) => ((item.kind === "message" ? item.revision > 0 : item.detail?.answerEdited) ? answeredQuestionRequestId(item) ?? [] : [])));
 	return snapshot.items.filter((item) => {
-		const answers = answeredQuestionRequestId(item);
-		if (answers && questions.has(answers) && !edited.has(answers) && !(item.turnId && undelivered.has(item.turnId))) return false;
 		if (item.kind !== "activity") return true;
 		if (replaced.has(item.id)) return false;
 		if (item.activityKind === "usage" || item.detail?.event === "steer_returned") return false;
@@ -9552,6 +9562,7 @@ const TimelineItem = memo(function TimelineItem({
  * other keeps the same React node instead of unmounting and replaying the entrance.
  */
 const itemKey = (item: ConversationItem): string =>
+	item.kind === "activity" && answeredQuestionRequestId(item) ? `client:${item.detail?.clientMessageId}` :
 	item.kind === "message" && item.role === "user" && item.clientMessageId
 		? `client:${item.clientMessageId}`
 		: item.id;
@@ -10770,7 +10781,9 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 
 	const askedIn = turnsQuestionsWereAskedIn(snapshot, undrawnTurns);
 	let previousTurnId: string | undefined;
+	let lastAnswer = -Infinity;
 	for (const item of snapshot.items) {
+		if (answeredQuestionRequestId(item)) lastAnswer = item.sequence;
 		const ownTurnId = carriedInto.get(item) ?? item.turnId ?? askedIn.get(item.id);
 		const turnId = ownTurnId ?? (previousTurnId && !undrawnTurns?.has(previousTurnId) && landedInTurn(item, byTurn.get(previousTurnId)) ? previousTurnId : undefined);
 		previousTurnId = turnId;
@@ -10784,13 +10797,13 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			// correlation succeeding.
 			// A switch line starts a group of its own, so the rows before it keep their look.
 			const last = groups.at(-1);
-			if (last && last.turnId === undefined && !orchestratorModeMarker(item)) {
+			if (last && last.turnId === undefined && !orchestratorModeMarker(item) && last.anchor > lastAnswer) {
 				last.items.push(item);
 				continue;
 			}
 			groups.push({
 				// A "Switched" line keeps its key from echo to the daemon's row, as its position changes.
-				key: item.id.startsWith("local-switch:") ? item.id : `loose-${item.sequence}`,
+				key: answeredQuestionRequestId(item) ? itemKey(item) : item.id.startsWith("local-switch:") ? item.id : `loose-${item.sequence}`,
 				anchor: item.sequence,
 				items: [item],
 			});
@@ -11177,7 +11190,7 @@ function inDrawOrder(parts: TimelineGroup[], turns: readonly TimelineGroup[], by
 		.sort((a, b) => a.at - b.at);
 	for (let index = 1; index < ended.length; index += 1) ended[index]!.lastSoFar = Math.max(ended[index]!.last, ended[index - 1]!.lastSoFar);
 	const position = (part: TimelineGroup) => {
-		if (part.arrivedMidTurn) return part.anchor;
+		if (part.arrivedMidTurn || (part.items[0] && answeredQuestionRequestId(part.items[0]))) return part.anchor;
 		const startedAt = time(part.turnId, "startedAt");
 		let low = 0;
 		let high = ended.length;
@@ -11332,15 +11345,17 @@ function splitTurn(
 		({ index, key: `beside:${turn.arrivedMidTurn ? turn.key : turn.turnId}`, startedAt: turn.liveStartedAt ?? "", anchor: turn.anchor + 0.0005 });
 	const cuts: Array<{ index: number; key: string; startedAt: string; anchor: number }> = [];
 	let segmentHasWork = false;
+	let answering = false;
 	for (let index = 0; index < group.items.length; index += 1) {
 		const item = group.items[index]!;
+		if (answeredQuestionRequestId(item)) answering = true;
 		if (index > 0) {
-			if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && segmentHasWork) {
+			if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && (segmentHasWork || answeredQuestionRequestId(item))) {
 				cuts.push({ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence });
 				segmentHasWork = false;
 				continue;
 			}
-			const turn = startedBetween(group.items[index - 1]!.sequence, item.sequence);
+			const turn = answering ? undefined : startedBetween(group.items[index - 1]!.sequence, item.sequence);
 			if (turn) {
 				cuts.push({ ...cutAt(index, turn), anchor: item.sequence });
 				segmentHasWork = false;
@@ -11348,7 +11363,7 @@ function splitTurn(
 		}
 		if (hasVisibleWorkItem(item, hiddenStepIds)) segmentHasWork = true;
 	}
-	const waitingOn = group.live ? startedBetween(group.items.at(-1)!.sequence, Infinity) : undefined;
+	const waitingOn = group.live && !answering ? startedBetween(group.items.at(-1)!.sequence, Infinity) : undefined;
 	if (waitingOn) cuts.push(cutAt(group.items.length, waitingOn));
 	if (cuts.length === 0) return [group];
 	const bounds = [0, ...cuts.map((cut) => cut.index), group.items.length];
@@ -11357,7 +11372,7 @@ function splitTurn(
 	return segmentStarts.map((_start, index) => {
 		const items = group.items.slice(bounds[index], bounds[index + 1]);
 		const cut = cuts[index - 1];
-		const key = cut ? `${group.key}:${cut.key}` : group.key;
+		const key = cut && items[0] && answeredQuestionRequestId(items[0]) ? itemKey(items[0]) : cut ? `${group.key}:${cut.key}` : group.key;
 		// The first part keeps where the turn began, which may be above the loaded history.
 		const anchor = cut ? cut.anchor : group.anchor;
 		const startedAt = segmentStarts[index]!;

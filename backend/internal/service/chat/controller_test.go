@@ -8340,6 +8340,13 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 		t.Fatalf("an answered call also sent %+v", sent)
 	}
 
+	saved, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil || len(saved.Activities) != 2 || saved.Activities[1].TurnID != asking ||
+		saved.Activities[1].Sequence <= shown.Activities[0].Sequence ||
+		!strings.Contains(string(saved.Activities[1].Detail), ports.ChatInputAnswerPrefix+shown.Activities[0].RequestID) {
+		t.Fatalf("held answer missing after question: %+v, %v", saved.Activities, err)
+	}
+
 	late, err := h.ctrl.AskQuestions(ctx, questions, 0)
 	if err != nil || late.Status != askuser.StatusPending || late.RequestID == "" {
 		t.Fatalf("unanswered ask = %+v, %v", late, err)

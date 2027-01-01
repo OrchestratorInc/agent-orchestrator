@@ -4524,6 +4524,28 @@ func (s *Store) ResolveApproval(
 	return nil
 }
 
+func (s *Store) ResolveHeldInput(ctx context.Context, conversationID, requestID, detailJSON string, answer domain.ConversationActivity, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTxDB(ctx, "record held answer", func(q *gen.Queries, db gen.DBTX) error {
+		question, err := q.SelectConversationActivityByRequest(ctx, gen.SelectConversationActivityByRequestParams{
+			ConversationID: conversationID, RequestID: requestID,
+		})
+		if err != nil {
+			return err
+		}
+		if question.Status != domain.ActivityStatusPending || question.Kind != domain.ActivityKindUserInput {
+			return errors.New("question is no longer pending")
+		}
+		txCtx := projectionContext(ctx, q, db)
+		if err := s.ResolveApproval(txCtx, conversationID, requestID, detailJSON, now); err != nil {
+			return err
+		}
+		answer.TurnID = question.TurnID.String
+		return s.UpsertActivity(txCtx, conversationID, "", answer, now)
+	})
+}
+
 // UpdatePendingInput rewrites a question that is still open, and reports false once it is answered or closed.
 func (s *Store) UpdatePendingInput(ctx context.Context, conversationID, requestID, summary, detailJSON string, now time.Time) (bool, error) {
 	q, unlock := s.conversationWriter(ctx)

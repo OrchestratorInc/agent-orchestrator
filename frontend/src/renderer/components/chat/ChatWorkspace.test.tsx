@@ -2996,7 +2996,51 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("live-working-timer")).toBeNull();
 	});
 
-	it("keeps a Cloud orchestrator question before work resumed in the same turn and after replay", () => {
+	it.each(["held", "steered", "queued"])("keeps a %s answer with its reply between racing reports on replay", (path) => {
+		const session = { ...chatSession, kind: "orchestrator" as const };
+		const events = [] as Array<{ sessionId: string; createdAt: string; sequence: number; type: string; payload: Record<string, unknown> }>;
+		const add = (type: string, turnId: string, payload: Record<string, unknown> = {}) => {
+			events.push({ sessionId: session.id, createdAt: new Date(1700000000000 + events.length * 1000).toISOString(), sequence: events.length + 1, type: `chat.${type}`, payload: { turnId, ...payload } });
+		};
+		const report = (id: string, text: string) => add("user_message", id, { origin: "automation", text: `Reports since your previous turn:\n\n[done] [${text}](ao://sessions/demo/${id})\nAll checks passed.` });
+		add("user_message", "first", { text: "Plan the release" });
+		add("turn_started", "first");
+		add("input_requested", "first", { requestId: "q", async: true, mode: "form", message: "Which area?", schema: { type: "object", properties: { question_0: { type: "string", enum: ["Docs", "Tests"] } } } });
+		if (path === "queued") add("turn_completed", "first");
+		if (path === "queued") add("user_message", "early", { text: "Check the build" });
+		else report("early", "Build finished");
+		if (path === "queued") add("turn_started", "early");
+		const answer = { clientMessageId: "input-answer:q", text: "Tests" };
+		if (path !== "held") add("user_message", "next", answer);
+		if (path === "steered") add("turn_steer_requested", "first", { ...answer, queuedTurnId: "next" });
+		add("input_resolved", "first", { requestId: "q", action: "accept", content: { question_0: "Tests" } });
+		if (path === "steered") {
+			add("turn_steered", "first", { ...answer, queuedTurnId: "next" });
+			add("turn_interrupted", "next", { reason: "steered" });
+		}
+		if (path === "queued") {
+			add("assistant_delta", "early", { itemId: "status", text: "Build verified." });
+			add("turn_completed", "early");
+			add("turn_started", "next");
+		}
+		report("late", "Lint finished");
+		const responding = path === "queued" ? "next" : "first";
+		add("assistant_delta", responding, { itemId: "reply", text: "Starting the tests." });
+		add("turn_completed", responding);
+		for (const id of path === "queued" ? ["late"] : ["early", "late"]) {
+			add("turn_started", id);
+			add("turn_completed", id);
+		}
+		render(<BubbleReplies.Provider value><ChatWorkspace snapshot={toSnapshot(session, events)} sessionRole="orchestrator" onResolveInput={vi.fn()} /></BubbleReplies.Provider>);
+		const card = screen.getByTestId("bot-question-answered");
+		const answers = screen.getAllByText("Tests").filter((row) => !card.contains(row));
+		expect(answers).toHaveLength(1);
+		const reports = screen.getAllByRole("button", { name: /^1 background update/ });
+		const rows = [card, ...(path === "queued" ? [screen.getByText("Check the build"), screen.getByText("Build verified.")] : [reports[0]!]), answers[0]!, screen.getByText("Starting the tests."), reports.at(-1)!];
+		for (const [index, row] of rows.slice(1).entries()) expect(rows[index]!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("keeps a Cloud orchestrator question before work resumed in the same turn and after replay", async () => {
 		const session = { ...chatSession, kind: "orchestrator" as const };
 		const event = (sequence: number, type: string, payload: Record<string, unknown> = {}) => ({
 			sessionId: session.id, createdAt: session.updatedAt, sequence, type, payload: { turnId: "first", ...payload },
@@ -3009,10 +3053,11 @@ describe("ChatWorkspace timeline", () => {
 			event(4, "chat.input_requested", { requestId: "q", async: true, mode: "form", message: "Which area?", schema }),
 		];
 		const answered = [...asked, event(5, "chat.input_resolved", { requestId: "q", action: "accept", content: { question_0: "Tests" } })];
+		const resolve = vi.fn();
 		const draw = (events: typeof asked) => (
 			<LiveWorkingMarkOverride.Provider value={<span />}>
 				<BubbleReplies.Provider value>
-					<ChatWorkspace snapshot={toSnapshot(session, events)} sessionRole="orchestrator" orchestratorV2 onResolveInput={vi.fn()} />
+					<ChatWorkspace snapshot={toSnapshot(session, events)} sessionRole="orchestrator" orchestratorV2 onResolveInput={resolve} />
 				</BubbleReplies.Provider>
 			</LiveWorkingMarkOverride.Provider>
 		);
@@ -3029,6 +3074,20 @@ describe("ChatWorkspace timeline", () => {
 		before(update, screen.getByRole("status", { name: "Thinking" }));
 		expect(screen.queryByRole("alert")).toBeNull();
 		ongoing.unmount();
+
+		resolve.mockRejectedValueOnce(new Error("Refused"));
+		const sending = render(draw(asked));
+		await act(async () => { fireEvent.click(screen.getByRole("radio", { name: "Tests" })); });
+		expect(screen.getByRole("alert")).toHaveTextContent("Refused");
+		expect(screen.getAllByText("Tests")).toHaveLength(1);
+		expect(screen.getByRole("radio", { name: "Tests" })).toBeEnabled();
+		fireEvent.click(screen.getByRole("radio", { name: "Tests" }));
+		expect(screen.getAllByText("Tests")).toHaveLength(2);
+		const elsewhere = [...asked, event(5, "chat.input_resolved", { requestId: "q", action: "accept", content: { question_0: "Docs" } })];
+		sending.rerender(draw(elsewhere));
+		expect(screen.getAllByText("Tests")).toHaveLength(1);
+		expect(screen.getAllByText("Docs")).toHaveLength(2);
+		sending.unmount();
 
 		const view = render(draw(asked));
 		expect(screen.getByRole("radio", { name: "Tests" })).toBeEnabled();

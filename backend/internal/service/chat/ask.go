@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
@@ -21,6 +22,7 @@ type askQuestion struct {
 	questions []askuser.Question
 	review    *reviewOffer
 	answered  chan askuser.Response
+	waitMu    sync.Mutex
 	waiting   bool
 	announced bool
 	// settle acts on the user's answer before the question closes; an error keeps it open. Nil for the
@@ -81,6 +83,8 @@ func (c *Controller) askWithReview(ctx context.Context, questions []askuser.Ques
 	case <-timer.C:
 	case <-ctx.Done():
 	}
+	question.waitMu.Lock()
+	defer question.waitMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	select {
@@ -228,16 +232,26 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 		}
 	}
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
-	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+	question.waitMu.Lock()
+	defer question.waitMu.Unlock()
+	waiting := question.waiting
+	var err error
+	if waiting && result.Status == askuser.StatusAnswered {
+		text := askuser.MessageText(result.Answers)
+		row, _ := json.Marshal(map[string]string{"event": "input_answer", "text": text, "origin": "human", "clientMessageId": ports.ChatInputAnswerPrefix + requestID})
+		err = c.store.ResolveHeldInput(ctx, c.conversation.ID, requestID, string(detail), domain.ConversationActivity{
+			ID: c.newID(), Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: text, Detail: row,
+		}, c.now())
+	} else {
+		err = c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now())
+	}
+	if err != nil {
 		reopen()
 		return true, errors.Errorf("record input %s: %w", requestID, err)
 	}
-	c.mu.Lock()
-	waiting := question.waiting
 	if waiting {
 		question.answered <- result
 	}
-	c.mu.Unlock()
 	asMessage := !waiting && result.Status == askuser.StatusAnswered
 	if !asMessage || c.busy() {
 		c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())

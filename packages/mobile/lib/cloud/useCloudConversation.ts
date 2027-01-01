@@ -1,3 +1,4 @@
+import { useAnswerEcho } from "../chat/useAnswerEcho";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1175,9 +1176,11 @@ export function useCloudConversation(input: {
 		await loadSession();
 	}, [client, loadSession, orgId, session]);
 
+	const [withAnswer, answer] = useAnswerEcho(snapshot, resolveInput);
 	return {
 		session,
-		snapshot,
+		snapshot: withAnswer ?? null,
+		resolveInput: answer,
 		loading: !snapshot && !error && !branchesError,
 		error: error ?? (snapshot ? null : branchesError ?? null),
 		wake,
@@ -1199,7 +1202,6 @@ export function useCloudConversation(input: {
 		retryTurn,
 		continueTurn,
 		decide,
-		resolveInput,
 		chooseSettings,
 		refresh,
 		retryStartup,

@@ -264,20 +264,20 @@ describe("orchestratorV2Items", () => {
 		const running = turn("t1", { state: "running", hasEventPrompt: true });
 		const settled = turn("t1", { hasEventPrompt: true });
 
-		it("shows what follows it, live and settled, and leaves the answer under its question", () => {
+		it("shows what follows it, live and settled, including the answer itself", () => {
 			const question = ask("q1");
 			const wake = message("user", "daemon", "Why you woke", "t1");
 			const before = say("Checking the workers.");
 			const joined = answer("q1");
 			const after = say("Postgres it is.");
 			for (const state of [running, settled]) {
-				expect(shown([question, wake, before, joined, after], [turn("t0"), state])).toEqual(ids([question, after]));
+				expect(shown([question, wake, before, joined, after], [turn("t0"), state])).toEqual(ids([question, joined, after]));
 				expect(shown([before, joined, after], [state])).toEqual(ids([joined, after]));
 			}
 			expect(shown([question, wake, before, joined], [turn("t0"), running])).toEqual(ids([question, joined]));
 			expect(orchestratorV2Items([question, wake, before], [turn("t0"), running], true, [question, wake, before, joined]).at(-1)).toMatchObject({ role: "assistant", text: "" });
 			for (const state of ["completed", "interrupted"] as const) {
-				expect(shown([question, wake, before, joined], [turn("t0"), turn("t1", { state, hasEventPrompt: true })])).toEqual(ids([question]));
+				expect(shown([question, wake, before, joined], [turn("t0"), turn("t1", { state, hasEventPrompt: true })])).toEqual(ids([question, joined]));
 			}
 			expect(shown([question, wake, before, joined], [turn("t0"), turn("t1", { state: "failed", hasEventPrompt: true })])).toEqual(ids([question, joined]));
 		});
@@ -292,7 +292,7 @@ describe("orchestratorV2Items", () => {
 			const two = answer("retry:2:q2");
 			const after = say("And Redis for the cache.");
 			const other = [message("user", "daemon", "Why you woke", "t2"), say("Still green.", "t2")];
-			expect(shown([first, second, wake, before, one, between, two, after, ...other], [turn("t0"), settled, turn("t2")])).toEqual(ids([first, second, between, after]));
+			expect(shown([first, second, wake, before, one, between, two, after, ...other], [turn("t0"), settled, turn("t2")])).toEqual(ids([first, second, one, between, two, after]));
 		});
 
 		it("keeps a wake that asked and was answered in the same turn whole", () => {
@@ -300,16 +300,18 @@ describe("orchestratorV2Items", () => {
 			const before = say("Two ways to store this.");
 			const question = ask("q1", "t1");
 			const after = say("Postgres it is.");
-			expect(shown([wake, before, question, answer("q1"), after], [settled])).toEqual(ids([before, question, after]));
+			const own = answer("q1");
+			const joined = answer("q0");
+			expect(shown([wake, before, question, own, after], [settled])).toEqual(ids([before, question, own, after]));
 			const older = ask("q0");
-			expect(shown([older, wake, before, question, answer("q1"), after, answer("q0")], [turn("t0"), settled])).toEqual(ids([older, before, question, after]));
+			expect(shown([older, wake, before, question, own, after, joined], [turn("t0"), settled])).toEqual(ids([older, before, question, own, after, joined]));
 		});
 
 		it("shows the turn an answer opened, and an answer that was edited, failed or cancelled in its own row", () => {
 			const question = ask("q1");
 			const opener = message("user", "human", "Postgres", "t1", { clientMessageId: "input-answer:q1", revision: 0 });
 			const after = say("Postgres it is.");
-			expect(shown([question, opener, after], [turn("t0"), turn("t1", { hasHumanPrompt: true })])).toEqual(ids([question, after]));
+			expect(shown([question, opener, after], [turn("t0"), turn("t1", { hasHumanPrompt: true })])).toEqual(ids([question, opener, after]));
 			const wake = message("user", "daemon", "Why you woke", "t1");
 			const before = say("Checking the workers.");
 			const edited = answer("q1", "t1", { answerEdited: true });

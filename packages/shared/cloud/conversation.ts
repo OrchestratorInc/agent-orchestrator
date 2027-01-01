@@ -1,3 +1,4 @@
+import { answerRow, inputAnswerText } from "../chat/input-answer";
 import { fromAsideOf, parseEventMentions, isExcerptSnapshot } from "./conversation-content";
 import type {
 	ActivityKind,
@@ -641,6 +642,7 @@ export function cloudConversationSnapshot(
 	const repliesByTurn = new Map<string, ConversationMessage[]>();
 	/** Steers each turn has taken so far, in event order; see the assistant reply key. */
 	const steers = new Map<string, number>();
+	const lastAnswer = new Map<string, number>();
 	const earlierPlans = new Map<string, ConversationActivity>();
 	// Replies that only restate the failure their attempt ended in, with that failure, by turn, oldest first.
 	const restatedFailures = new Map<
@@ -681,6 +683,12 @@ export function cloudConversationSnapshot(
 		);
 	// A person's message by its turn, for an edit made while it was queued.
 	const humanMessages = new Map<string, ConversationMessage>();
+	const deliveredAnswers = new Set<string>();
+	for (const event of events) {
+		if (event.type !== "chat.user_message" && event.type !== "chat.turn_steered") continue;
+		const id = eventPayload(event).clientMessageId;
+		if (typeof id === "string" && id.startsWith("input-answer:")) deliveredAnswers.add(id);
+	}
 	const pendingSteers = new Map<string, CloudClientEvent>();
 	// Which turns' prompts and starts are loaded, to tell a turn that ended
 	// before the agent started on it from one that ran.
@@ -896,7 +904,7 @@ export function cloudConversationSnapshot(
 			const cached = lastAssistant?.scope === replyScope && lastAssistant.item === itemKey && lastAssistant.attempt === attemptId && lastAssistant.steer === steered;
 			const key = cached ? "" : `${replyScope.length}:${replyScope}:${attemptId}:${steered}:${itemKey}`;
 			const previous = cached ? lastAssistant!.message : assistants.get(key);
-			if (previous) {
+			if (previous && previous.sequence > (lastAnswer.get(replyScope) ?? -1)) {
 				if (!cached) lastAssistant = { scope: replyScope, item: itemKey, attempt: attemptId, steer: steered, message: previous };
 				previous.text += text;
 				previous.streaming = true;
@@ -907,7 +915,7 @@ export function cloudConversationSnapshot(
 			const assistantKey = `${laterAttempt}${replyScope}:${itemKey}${steered ? `:steer-${steered}` : ""}`;
 			const message: ConversationMessage = {
 				kind: "message",
-				id: `cloud-assistant-${assistantKey}`,
+				id: previous ? `cloud-assistant-${assistantKey}:answer-${event.sequence}` : `cloud-assistant-${assistantKey}`,
 				turnId: turnID,
 				sequence: event.sequence,
 				revision: 1,
@@ -1080,7 +1088,7 @@ export function cloudConversationSnapshot(
 				}
 			).action;
 			const action = answered === "accept" || answered === "decline" || answered === "cancel" ? answered : undefined;
-			if (activity && action) {
+			if (activity && action && !activity.inputResponse) {
 				const content = (
 					payload as {
 						content?: unknown;
@@ -1090,6 +1098,15 @@ export function cloudConversationSnapshot(
 				activity.inputResponse =
 					action === "accept" && content && typeof content === "object" && !Array.isArray(content) ? { action, content: content as Record<string, unknown> } : { action };
 				if (typeof payload.slackPlace === "string") activity.inputResponse.slackPlace = payload.slackPlace;
+				const id = activity.requestId!;
+				if (activity.detail?.inputAsync && activity.inputResponse.content && !deliveredAnswers.has("input-answer:" + id)) {
+					const text = inputAnswerText(activity.inputResponse.content, activity.detail.schema?.properties);
+					if (text && currentTurn?.state === "running") {
+						items.push(answerRow(id, text, turnID, event.sequence, event.createdAt));
+						if (turnID) lastAnswer.set(turnID, event.sequence);
+						lastAssistant = undefined;
+					}
+				}
 				activity.revision += 1;
 			}
 			continue;
@@ -1373,7 +1390,7 @@ export function cloudConversationSnapshot(
 				senderProjectId,
 				senderDisplayName,
 				// The note that asks a new orchestrator to open its chat, and a message from Slack, are known by this.
-				...((automation || isSlackMessageId(payload.clientMessageId)) && typeof payload.clientMessageId === "string" ? { clientMessageId: payload.clientMessageId } : {}),
+				...(typeof payload.clientMessageId === "string" && (automation || isSlackMessageId(payload.clientMessageId) || deliveredAnswers.has(payload.clientMessageId)) ? { clientMessageId: payload.clientMessageId } : {}),
 				...(typeof payload.slackPlace === "string" ? { slackPlace: payload.slackPlace } : {}),
 				...(automation ? {} : mentionsOf(payload)),
 				...(automation ? {} : fromAsideItem(payload)),
@@ -1401,6 +1418,7 @@ export function cloudConversationSnapshot(
 			// A queued message reads as it did in the queue, not as the agent's text.
 			const quoted = queuedTurnID ? humanMessages.get(queuedTurnID) : undefined;
 			const quotedContent = quoted?.content?.length ? quoted.content : undefined;
+			if (queuedTurnID && quoted?.clientMessageId?.startsWith("input-answer:")) withdrawnTurns.add(queuedTurnID);
 			let steerText = text ?? "";
 			if (quoted) steerText = quoted.text;
 			else if (attachments.length > 0 && payload.displayText === "") steerText = "";
@@ -1421,7 +1439,7 @@ export function cloudConversationSnapshot(
 					...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
 					...steerOrigin(payload),
 					authorName: promptAuthorName(payload, viewerUserId),
-					clientMessageId: isSlackMessageId(quoted?.clientMessageId) ? quoted?.clientMessageId : typeof clientMessageID === "string" ? clientMessageID : undefined,
+					clientMessageId: quoted?.clientMessageId?.startsWith("input-answer:") || isSlackMessageId(quoted?.clientMessageId) ? quoted?.clientMessageId : typeof clientMessageID === "string" ? clientMessageID : undefined,
 					...(quoted?.slackPlace ? { slackPlace: quoted.slackPlace } : {}),
 					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
@@ -1488,7 +1506,8 @@ export function cloudConversationSnapshot(
 		const turnID = turnIdOf(event);
 		const queuedTurnID = queuedSteerTurnID(event);
 		const message = queuedTurnID ? humanMessages.get(queuedTurnID) : undefined;
-		if (!turnID || turns.get(turnID)?.state !== "running" || queuedSteerStale(event, now)) continue;
+		const answer = message?.clientMessageId?.startsWith("input-answer:");
+		if (!turnID || turns.get(turnID)?.state !== "running" || (!answer && queuedSteerStale(event, now))) continue;
 		if (queuedTurnID ? !message || turns.get(queuedTurnID)?.state !== "queued" : payload.origin === "automation") continue;
 		if (message) {
 			const queued = queuedTurnID ? turns.get(queuedTurnID) : undefined;
@@ -1499,7 +1518,7 @@ export function cloudConversationSnapshot(
 			kind: "activity",
 			id: `cloud-steer-${isSlackMessageId(message?.clientMessageId) ? key : (message?.clientMessageId ?? key)}`,
 			turnId: turnID,
-			sequence: lastSequence + 0.5 + steering.length / 1000,
+			sequence: answer ? event.sequence : lastSequence + 0.5 + steering.length / 1000,
 			revision: 0,
 			activityKind: "system",
 			status: "completed",
@@ -1573,13 +1592,15 @@ export function cloudConversationSnapshot(
 		withdrawnTurns.size || repeatedFailures.size || hasFailure
 			? items.filter((item) => !(item.turnId && withdrawnTurns.has(item.turnId)) && !repeatedFailures.has(item) && !echoesLimit(item))
 			: items;
+	const timeline = steering.length ? [...visible, ...steering] : visible;
+	if (steering.some((item) => item.sequence <= lastSequence)) timeline.sort((a, b) => a.sequence - b.sequence);
 	return {
 		conversationId: `cloud:${session.id}`,
 		sessionId: session.id,
 		harness: session.harness,
 		mode: "chat",
 		turns: orderedTurns,
-		items: steering.length ? [...visible, ...steering] : visible,
+		items: timeline,
 		latestSequence: lastSequence,
 		oldestSequence: events[0]?.sequence ?? 1,
 		hasMoreBefore: partial,
