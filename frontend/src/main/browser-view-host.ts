@@ -940,6 +940,7 @@ export function createBrowserViewHost(
       contents: view.webContents,
     };
     view.webContents.on("destroyed", () => {
+      for (const key of entry.annotationSessions.keys()) releaseAnnotation(entry, key);
       if (!isCurrentEntry()) return;
       if (session.profileReplacing) {
         session.tabs.delete(tabId);
@@ -3703,6 +3704,13 @@ export function createBrowserViewHost(
 
   const destroy = (viewId: string): void => destroySession(viewId, true);
 
+  const releaseAnnotation = (entry: BrowserEntry, pageKey: string): void => {
+    const stored = entry.annotationSessions.get(pageKey);
+    if (!stored) return;
+    entry.annotationSessions.delete(pageKey);
+    if (!shellWebContents.isDestroyed?.()) shellWebContents.send("browser:annotation:released", stored.deliveryId);
+  };
+
   const destroyTabView = (entry: BrowserEntry): void => {
     opening.get(entry)?.abort();
     closeAgentDevTools(entry);
@@ -4268,6 +4276,7 @@ export function createBrowserViewHost(
     const { pageKey, token: sessionToken } = savedSince
       ? { pageKey: annotationPageKey(entry, payload.session.page.url), token: randomUUID() }
       : storeAnnotationSession(entry, payload.session);
+    const deliveryId = entry.annotationSessions.get(pageKey)?.deliveryId;
     await withBrowserOperation(browserSession, async () => {
       if (ownsAnnotationMode(entry, payload)) entry.annotationEnabled = false;
       // Captured now, before returning: the preload only tears down the
@@ -4289,6 +4298,7 @@ export function createBrowserViewHost(
         tabId: entry.tabId,
         pageKey,
         sessionToken,
+        deliveryId,
         session: payload.session,
         ...(snapshot ? { snapshot } : {}),
         ...(activeEntry(browserSession).annotationEnabled ? { annotating: true } : {}),
@@ -4331,7 +4341,7 @@ export function createBrowserViewHost(
   };
 
   const discardAnnotationSession = (entry: BrowserEntry): void => {
-    entry.annotationSessions.delete(annotationPageKey(entry));
+    releaseAnnotation(entry, annotationPageKey(entry));
     sendAnnotationMode(entry);
     if (entries.get(entry.state.viewId)?.activeTabId === entry.tabId) pushAnnotationState(options, entry);
   };
@@ -4342,7 +4352,7 @@ export function createBrowserViewHost(
     if (entry.agentTab === undefined || typeof input?.pageUrl !== "string") return discardAnnotationSession(entry);
     // Only the page discarded there: this tab may show another by now, or its viewer know none yet.
     if (input.pageUrl && onAnnotatedPage(entry, annotationPageKey(entry, input.pageUrl))) return discardAnnotationSession(entry);
-    entry.annotationSessions.delete(annotationPageKey(entry, input.pageUrl));
+    releaseAnnotation(entry, annotationPageKey(entry, input.pageUrl));
     if (entries.get(entry.state.viewId)?.activeTabId === entry.tabId) pushAnnotationState(options, entry);
   };
 
@@ -4357,7 +4367,7 @@ export function createBrowserViewHost(
     if (!entry) return;
     const stored = entry.annotationSessions.get(input.pageKey);
     if (!stored || stored.token !== input.sessionToken) return;
-    if (input.success) entry.annotationSessions.delete(input.pageKey);
+    if (input.success) releaseAnnotation(entry, input.pageKey);
     // Annotating started again meanwhile: only the batch that was sent goes, not the mode.
     if (entry.annotationEnabled && (!input.success || !onAnnotatedPage(entry, input.pageKey))) return;
     const active = activeEntry(browserSession) === entry;

@@ -128,7 +128,10 @@ export function storeAnnotationSession(
 ): { pageKey: string; token: string } {
   const pageKey = annotationPageKey(entry, session.page.url);
   const token = randomUUID();
-  entry.annotationSessions.set(pageKey, { session, token });
+  // The completion token changes with every edit. Delivery progress belongs
+  // to the entire draft, across edits, route changes and resubmissions.
+  const deliveryId = entry.annotationSessions.get(pageKey)?.deliveryId ?? token;
+  entry.annotationSessions.set(pageKey, { session, token, deliveryId });
   return { pageKey, token };
 }
 

@@ -570,6 +570,7 @@ if (typeof window !== "undefined") {
 			onProfileManage: () => () => undefined,
 			onProfileSwitchConfirm: () => () => undefined,
 			onProfileSwitchFailed: () => () => undefined,
+			onAnnotationReleased: () => () => undefined,
 			onAnnotationSubmit: () => () => undefined,
 			onAnnotationCancel: () => () => undefined,
 			onAnnotationState: () => () => undefined,

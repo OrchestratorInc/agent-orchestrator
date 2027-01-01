@@ -6906,6 +6906,29 @@ describe("agent browser runtime", () => {
 			expect(last("browser:annotation:submitted")).not.toHaveProperty("annotating");
 		});
 
+		it("keeps the delivery identity until the native draft is discarded or sent", async () => {
+			const { invoke, invokeFromTab, sendFromTab, agent, viewId, last } = await annotateAgentPage();
+			const session = submittedAnnotationSession(pageA);
+			const submit = async () => {
+				sendFromTab("browser:annotation:state", agent.id, session);
+				await invokeFromTab("browser:annotation:submit", agent.id, { session });
+				return last("browser:annotation:submitted") as BrowserAnnotationSubmitPayload;
+			};
+			const first = await submit();
+			const retry = await submit();
+			expect(first.deliveryId).toBeTruthy();
+			expect(retry.deliveryId).toBe(first.deliveryId);
+			expect(retry.sessionToken).not.toBe(first.sessionToken);
+			await invoke("browser:annotation:complete", { ...first, success: true });
+			expect(last("browser:annotation:released")).toBeUndefined();
+			await invoke("browser:annotation:discard", { viewId });
+			expect(last("browser:annotation:released")).toBe(first.deliveryId);
+			const next = await submit();
+			expect(next.deliveryId).not.toBe(first.deliveryId);
+			await invoke("browser:annotation:complete", { ...next, success: true });
+			expect(last("browser:annotation:released")).toBe(next.deliveryId);
+		});
+
 		it("delivers a late batch without touching what a newer run saved on the same page", async () => {
 			const { invoke, invokeFromTab, sendFromTab, agent, viewId, last } = await annotateAgentPage();
 			const sent = submittedAnnotationSession(pageA);

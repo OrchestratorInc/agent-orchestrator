@@ -165,6 +165,8 @@ export type BrowserAnnotationSubmitPayload = {
 	tabId: string;
 	pageKey: string;
 	sessionToken: string;
+	/** Stable while the native tab retains this draft. Late unowned submits may have none. */
+	deliveryId?: string;
 	snapshot?: BrowserAnnotationSnapshot;
 	/** Annotating has started again since this batch was sent off. */
 	annotating?: true;

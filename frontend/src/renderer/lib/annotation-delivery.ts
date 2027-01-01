@@ -21,10 +21,11 @@ export type AnnotationDelivery = {
 const MAX_DELIVERIES = 20;
 
 /** The delivery of the page's annotations; only the latest finished ones are remembered. */
-export function annotationDelivery(deliveries: Map<string, AnnotationDelivery>, place: string): AnnotationDelivery {
+export function annotationDelivery(deliveries: Map<string, AnnotationDelivery>, place: string, retained = false): AnnotationDelivery {
 	const delivery = deliveries.get(place) ?? { arrived: new Map(), pending: [] };
 	deliveries.delete(place);
 	deliveries.set(place, delivery);
+	if (retained) return delivery;
 	for (const [other, { pending }] of deliveries) {
 		if (deliveries.size <= MAX_DELIVERIES) break;
 		if (other !== place && pending.length === 0) deliveries.delete(other);

@@ -217,6 +217,7 @@ function setupBridge() {
 		onProfileManage: vi.fn(() => () => undefined),
 		onProfileSwitchConfirm: vi.fn(() => () => undefined),
 		onProfileSwitchFailed: vi.fn(() => () => undefined),
+		onAnnotationReleased: vi.fn(() => () => undefined),
 		onAnnotationSubmit: vi.fn(() => () => undefined),
 		onAnnotationCancel: vi.fn(() => () => undefined),
 		onAnnotationState: vi.fn((listener: AnnotationStateListener) => {

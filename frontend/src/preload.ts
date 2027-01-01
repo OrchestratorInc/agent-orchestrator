@@ -1055,6 +1055,11 @@ const api = {
 				ipcRenderer.off("browser:profileSwitchFailed", wrapped);
 			};
 		},
+		onAnnotationReleased: (listener: (deliveryId: string) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, id: string) => listener(id);
+			ipcRenderer.on("browser:annotation:released", wrapped);
+			return () => { ipcRenderer.off("browser:annotation:released", wrapped); };
+		},
 		onAnnotationSubmit: (listener: (payload: BrowserAnnotationSubmitPayload) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, payload: BrowserAnnotationSubmitPayload) => listener(payload);
 			ipcRenderer.on("browser:annotation:submitted", wrapped);

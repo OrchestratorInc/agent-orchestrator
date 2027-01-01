@@ -581,7 +581,7 @@ export type BrowserEntry = {
   annotationPage?: string;
   annotationSessions: Map<
     string,
-    { session: BrowserAnnotationSession; token: string }
+    { session: BrowserAnnotationSession; token: string; deliveryId: string }
   >;
   annotationTheme?: BrowserAnnotationModeInput["theme"];
   // Whether the annotation composer may offer dictation (macOS only).

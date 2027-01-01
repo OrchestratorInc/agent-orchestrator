@@ -2329,6 +2329,30 @@ describe("BrowserPanel", () => {
 		expect(postMock).toHaveBeenCalledTimes(2);
 	});
 
+	it("retains accepted parts and retry keys across a route unmount, scoped to the Cloud account", async () => {
+		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Away")).mockResolvedValue({});
+		const mount = (userId: string) => renderHook(() => useBrowserAnnotationQueue({
+			sessionId: "sess-1", navUrl: "https://agent.example/",
+			cloud: { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId, orgId: "org-1", attachments: false },
+		}));
+		const payload = { ...annotationPayload(`start ${"word ".repeat(1200)}end`), deliveryId: "retained" };
+		const first = mount("first");
+		act(() => first.result.current.enqueue(payload));
+		await waitFor(() => expect(first.result.current.status).toBe("error"));
+		first.unmount();
+		const other = mount("other");
+		act(() => other.result.current.enqueue(payload));
+		await waitFor(() => expect(other.result.current.status).toBe("sent"));
+		other.unmount();
+		const back = mount("first");
+		act(() => back.result.current.enqueue({ ...payload, sessionToken: "restored" }));
+		await waitFor(() => expect(back.result.current.status).toBe("sent"));
+		const calls = sendSessionMessage.mock.calls;
+		expect(calls[2][2].text).toContain("start");
+		expect(calls[2][3]).not.toEqual(calls[0][3]);
+		expect(calls.slice(4)).toEqual([calls[1]]);
+	});
+
 	it("continues a Cloud batch that is submitted again after the panel lost its page", async () => {
 		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
 		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: false };

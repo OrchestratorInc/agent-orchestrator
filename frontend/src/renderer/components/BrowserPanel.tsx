@@ -219,6 +219,11 @@ export type BrowserAnnotationQueueModel = {
 	retryQueued: () => void;
 };
 
+// Native drafts outlive SessionView. Keep their in-flight turns and retry
+// keys in the shell until main confirms completion, discard or tab teardown.
+const nativeDeliveries = new Map<string, Map<string, AnnotationDelivery>>();
+window.ao?.browser?.onAnnotationReleased?.((id) => nativeDeliveries.delete(id));
+
 export function useBrowserAnnotationQueue({
 	sessionId,
 	hostId,
@@ -272,9 +277,15 @@ export function useBrowserAnnotationQueue({
 		const sendSessionId = sessionIdRef.current;
 		const cloudTarget = cloudRef.current;
 		const client = clientForSessionHost(hostIdRef.current);
+		let deliveries = deliveriesRef.current;
+		if (payload.deliveryId) {
+			deliveries = nativeDeliveries.get(payload.deliveryId) ?? new Map<string, AnnotationDelivery>();
+			nativeDeliveries.set(payload.deliveryId, deliveries);
+		}
 		const delivery = annotationDelivery(
-			deliveriesRef.current,
+			deliveries,
 			JSON.stringify([hostIdRef.current, cloudTarget?.baseUrl, cloudTarget?.userId, cloudTarget?.orgId, sendSessionId, payload.tabId, payload.pageKey]),
+			!!payload.deliveryId,
 		);
 		const previousTurn = delivery.turn;
 		let endTurn = (): void => undefined;
