@@ -1410,19 +1410,6 @@ func (s *Store) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, e
 	return out, nil
 }
 
-// ListSubagentSessions returns every subagent parent started, terminated ones included.
-func (s *Store) ListSubagentSessions(ctx context.Context, parent domain.SessionID) ([]domain.SessionRecord, error) {
-	rows, err := s.qr.ListSubagentSessions(ctx, &parent)
-	if err != nil {
-		return nil, errors.Errorf("list subagents of %s: %w", parent, err)
-	}
-	out := make([]domain.SessionRecord, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, rowToRecord(gen.GetSessionRow(r)))
-	}
-	return out, nil
-}
-
 // ListRunningHarnesses returns the harnesses of live sessions whose agent has not exited.
 func (s *Store) ListRunningHarnesses(ctx context.Context) ([]domain.AgentHarness, error) {
 	harnesses, err := s.qr.ListRunningHarnesses(ctx)
@@ -1469,6 +1456,19 @@ func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.Ses
 		return nil, errors.Errorf("list chat hibernation candidates: %w", err)
 	}
 	return ids, nil
+}
+
+// ListSubagentSessions returns every subagent parent started, terminated ones included.
+func (s *Store) ListSubagentSessions(ctx context.Context, parent domain.SessionID) ([]domain.SessionRecord, error) {
+	rows, err := s.qr.ListSubagentSessions(ctx, &parent)
+	if err != nil {
+		return nil, errors.Errorf("list subagents of %s: %w", parent, err)
+	}
+	out := make([]domain.SessionRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, rowToRecord(gen.GetSessionRow(r)))
+	}
+	return out, nil
 }
 
 // ListLiveSubagents returns every unarchived subagent, without the chats a user opened in a tab.
