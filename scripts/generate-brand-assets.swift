@@ -155,16 +155,16 @@ let iconRuto: String = {
     return defs + body + recesses + eyesMarkup
 }()
 
-// Icon Composer layers; icon.json switches the baton's colour by appearance.
-// Its glass clips the round caps of a stroke, so the baton layer is the same
-// shape as a filled outline.
+// Icon Composer layers. The tile is dark in every appearance, so the baton is
+// always white. Glass clips the round caps of a stroke, so the baton layer is
+// the same shape as a filled outline.
 let rutoLayer = svg(iconRuto)
 let batonLayer: String = {
     let dx = baton.x2 - baton.x1, dy = baton.y2 - baton.y1, radius = baton.width / 2
     let length = (dx * dx + dy * dy).squareRoot(), nx = -dy / length * radius, ny = dx / length * radius
     let point = { (x: Double, y: Double) in number(x, places: 2) + " " + number(y, places: 2) }
     let cap = "A\(number(radius)) \(number(radius)) 0 0 0 "
-    return svg("<path fill=\"\(ink)\" d=\"M" + point(baton.x1 + nx, baton.y1 + ny) + "L" + point(baton.x2 + nx, baton.y2 + ny)
+    return svg("<path fill=\"\(white)\" d=\"M" + point(baton.x1 + nx, baton.y1 + ny) + "L" + point(baton.x2 + nx, baton.y2 + ny)
         + cap + point(baton.x2 - nx, baton.y2 - ny) + "L" + point(baton.x1 - nx, baton.y1 - ny) + cap + point(baton.x1 + nx, baton.y1 + ny) + "Z\"/>")
 }()
 
@@ -333,13 +333,10 @@ func color(_ value: String) -> CGColor {
     }
 }
 
-/// The dark tile from icon.json, full-bleed (no squircle): the tile every
-/// pre-rendered icon uses. The bundle's default (light) tile is only drawn by
-/// the system, in the light appearance.
+/// The tile from icon.json, full-bleed (no squircle).
 func background(_ size: Int) -> CGImage {
     let context = canvas(size, size, opaque: true)
-    let fills = document["fill-specializations"] as! [[String: Any]]
-    let fill = fills.first { $0["appearance"] as? String == "dark" }!["value"] as! [String: Any]
+    let fill = document["fill"] as! [String: Any]
     let s = CGFloat(size)
     if let solid = fill["solid"] as? String {
         context.setFillColor(color(solid))
@@ -358,11 +355,11 @@ func background(_ size: Int) -> CGImage {
 let iconComposerTool = URL(fileURLWithPath: run("/usr/bin/xcode-select", ["-p"]).trimmingCharacters(in: .whitespacesAndNewlines))
     .deletingLastPathComponent().appendingPathComponent("Applications/Icon Composer.app/Contents/Executables/ictool").path
 
-/// A real Icon Composer render of the dark tile (squircle mask applied by ictool).
+/// A real Icon Composer render (squircle mask applied by ictool).
 func ictool(platform: String, size: Int) -> CGImage {
     let output = temporary("\(UUID().uuidString).png")
     run(iconComposerTool, [iconBundle.path, "--export-image", "--output-file", output.path, "--platform", platform,
-                           "--rendition", "Dark", "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
+                           "--rendition", "Default", "--width", "\(size)", "--height", "\(size)", "--scale", "1"])
     return load(output)
 }
 

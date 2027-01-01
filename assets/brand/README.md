@@ -7,7 +7,7 @@ hand.
 | Source | What it holds |
 | --- | --- |
 | The `Ruto` section of [`scripts/generate-brand-assets.swift`](../../scripts/generate-brand-assets.swift) | Ruto, the mark, drawn flat on a 1024 grid: the body's outline, the eyes, the baton, the colours, the name "Orchestrator" as Geist SemiBold outlines for the lockups, and the depth Ruto has in the app icon. |
-| [`AO.icon/icon.json`](AO.icon/icon.json) | The app icon, an Apple Icon Composer document: the tile for the light and the dark appearance, the baton's colour on each, and where Ruto sits on the tile. Both layers are glass, with a specular edge and a shadow, on top of the depth the script draws into the Ruto layer. Open `AO.icon` in Icon Composer to tune it; its `Assets/` layers are written by the script. |
+| [`AO.icon/icon.json`](AO.icon/icon.json) | The app icon, an Apple Icon Composer document: the tile, which is dark in every appearance, and where Ruto sits on it. Both layers are glass, with a specular edge and a shadow, on top of the depth the script draws into the Ruto layer. Open `AO.icon` in Icon Composer to tune it; its `Assets/` layers are written by the script. |
 
 ```sh
 swift scripts/generate-brand-assets.swift
@@ -71,8 +71,8 @@ Ruto is the logo. The files are in this folder:
   shades from light to deep Sky around `#43B8F9`, the top and left edges are
   lit, the bottom and right ones shaded, and the eyes sit in a recess, still
   solid Ink. On Apple platforms the system's glass adds a lit edge and a soft
-  shadow. Every app icon file has this Ruto; no other file does. In the light
-  appearance the tile is near white (Paper to `#f0efed`) and the baton is Ink.
+  shadow. Every app icon file has this Ruto; no other file does. The tile is
+  dark in the light appearance too: there is no light tile.
 - **Clear space:** two eye-widths on every side (an eye is 48 units wide on the
   1024 grid). The lockup files include it.
 - **Smallest size:** 16 px wide.
