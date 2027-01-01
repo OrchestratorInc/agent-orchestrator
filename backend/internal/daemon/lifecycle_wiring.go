@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -477,7 +476,6 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		Delivery:          lcm.DeliveryTelemetry(),
 		Logger:            log,
 		BackgroundContext: ctx,
-		DaemonLauncher:    daemonLauncher(os.Getenv),
 		AgentReadiness:    agentReadiness,
 		GithubIdentity:    githubIdentity,
 		// no_signal only makes sense for harnesses with complete lifecycle signal

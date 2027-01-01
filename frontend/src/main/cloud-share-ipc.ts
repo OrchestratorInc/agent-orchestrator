@@ -77,8 +77,6 @@ import {
 import { type PublishedPage, type ShareLinkRecordStore, artifactRecordKey, shareAccess, shareRecordKey } from "./cloud-share-links";
 import { includePageLibraries, libraryURL, type LibraryFetch } from "./cloud-share-libraries";
 import { browserLimitedVideoCodec } from "./share-video-codec";
-import { publishedVideoBands } from "./share-video-facts";
-import { artifactContentCategory, artifactVideoBands } from "../shared/artifact-video";
 import { ExpectedIpcError } from "./main-error-capture";
 import { chromiumFetchError, isUnreachableFetchError } from "./network-unreachable";
 import { BATCHED_PAGE_FILE_LIMITS, collectPageFiles, findPageFiles, isSharePage, LISTED_PAGE_FILE_LIMITS, MAX_PAGE_FILES, pageImportMap, type PageExternalReference, type PageFilesOptions, type PageImportMapEntry, type PageFileSkip } from "./cloud-share-page-files";
@@ -766,9 +764,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			const key = await cloudRecordKey(deps.records, file.baseUrl, file);
 			// The link serves the page's files only when the control plane took them.
 			await deps.records.set(key, result.share.id, sha256, artifactShareUrl(result.share), shareAccess(result.share), pageFiles && servesFiles ? pageFiles.fingerprints : undefined);
-			// The file stays in the control plane's bucket: only its size is known here.
-			const video = artifactContentCategory(file.path) === "video" ? artifactVideoBands(file.path, result.share.size) : undefined;
-			return { status: "published", share: result.share, replaced: result.replaced, ...(outcome ? { pageFiles: outcome } : {}), ...(video ? { video } : {}) };
+			return { status: "published", share: result.share, replaced: result.replaced, ...(outcome ? { pageFiles: outcome } : {}) };
 		} catch (error) {
 			// Another version was committed since: offer the newest.
 			if (error instanceof CloudShareError && error.code === "artifact_share_source_changed") {
@@ -1034,7 +1030,6 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				total = copied + upload.size + pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
 			}
 			const folder = path.posix.dirname(located.relativePath);
-			const video = artifactContentCategory(located.name) === "video" ? publishedVideoBands(taken.path, located.name, taken.size) : undefined;
 			const result = await uploadShare(deps, {
 				baseUrl: file.baseUrl,
 				snapshot: upload,
@@ -1054,7 +1049,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			const served = pageFiles && result.pageFiles && !result.pageFiles.unsupported ? pageFiles.fingerprints : undefined;
 			await deps.records.set(key, result.share.id, taken.fingerprint, artifactShareUrl(result.share), shareAccess(result.share), served, isSharePage(located.name) ? { pageSha256: taken.sha256, uploadedSha256: upload.sha256 } : undefined);
 			contents.published(hostContent(file, { ...expected, fingerprint: taken.fingerprint }), taken);
-			return { status: "published", share: result.share, replaced: result.replaced, ...(outcome ? { pageFiles: outcome } : {}), ...(video ? { video: await video } : {}) };
+			return { status: "published", share: result.share, replaced: result.replaced, ...(outcome ? { pageFiles: outcome } : {}) };
 		} finally {
 			// Each copy is removed on its own, and a failed removal never undoes a
 			// publish: a copy left behind is cleared when the app next starts.
@@ -1324,7 +1319,6 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			}
 			// The document is the file's path in its session's artifacts, in its project.
 			const folder = path.posix.dirname(resolved.relativePath);
-			const video = artifactContentCategory(resolved.name) === "video" ? publishedVideoBands(taken.path, resolved.name, taken.size) : undefined;
 			const result = await uploadShare(deps, {
 				baseUrl: file.baseUrl,
 				snapshot: upload,
@@ -1344,7 +1338,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			const served = pageFiles && result.pageFiles && !result.pageFiles.unsupported ? pageFiles.fingerprints : undefined;
 			await deps.records.set(key, result.share.id, taken.fingerprint, artifactShareUrl(result.share), shareAccess(result.share), served, isSharePage(resolved.name) ? { pageSha256: taken.sha256, uploadedSha256: upload.sha256 } : undefined);
 			contents.published(localContent(resolved, taken.fingerprint), taken);
-			return { status: "published", share: result.share, replaced: result.replaced, ...(outcome ? { pageFiles: outcome } : {}), ...(video ? { video: await video } : {}) };
+			return { status: "published", share: result.share, replaced: result.replaced, ...(outcome ? { pageFiles: outcome } : {}) };
 		} catch (error) {
 			if (controller.signal.aborted) return { status: "cancelled" };
 			return refusal(error);

@@ -1014,7 +1014,7 @@ function SharePanel({
 		try {
 			const result = await pending.result;
 			// Sent here, not in settle: this runs once per publish even if the panel closed meanwhile.
-			void captureRendererEvent(...publishResultEvent(result, Boolean(share), file));
+			void captureRendererEvent(...publishResultEvent(result, Boolean(share)));
 			settle(result, links, share);
 			if (result.status === "published" && subjects) void addSubjects(result.share.id, subjects, "artifacts.share.people.teamsFailed", true);
 			if (result.status !== "published" || !viewsReadThreads(result.share)) return;

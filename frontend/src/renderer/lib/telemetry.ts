@@ -12,11 +12,10 @@ import {
 	ARTIFACT_RECENT_OWNERS,
 	ARTIFACT_RECENT_REMOVE_ACTIONS,
 	ARTIFACT_RECENT_SOURCES,
-	ARTIFACT_SESSION_LOCATIONS,
 	ARTIFACT_SESSION_SCOPES,
 	ARTIFACT_SIGN_IN_PROMPT_REASONS,
+	ARTIFACT_VIDEO_SIZES,
 } from "./artifact-telemetry";
-import { ARTIFACT_CONTENT_CATEGORIES, ARTIFACT_VIDEO_PROPERTIES, isArtifactVideoValue } from "../../shared/artifact-video";
 import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
@@ -1331,15 +1330,7 @@ function sanitizeArtifactProperties(event: string, properties?: TelemetryPropert
 			candidates = { reason: oneOf(properties?.reason, ARTIFACT_SIGN_IN_PROMPT_REASONS) };
 			break;
 		case "ao.artifacts.published":
-			candidates = {
-				is_republish: flag(properties?.is_republish),
-				content_category: oneOf(properties?.content_category, ARTIFACT_CONTENT_CATEGORIES),
-				session_location: oneOf(properties?.session_location, ARTIFACT_SESSION_LOCATIONS),
-			};
-			for (const property of ARTIFACT_VIDEO_PROPERTIES) {
-				const value = properties?.[property];
-				if (isArtifactVideoValue(property, value)) candidates[property] = value;
-			}
+			candidates = { is_republish: flag(properties?.is_republish), video_size: oneOf(properties?.video_size, ARTIFACT_VIDEO_SIZES) };
 			break;
 		case "ao.artifacts.publish_cancelled":
 			candidates = { is_republish: flag(properties?.is_republish) };

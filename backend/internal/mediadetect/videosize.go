@@ -3,6 +3,7 @@ package mediadetect
 import (
 	"encoding/binary"
 	"io"
+	"math"
 )
 
 // maxVideoSide bounds a believable frame side; anything larger is a corrupt header.
@@ -39,6 +40,30 @@ func VideoSize(r io.ReaderAt, size int64) (width, height int, ok bool) {
 	return 0, 0, false
 }
 
+// VideoSeconds reads an MP4 or QuickTime file's length from its movie header
+// (moov/mvhd); 0 when the file does not say.
+func VideoSeconds(r io.ReaderAt, size int64) float64 {
+	visits := 0
+	moov, moovEnd, _ := findBox(r, 0, size, "moov", &visits)
+	mvhd, mvhdEnd, ok := findBox(r, moov, moovEnd, "mvhd", &visits)
+	var body [32]byte
+	if !ok || mvhdEnd-mvhd < int64(len(body)) {
+		return 0
+	}
+	if _, err := r.ReadAt(body[:], mvhd); err != nil {
+		return 0
+	}
+	// Version/flags (4), then the created and modified times: 4 bytes each, or 8 in version 1.
+	timescale, duration, unset := binary.BigEndian.Uint32(body[12:]), uint64(binary.BigEndian.Uint32(body[16:])), uint64(math.MaxUint32)
+	if body[0] == 1 {
+		timescale, duration, unset = binary.BigEndian.Uint32(body[20:]), binary.BigEndian.Uint64(body[24:]), math.MaxUint64
+	}
+	if timescale == 0 || duration == unset {
+		return 0
+	}
+	return float64(duration) / float64(timescale)
+}
+
 type boxHeader struct {
 	kind      string
 	body, end int64
@@ -66,8 +91,12 @@ func readBoxHeader(r io.ReaderAt, start, limit int64, visits *int) (boxHeader, b
 		if _, err := r.ReadAt(head[8:16], start+8); err != nil {
 			return boxHeader{}, false
 		}
-		// A size past int64 turns negative and fails the bounds check below.
-		boxSize = int64(binary.BigEndian.Uint32(head[8:12]))<<32 | int64(binary.BigEndian.Uint32(head[12:16]))
+		// Posted videos are capped far below 4 GiB, so a box whose size needs
+		// the high word cannot fit; the low word widens to int64 losslessly.
+		if binary.BigEndian.Uint32(head[8:12]) != 0 {
+			return boxHeader{}, false
+		}
+		boxSize = int64(binary.BigEndian.Uint32(head[12:16]))
 		body = start + 16
 	}
 	if boxSize < body-start || boxSize > limit-start {

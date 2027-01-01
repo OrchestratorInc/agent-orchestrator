@@ -772,14 +772,11 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	if len(got) != 4 || got["source"] != "artifacts_tab" || got["content_category"] != "html" || got["size_bucket"] != "s" || got["count"] != int64(2) {
 		t.Fatalf("registered payload = %#v", got)
 	}
-	video := map[string]any{"launcher": "cli"}
-	for key, band := range domain.NewArtifactVideoBands("clip.mov", 500<<20, domain.ArtifactVideoFacts{Seconds: 1800, LongerSide: 1921, Codec: "hvc1"}).Properties() {
-		video[key] = band
-	}
+	bands := domain.NewArtifactVideoBands(500<<20, 1800, 1920)
+	video := map[string]any{"video_size": bands.Size, "video_length": bands.Length, "video_side": bands.Side, "video_bitrate": bands.Bitrate}
 	maps.Copy(video, leaks)
 	got = sanitizeRemotePayload("ao.artifacts.registered", video)
-	if len(got) != 10 || got["video_size"] != "500mb_1gb" || got["video_length"] != "30_60m" || got["video_side"] != "1921_2560" ||
-		got["video_bitrate"] != "2_4mbps" || got["video_codec"] != "hevc" || got["video_index"] != "unknown" {
+	if len(got) != 4 || got["video_size"] != "500mb_1gb" || got["video_length"] != "30_60m" || got["video_side"] != "1281_1920" || got["video_bitrate"] != "2_4mbps" {
 		t.Fatalf("video payload = %#v", got)
 	}
 	failed := map[string]any{"source": "worker", "reason": "outside_dir"}
@@ -790,7 +787,7 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	}
 	for key, hostile := range map[string]any{
 		"source": "mer-1", "content_category": "/Users/alice/a.html", "size_bucket": "2048", "count": "/Users/alice/report.html",
-		"launcher": "alice", "video_size": "524288001", "video_length": "1801.5", "video_codec": "V_ALICE",
+		"video_size": "524288001", "video_length": "1801.5",
 	} {
 		if got := sanitizeRemotePayload("ao.artifacts.registered", map[string]any{key: hostile}); len(got) != 0 {
 			t.Fatalf("accepted %s %#v: %#v", key, hostile, got)

@@ -1361,7 +1361,7 @@ describe("publish telemetry", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Copy link" }));
 		await screen.findByRole("button", { name: "Copied" });
 		expect(sent("ao.artifacts.publish_clicked")).toEqual([{ already_published: false, signed_in: true }]);
-		expect(sent("ao.artifacts.published")).toEqual([{ is_republish: false, content_category: "html", session_location: "cloud" }]);
+		expect(sent("ao.artifacts.published")).toEqual([{ is_republish: false }]);
 		expect(sent("ao.artifacts.link_copied")).toEqual([{ surface: "panel" }]);
 		expect(JSON.stringify(mocks.capture.mock.calls)).not.toMatch(/report|abc|viewer\.test|sess-|cloud-1/);
 	});
