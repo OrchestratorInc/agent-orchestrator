@@ -76,6 +76,10 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if cfg.IsolateSubagent && (parent.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo) {
 		return fail(errors.Errorf("%w: only a session in a single-repository project can give it a worktree; start it in the shared folder", ErrSubagentInvalid))
 	}
+	parentView, err := m.sessionProjectView(ctx, project, parent)
+	if err != nil {
+		return fail(err)
+	}
 	cfg.ProjectID, cfg.RequestedMode = parent.ProjectID, domain.SessionModeChat
 	settings, err := m.parentSettings(ctx, parent)
 	if err != nil {
@@ -166,7 +170,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 			return rollback(ErrSpawnAgentAccount, err)
 		}
 	}
-	systemPrompt, err := m.subagentSystemPrompt(ctx, project, cfg.ProjectID, id, subagentRole(tabChat, cfg.IsolateSubagent))
+	systemPrompt, err := m.subagentSystemPrompt(ctx, parentView, cfg.ProjectID, id, subagentRole(tabChat, cfg.IsolateSubagent))
 	if err != nil {
 		return rollback(ErrSpawnPrompt, err)
 	}
@@ -270,7 +274,10 @@ func (m *Manager) sessionWorkspace(ctx context.Context, rec domain.SessionRecord
 		}
 		rec = parent
 	}
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return ports.WorkspaceInfo{}, err
+	}
 	missing, err := workspacePathMissing(ws.Path)
 	if err != nil {
 		return ports.WorkspaceInfo{}, errors.Errorf("read the folder of session %s: %w", rec.ID, err)
@@ -342,7 +349,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		Permissions:             in.cfg.AgentConfig.Permissions,
 		SystemPrompt:            in.systemPrompt,
 		AdditionalDirectories:   directories,
-		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, in.record.ProjectID, ws.Path, env),
+		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, domain.KindSubagent, in.record.ProjectID, ws.Path, env),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.project.Config.Env, expected)
@@ -737,7 +744,7 @@ func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.Proje
 		sections = append(sections, words("## Project Rules")+"\n"+rules)
 	}
 	if projectID != "" {
-		workspace, repoNames, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, projectID)
+		workspace, repoNames, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, project)
 		if err != nil {
 			return "", err
 		}

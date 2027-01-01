@@ -332,6 +332,14 @@ const sideBySide = (() => {
 	}
 })();
 
+const localOnly = (() => {
+	try {
+		return ipcRenderer.sendSync("appState:localOnly") === true;
+	} catch {
+		return false;
+	}
+})();
+
 const api = {
 	wrapped: {
 		stats: () => ipcRenderer.invoke("wrapped:stats") as Promise<WrappedStats | null>,
@@ -1153,6 +1161,7 @@ const api = {
 		firstRunLaunch: () => firstRunLaunch,
 		/** Whether this is a dev build or runs on its own AO_DATA_DIR or AO_RUN_FILE, beside the user's real install. */
 		sideBySide: () => sideBySide,
+		localOnly: () => localOnly,
 		getMigration: () => ipcRenderer.invoke("appState:getMigration") as Promise<MigrationState>,
 		setMigration: (migration: MigrationState) =>
 			ipcRenderer.invoke("appState:setMigration", migration) as Promise<void>,

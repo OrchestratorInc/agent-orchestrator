@@ -721,6 +721,90 @@ func TestResumeFailedAsyncChatSpawnReusesPublishedWorkspace(t *testing.T) {
 	}
 }
 
+func TestResumeFailedAsyncChatSpawnKeepsRequestedBranch(t *testing.T) {
+	for name, tc := range map[string]struct {
+		branch     func(project domain.ProjectRecord, dataDir string) string
+		kind       domain.SessionKind
+		lookupErr  error
+		postCreate []string
+	}{
+		"lookup failed": {lookupErr: ports.ErrWorkspaceBranchNotFetched},
+		"lookup failed, name starts like a generated one": {
+			branch: func(project domain.ProjectRecord, dataDir string) string {
+				return DefaultOrchestratorBranch(sessionPrefix(project), dataDir) + "-fix"
+			},
+			kind: domain.KindOrchestrator, lookupErr: ports.ErrWorkspaceBranchNotFetched,
+		},
+		"lookup failed, name equals the session's generated one": {
+			branch: func(project domain.ProjectRecord, dataDir string) string {
+				return DefaultSpawnBranch("mer-1", domain.KindWorker, sessionPrefix(project), domain.ProjectKindSingleRepo, dataDir)
+			},
+			lookupErr: ports.ErrWorkspaceBranchNotFetched,
+		},
+		"setup failed": {postCreate: []string{"exit 3"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _ := newChatManager(t, &recordingLauncher{})
+			m.browserCapabilities = browsersvc.NewAuthority()
+			deferred := deferredBackground(m)
+			project := st.projects[string(chatTestProject)]
+			cfg := asyncChatSpawnConfig("do the thing")
+			cfg.Branch = "feat/x"
+			if tc.branch != nil {
+				cfg.Branch = tc.branch(project, m.dataDir)
+			}
+			if tc.kind != "" {
+				cfg.Kind = tc.kind
+			}
+			branch := cfg.Branch
+			project.Path = "/repo/mer"
+			project.Config.DefaultBranch = "main"
+			project.Config.PostCreate = tc.postCreate
+			st.projects[string(chatTestProject)] = project
+			ws := m.workspace.(*fakeWorkspace)
+			ws.path = t.TempDir()
+			lookupErr, lookups := tc.lookupErr, 0
+			ws.fetchFunc = func(_ context.Context, _ string, target ports.WorkspaceDefaultBranch) error {
+				if target.Branch != branch {
+					return nil
+				}
+				lookups++
+				return lookupErr
+			}
+			rec, _, _, err := m.Spawn(context.Background(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.ID != "mer-1" {
+				t.Fatalf("session ID = %q, want mer-1", rec.ID)
+			}
+			(*deferred)[0]()
+			for attempt := 1; attempt <= 2; attempt++ {
+				stored := st.sessions[rec.ID]
+				if stored.ProvisionState != domain.SessionProvisionFailed || stored.Metadata.Branch != branch || stored.Metadata.WorkspacePath != "" {
+					t.Fatalf("attempt %d left state %q, branch %q, workspace %q; want failed on %q without a workspace",
+						attempt, stored.ProvisionState, stored.Metadata.Branch, stored.Metadata.WorkspacePath, branch)
+				}
+				if attempt == 2 {
+					lookupErr = nil
+					project.Config.PostCreate = nil
+					st.projects[string(chatTestProject)] = project
+				}
+				if _, err := m.ResumeAgentWithMode(context.Background(), rec.ID); err != nil {
+					t.Fatal(err)
+				}
+				(*deferred)[attempt]()
+			}
+			if got := st.sessions[rec.ID].ProvisionState; got != domain.SessionProvisionReady {
+				t.Fatalf("provision state = %q, want ready", got)
+			}
+			if lookups != 3 || ws.lastCfg.Branch != branch {
+				t.Fatalf("lookups = %d, worktree branch = %q; want 3 lookups and %q", lookups, ws.lastCfg.Branch, branch)
+			}
+		})
+	}
+}
+
 func TestResumeFailedAsyncChatSpawnAdoptsLiveController(t *testing.T) {
 	launcher := &recordingLauncher{live: true}
 	m, st, _ := newChatManager(t, launcher)
