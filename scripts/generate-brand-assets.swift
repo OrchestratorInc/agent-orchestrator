@@ -156,8 +156,8 @@ let iconRuto: String = {
 }()
 
 // Icon Composer layers. The tile is dark in light and in dark mode, so the
-// baton is always white. Glass clips the round caps of a stroke, so the baton layer is
-// the same shape as a filled outline.
+// baton is always white. Glass clips the round caps of a stroke, so the baton
+// layer is the same shape as a filled outline.
 let rutoLayer = svg(iconRuto)
 let batonLayer: String = {
     let dx = baton.x2 - baton.x1, dy = baton.y2 - baton.y1, radius = baton.width / 2
