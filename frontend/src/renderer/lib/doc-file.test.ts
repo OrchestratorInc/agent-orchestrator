@@ -246,7 +246,7 @@ describe("typed Markdown", () => {
 		const view = { composing: false, isDestroyed: false, get state() { return state; }, dispatch: (tr: Transaction) => { state = state.apply(tr); } };
 		for (const key of keys) {
 			const { from, to } = state.selection;
-			if (key === "\n") enterTyped(state, view.dispatch);
+			if (key === "\n") enterTyped(state, view.dispatch, view as unknown as EditorView);
 			else if (!handles(plugins[0]!, view, from, to, key, () => state.tr.insertText(key, from, to))) view.dispatch(state.tr.insertText(key, from, to));
 		}
 		const blank = readDoc("")!;
