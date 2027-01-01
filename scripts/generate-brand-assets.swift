@@ -313,6 +313,14 @@ func writePNG(_ image: CGImage, _ relative: String) { write(png(image), to: rela
 // MARK: - Icon Composer
 
 let document = try JSONSerialization.jsonObject(with: Data(contentsOf: iconBundle.appendingPathComponent("icon.json"))) as! [String: Any]
+// One icon: the same tile in light and in dark mode, and no layer that
+// changes with the appearance.
+do {
+    let tiles = (document["fill-specializations"] as! [[String: Any]]).map { $0["value"] as! NSDictionary }
+    let layers = (document["groups"] as! [[String: Any]]).flatMap { $0["layers"] as! [[String: Any]] }
+    precondition(Set(tiles).count == 1 && layers.allSatisfy { $0["fill-specializations"] == nil },
+                 "icon.json must describe one icon: the same tile for every appearance and no fill that changes with it")
+}
 
 // The layer placement Icon Composer applies, shared by both layers.
 let position: (scale: CGFloat, x: CGFloat, y: CGFloat) = {
