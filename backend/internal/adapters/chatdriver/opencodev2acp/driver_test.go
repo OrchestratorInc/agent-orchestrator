@@ -755,3 +755,21 @@ func TestOpenCodeV2DiscoveryUsesLateModelUpdate(t *testing.T) {
 		t.Fatalf("model choices = %v, want the plugin's late model", models)
 	}
 }
+
+func TestPromptErrorFailureReadsOpenCodeUsageLimits(t *testing.T) {
+	failure := func(name string) error {
+		return promptErrorFailure(&acpsdk.RequestError{Code: -32603, Message: "Internal error: Reworded by a later OpenCode.",
+			Data: map[string]any{"providerData": map[string]any{"service": "session", "errorName": name}}}, false)
+	}
+	for _, name := range []string{"provider.free-limit", "provider.go-active", "provider.go-limit", "provider.budget-limit", "provider.model-budget-limit"} {
+		got := failure(name)
+		if got == nil || domain.ParseConversationUsageLimit(got.Error(), nil) == nil || !strings.Contains(got.Error(), "Reworded by a later OpenCode.") {
+			t.Errorf("%s = %v, want a usage limit that keeps OpenCode's text", name, got)
+		}
+	}
+	for _, name := range []string{"provider.transport", "provider.rate-limit", ""} {
+		if got := failure(name); got != nil {
+			t.Errorf("%q = %v, want the generic error", name, got)
+		}
+	}
+}
