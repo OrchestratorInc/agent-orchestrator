@@ -138,6 +138,28 @@ describe("a cloud session's artifacts backend", () => {
 		expect(files.markdownImageSource("s1", "docs/readme.md", "https://example.com/a.png")).toEqual({ uri: "https://example.com/a.png" });
 	});
 
+	it("accepts only bounded, revision-bound image previews and keeps the original source distinct", async () => {
+		const sha256 = "a".repeat(64);
+		const imagePreview = { width: 640, height: 480, base64: "/9j/AA==", thumbnail: true };
+		const cloud = client({ listSessionArtifacts: async () => ({ artifacts: [
+			{ path: "cover #2.png", sha256, imagePreview },
+			{ path: "logo.png", sha256, imagePreview: { ...imagePreview, base64: "iVBORw0KGgoAAA==" } },
+			{ path: "nohash.png", imagePreview },
+			{ path: "invalid.jpg", sha256, imagePreview: { ...imagePreview, base64: "https://wrong.test" } },
+			{ path: "large.jpg", sha256, imagePreview: { ...imagePreview, base64: "/9j/" + "A".repeat(8192) } },
+		] }) });
+		const gallery = cloudArtifactListing(cloud, "org", "s1", false, true);
+		const files = await gallery.list("s1");
+		expect(files.find((file) => file.path === "cover #2.png")?.imagePreview).toEqual({ width: 640, height: 480, dataUri: "data:image/jpeg;base64,/9j/AA==", thumbnail: true });
+		expect(files.find((file) => file.path === "logo.png")?.imagePreview?.dataUri).toBe("data:image/png;base64,iVBORw0KGgoAAA==");
+		expect(files.find((file) => file.path === "nohash.png")?.imagePreview).toBeUndefined();
+		expect(files.filter((file) => file.imagePreview?.dataUri)).toHaveLength(2);
+		const api = backend(cloud);
+		expect(api.thumbnailSource?.("s1", "cover #2.png", sha256)?.uri).toBe(`${ROOT}cover%20%232.png?thumbnail=${sha256}`);
+		expect(api.imageSource("s1", "cover #2.png")?.uri).toBe(`${ROOT}cover%20%232.png`);
+		expect(api.thumbnailSource?.("s1", "../other.jpg", sha256)).toBeUndefined();
+	});
+
 	it("reads a file's text, and tries once more with fresh access when the old one is refused", async () => {
 		const cloud = client();
 		const fetchMock = vi.fn()

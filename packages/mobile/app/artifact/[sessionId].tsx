@@ -4,7 +4,7 @@ import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-rout
 import * as Clipboard from "expo-clipboard";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
-import Animated, { scrollTo, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from "react-native-reanimated";
+import Animated, { scrollTo, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useScrollOffset, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { ArtifactTextTooLargeError } from "../../lib/api";
@@ -99,7 +99,7 @@ function ArtifactViewerContent() {
 	const appMachine = useAppSelector(machineState);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
-	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
+	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "", { preloadList: true });
 	const machine = !backend && !cloud ? appMachine : "ok";
 	const styles = useThemedStyles(makeStyles);
 	const { artifacts, loading } = useSessionArtifacts(hostMatches ? sessionId : "", backend);
@@ -156,7 +156,7 @@ function ArtifactViewerContent() {
 		setCurrentPath(next.path);
 	}, [closeAsk]);
 	const pagerRef = useRef<PagerHandle>(null);
-	const pageProgress = useSharedValue(pageIndex);
+	const pageProgress = useSharedValue({ page: pageIndex, tapped: false });
 	// Read at tap time, so the strip's tiles keep one handler across swipes.
 	const pagesRef = useRef(pages);
 	pagesRef.current = pages;
@@ -317,11 +317,12 @@ function ArtifactViewerContent() {
  * list does not load every web page at once.
  */
 type PagerHandle = { scrollToPage(index: number): void };
+type PageProgress = SharedValue<{ page: number; tapped: boolean }>;
 
 const ArtifactPager = forwardRef<PagerHandle, {
 	pages: readonly SessionArtifact[];
 	index: number;
-	progress: SharedValue<number>;
+	progress: PageProgress;
 	/** The page on screen, told to each page as `active`. */
 	currentPath: string;
 	scrollEnabled: boolean;
@@ -341,14 +342,20 @@ const ArtifactPager = forwardRef<PagerHandle, {
 	}, []);
 	const width = size?.width ?? 0;
 	const lastPage = pages.length - 1;
-	const onScroll = useAnimatedScrollHandler((event) => {
-		const pageWidth = event.layoutMeasurement.width;
-		if (pageWidth > 0) progress.value = Math.max(0, Math.min(lastPage, event.contentOffset.x / pageWidth));
+	const onScroll = useAnimatedScrollHandler({
+		onBeginDrag() {
+			progress.value = { page: progress.value.page, tapped: false };
+		},
+		onScroll(event) {
+			const pageWidth = event.layoutMeasurement.width;
+			if (progress.value.tapped || pageWidth <= 0) return;
+			progress.value = { page: Math.max(0, Math.min(lastPage, event.contentOffset.x / pageWidth)), tapped: false };
+		},
 	});
 	useImperativeHandle(handle, () => ({
 		scrollToPage(target) {
 			const adjacent = Math.abs(target - shownIndex.current) === 1;
-			if (!adjacent) progress.value = target;
+			progress.value = { page: target, tapped: true };
 			shownIndex.current = target;
 			list.current?.scrollToIndex({ index: target, animated: adjacent });
 		},
@@ -358,12 +365,12 @@ const ArtifactPager = forwardRef<PagerHandle, {
 	useLayoutEffect(() => {
 		if (width <= 0 || index < 0 || index === shownIndex.current) return;
 		shownIndex.current = index;
-		progress.value = index;
+		progress.value = { page: index, tapped: false };
 		list.current?.scrollToOffset({ offset: index * width, animated: false });
 	}, [index, progress, width]);
 	// A resize changes the page width, so the page on screen is put back at its width.
 	useLayoutEffect(() => {
-		progress.value = shownIndex.current;
+		progress.value = { page: shownIndex.current, tapped: false };
 		if (width > 0) list.current?.scrollToOffset({ offset: shownIndex.current * width, animated: false });
 	}, [progress, width]);
 	const onSettled = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -412,40 +419,46 @@ const STRIP_EDGE_BUFFER = 4;
 /** The strip's height without the home indicator's inset. */
 const STRIP_HEIGHT = STRIP_TILE + STRIP_PAD * 2;
 
-/**
- * Every artifact of the session as a row of small tiles, like a photo app's
- * strip: the page on screen is outlined and kept in the middle of the row as
- * the pages change. Tapping a tile goes to that page.
- */
 function ArtifactFilmstrip({ backend, sessionId, artifacts, index, progress, versionOf, onSelect }: {
 	backend: ArtifactsBackend;
 	sessionId: string;
 	artifacts: readonly SessionArtifact[];
 	index: number;
-	progress: SharedValue<number>;
+	progress: PageProgress;
 	versionOf(path: string): string | undefined;
 	onSelect(index: number): void;
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const insets = useSafeAreaInsets();
 	const list = useAnimatedRef<FlatList<SessionArtifact>>();
+	const stripOffset = useScrollOffset(list);
+	const anchor = useSharedValue<number | null>(null);
 	const [range, setRange] = useState<{ first: number; last: number }>();
 	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ index?: number }> }) => {
 		const first = viewableItems[0]?.index;
 		const last = viewableItems.at(-1)?.index;
 		if (first != null && last != null) setRange({ first, last });
 	}).current;
-	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50, minimumViewTime: 120 }).current;
+	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 1 }).current;
 	const [width, setWidth] = useState(0);
 	const edgeDistance = range ? Math.min(range.first, artifacts.length - 1 - range.last) : 0;
 	const lookahead = STRIP_LOOKAHEAD + Math.max(0, STRIP_EDGE_BUFFER - edgeDistance);
-	const selectedPage = useDerivedValue(() => Math.round(progress.value));
+	const selectedPage = useDerivedValue(() => Math.round(progress.value.page));
 	const maxOffset = Math.max(0, 2 * space.md + artifacts.length * STRIP_STEP - STRIP_GAP - width);
 	useAnimatedReaction(
 		() => progress.value,
-		(page) => {
+		({ page, tapped }, previous) => {
 			if (page < 0 || width <= 0 || maxOffset === 0) return;
-			const offset = space.md + page * STRIP_STEP + (STRIP_TILE - width) / 2;
+			const center = space.md + page * STRIP_STEP + STRIP_TILE / 2;
+			if (tapped && previous) {
+				const position = center - stripOffset.value;
+				const edge = STRIP_TILE / 2;
+				anchor.value = Math.max(edge, Math.min(position, width - edge));
+				if (Math.abs(position - anchor.value) > 0.5) scrollTo(list, center - anchor.value, 0, true);
+				return;
+			}
+			if (!previous) anchor.value = null;
+			const offset = center - (anchor.value ?? width / 2);
 			scrollTo(list, Math.max(0, Math.min(offset, maxOffset)), 0, false);
 		},
 	);
@@ -511,17 +524,17 @@ const StripTile = memo(function StripTile({ backend, sessionId, artifact, positi
 		borderColor: selectedPage.value === position ? accent : "transparent",
 	}));
 	return (
-		<Animated.View style={[styles.tile, { marginLeft: position > 0 ? STRIP_GAP : 0, backgroundColor: visual.tint }, selection]}>
-			<Pressable
-				accessibilityRole="button"
-				accessibilityLabel={`${artifactTitle(artifact.name)}, ${position + 1} of ${count}`}
-				accessibilityState={{ selected }}
-				onPress={() => { haptics.tap(); onSelect(position); }}
-				style={styles.tilePress}
-			>
+		<Pressable
+			accessibilityRole="button"
+			accessibilityLabel={`${artifactTitle(artifact.name)}, ${position + 1} of ${count}`}
+			accessibilityState={{ selected }}
+			onPress={() => { haptics.tap(); onSelect(position); }}
+			style={styles.tilePress}
+		>
+			<Animated.View style={[styles.tile, { backgroundColor: visual.tint }, selection]}>
 				<StripPreview backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} priority={priority} versionOf={versionOf} />
-			</Pressable>
-		</Animated.View>
+			</Animated.View>
+		</Pressable>
 	);
 });
 
@@ -544,11 +557,9 @@ function StripPreview({ backend, sessionId, artifact, visible, priority, version
 	if (hasContentThumbnail(artifact)) {
 		return <ArtifactPoster backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} versionOf={versionOf} iconSize={16} style={StyleSheet.absoluteFill} />;
 	}
-	return <>
-		<Feather name={visual.icon} size={18} color={visual.color} />
-		{artifactViewKind(artifact) === "image" ?
-			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority={priority} /> : null}
-	</>;
+	const fallback = <Feather name={visual.icon} size={18} color={visual.color} />;
+	return artifactViewKind(artifact) === "image" ?
+		<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority={priority} strip fallback={fallback} /> : fallback;
 }
 
 /** The header of a gallery page: the file's name over where it sits in the list. */
@@ -603,7 +614,7 @@ const ArtifactBody = memo(function ArtifactBody({ backend, sessionId, artifact, 
 			return <NoPreview artifact={artifact} cloud={backend.cloud} />;
 		case "image": {
 			const image = backend.imageSource(sessionId, artifact.path, artifact.updatedAt);
-			return image ? <ArtifactImage backend={backend} sessionId={sessionId} artifact={artifact} source={image} /> : <NoPreview artifact={artifact} cloud={backend.cloud} />;
+			return image ? <ArtifactImage backend={backend} sessionId={sessionId} artifact={artifact} source={image} active={active} /> : <NoPreview artifact={artifact} cloud={backend.cloud} />;
 		}
 		case "markdown":
 		case "text":
@@ -860,14 +871,14 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 	);
 }
 
-type ArtifactImageProps = { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; source: ArtifactSource };
+type ArtifactImageProps = { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; source: ArtifactSource; active: boolean };
 
 function ArtifactImage(props: ArtifactImageProps) {
 	const { artifact } = props;
-	return <GalleryPage key={JSON.stringify([props.backend.key, props.sessionId, artifact.path, artifact.updatedAt, artifact.size])} {...props} />;
+	return <GalleryPage key={JSON.stringify([props.backend.key, props.sessionId, artifact.path, artifact.updatedAt, artifact.size, artifact.sha256])} {...props} />;
 }
 
-function GalleryPage({ backend, sessionId, artifact, source }: ArtifactImageProps) {
+function GalleryPage({ backend, sessionId, artifact, source, active }: ArtifactImageProps) {
 	const styles = useThemedStyles(makeStyles);
 	const [zoomed, setZoomed] = useState(false);
 	const trackZoom = Platform.OS === "ios" ? ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -892,7 +903,7 @@ function GalleryPage({ backend, sessionId, artifact, source }: ArtifactImageProp
 			onScroll={trackZoom}
 			onScrollEndDrag={trackZoom}
 		>
-			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority="high" page zoomed={zoomed} retries={retries} onFailed={fail} />
+			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority="high" page active={active} zoomed={zoomed} retries={retries} onFailed={fail} />
 		</ScrollView>
 	);
 }
@@ -989,9 +1000,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	screen: { flex: 1, backgroundColor: t.bgBase },
 	strip: { backgroundColor: t.bgBase, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.borderSubtle },
 	stripList: { flexGrow: 0, height: STRIP_HEIGHT },
-	stripContent: { paddingHorizontal: space.md, paddingVertical: STRIP_PAD },
+	stripContent: { paddingHorizontal: space.md - STRIP_GAP / 2 },
 	tile: { width: STRIP_TILE, height: STRIP_TILE, borderRadius: radius.sm, borderCurve: "continuous", borderWidth: 2, borderColor: "transparent", overflow: "hidden", alignItems: "center", justifyContent: "center" },
-	tilePress: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
+	tilePress: { width: STRIP_STEP, height: STRIP_HEIGHT, alignItems: "center", justifyContent: "center" },
 	pagerTitle: { alignItems: "center", justifyContent: "center" },
 	pagerTitleText: { fontFamily: font.semibold, maxWidth: "100%", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
 	pagerPosition: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

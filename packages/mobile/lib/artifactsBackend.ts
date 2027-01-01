@@ -53,7 +53,9 @@ export type ArtifactsBackend = {
 	page(sessionId: string, path: string, signal?: AbortSignal): Promise<string>;
 	/** Where an image file loads from; undefined for a path that cannot be requested. */
 	imageSource(sessionId: string, path: string, version?: string): ArtifactSource | undefined;
-	imageStatus?(path: string, signal: AbortSignal): Promise<number>;
+	thumbnailSource?(sessionId: string, path: string, digest: string): ArtifactSource | undefined;
+	readPreviews?(paths: string[], signal: AbortSignal): Promise<SessionArtifact[]>;
+	imageStatus?(path: string, signal: AbortSignal, thumbnail?: string): Promise<number>;
 	/** Where a web view loads a file by itself: a page, or media. */
 	webSource(sessionId: string, path: string): ArtifactSource | undefined;
 	/**

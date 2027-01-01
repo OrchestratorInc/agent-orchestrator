@@ -34,12 +34,14 @@ const pendingPages = new Map<string, File & { listedVersion: string; cancel(): v
 const displays = new Map<string, Display>();
 const runtime = Date.now();
 const fallbackImages = new Map<string, File & { id: string }>();
-type GalleryImage = File & {
+export type GalleryImage = File & {
 	id: string;
 	listedVersion: string | undefined;
 	revoked: boolean;
 	ratio?: number;
+	dataUri?: string;
 	views: Map<symbol, () => void>;
+	waiting: Set<() => void>;
 };
 const MAX_GALLERY_IMAGES = 256;
 const galleryImages = new Map<string, GalleryImage>();
@@ -56,7 +58,7 @@ let running = 0;
 let nextAttempt = 0;
 
 function version(file: SessionArtifact) {
-	return JSON.stringify([file.updatedAt, file.size]);
+	return JSON.stringify([file.updatedAt, file.size, file.sha256]);
 }
 
 export function frameKey(backend: ArtifactsBackend, sessionId: string, file: SessionArtifact, appearance: string): string {
@@ -149,7 +151,7 @@ export function fallbackImageKey(key: string, file: File) {
 function trimGallery(keep?: GalleryImage) {
 	if (galleryImages.size <= MAX_GALLERY_IMAGES) return;
 	for (const [key, image] of galleryImages) {
-		if (image !== keep && !image.views.size) galleryImages.delete(key);
+		if (image !== keep && !image.views.size && !image.waiting.size) galleryImages.delete(key);
 		if (galleryImages.size <= MAX_GALLERY_IMAGES) return;
 	}
 }
@@ -161,7 +163,7 @@ export function galleryImage(backend: ArtifactsBackend, sessionId: string, file:
 	const restore = previous?.revoked && file.updatedAt && previous.listedVersion && previous.listedVersion === lists.get(listKey(backend, sessionId))?.paths?.get(file.path);
 	const image: GalleryImage = previous && !previous.revoked ? previous : {
 		backend, sessionId, path: file.path, id: restore ? previous.id : `gallery-${runtime}-${++nextScope}`,
-		listedVersion: file.size > 0 ? version(file) : undefined, revoked: false, views: new Map(),
+		listedVersion: file.size > 0 ? version(file) : undefined, revoked: false, views: new Map(), waiting: new Set(),
 	};
 	galleryImages.delete(key);
 	galleryImages.set(key, image);
@@ -169,16 +171,26 @@ export function galleryImage(backend: ArtifactsBackend, sessionId: string, file:
 	return image;
 }
 
-export function galleryImageState(image: GalleryImage | undefined, view: symbol) {
+export function galleryImageState(image: GalleryImage | undefined, view?: symbol) {
 	if (!image || image.revoked) return "unavailable";
-	const paths = lists.get(listKey(image.backend, image.sessionId))?.paths;
+	const list = lists.get(listKey(image.backend, image.sessionId));
+	if (list?.denied === "all" || list?.denied?.has(image.path)) return "unavailable";
+	const paths = list?.paths;
 	const listed = paths?.get(image.path);
 	if (listed === null || (paths && image.listedVersion && listed !== image.listedVersion)) return "unavailable";
 	if (image.ratio) return "loaded";
-	return image.views.keys().next().value === view ? "ready" : "waiting";
+	if (view && image.views.keys().next().value === view) return image.dataUri ? "ready-preview" : "ready";
+	return image.dataUri ? "preview" : "waiting";
 }
 
-export function watchGalleryImage(image: GalleryImage, view: symbol, notify: () => void) {
+export function watchGalleryImage(image: GalleryImage, view: symbol, notify: () => void, passive = false) {
+	if (passive) {
+		image.waiting.add(notify);
+		return () => {
+			image.waiting.delete(notify);
+			trimGallery();
+		};
+	}
 	image.views.set(view, notify);
 	return () => {
 		image.views.delete(view);
@@ -190,13 +202,25 @@ export function watchGalleryImage(image: GalleryImage, view: symbol, notify: () 
 export function galleryImageLoaded(image: GalleryImage, width: number, height: number) {
 	if (image.revoked || image.ratio) return;
 	image.ratio = width > 0 && height > 0 ? width / height : 1;
+	notifyGalleryImage(image);
+}
+
+export function galleryPreviewLoaded(image: GalleryImage, dataUri: string) {
+	if (image.revoked || image.dataUri) return;
+	image.dataUri = dataUri;
+	notifyGalleryImage(image);
+}
+
+function notifyGalleryImage(image: GalleryImage) {
 	image.views.forEach((notify) => notify());
+	image.waiting.forEach((notify) => notify());
 }
 
 function revokeGalleryImage(key: string, image: GalleryImage, keepKey = false) {
 	if (!keepKey) galleryImages.delete(key);
 	image.revoked = true;
-	image.views.forEach((notify) => notify());
+	image.dataUri = undefined;
+	notifyGalleryImage(image);
 }
 
 export function trimFrames() {
@@ -291,6 +315,14 @@ export function forgetFrames(matches?: (file: File) => boolean) {
 forgetOnCloudAccountChange(() => forgetFrames());
 
 export function clearAccess(backend: ArtifactsBackend, sessionId: string, path?: string) {
+	const key = listKey(backend, sessionId);
+	const list = lists.get(key);
+	if (list && backend.cloud) {
+		list.gallery = undefined;
+		if (!path) list.denied = "all";
+		else if (list.denied !== "all") list.denied = (list.denied ?? new Set<string>()).add(path);
+		pendingLists.get(key)?.clear();
+	}
 	const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
 	invalidate((file) => scoped(file) && (!path || file.path === path), "clear");
 	if (path) invalidate((file, dependencies) => scoped(file) && !!dependencies?.has(path), (dependency) => dependency === path);
@@ -298,19 +330,36 @@ export function clearAccess(backend: ArtifactsBackend, sessionId: string, path?:
 
 const pendingLists = new Map<string, Set<symbol>>();
 
-const lists = new Map<string, { users: number; paths?: Map<string, string | null> }>();
+type ActiveList = {
+	users: number;
+	galleryUsers: number;
+	paths?: Map<string, string | null>;
+	denied?: Set<string> | "all";
+	gallery?: { scope: object; files: SessionArtifact[] };
+};
+const lists = new Map<string, ActiveList>();
 
 function listKey(backend: ArtifactsBackend, sessionId: string) {
 	return JSON.stringify([backend.key, sessionId]);
 }
 
+export function activeGallery(backend: ArtifactsBackend, sessionId: string) {
+	const gallery = lists.get(listKey(backend, sessionId))?.gallery;
+	if (gallery && gallery.scope === backend.galleryScope) return gallery.files;
+}
+
 export function retainFrameList(backend: ArtifactsBackend, sessionId: string) {
 	const key = listKey(backend, sessionId);
-	const list = lists.get(key) ?? { users: 0 };
+	const list: ActiveList = lists.get(key) ?? { users: 0, galleryUsers: 0 };
 	list.users++;
+	if (backend.galleryScope) list.galleryUsers++;
 	lists.set(key, list);
 	return () => {
 		list.users--;
+		if (backend.galleryScope) {
+			list.galleryUsers--;
+			if (list.galleryUsers === 0) list.gallery = undefined;
+		}
 		if (!list.users && lists.get(key) === list) {
 			lists.delete(key);
 			for (const [id, image] of galleryImages) {
@@ -359,6 +408,7 @@ function applyDeletion(backend: ArtifactsBackend, sessionId: string, artifact: S
 
 export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 	const key = listKey(backend, sessionId);
+	const owner = lists.get(key);
 	const requests = pendingLists.get(key) ?? new Set<symbol>();
 	const token = Symbol();
 	requests.add(token);
@@ -369,6 +419,8 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 	}
 	return {
 		cancel,
+		current: () => requests.has(token),
+		overtaken: () => !requests.has(token) && !!owner?.paths && !owner.denied && lists.get(key) === owner,
 		accept(files: SessionArtifact[]) {
 			if (!requests.has(token)) return;
 			for (const older of requests) {
@@ -378,7 +430,12 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 			cancel();
 			const paths = new Map(files.map((file) => [file.path, version(file)]));
 			const list = lists.get(key);
-			if (list) list.paths = paths;
+			if (list) {
+				list.paths = paths;
+				list.denied = undefined;
+				if (backend.galleryScope && list.galleryUsers) list.gallery = { scope: backend.galleryScope, files };
+				else if (list.gallery?.files.some((file) => paths.get(file.path) !== version(file))) list.gallery = undefined;
+			}
 			const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
 			invalidate((file) => {
 				if (!scoped(file)) return false;

@@ -8,11 +8,12 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST
 vi.mock("./config", () => ({}));
 
 vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
+vi.mock("expo-router", () => ({ useIsFocused: () => true }));
 vi.mock("expo-image", () => ({
 	Image: Object.assign((props: object) => createElement("Image", props), { getCachePathAsync: vi.fn(), loadAsync: vi.fn() }),
 }));
 vi.mock("react-native", () => ({
-	Text: "Text", View: "View", ActivityIndicator: "ActivityIndicator",
+	Text: "Text", View: "View", Image: "PreviewImage", ActivityIndicator: "ActivityIndicator",
 	Platform: { OS: "ios" },
 	StyleSheet: { flatten: (value: unknown) => value, create: (value: unknown) => value },
 	useWindowDimensions: () => ({ width: 390, height: 844 }),
@@ -22,10 +23,12 @@ vi.mock("./ThemeProvider", () => ({ useTheme: () => ({}), useThemeState: () => (
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 
 import { ArtifactGalleryImage } from "./ArtifactGalleryImage";
-import { beginFrameList, clearAccess, forgetFrames, retainFrameList } from "./artifactFrames";
+import { activeGallery, beginFrameList, clearAccess, forgetFrames, retainFrameList } from "./artifactFrames";
 import { ArtifactPoster } from "./ArtifactPoster";
+import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend, ArtifactSource } from "./artifactsBackend";
 import type { FilesBackend } from "./files/backend";
+import { GalleryPreload } from "./GalleryPreload";
 import { UnreachableError } from "./connectionError";
 import { afterVerified, createLiveSlot, HELD_WAIT_MS, holdArtifactsBackend, holdFilesBackend, resolveWhenVerified, retryWhenVerified, sourceKey, useOpenWhenVerified, useRetryAfterVerified, useVerifiedFor, useVerifiedOnMount } from "./heldBackend";
 
@@ -204,6 +207,99 @@ describe("useVerifiedFor", () => {
 		expect(images(renderer!)).toHaveLength(1);
 		expect(images(renderer!)[0]!.props.source.cacheKey).not.toBe(first.source.cacheKey);
 		await act(async () => { forgetFrames(); });
+	});
+
+	it("matches batched previews by path and revision and discards a late response after leaving", async () => {
+		const hint = { width: 800, height: 600, thumbnail: false };
+		const files = ["one.png", "two.png", "changed.png", "deleted.png", "slow.png"].map((path, index) => ({
+			path, name: path, kind: "file" as const, size: 41200, updatedAt: "1", sha256: "a".repeat(64),
+			...(index === 0 ? { imagePreviewPending: true } : { imagePreview: hint }),
+		}));
+		const pending: Array<{ signal: AbortSignal; resolve(files: SessionArtifact[]): void; reject(error: unknown): void }> = [];
+		const backend: ArtifactsBackend = {
+			...daemon("batch"), cloud: true, galleryScope: {},
+			readPreviews: (_, signal) => new Promise((resolve, reject) => pending.push({ signal, resolve, reject })),
+		};
+		const retained = retainFrameList(backend, "s");
+		const preview = (index: number) => ({
+			...files[index], imagePreviewPending: undefined, imagePreview: { ...hint, dataUri: `data:image/jpeg;base64,/9j/${index}A==` },
+		});
+		const view = (active: boolean) => createElement(Fragment, null,
+			...files.map((artifact) => createElement(ArtifactGalleryImage, { key: artifact.path, backend, sessionId: "s", artifact, priority: "cached" })),
+			active && createElement(GalleryPreload, { files, backend, sessionId: "s", retries: 0, first: 0, last: 4, direction: 1, width: 180, measured: () => {} }),
+		);
+		const displayed = () => renderer!.root.findAll((node) => (node.type as unknown) === "PreviewImage").map((node) => node.props.source.uri);
+		try {
+			beginFrameList(backend, "s").accept(files);
+			await act(async () => { renderer = create(view(true)); });
+			await act(async () => { pending[0].resolve([preview(1), { ...preview(2), sha256: "b".repeat(64) }, files[0], files[4]]); });
+			expect(displayed()).toEqual(["data:image/jpeg;base64,/9j/1A=="]);
+			await act(async () => { pending[1].resolve([preview(0)]); });
+			expect(displayed()).toEqual(["data:image/jpeg;base64,/9j/0A==", "data:image/jpeg;base64,/9j/1A=="]);
+			await act(async () => { renderer!.update(view(false)); });
+			await act(async () => { renderer!.update(view(true)); });
+			await act(async () => { renderer!.update(view(false)); });
+			expect(pending[2].signal.aborted).toBe(true);
+			await act(async () => { pending[2].resolve([preview(4)]); });
+			expect(displayed()).toHaveLength(2);
+			await act(async () => { renderer!.update(view(true)); });
+			await act(async () => { pending[3].reject({ status: 503 }); });
+			expect(displayed()).toHaveLength(2);
+			await act(async () => { renderer!.update(view(false)); });
+			await act(async () => { renderer!.update(view(true)); });
+			await act(async () => { pending[4].reject({ status: 404 }); });
+			expect(displayed()).toEqual([]);
+		} finally {
+			await act(async () => { retained(); });
+		}
+	});
+
+	it("keeps a cached tile passive, shares its grid with the page and rejects both after denial", async () => {
+		const previews = () => renderer!.root.findAll((node) => (node.type as unknown) === "PreviewImage");
+		const backend = { ...daemon("cloud"), cloud: true, galleryScope: {}, thumbnailSource: () => ({ uri: "https://cloud/thumbnail" }) };
+		const artifact = { path: "photo.jpg", name: "photo.jpg", updatedAt: "1", kind: "file" as const, size: 42000,
+			sha256: "a".repeat(64), imagePreview: { width: 2400, height: 1600, dataUri: "data:image/jpeg;base64,/9j/AA==", thumbnail: true } };
+		const leave = retainFrameList(backend, "s");
+		const tile = (key: string, page = false, passive = key === "passive") => createElement(ArtifactGalleryImage, {
+			key, backend, sessionId: "s", artifact, priority: passive ? "cached" : "high", page,
+		});
+		try {
+			beginFrameList(backend, "s").accept([artifact]);
+			expect(activeGallery({ ...backend }, "s")).toEqual([artifact]);
+			expect(activeGallery({ ...backend, galleryScope: {} }, "s")).toBeUndefined();
+			await act(async () => { renderer = create(tile("passive")); });
+			expect(images(renderer!)).toHaveLength(0);
+			expect(previews()[0].props.source.uri).toBe("data:image/jpeg;base64,/9j/AA==");
+			await act(async () => { renderer!.update(createElement(Fragment, null, tile("passive"), tile("load"))); });
+			const request = images(renderer!).find((node) => node.props.source.uri === "https://cloud/thumbnail")!.props;
+			await act(async () => { renderer!.update(createElement(Fragment, null, tile("passive"), tile("load", false, true))); });
+			expect(images(renderer!).map((item) => item.props.source.cacheKey)).toEqual([request.source.cacheKey]);
+			await act(async () => { request.onLoad({ source: { width: 768, height: 512 } }); });
+			expect(images(renderer!)[0].props.source.cacheKey).toBe(request.source.cacheKey);
+			expect(previews()).toHaveLength(2);
+			await act(async () => { request.onDisplay(); });
+			expect(previews()).toHaveLength(1);
+			await act(async () => { renderer!.update(createElement(Fragment, null, tile("passive"), tile("page", true))); });
+			const page = images(renderer!)[2].props;
+			expect(page.source.cacheKey).not.toBe(request.source.cacheKey);
+			expect(images(renderer!)[1].props.source.cacheKey).toBe(request.source.cacheKey);
+			await act(async () => { page.onDisplay(); });
+			expect(images(renderer!).map((node) => node.props.source.cacheKey)).toEqual([request.source.cacheKey, page.source.cacheKey]);
+			const pending = beginFrameList(backend, "s");
+			await act(async () => { clearAccess(backend, "s"); });
+			expect(previews()).toHaveLength(0);
+			expect(activeGallery(backend, "s")).toBeUndefined();
+			await act(async () => { pending.accept([artifact]); page.onLoad({ source: { width: 2400, height: 1600 } }); });
+			expect(images(renderer!)).toHaveLength(0);
+			await act(async () => { renderer!.update(tile("late")); });
+			expect(images(renderer!)).toHaveLength(0);
+			beginFrameList(backend, "s").accept([{ ...artifact, sha256: "b".repeat(64) }]);
+			await act(async () => { renderer!.update(tile("old")); });
+			expect(images(renderer!)).toHaveLength(0);
+			expect(previews()).toHaveLength(0);
+		} finally {
+			await act(async () => { leave(); });
+		}
 	});
 
 	it("discards a late zoom decode after the original photo loses access", async () => {

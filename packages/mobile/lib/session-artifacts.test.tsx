@@ -33,6 +33,7 @@ vi.mock("expo-router", async () => {
 	const { useEffect } = await import("react");
 	return {
 		useFocusEffect: (effect: () => () => void) => useEffect(effect, [effect]),
+		useIsFocused: () => true,
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
 		useRouter: () => fixtures.router,
@@ -78,6 +79,7 @@ vi.mock("./ui", async () => {
 });
 
 import { ArtifactHistorySheet } from "./ArtifactHistorySheet";
+import { beginFrameList, clearAccess } from "./artifactFrames";
 import SessionArtifactsScreen from "../app/artifacts/[sessionId]";
 import { MachineOfflineState } from "./MachineOfflineState";
 
@@ -200,6 +202,28 @@ describe("session artifacts while the connection is away", () => {
 		expect(titles()).toEqual([]);
 		expect(nodes("ActivityIndicator")).toHaveLength(1);
 	});
+});
+
+it("recovers a gallery overtaken by a chat listing without restoring deleted or denied files", async () => {
+	const old = { path: "old.png", name: "old.png", kind: "file" as const, size: 150, updatedAt: "1" };
+	const current = { ...old, path: "new.png", name: "new.png" };
+	const pending = Promise.withResolvers<typeof old[]>();
+	const list = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue([current]);
+	const backend = { key: "shared", cloud: true, galleryScope: {}, list } as unknown as ArtifactsBackend;
+	fixtures.backend = backend;
+	await openArtifacts();
+	const id = fixtures.params.sessionId;
+	beginFrameList({ ...backend, galleryScope: undefined }, id).accept([current]);
+	await act(async () => { pending.resolve([old]); });
+	expect(nodes("FlatList")[0]!.props.data).toEqual([current]);
+
+	const stale = Promise.withResolvers<typeof old[]>();
+	list.mockReturnValueOnce(stale.promise);
+	await act(async () => { screen.unmount(); });
+	await openArtifacts();
+	clearAccess(backend, id);
+	await act(async () => { stale.resolve([old]); });
+	expect(nodes("FlatList")).toHaveLength(0);
 });
 
 it("keeps the gallery retry busy through a failed poll and recovers after another failure", async () => {

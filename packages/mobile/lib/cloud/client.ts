@@ -231,7 +231,7 @@ export function createCloudClient(options: CloudClientOptions) {
 	const baseUrl = options.baseUrl.replace(/\/+$/, "");
 	// Unset, lib/request.ts sends with the global fetch.
 	const doFetch: typeof fetch | undefined = options.fetch;
-	const sessionTags = new WeakMap<CloudPage<CloudSession>, { url: string; etag: string }>();
+	const pageTags = new WeakMap<object, { url: string; etag: string }>();
 
 	// Checked once: the address is fixed for the client's life.
 	const addressSafe = cloudAddressIsSafe(baseUrl);
@@ -295,6 +295,19 @@ export function createCloudClient(options: CloudClientOptions) {
 		const error = await errorFromResponse(response);
 		if (isPlanRefusal(error)) options.onPlanRefused?.(error, url);
 		return error;
+	}
+
+	function revalidate<T extends object>(path: string, query: Query, signal?: AbortSignal, previous?: T) {
+		const url = buildUrl(baseUrl, path, query);
+		const tag = previous && pageTags.get(previous);
+		const ifNoneMatch = tag?.url === url ? tag.etag : undefined;
+		return send("GET", path, { query, signal, ifNoneMatch }, async (response) => {
+			if (response.status === 304 && previous) return previous;
+			const page = await response.json() as T;
+			const etag = response.headers.get("etag");
+			if (etag) pageTags.set(page, { url, etag });
+			return page;
+		});
 	}
 
 	function json<T>(method: string, path: string, init?: SendOptions): Promise<T> {
@@ -379,17 +392,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		listSessions: (orgId: string, list: ListOptions & { projectId?: string; previous?: CloudPage<CloudSession> } = {}) => {
 			const path = `${org(orgId)}/sessions`;
 			const query = { projectId: list.projectId, cursor: list.cursor, limit: list.limit ?? 100 };
-			const url = buildUrl(baseUrl, path, query);
-			const previous = list.previous;
-			const tag = previous && sessionTags.get(previous);
-			const ifNoneMatch = tag?.url === url ? tag.etag : undefined;
-			return send("GET", path, { query, signal: list.signal, ifNoneMatch }, async (response) => {
-				if (response.status === 304 && previous) return previous;
-				const page = await response.json() as CloudPage<CloudSession>;
-				const etag = response.headers.get("etag");
-				if (etag) sessionTags.set(page, { url, etag });
-				return page;
-			});
+			return revalidate(path, query, list.signal, list.previous);
 		},
 		getSession: (orgId: string, sessionId: string, signal?: AbortSignal) =>
 			json<{ session: CloudSession }>("GET", session(orgId, sessionId), { signal }),
@@ -696,8 +699,13 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudWorkspaceRevision>("GET", `${session(orgId, sessionId)}/workspace/review/revision`, { query, signal, timeoutMs: WORKER_TIMEOUT_MS }),
 
 		// ---- Artifacts (present where the organization's offering has them)
-		listSessionArtifacts: (orgId: string, sessionId: string, signal?: AbortSignal) =>
-			json<{ artifacts: CloudArtifact[] }>("GET", `${session(orgId, sessionId)}/artifacts`, { signal }),
+		listSessionArtifacts: (orgId: string, sessionId: string, signal?: AbortSignal, gallery?: { previous?: { artifacts: CloudArtifact[] } }) => {
+			const path = `${session(orgId, sessionId)}/artifacts`;
+			return gallery ? revalidate(path, { imagePreviews: true }, signal, gallery.previous)
+				: json<{ artifacts: CloudArtifact[] }>("GET", path, { signal });
+		},
+		readArtifactPreviews: (orgId: string, sessionId: string, paths: string[], signal: AbortSignal) =>
+			json<{ artifacts: CloudArtifact[] }>("POST", `${session(orgId, sessionId)}/artifacts/previews`, { body: { paths }, signal }),
 		/** The person's public links to files; 404 where the control plane serves none. */
 		listArtifactShares: (signal?: AbortSignal) =>
 			json<CloudArtifactShareList>("GET", "/me/artifact-shares", { signal }),

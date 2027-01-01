@@ -36,7 +36,7 @@ export function useArtifactsBackend(sessionId: string, { preloadList = false } =
 	const canChange = !where.shared && (!creator || creator === me?.user.id);
 	const prepareFor = preloadList && enabled && !access.error && me?.user.id;
 	const listing = useMemo(
-		() => prepareFor && orgId && sessionId ? cloudArtifactListing(client, orgId, sessionId, canChange) : undefined,
+		() => prepareFor && orgId && sessionId ? cloudArtifactListing(client, orgId, sessionId, canChange, true) : undefined,
 		[canChange, client, orgId, prepareFor, sessionId],
 	);
 	useEffect(() => listing?.prepare(), [listing]);

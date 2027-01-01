@@ -379,7 +379,18 @@ export type CloudWorkspaceRevision = {
 // ---- Artifacts (the control plane's artifact_handlers.go)
 
 /** `registered`: the agent listed it as a deliverable (`ao artifact add`), which decides what the gallery shows. */
-export type CloudArtifact = { path: string; name: string; kind: "html" | "markdown" | "file"; contentType?: string; size: number; sha256?: string; updatedAt: string; registered?: boolean };
+export type CloudArtifact = {
+	path: string;
+	name: string;
+	kind: "html" | "markdown" | "file";
+	contentType?: string;
+	size: number;
+	sha256?: string;
+	updatedAt: string;
+	registered?: boolean;
+	imagePreview?: { width: number; height: number; base64?: string; thumbnail?: boolean };
+	imagePreviewPending?: boolean;
+};
 
 /**
  * One of the person's public links to a file (contract: ArtifactShare). It

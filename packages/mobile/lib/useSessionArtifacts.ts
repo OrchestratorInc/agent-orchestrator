@@ -1,7 +1,7 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isAppActive } from "./appStatePoll";
-import { accessLost, beginFrameList, clearAccess, forgetFrames, retainFrameList } from "./artifactFrames";
+import { accessLost, activeGallery, beginFrameList, clearAccess, forgetFrames, retainFrameList } from "./artifactFrames";
 import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { userFacingError } from "./connectionError";
@@ -25,7 +25,7 @@ const UNLISTED_POLL_MS = 10_000;
  */
 export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend | null) {
 	const { sessions, refresh } = useApp();
-	const listed = sessions.find((session) => session.id === sessionId)?.artifacts;
+	const listed = backend?.cloud ? undefined : sessions.find((session) => session.id === sessionId)?.artifacts;
 	const [fetched, setFetched] = useState<Fetched | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string>();
@@ -45,17 +45,21 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		pending.current?.abort();
 		const request = new AbortController();
 		pending.current = request;
-		const list = beginFrameList(backend, sessionId);
-		request.signal.addEventListener("abort", list.cancel);
+		let list = beginFrameList(backend, sessionId);
+		request.signal.addEventListener("abort", () => list.cancel());
 		const same = () => pending.current === request && current.current.sessionId === sessionId && current.current.backend === backend;
 		try {
-			const artifacts = await backend.list(sessionId, request.signal);
-			if (same()) {
+			let artifacts = await backend.list(sessionId, request.signal);
+			if (same() && backend.cloud && list.overtaken() && !activeGallery(backend, sessionId)) {
+				list = beginFrameList(backend, sessionId);
+				artifacts = await backend.list(sessionId, request.signal);
+			}
+			if (same() && list.current()) {
 				if (!isListed.current) list.accept(artifacts);
 				setFetched({ backend, sessionId, artifacts });
 			}
 		} catch (cause) {
-			if (!same()) return;
+			if (!same() || !list.current()) return;
 			if (accessLost(cause)) {
 				setFetched(null);
 				clearAccess(backend, sessionId);
@@ -93,7 +97,8 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		await Promise.all([load(), refresh().catch(() => {})]);
 	}, [load, refresh]);
 
-	const base = listed ?? (fetched?.sessionId === sessionId && fetched.backend === backend ? fetched.artifacts : undefined);
+	const base = listed ?? (fetched?.sessionId === sessionId && fetched.backend === backend ? fetched.artifacts
+		: backend ? activeGallery(backend, sessionId) : undefined);
 
 	useEffect(() => {
 		const verify = backend?.verifyLinks;

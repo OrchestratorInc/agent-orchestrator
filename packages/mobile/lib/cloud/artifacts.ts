@@ -153,16 +153,23 @@ function cloudArtifactKey(client: CloudClient, orgId: string) {
 	return JSON.stringify(["cloud", client.baseUrl, orgId]);
 }
 
-export function cloudArtifactListing(client: CloudClient, orgId: string, sessionId: string, canChange: boolean) {
+export function cloudArtifactListing(client: CloudClient, orgId: string, sessionId: string, canChange: boolean, gallery = false) {
 	const key = cloudArtifactKey(client, orgId);
+	let previous: {
+		page: Awaited<ReturnType<CloudClient["listSessionArtifacts"]>>;
+		unshared?: ReturnType<typeof sortArtifacts>;
+	} | undefined;
 	const read = (signal?: AbortSignal) => inCloudWords(async () => {
 		const saved = canChange ? loadShareRecords() : Promise.resolve({});
-		const [{ artifacts }, records, shares] = await Promise.all([
-			client.listSessionArtifacts(orgId, sessionId, signal),
+		const [page, records, shares] = await Promise.all([
+			gallery ? client.listSessionArtifacts(orgId, sessionId, signal, { previous: previous?.page }) : client.listSessionArtifacts(orgId, sessionId, signal),
 			saved,
 			saved.then((all) => !signal?.aborted && hasSessionShareRecords(all, key, sessionId) ? readShareLinks(client, signal) : null),
 		]);
-		return sortArtifacts(verifyShareLinks(parseArtifacts(artifacts), shares, records, key, sessionId));
+		if (!shares && previous?.page === page && previous.unshared) return previous.unshared;
+		const files = sortArtifacts(verifyShareLinks(parseArtifacts(page.artifacts, true), shares, records, key, sessionId));
+		if (gallery && !signal?.aborted) previous = { page, unshared: shares ? undefined : files };
+		return files;
 	});
 	let pending: { controller: AbortController; result: ReturnType<typeof read> } | undefined;
 	return {
@@ -269,10 +276,16 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 		// As written: Cloud writes no theme into a page.
 		page: (_sessionId, path, signal) => fetchFile(path, readText, signal),
 		imageSource: (_sessionId, path, version) => imageSource(path, version),
-		imageStatus: async (path, signal) => {
+		readPreviews: async (paths, signal) => parseArtifacts((await client.readArtifactPreviews(orgId, sessionId, paths, signal)).artifacts, true),
+		thumbnailSource: (_sessionId, path, digest) => {
+			const url = urlOf(path);
+			return url && /^[0-9a-f]{64}$/.test(digest) ? { uri: `${url}?thumbnail=${digest}` } : undefined;
+		},
+		imageStatus: async (path, signal, thumbnail) => {
 			const url = urlOf(path);
 			if (!url) return 404;
-			return (await request(url, { method: "HEAD", signal, cache: "no-store" })).status;
+			const source = thumbnail ? `${url}?thumbnail=${encodeURIComponent(thumbnail)}` : url;
+			return (await request(source, { method: "HEAD", signal, cache: "no-store" })).status;
 		},
 		webSource: (_sessionId, path) => {
 			const uri = urlOf(path);

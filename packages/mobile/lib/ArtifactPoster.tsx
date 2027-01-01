@@ -62,11 +62,13 @@ export function ArtifactPoster(props: Props) {
 		setVersions({ current: key, previous: props.visible ? lastFrameKey(versions.current, versions.previous) : undefined });
 	}
 	const visual = artifactVisual(artifact, t);
+	const fallback = <>
+		<Feather name={visual.icon} size={iconSize} color={visual.color} />
+		<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.extension, { color: visual.color }]}>{artifactExtensionLabel(artifact.path)}</Text>
+	</>;
 	return (
 		<View style={[styles.poster, { backgroundColor: visual.tint }, style]}>
-			<Feather name={visual.icon} size={iconSize} color={visual.color} />
-			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.extension, { color: visual.color }]}>{artifactExtensionLabel(artifact.path)}</Text>
-			{backend && gallery ? <ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority={gallery} onLoad={props.onPhotoLoad} retries={props.retries} /> : null}
+			{backend && gallery ? <ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority={gallery} onLoad={props.onPhotoLoad} retries={props.retries} fallback={fallback} /> : fallback}
 			{backend && key && (hasContentThumbnail(artifact) || artifactViewKind(artifact) === "image") ?
 				<Preview key={key} {...props} backend={backend} appearance={appearance} cacheKey={key} previousKey={versions.previous} /> : null}
 		</View>

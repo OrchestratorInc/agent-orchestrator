@@ -1,8 +1,9 @@
 import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { galleryPriority, type GalleryPriority } from "../../lib/ArtifactGalleryImage";
+import type { GalleryPriority } from "../../lib/ArtifactGalleryImage";
+import { GalleryPreload, useGalleryMotion } from "../../lib/GalleryPreload";
 import { ArtifactPoster } from "../../lib/ArtifactPoster";
 import { useArtifactActions } from "../../lib/artifact-menu";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
@@ -80,17 +81,24 @@ function SessionArtifactsContent() {
 	}, [routeHostId, router, sessionId]);
 
 	const [range, setRange] = useState<{ first: number; last: number }>();
+	const hasPreviews = useMemo(() => listedArtifacts.some((file) => file.imagePreview?.dataUri || file.imagePreviewPending), [listedArtifacts]);
+	const motion = useGalleryMotion(listedArtifacts.length, columns);
+	const flying = motion.landing !== undefined;
 	const [prefetch, setPrefetch] = useState(false);
 	const startPrefetch = useCallback(() => setPrefetch(true), []);
 	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ index?: number }> }) => {
 		const first = viewableItems[0]?.index;
 		const last = viewableItems.at(-1)?.index;
-		if (first != null && last != null) setRange({ first, last });
+		if (first != null && last != null) setRange((old) => old?.first === first && old.last === last ? old : { first, last });
 	}).current;
-	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 55 }).current;
+	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 1 }).current;
 	const { first, last } = range ?? { first: 0, last: columns * 3 - 1 };
-	const opening = !prefetch && first === 0 && listedArtifacts.slice(0, last + 1).some((item) => artifactViewKind(item) === "image");
-	const lookahead = !range ? columns : opening ? 0 : columns * 2;
+	useEffect(() => {
+		if (!range || prefetch) return;
+		const start = setTimeout(startPrefetch, 300);
+		return () => clearTimeout(start);
+	}, [range, prefetch, startPrefetch]);
+	const posterWidth = (width - 2 * (space.lg - space.xs)) / columns - 2 * (space.xs + StyleSheet.hairlineWidth);
 	const nextPage = backend?.cloud && first > 0
 		? listedArtifacts.slice(last + 1, last + 1 + Math.min(10, last - first + 1))
 			.find((item) => item.updatedAt && item.size > 0 && item.size <= 64 << 10 && artifactViewKind(item) === "html")
@@ -112,7 +120,7 @@ function SessionArtifactsContent() {
 				sessionId={sessionId}
 				visible={range ? index >= first && index <= last : index < columns}
 				priority={artifactViewKind(item) === "html" ? (item === nextPage ? "low" : "cached")
-					: galleryPriority(item, Math.max(first - index, index - last, 0), range && item.size <= 128 << 10 ? lookahead * 2 : lookahead)}
+					: index >= first && index <= last && !(flying && item.imagePreview?.dataUri) ? "high" : "cached"}
 				onPhotoLoad={startPrefetch}
 				refreshes={refreshes}
 				now={now}
@@ -121,7 +129,7 @@ function SessionArtifactsContent() {
 				onMenu={item.bundle ? undefined : openCardMenu}
 			/>
 		</View>
-	), [backend, columns, first, last, lookahead, nextPage, now, open, openCardMenu, range, refreshes, sessionId, startPrefetch, versionOf]);
+	), [backend, columns, first, flying, last, nextPage, now, open, openCardMenu, range, refreshes, sessionId, startPrefetch, versionOf]);
 
 	const onRefresh = useCallback(async () => {
 		haptics.tap();
@@ -152,18 +160,28 @@ function SessionArtifactsContent() {
 				contentContainerStyle={[styles.content, listedArtifacts.length === 0 && styles.emptyContent]}
 				data={listedArtifacts}
 				numColumns={columns}
-				initialNumToRender={5}
-				windowSize={columns === 2 ? 9 : 5}
+				initialNumToRender={hasPreviews ? 8 : 5}
+				windowSize={hasPreviews ? (columns === 2 ? 25 : 13) : (columns === 2 ? 9 : 5)}
+				maxToRenderPerBatch={hasPreviews ? 8 : undefined}
+				updateCellsBatchingPeriod={hasPreviews ? 8 : undefined}
+				removeClippedSubviews={hasPreviews ? false : undefined}
 				columnWrapperStyle={listedArtifacts.length ? styles.row : undefined}
 				keyExtractor={(artifact) => artifact.path}
 				onViewableItemsChanged={onViewableItemsChanged}
-				onScrollBeginDrag={startPrefetch}
+				onScrollBeginDrag={(event) => { startPrefetch(); motion.begin(event); }}
+				onScroll={motion.track}
+				onScrollEndDrag={motion.track}
+				onMomentumScrollEnd={motion.settle}
+				scrollEventThrottle={40}
 				viewabilityConfig={viewabilityConfig}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={t.accent} />}
 				ListHeaderComponent={title ? <Text numberOfLines={1} style={styles.caption}>{title}</Text> : undefined}
 				ListEmptyComponent={<EmptyState icon="fileText" title="No artifacts yet" message="Pages and documents the agent writes for this session show up here." />}
 				renderItem={renderArtifactCard}
 			/>
+			{backend && motion.active && prefetch && !refreshing ?
+				<GalleryPreload backend={backend} sessionId={sessionId} files={listedArtifacts} first={first} last={last}
+					landing={motion.landing} direction={motion.direction} width={posterWidth} retries={refreshes} measured={motion.measured} /> : null}
 			{menu}
 			<ToastHost toast={toast} />
 		</>
