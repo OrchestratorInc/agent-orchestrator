@@ -29,12 +29,13 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, us
 import { createPortal } from "react-dom";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
-import { isHumanSteer } from "./background-turns";
+import { isDeliveredSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cloudBotTarget, cloudMentionTooLong, sendToCloudBots } from "../../lib/cloud-bot-mentions";
 import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
@@ -408,7 +409,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const acceptedLocalTurnObserved = Boolean(
 		pendingAcceptedTurnId && (snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId) ||
 			// A message that joined the running turn has no turn of its own.
-			(pendingAcceptedRequestId && snapshot?.items.some((item) => isHumanSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
+			(pendingAcceptedRequestId && snapshot?.items.some((item) => isDeliveredSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
 	);
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
@@ -657,7 +658,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			),
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
-		const steeredIds = new Set(snapshot.items.flatMap((item) => isHumanSteer(item) ? item.detail?.clientMessageId ?? [] : []));
+		const steeredIds = new Set(snapshot.items.flatMap((item) => isDeliveredSteer(item) ? item.detail?.clientMessageId ?? [] : []));
 		for (const echo of localEchos) {
 			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
@@ -1542,7 +1543,21 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
 				onSend={dropPreviewOnFailure(async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
-					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name, ...(mention.hostId ? { host: mention.host || mention.hostId } : {}) }));
+					const cloudBots = (mentions ?? []).flatMap((mention) => {
+						if (mention.kind !== "bot" || !mention.cloudOrgId) return [];
+						const bot = { name: mention.name, host: mention.host ?? "" };
+						const target = cloudBotTarget(queryClient, mention.cloudOrgId, mention.id);
+						if (target?.paused) throw new AoError("BOT_PAUSED", t("mention.refused.orchestratorPaused"));
+						if (!target) throw new AoError("BOT_UNAVAILABLE", t("mention.bot.remoteUnavailable", bot));
+						if (cloudMentionTooLong(text)) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", bot));
+						return [target];
+					});
+					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({
+						projectId: mention.id,
+						name: mention.name,
+						...(mention.hostId ? { host: mention.host || mention.hostId } : {}),
+						...(mention.cloudOrgId ? { cloudOrgId: mention.cloudOrgId, cloudSessionId: cloudBots.find((bot) => bot.projectId === mention.id)?.sessionId } : {}),
+					}));
 					const remoteBots = (mentions ?? []).flatMap((mention): RemoteBotTarget[] => {
 						if (mention.kind !== "bot" || !mention.hostId) return [];
 						const host = mention.host || mention.hostId;
@@ -1599,6 +1614,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					const relay = remoteBot ? await remoteRelay(text, { name: orchestratorProject?.identity?.name || session.workspaceId, sessionId: session.id, projectId: session.workspaceId }) : undefined;
 					if (remoteBot && !relay) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", { name: remoteBot.name, host: remoteBot.host }));
 					const sent = await sendThroughPick(message);
+					if (cloudBots.length && clientMessageId) void sendToCloudBots(queryClient, session.id, cloudBots, text, clientMessageId);
 					if (relay) {
 						void relayToRemoteBots(remoteBots, relay, clientMessageId).then((missed) => {
 							for (const bot of missed) useUiStore.getState().showGlobalToast(t("mention.bot.remoteNotDelivered", { name: bot.name, host: bot.host }), undefined, "error");

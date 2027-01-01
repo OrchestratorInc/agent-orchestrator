@@ -4789,6 +4789,69 @@ paths:
         is linked to
       tags:
       - sessions
+  /api/v1/cloud-bot-mentions:
+    get:
+      operationId: listCloudBotMentions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListCloudBotMentionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List messages to orchestrators in Cloud that still wait for an answer
+      tags:
+      - conversations
+    post:
+      operationId: recordCloudBotMention
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordCloudBotMentionRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Record what became of a message sent to an orchestrator in Cloud
+      tags:
+      - conversations
   /api/v1/cloud-spawns:
     post:
       operationId: cloudSpawnSession
@@ -22186,6 +22249,76 @@ paths:
         to
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/slack-messages:
+    post:
+      operationId: sendSlackMessage
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendSlackMessageRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendSlackMessageResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Send a message in Slack as the orchestrator's bot, when its user asked
+        for it (V2)
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/stop-turn:
     post:
       operationId: stopSessionTurn
@@ -24631,6 +24764,44 @@ paths:
           description: Not Implemented
       summary: Save whether the daemon keeps its own traffic off the internet from
         its next start
+      tags:
+      - settings
+  /api/v1/settings/more-artifacts:
+    patch:
+      operationId: updateMoreArtifacts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMoreArtifactsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Switch the More Artifacts preview, which edits slides in the artifact
+        viewer
       tags:
       - settings
   /api/v1/settings/notifications-revamp:
@@ -29434,6 +29605,33 @@ components:
       - reasons
       - wouldShow
       type: object
+    CloudBotMentionView:
+      properties:
+        clientMessageId:
+          type: string
+        cloudOrgId:
+          type: string
+        cloudSessionId:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        projectId:
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - clientMessageId
+      - projectId
+      - cloudOrgId
+      - cloudSessionId
+      - sequence
+      - createdAt
+      type: object
     CloudHostResponse:
       properties:
         account:
@@ -33032,6 +33230,10 @@ components:
       type: object
     ConversationBotMentionRequest:
       properties:
+        cloudOrgId:
+          type: string
+        cloudSessionId:
+          type: string
         host:
           maxLength: 200
           type: string
@@ -33736,6 +33938,8 @@ components:
         harness:
           type: string
         hasMoreBefore:
+          type: boolean
+        keepsSlackChannelsApart:
           type: boolean
         latestSequence:
           format: int64
@@ -36255,6 +36459,15 @@ components:
           type: array
       required:
       - providers
+      type: object
+    ListCloudBotMentionsResponse:
+      properties:
+        mentions:
+          items:
+            $ref: '#/components/schemas/CloudBotMentionView'
+          type: array
+      required:
+      - mentions
       type: object
     ListCompactSessionUsageResponse:
       properties:
@@ -38865,6 +39078,37 @@ components:
         releasedKey:
           type: string
       type: object
+    RecordCloudBotMentionRequest:
+      properties:
+        clientMessageId:
+          type: string
+        projectId:
+          type: string
+        reason:
+          enum:
+          - not_delivered
+          - unconfirmed
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+        status:
+          enum:
+          - working
+          - needs_input
+          - answered
+          - failed
+          type: string
+        text:
+          type: string
+      required:
+      - sessionId
+      - clientMessageId
+      - projectId
+      - status
+      type: object
     RecordSnapshotShareRequest:
       properties:
         access:
@@ -40209,6 +40453,29 @@ components:
       required:
       - text
       - clientMessageId
+      type: object
+    SendSlackMessageRequest:
+      properties:
+        text:
+          description: The message.
+          minLength: 1
+          type: string
+        to:
+          description: A channel the orchestrator's Slack bot is in, by name or ID,
+            or me for the user's own direct messages.
+          minLength: 1
+          type: string
+      required:
+      - to
+      - text
+      type: object
+    SendSlackMessageResponse:
+      properties:
+        to:
+          description: 'The channel as #name, or me for the user''s own direct messages.'
+          type: string
+      required:
+      - to
       type: object
     Session:
       properties:
@@ -42520,6 +42787,10 @@ components:
           description: AO_LOCAL_ONLY turned Local only on, so the saved choice cannot
             turn it off.
           type: boolean
+        moreArtifacts:
+          description: 'Preview: slides are edited in the artifact viewer, and new
+            sessions are told how to write them (Settings, General, in Developer mode).'
+          type: boolean
         notificationsRevamp:
           description: 'Developer mode: the app''s Notifications revamp preview is
             on. The app keeps it in step with its own switch. While it is off the
@@ -42570,6 +42841,7 @@ components:
       - accountHandoff
       - claudeInChrome
       - commitAttribution
+      - moreArtifacts
       - skillSharing
       - backgroundCi
       - notificationsRevamp
@@ -44550,6 +44822,15 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UpdateMoreArtifactsRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateNotificationsRevampRequest:
       properties:

@@ -37,7 +37,7 @@ import { OrchestratorModeRow } from "./OrchestratorModeRow";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { labelForHost } from "../../lib/host-clients";
 import { cloudHostOrg, LOCAL_HOST } from "../../lib/hosts";
-import { useSettings, useUpdateBackgroundCI, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateBackgroundCI, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateMoreArtifacts, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -615,6 +615,7 @@ export function GeneralSettingsSection({
 				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
+				{developerMode && <MoreArtifactsRow />}
 				{developerMode && <OrchestratorModeRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
@@ -729,6 +730,30 @@ function CommitAttributionRow() {
 			<Switch
 				aria-label={t("settings.commitAttribution")}
 				checked={settings?.commitAttribution ?? false}
+				disabled={saving || !settings}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only preview: slides are edited in the artifact viewer. Daemon-owned, because it also changes what new sessions are told. */
+function MoreArtifactsRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateMoreArtifacts();
+	return (
+		<SettingsRow
+			label={t("settings.moreArtifacts")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.moreArtifactsSaveFailed") : t("settings.moreArtifactsHint")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.moreArtifacts")}
+				checked={settings?.moreArtifacts ?? false}
 				disabled={saving || !settings}
 				onCheckedChange={update}
 			/>

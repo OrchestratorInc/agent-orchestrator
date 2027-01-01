@@ -131,7 +131,7 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		// V1 keeps the objective in its prompt and a live OBJECTIVE.md, as on main.
 		setObjective(cfg, project, m.writeObjectiveFile(project))
 		if sessionID != "" {
-			m.noteBuiltPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil))
+			m.noteBuiltPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil, false))
 		}
 		return nil
 	}
@@ -139,7 +139,7 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 	if err != nil {
 		return err
 	}
-	cfg.V2 = true
+	cfg.V2, cfg.Slack = true, m.slackOffered()
 	shown, err := m.orchestratorIdentity(ctx, withoutObjective(project))
 	if err != nil {
 		return err
@@ -152,7 +152,7 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		cfg.Project.Name = identity.Name
 	}
 	if sessionID != "" {
-		m.noteBuiltPrompt(sessionID, orchestratorPromptKey(mode, identity))
+		m.noteBuiltPrompt(sessionID, orchestratorPromptKey(mode, identity, cfg.Slack))
 	}
 	return nil
 }
@@ -168,13 +168,18 @@ func withoutObjective(project domain.ProjectRecord) domain.ProjectRecord {
 	return project
 }
 
-func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte) string {
+func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte, slack bool) string {
 	if mode != domain.OrchestratorModeV2 {
 		return string(domain.OrchestratorModeV1)
 	}
 	sum := sha256.Sum256(identity)
-	return string(mode) + ":" + builtInV2PromptHash() + ":" + hex.EncodeToString(sum[:])
+	return string(mode) + ":" + builtInV2PromptHash(slack) + ":" + hex.EncodeToString(sum[:])
 }
+
+// SetSlackOffered wires whether AO Cloud offers Slack bots; nil is no.
+func (m *Manager) SetSlackOffered(offered func() bool) { m.slack = offered }
+
+func (m *Manager) slackOffered() bool { return m.slack != nil && m.slack() }
 
 // noteBuiltPrompt remembers the key of the prompt last built for id, until a launch or adoption reports what the
 // process really runs on.
@@ -199,7 +204,7 @@ func (m *Manager) recordPromptLaunch(ctx context.Context, id domain.SessionID, g
 	if builtKey == "" {
 		return
 	}
-	v1 := builtKey == orchestratorPromptKey(domain.OrchestratorModeV1, nil)
+	v1 := builtKey == orchestratorPromptKey(domain.OrchestratorModeV1, nil, false)
 	launches, ok := m.store.(promptLaunchStore)
 	key := builtKey
 	switch {
@@ -236,7 +241,7 @@ func (m *Manager) noteOrchestratorPrompt(id domain.SessionID, key string) {
 func (m *Manager) currentOrchestratorPromptKey(ctx context.Context, projectID domain.ProjectID) (string, error) {
 	mode := m.orchestratorMode(ctx)
 	if mode != domain.OrchestratorModeV2 {
-		return orchestratorPromptKey(mode, nil), nil
+		return orchestratorPromptKey(mode, nil, false), nil
 	}
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
@@ -247,7 +252,7 @@ func (m *Manager) currentOrchestratorPromptKey(ctx context.Context, projectID do
 		return "", err
 	}
 	m.writeIdentityFile(project.ID, identity)
-	return orchestratorPromptKey(mode, identity), nil
+	return orchestratorPromptKey(mode, identity, m.slackOffered()), nil
 }
 
 // ErrOrchestratorChatOnly reports a switch to a terminal that a V2 orchestrator refuses.
@@ -326,8 +331,8 @@ func (m *Manager) RefreshOrchestratorPrompts(ctx context.Context, projectID doma
 	return errors.Join(errs...)
 }
 
-// RefreshOrchestratorPromptsAfterStart restarts, one at a time, the V2 orchestrators whose adopted process runs on a
-// prompt this build has replaced. Busy ones follow once idle.
+// RefreshOrchestratorPromptsAfterStart restarts, one at a time, the V2 orchestrators whose process runs on a prompt that
+// was replaced for all of them, by this build or AO Cloud's Slack offer. Busy ones follow once idle.
 func (m *Manager) RefreshOrchestratorPromptsAfterStart(ctx context.Context) error {
 	if m.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
 		return nil

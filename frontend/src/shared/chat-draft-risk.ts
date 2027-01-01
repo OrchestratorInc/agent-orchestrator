@@ -7,6 +7,8 @@ export const CHAT_DRAFT_BOUNDARY_KINDS = [
 	"pending-attachments",
 	// An edited Cloud file whose changes are only in this window.
 	"unsaved-files",
+	// Text typed into a local artifact that is still on its way to the file.
+	"unsaved-artifact-edits",
 ] as const;
 
 export type ChatDraftBoundaryKind = (typeof CHAT_DRAFT_BOUNDARY_KINDS)[number];

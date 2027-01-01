@@ -40,8 +40,9 @@ import {
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
 import type { DictationAuthorization } from "./shared/dictation";
+import type { SlidePdfRequest } from "./shared/slide-pdf";
 import { dictationIpc } from "./shared/dictation-ipc";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, type SlackReturn } from "./shared/deep-links";
 import type { RemoteHostView } from "./main/remotes-ipc";
 import type { ConnectedHostView } from "./main/remote-registry";
 import type { HostUpdateView, RemoteHealth, SavedElsewhere } from "./main/remote-request";
@@ -666,6 +667,10 @@ const api = {
 	artifactMedia: {
 		/** Streams an artifact's file to where the person picks: false when they cancel, null for a URL it does not read. An empty name is chosen from the file's type. */
 		save: (input: { url: string; name: string }) => ipcRenderer.invoke("artifactMedia:save", input) as Promise<boolean | null>,
+	},
+	slides: {
+		/** Prints a deck's slides to a PDF where the person picks: false when they cancel. */
+		exportPdf: (request: SlidePdfRequest) => ipcRenderer.invoke("slides:exportPdf", request) as Promise<boolean>,
 	},
 	// Cached artifact preview images, rendered once in a hidden window (main/artifact-snapshots.ts).
 	artifactSnapshot: {
@@ -1378,6 +1383,15 @@ const api = {
 		},
 		// One that arrived before the window was ready, taken once.
 		takePendingSharedArtifact: () => ipcRenderer.invoke("cloud:takePendingSharedArtifact") as Promise<string | null>,
+		// Slack answered (ao-app://slack): take it with takePendingSlackReturn.
+		onSlackReturn: (listener: () => void) => {
+			const wrapped = () => listener();
+			ipcRenderer.on("cloud:slackReturn", wrapped);
+			return () => {
+				ipcRenderer.off("cloud:slackReturn", wrapped);
+			};
+		},
+		takePendingSlackReturn: () => ipcRenderer.invoke("cloud:takePendingSlackReturn") as Promise<SlackReturn | null>,
 		// Shows it in its own isolated window when the Artifacts page cannot: signed
 		// out of Cloud, or it does not open for this account.
 		openSharedArtifactWindow: (viewerUrl: string) => ipcRenderer.invoke("cloud:openSharedArtifactWindow", viewerUrl) as Promise<void>,

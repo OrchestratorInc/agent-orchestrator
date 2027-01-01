@@ -5,12 +5,12 @@ import { OPEN_SETTINGS_SHORTCUT_CHANNEL } from "../shared/shortcuts";
 import { TRAY_OPEN_ORCHESTRATOR_CHANNEL } from "../shared/tray";
 
 type FakeWebContents = {
-	isLoading: () => boolean;
+	isLoadingMainFrame: () => boolean;
 	send: ReturnType<typeof vi.fn>;
 };
 
 function fakeWindow(loading = false): { webContents: FakeWebContents } {
-	return { webContents: { isLoading: () => loading, send: vi.fn() } };
+	return { webContents: { isLoadingMainFrame: () => loading, send: vi.fn() } };
 }
 
 function fakeTrayController() {

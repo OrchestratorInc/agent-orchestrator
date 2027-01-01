@@ -84,7 +84,7 @@ func leadingSkill(text string, names []string) (name string, end int, ok bool) {
 // user's skill, nor must an issue quoted inside an opening prompt. A skill
 // named twice is added once.
 func (c *Controller) withSharedSkillInstructions(ctx context.Context, msg ports.ChatUserMessage) ports.ChatUserMessage {
-	return withSharedSkillInstructions(ctx, c.skillSharing, c.dataDir, c.sessionID, c.conv, msg)
+	return c.withReactionNote(ctx, withSharedSkillInstructions(ctx, c.skillSharing, c.dataDir, c.sessionID, c.conv, msg))
 }
 
 // sharedSkillIndex is the session's shared skills. While the setting is off it
