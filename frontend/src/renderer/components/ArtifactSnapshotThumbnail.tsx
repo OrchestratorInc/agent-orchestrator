@@ -236,6 +236,12 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 	const paint = useSyncExternalStore(subscribe, () => enabled ? readPaint(key) : undefined);
 	const image = paint === "denied" ? undefined : paint;
 	const localPage = !bound && row.kind === "html";
+	const [fallback, setFallback] = useState(false);
+	useEffect(() => {
+		if (!row.cloud || !enabled || paint || fallback) return;
+		const timer = setTimeout(() => setFallback(true), 150);
+		return () => clearTimeout(timer);
+	}, [row.cloud, enabled, paint, fallback]);
 	const live = useLiveLease(liveKey(job), localPage && !paint);
 	const container = useRef<HTMLSpanElement>(null);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -279,8 +285,8 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 				const result = await refresh();
 				if (result === "retry" && current === generation && ++attempts < MAX_REQUESTS) timer = setTimeout(attempt, 2_000 * attempts);
 			};
-			timer = setTimeout(attempt, readPaint(key) ? 0 : 150);
-		});
+			void attempt();
+		}, { root: element.closest('[role="log"]'), rootMargin: "800px 0px" });
 		observer.observe(element);
 		return () => {
 			generation++;
@@ -292,7 +298,7 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 	return (
 		<span ref={container} className="pointer-events-none absolute inset-0 block" aria-hidden="true">
 			{image ? <canvas ref={canvas} width={tileSize.width} height={tileSize.height} className="size-full" />
-				: signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
+				: (row.cloud && !fallback) || signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
 				: <ArtifactThumbnail key={key} row={row} pageHeight={tileSize.pageHeight} view={view} />}
 		</span>
 	);

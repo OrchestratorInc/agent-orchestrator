@@ -321,7 +321,7 @@ it("draws the decoded chat tile on remount and never reuses it for a recycled ro
 	const tile = (artifact: ArtifactRow) => <QueryClientProvider client={client}><ArtifactTileThumbnail chat row={artifact} /></QueryClientProvider>;
 	const cold = render(tile(file));
 	scrollIntoView();
-	await act(() => vi.advanceTimersByTimeAsync(200));
+	await act(() => vi.advanceTimersByTimeAsync(16));
 	expect(mocks.paint).toHaveBeenCalledWith(expect.objectContaining({ size: "5:4", path: file.path }), "alice");
 	cold.unmount();
 	drawImage.mockClear();
