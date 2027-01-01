@@ -39,9 +39,6 @@ export function useSharedMoreArtifacts(): boolean {
 	return developerMode && on;
 }
 
-/** The same answer outside a component. */
-export const moreArtifactsOn = (): boolean => useUiStore.getState().developerMode && settingOn;
-
 /** How an artifact is named on screen: in plain words while More Artifacts is on, by its file name otherwise, as before. */
 export function useArtifactName(): (name: string) => string {
 	return useSharedMoreArtifacts() ? artifactTitle : fileName;
