@@ -13,12 +13,16 @@ One QR code can include several routes. Your phone tries them automatically.
 
 Turning on Connect mobile in **Settings → Mobile** starts a managed tunnel by default. **Cloudflare terminates TLS and can read tunneled traffic**. To keep remote access on your tailnet, select **Use Tailscale** under **Settings → Mobile → Advanced** before pairing.
 
+If your build has [Local only](#local-only) enabled, use **Tailscale**. Local only blocks LAN access, managed tunnels and account linking.
+
 ## Pair on the same network
 
 1. **On your phone**, install Orchestrator Mobile from the [App Store](https://apps.apple.com/app/ao-mobile/id6792552173) or [Google Play](https://play.google.com/store/apps/details?id=aoagents.dev). Join your computer's trusted network. For Tailscale, join the same tailnet even on Wi-Fi.
 2. **On your computer**, open **Settings → Mobile** and choose **Generate**. Wait for the QR code to come into focus. It may only include a LAN address at first. For remote access, look for **Remote access on** or **Through Tailscale** below the code.
 3. **On your phone**, tap **Connect** during setup or **Scan pairing code** on the unpaired screen. In **Pair a machine**, scan the QR code and confirm the computer's name when prompted.
 4. Open the computer, choose a project and worker, and open Chat or Terminal UI. You should see the same session as on the desktop.
+
+**Changing a saved address?** Verify the address on the computer before scanning or entering it. If the phone shows **Saved** and **New**, tap **Replace** only after verifying every new address. Otherwise, tap **Cancel**. Some phone versions skip this prompt.
 
 Each pairing code works once for one device and expires after 10 minutes. The same limits apply to its QR code and link. Orchestrator replaces used or expired codes. Never share pairing details or passwords, even in screenshots.
 
@@ -52,11 +56,22 @@ Signing in to another account doesn't move a computer still linked to the first 
 
 If the first account still lists the computer after you link it to a second account, signing back in to the first account [takes it back](https://github.com/OrchestratorInc/agent-orchestrator/pull/11675) in **v0.16.3** and later. In **v0.16.2**, it stays linked to the second account.
 
-In [desktop builds with sign-out unlinking](https://github.com/OrchestratorInc/agent-orchestrator/pull/13958) after v0.16.3, signing out of the app unlinks the computer from your account. A link to a different account and its address stay intact. `ao logout` doesn't unlink the computer.
+If you removed the listing on another device, desktops with sign-out unlinking can restore it only when you sign out and back in with Connect mobile on and **Use Tailscale** off.
 
-- Once unlinked, the computer appears offline to your account. Your account's devices and Cloud agents lose access until you sign back in.
-- Devices paired by code or link stay paired. The fixed address stops working, so a phone that used it must rejoin the computer's network once to learn the new address.
-- If you removed the listing on another device, signing out and back in on this computer restores it only with Connect mobile on and **Use Tailscale** off.
+### Signing out
+
+In **v0.16.3**, signing out of the desktop app leaves the computer linked. `ao logout` only forgets the CLI sign-in.
+
+Newer builds can unlink the computer. They preserve another account's link and address, but can remove older links with no recorded owner.
+
+- The [desktop app](https://github.com/OrchestratorInc/agent-orchestrator/pull/13958) unlinks before signing out. If unlinking fails, the app stays signed in.
+- With [CLI unlinking](https://github.com/OrchestratorInc/agent-orchestrator/pull/14006), `ao logout` asks the running service to unlink the CLI's saved account. If the desktop is signed in to that same account, the link stays until you sign out there too. If the CLI can't check the desktop account, it unlinks but warns that the app may link again.
+
+**Check the logout message.** If the service is stopped or the sign-in is unreadable, the CLI forgets the sign-in but leaves the link intact. If the unlink request fails, the CLI keeps the sign-in so you can retry.
+
+With the service running, check `ao remote devices`. Use `ao remote devices revoke account` only after confirming the link is yours to remove.
+
+**After unlinking**, the computer appears offline to the account. Its other devices and Cloud agents lose account access. Devices paired by code or link stay paired. The fixed address stops working, so a phone that used it must rejoin the computer's network once to learn the new address.
 
 ## Use this desktop from another machine
 
@@ -72,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/
 
 This installs the latest stable Orchestrator; for the newest nightly, end the command with `bash -s -- --nightly`. On arm64, if the installer stops with `No verified release asset: ao-host-linux-arm64.tar.gz`, that release predates arm64 support: end the command with `bash -s -- --source-ref main` to build from the main branch instead.
 
-It installs Orchestrator as a service that keeps running after you log out, then prints a sign-in link and a QR code. Open the link on any device, or scan the code with your phone, check that the page shows the same code as the terminal, and sign in to your Orchestrator account. The VM joins your account the same way as a desktop, at a fixed address, and keeps your sign-in so `ao hosts` and `--host` work there; `ao logout` removes it and stops your account's devices from opening the VM until you run `ao remote on` again. Your desktops and phones signed in to that account list it within about 30 seconds; the desktop looks for new machines only while its window is open.
+It installs Orchestrator as a service that keeps running after you log out, then prints a sign-in link and a QR code. Open the link on any device, or scan the code with your phone, check that the page shows the same code as the terminal, and sign in to your Orchestrator account. The VM joins your account the same way as a desktop, at a fixed address, and keeps your sign-in so `ao hosts` and `--host` work there. See [Signing out](#signing-out) before using `ao logout`. After unlinking, run `ao remote on` on the VM to link it again. Your desktops and phones signed in to that account list it within about 30 seconds; the desktop looks for new machines only while its window is open.
 
 If the link expired, or Orchestrator was already installed on the machine with remote access off, run `ao remote on` there: it prints a new link and turns on remote access, so your other devices can reach the VM. See [Self-hosted remote hosts](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/self-hosted-remote.md) for other install options, agent setup over SSH, and troubleshooting.
 
@@ -114,7 +129,7 @@ To connect two computers over Tailscale without an account, open **Settings → 
 
 If setup fails when you turn on the switch, it stays off and tells you what to fix. Orchestrator never replaces another app's `tailscale serve` route on port 443. On Linux, `tailscale serve` may first need `sudo tailscale set --operator=$USER`.
 
-If Tailscale stops later, check that it's running on both devices. Orchestrator does not fall back to the managed tunnel. Turning **Use Tailscale** off restores the managed tunnel and the LAN address.
+If Tailscale stops later, check that it's running on both devices. Orchestrator does not fall back to the managed tunnel. While [Local only](#local-only) is on, **Use Tailscale** stays on. Otherwise, turning **Use Tailscale** off restores the managed tunnel and the LAN address.
 
 With **Allow access from your devices** on, your account lists this computer at its Tailscale address instead of the tunnel, so your signed-in devices on the same tailnet open it without a password; devices off the tailnet cannot reach it. Turning Use Tailscale on or off moves that listing within about a minute.
 
@@ -124,7 +139,9 @@ Do not point `tailscale serve`, a public proxy, or port forwarding at the unauth
 
 ## Local only
 
-Turn on **Settings → General → Privacy → Local only** to limit where Orchestrator connects. On its own, it then contacts only your AI providers, your Git host and your own devices over Tailscale. The app asks first, then restarts. On a computer without the app, run `ao serve --local-only`; the choice is saved for that data directory until you run `ao serve --local-only=false`. If a daemon is already running with the other setting, either command saves the choice and says to run `ao stop`, then `ao serve`. A daemon that starts with `AO_LOCAL_ONLY=1` also saves the choice, and the app cannot turn it off while that variable is set. If the app started without Local only, it works as before until that daemon is ready, then restarts once to follow it.
+[Local only](https://github.com/OrchestratorInc/agent-orchestrator/pull/13991) was added after v0.16.3. On supported builds, find it under **Settings → General → Privacy**. The app asks for confirmation, then restarts. With Local only on, Orchestrator limits its own connections to your AI providers, your Git host and your devices over Tailscale.
+
+On a computer without the app, run `ao serve --local-only`; the choice is saved for that data directory until you run `ao serve --local-only=false`. If a daemon is already running with the other setting, either command saves the choice and says to run `ao stop`, then `ao serve`. A daemon that starts with `AO_LOCAL_ONLY=1` also saves the choice, and the app cannot turn it off while that variable is set. If the app started without Local only, it works as before until that daemon is ready, then restarts once to follow it.
 
 While it is on:
 
@@ -175,12 +192,12 @@ Push notifications need mobile permission, a paired device, and a running daemon
 | Wrong computer or contract-version error | Stop and verify the computer before trying again. Update both apps for a version mismatch. Current desktops do not issue legacy v1 QR codes. |
 | Access rejected | The device was removed, every device was revoked, or the pairing code was already used or expired. Wait out any temporary lockout before using a fresh code. Repeated failures can trigger another lockout. |
 | Connection drops after sleep or full app exit | Wake the computer and reopen Orchestrator. After more than 5 minutes offline, allow about a minute for the fixed address to respond. On supported Macs, enable keep-awake if appropriate; ordinary Quit/Cmd+Q leaves the server running, but **Quit Orchestrator Completely** stops it unless `ao serve` or `ao service` was already running when the app opened. Reopen the session after the network returns. |
-| No push alerts | Allow notifications on the phone, check that it is still listed under Connected devices, and confirm the daemon can reach its push service. Open the app directly for interactive work. |
+| No push alerts | Local only stops phone notifications. Otherwise, allow notifications on the phone, check that it is still listed under Connected devices, and confirm the daemon can reach its push service. Open the app directly for interactive work. |
 
 <details>
 <summary>Verification scope</summary>
 
-Pairing, account linking and the iPhone connection test were checked against the [v0.16.3 source](https://github.com/OrchestratorInc/agent-orchestrator/tree/v0.16.3). [View only](https://github.com/OrchestratorInc/agent-orchestrator/pull/12738), [desktop pairing links](https://github.com/OrchestratorInc/agent-orchestrator/pull/13760) and sign-out unlinking came later. The CLI commands, defaults, paths and listener boundaries were previously checked against source after v0.16.1 in December 2026. These steps were not tested on a physical iPhone or Android device, with a live account, or over cellular, a managed tunnel or Tailscale.
+Pairing, account linking and the iPhone connection test were checked against the [v0.16.3 source](https://github.com/OrchestratorInc/agent-orchestrator/tree/v0.16.3). [View only](https://github.com/OrchestratorInc/agent-orchestrator/pull/12738), [desktop pairing links](https://github.com/OrchestratorInc/agent-orchestrator/pull/13760) and sign-out unlinking came later. The [address confirmation](https://github.com/OrchestratorInc/agent-orchestrator/pull/14018) depends on the installed phone build. The CLI commands, defaults, paths and listener boundaries were previously checked against source after v0.16.1 in December 2026. These steps were not tested on a physical iPhone or Android device, with a live account, or over cellular, a managed tunnel or Tailscale.
 
 </details>
 
