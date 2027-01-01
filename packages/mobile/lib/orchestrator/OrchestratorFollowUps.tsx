@@ -16,13 +16,13 @@ import { followUpRow, isReminder } from "./followUps";
 import { useFollowUps } from "./useFollowUps";
 
 /** An orchestrator's open reminders and watches, once it has any, each with a way to remove it. */
-export function OrchestratorFollowUps({ backend, projectId, sessions, readOnly }: { backend: OrchestratorBackend; projectId: string; sessions: readonly DashboardSession[]; readOnly: boolean }) {
+export function OrchestratorFollowUps({ backend, projectId, sessions, revision, readOnly }: { backend: OrchestratorBackend; projectId: string; sessions: readonly DashboardSession[]; revision?: string; readOnly: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("icon");
 	const onScreen = useOnScreen();
 	const foreground = useForeground();
-	const followUps = useFollowUps({ backend, projectId, active: onScreen && foreground, readOnly });
+	const followUps = useFollowUps({ backend, projectId, active: onScreen && foreground, revision, readOnly });
 	const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
 	const [error, setError] = useState<string>();
 	const open = followUps.list?.filter((followUp) => followUp.status === "open") ?? [];
