@@ -1196,6 +1196,14 @@ describe("the blank palette", () => {
 		expect(v1.get("global-new-project")?.title).toBe("New project");
 	});
 
+	it("draws a project's bot as the bot in Orchestrator V2, still found by the project's name", () => {
+		const bots = [{ ...workspaces()[0]!, identity: { name: "Bo", color: "blue.tuner", nameSet: true } }] as WorkspaceSummary[];
+		const row = byId(buildCommands({ workspaces: bots, orchestrators: true })).get("project:proj-1");
+		expect(row).toMatchObject({ title: "Bo", botLook: "blue.tuner" });
+		expect(filterCommands([row!], "app").map((item) => item.id)).toEqual(["project:proj-1"]);
+		expect(byId(buildCommands({ workspaces: bots })).get("project:proj-1")).toMatchObject({ title: "app", botLook: undefined });
+	});
+
 	it("lists every project and session from Go to project and Go to session", () => {
 		const items = buildCommands({ workspaces: workspaces() });
 		expect(byId(items).get("global-go-to-project")?.action).toMatchObject({ kind: "open-view", view: { mode: "go-to", target: "projects" } });
