@@ -1209,6 +1209,26 @@ describe("the blank palette", () => {
 		expect(byId(buildCommands({ workspaces: cloud })).get("project:proj-1")).toMatchObject({ botLook: "blue.tuner", action: { kind: "open-orchestrator" } });
 	});
 
+	it("lists another machine's orchestrator beside this computer's with the same id, and keeps its actions on that machine", () => {
+		const local = { ...workspaces()[0]!, identity: { name: "Bo", color: "blue.tuner", nameSet: true } } as WorkspaceSummary;
+		const remote = { ...local, hostId: "host-a", sessions: [] } as WorkspaceSummary;
+		const rows = (orchestrators: boolean) => goToCommands(buildCommands({
+			workspaces: [local], remoteWorkspaces: [remote, { ...remote, id: "plain", identity: undefined }], hostLabels: new Map([["host-a", "Studio"]]), orchestrators,
+		}), "projects");
+		expect(rows(true)).toHaveLength(2);
+		expect(rows(true)[1]).toMatchObject({
+			title: "Bo", machine: "Studio", action: { kind: "open-orchestrator", projectId: "proj-1", hostId: "host-a" },
+			secondaryAction: { view: { mode: "project-actions", projectId: "proj-1", hostId: "host-a" } },
+		});
+		expect(new Set(rows(true).map((item) => item.id)).size).toBe(2);
+		expect(rows(false)).toHaveLength(1);
+		const actions = byId(buildProjectActions(remote, { isPinned: false, canPin: false, restarting: false, hasOrchestrator: true, setPinned: () => {}, copyPath: () => {} }));
+		expect([...actions.keys()]).toEqual(["new-task", "orchestrator", "board", "settings"].map((id) => `project-action:${id}`));
+		expect(actions.get("project-action:new-task")?.action).toMatchObject({ hostId: "host-a" });
+		expect(actions.get("project-action:board")?.action).toEqual({ kind: "navigate", target: { to: "/host/$hostId/project/$projectId", params: { hostId: "host-a", projectId: "proj-1" } } });
+		expect(actions.get("project-action:settings")?.action).toMatchObject({ target: { hostId: "host-a" } });
+	});
+
 	it("lists every project and session from Go to project and Go to session", () => {
 		const items = buildCommands({ workspaces: workspaces() });
 		expect(byId(items).get("global-go-to-project")?.action).toMatchObject({ kind: "open-view", view: { mode: "go-to", target: "projects" } });
