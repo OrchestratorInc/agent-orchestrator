@@ -43,6 +43,7 @@ type Logins = ReadonlyMap<string, AgentLogin>;
 
 const NO_LOGINS: Logins = new Map();
 const loginReads = createReadMemo<Logins>();
+const loginsUnderWay = new Map<string, Promise<Logins>>();
 
 async function readLogins(cfg: ServerConfig): Promise<Logins> {
 	const res = await apiRequest(cfg, API);
@@ -62,7 +63,7 @@ export type AgentLogins = {
 	accountsOf: (agent: string) => readonly AgentAccount[];
 	/** Undefined until the machine has said the agent has no managed account signed in. */
 	loginOf: (agent: string) => AgentLogin | undefined;
-	/** Reads what is not known yet; `again` reads it all. */
+	/** Reads what is not known or out of date; `again` reads it all. */
 	read: (again?: boolean) => void;
 };
 
@@ -76,16 +77,27 @@ export function useAgentLogins(cfg: ServerConfig | null | undefined): AgentLogin
 		const { cfg } = latest.current;
 		if (!cfg) return;
 		const land = (part: { accounts?: readonly AgentAccount[]; logins?: Logins }) => {
-			if (latest.current.key === key) setSeen((last) => ({ ...(last.key === key ? last : undefined), key, ...part }));
+			if (latest.current.key !== key) return;
+			setSeen((last) => {
+				if (last.key !== key) return { key, ...part };
+				const next = { ...last, ...part };
+				return next.accounts === last.accounts && next.logins === last.logins ? last : next;
+			});
 		};
 		const accounts = recentAgentAccounts(cfg);
 		const logins = loginReads.recall(key)?.value;
 		if (accounts || logins) land({ ...(accounts && { accounts }), ...(logins && { logins }) });
-		if (again || !accounts) {
-			(agentAccountsUnderWay(cfg) ?? listAgentAccounts(cfg)).catch(orOnOlderMachine<AgentAccount[]>([])).then((accounts) => land({ accounts })).catch(() => undefined);
-		}
+		const readAccounts = async (known: boolean): Promise<void> => {
+			const accounts = await (agentAccountsUnderWay(cfg, known) ?? listAgentAccounts(cfg, known)).catch(orOnOlderMachine<AgentAccount[]>([]));
+			land({ accounts });
+			if (known && accounts.some((account) => account.refreshing)) await readAccounts(false);
+		};
+		const outdated = again || accounts?.some((account) => account.refreshing);
+		if (outdated || !accounts) readAccounts(!outdated).catch(() => undefined);
 		if (again || !logins) {
-			readLogins(cfg).catch(orOnOlderMachine(NO_LOGINS)).then((logins) => {
+			const reading = loginsUnderWay.get(key) ?? readLogins(cfg).catch(orOnOlderMachine(NO_LOGINS)).finally(() => loginsUnderWay.delete(key));
+			loginsUnderWay.set(key, reading);
+			reading.then((logins) => {
 				loginReads.mark(key, logins);
 				land({ logins });
 			}).catch(() => undefined);

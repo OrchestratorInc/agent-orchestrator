@@ -201,7 +201,8 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	useEffect(() => { if (!visible) setListing(false); }, [visible]);
 	const ownAccounts = accounts?.agent === agent.id ? accounts : logins?.of(agent.id);
 	const readLogins = logins?.read;
-	useEffect(() => { if (visible) readLogins?.(); }, [readLogins, visible]);
+	// Also as the picker is built ahead of its first open, so that it opens with every avatar in place.
+	useEffect(() => { readLogins?.(); }, [readLogins, visible]);
 	const showsAccounts = listing && Boolean(ownAccounts);
 	const ownSettings = runningAgent === undefined || agent.id === runningAgent;
 

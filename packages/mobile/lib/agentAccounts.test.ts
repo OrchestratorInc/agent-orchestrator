@@ -361,7 +361,7 @@ describe("useAgentAccounts", () => {
 		act(() => { renderer = create(createElement(Probe, { harness: "opencode", session: "ao-1" })); });
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 		// Only the list: with no opencode account there is no session account to read.
-		expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual(["http://ao.test:3011/api/v1/agents/accounts"]);
+		expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual(["http://ao.test:3011/api/v1/agents/accounts?cached=true"]);
 		act(() => renderer.update(createElement(Probe, { harness: "opencode", session: "ao-2" })));
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 		expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
