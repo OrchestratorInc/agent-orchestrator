@@ -88,13 +88,14 @@ function capture(command, args, options = {}) {
 
 // Key for an install: the lockfile, the dependency fields of package.json and
 // of each `file:` package it links, and the Node/npm/platform that ran npm ci.
-export function depsKeyParts({ lockfile, packageJSON, linkedPackageJSONs, node, npm, platform, arch, selection = {} }) {
+export function depsKeyParts({ lockfile, packageJSON, linkedPackageJSONs, node, npm, platform, arch, selection = {}, patch = "" }) {
 	return {
 		selection,
 		store: STORE_NAME,
 		lockfile: sha(lockfile),
 		packageJSON: dependencyFields(packageJSON),
 		linked: Object.fromEntries(Object.entries(linkedPackageJSONs).map(([rel, json]) => [rel, dependencyFields(json)])),
+		...(patch ? { patch: sha(patch) } : {}),
 		node,
 		npm,
 		platform,
@@ -170,6 +171,13 @@ async function warmDeps({ root, frontend }, options) {
 	const nodeModules = path.join(frontend, "node_modules");
 	const packageJSON = JSON.parse(readFileSync(path.join(frontend, "package.json"), "utf8"));
 	const lockfile = readFileSync(path.join(frontend, "package-lock.json"));
+	const patchScript = path.join(frontend, "scripts", "patch-pierre-diffs.mjs");
+	const patch = existsSync(patchScript) ? readFileSync(patchScript) : "";
+	const applyPatch = () => {
+		if (!existsSync(patchScript)) return;
+		const result = spawnSync(process.execPath, [patchScript], { cwd: frontend, stdio: "inherit", windowsHide: true });
+		if (result.error || result.status !== 0) throw new Error(`patch-pierre-diffs failed (${result.error?.message ?? `exit ${result.status}`})`);
+	};
 	const npm = capture(npmCommand(), ["--version"]) ?? "unknown";
 	const key = cacheKey(
 		depsKeyParts({
@@ -181,6 +189,7 @@ async function warmDeps({ root, frontend }, options) {
 			platform: process.platform,
 			arch: process.arch,
 			selection: npmSelection(),
+			patch,
 		}),
 	);
 	const store = warmStoreRoot();
@@ -201,7 +210,11 @@ async function warmDeps({ root, frontend }, options) {
 		drift: drift.length > 0,
 	});
 	log(`node_modules: ${plan.action} - ${plan.reason} (key ${key.slice(0, 12)}, store ${store})`);
-	if (options.dryRun || plan.action === "keep" || plan.action === "foreign") return;
+	if (options.dryRun || plan.action === "foreign") return;
+	if (plan.action === "keep") {
+		applyPatch();
+		return;
+	}
 
 	assertIgnoredOutputs(root, ["frontend/node_modules"]);
 	if (hasNodeModules) {
@@ -219,6 +232,7 @@ async function warmDeps({ root, frontend }, options) {
 		try {
 			const method = cloneTree(entry, nodeModules);
 			writeJSON(path.join(nodeModules, INSTALL_STAMP), { key, from: path.dirname(entry), method });
+			applyPatch();
 			log(`node_modules cloned in ${seconds(t0)} via ${method}`);
 			return;
 		} catch (error) {
