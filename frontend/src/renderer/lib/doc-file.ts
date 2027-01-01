@@ -1,4 +1,5 @@
 import type { AlignType, List, ListItem, Nodes, PhrasingContent, RootContent, Table, TableCell } from "mdast";
+import { decodeString } from "micromark-util-decode-string";
 import { Fragment, Mark, type Attrs, type Node } from "prosemirror-model";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -47,12 +48,6 @@ const DRAWN_CODE = /^(?:mermaid|math)$/i;
 function matchAt(pattern: RegExp, source: string, at: number): string | null {
 	pattern.lastIndex = at;
 	return pattern.exec(source)?.[0] ?? null;
-}
-
-function decoded(entity: string): string {
-	const holder = document.createElement("textarea");
-	holder.innerHTML = entity;
-	return holder.value;
 }
 
 /** The parser finds some addresses only afterwards and leaves out where they are. */
@@ -201,7 +196,7 @@ export function readDoc(source: string): DocFile | null {
 				continue;
 			}
 			const entity = !literal && source[at] === "&" ? matchAt(ENTITY, source, at) : null;
-			const meant = entity ? decoded(entity) : "";
+			const meant = entity ? decodeString(entity) : "";
 			if (entity && meant !== entity && value.startsWith(meant, i)) {
 				push(meant, at + entity.length);
 				i += meant.length;

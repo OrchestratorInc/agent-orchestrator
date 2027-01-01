@@ -22,7 +22,7 @@ class Cannot extends Error {}
 const SPECIAL = ["\\", "`", "*", "_", "[", "<", "&", "~", "$", "!", "#", "|"];
 
 function escapeText(text: string, escape: string, lineStart: boolean): string {
-	const written = Array.from(text, (char) => (SPECIAL.includes(char) && escape.includes(char) ? `\\${char}` : char)).join("");
+	const written = Array.from(text, (char) => ((char === "]" || SPECIAL.includes(char)) && escape.includes(char) ? `\\${char}` : char)).join("");
 	if (!lineStart || !escape.includes("^")) return written;
 	return written.replace(/^(\d{1,9})(?=[.)])/, "$1\\").replace(/^(?=[-+>=:#|~*])/, "\\");
 }
@@ -104,7 +104,7 @@ function codeFence(text: string): string {
 
 export function imageMarkdown({ attrs, marks: around }: Node, linked = false): string {
 	const link = linked ? around.find((mark) => mark.type === marks.link) : undefined;
-	const image = `![${escapeText(attrs.alt, "\\`*_[<&~$", false).replace(/\]/g, "\\]")}]${address(attrs.src, attrs.title)}`;
+	const image = `![${escapeText(attrs.alt, "\\`*_[]<&~$", false)}]${address(attrs.src, attrs.title)}`;
 	return link ? `[${image}]${address(link.attrs.href, null)}` : image;
 }
 

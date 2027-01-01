@@ -93,7 +93,7 @@ function formatting({ selection, tr }: EditorState, typed: string, math: boolean
 	const caret = $from.parentOffset;
 	const text = signsOf($from.parent);
 	// What comes after only says what the sign stands beside.
-	const closed = readLine(text.slice(0, caret) + (text[caret] ?? "").replace(/[*_~`$[\]()<>!]/, ",")).find((node) => spotOf(node).to === caret);
+	const closed = readLine(text.slice(0, caret) + (text[caret] ?? "").replace(/[*_~`$[\]()<>!]/g, ",")).find((node) => spotOf(node).to === caret);
 	if (closed && (math || closed.type !== "inlineMath") && isMeant(closed, text)) {
 		mean(tr, line, text, closed);
 		const end = tr.mapping.map(line + caret);
