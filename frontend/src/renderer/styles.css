@@ -10074,7 +10074,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 /* That outline sits 1px outside the composer, so the box resting on it ends
  * 1px higher and its side edges stop where the outline starts instead of
  * stacking on it at the corners (the tray does the same from below). */
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :last-child {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :last-child:not(.chat-composer-limit-row) {
 	margin-bottom: 1px;
 }
 
