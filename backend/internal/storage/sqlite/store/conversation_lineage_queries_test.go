@@ -380,6 +380,31 @@ func TestConversationPageLookupsDoNotReadTheWholeHistory(t *testing.T) {
 	}
 }
 
+func TestStrandedActivityCleanupReadsRunningCandidatesFromIndex(t *testing.T) {
+	ctx := t.Context()
+	probe, id := reconnectPlanFixture(t)
+	q := gen.New(probe)
+	for _, analyzed := range []bool{false, true} {
+		if analyzed {
+			if _, err := probe.db.ExecContext(ctx, "ANALYZE"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := probe.plan(t)
+			if !strings.Contains(plan, "COVERING INDEX idx_conversation_activities_pending") || !strings.Contains(plan, "INTEGER PRIMARY KEY (rowid=?)") {
+				t.Errorf("cleanup must filter running candidates before reading activity bodies (analyzed=%v):\n%s", analyzed, plan)
+			}
+		}
+		check(q.SettleStrandedConversationActivities(ctx, gen.SettleStrandedConversationActivitiesParams{ConversationID: id, UpdatedAt: histClock}))
+		check(q.FailDetachedSubagentActivities(ctx, gen.FailDetachedSubagentActivitiesParams{ConversationID: id, UpdatedAt: histClock}))
+	}
+}
+
 // The repair pass lists the sources that still own an open (unattributed or
 // merely inferred) event. The partial index (usage_source_id, id) holds exactly
 // those events. Written as a join against usage_sources, the planner left that
@@ -445,30 +470,5 @@ func TestLegacyUsageSourceListingReadsOnlyTheOpenAttributionIndex(t *testing.T) 
 		if !strings.Contains(plan, "idx_model_usage_events_open_attribution") || strings.Contains(plan, "idx_model_usage_events_usage_source") {
 			t.Errorf("%s: the listing does not use the open-attribution index alone:\n%s", stage, plan)
 		}
-	}
-}
-
-func TestStrandedActivityCleanupReadsRunningCandidatesFromIndex(t *testing.T) {
-	ctx := t.Context()
-	probe, id := reconnectPlanFixture(t)
-	q := gen.New(probe)
-	for _, analyzed := range []bool{false, true} {
-		if analyzed {
-			if _, err := probe.db.ExecContext(ctx, "ANALYZE"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		check := func(err error) {
-			t.Helper()
-			if err != nil {
-				t.Fatal(err)
-			}
-			plan := probe.plan(t)
-			if !strings.Contains(plan, "COVERING INDEX idx_conversation_activities_pending") || !strings.Contains(plan, "INTEGER PRIMARY KEY (rowid=?)") {
-				t.Errorf("cleanup must filter running candidates before reading activity bodies (analyzed=%v):\n%s", analyzed, plan)
-			}
-		}
-		check(q.SettleStrandedConversationActivities(ctx, gen.SettleStrandedConversationActivitiesParams{ConversationID: id, UpdatedAt: histClock}))
-		check(q.FailDetachedSubagentActivities(ctx, gen.FailDetachedSubagentActivitiesParams{ConversationID: id, UpdatedAt: histClock}))
 	}
 }
