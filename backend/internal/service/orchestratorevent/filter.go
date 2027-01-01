@@ -127,6 +127,13 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		for _, r := range p.Routines {
 			t.Facts = append(t.Facts, "Routine "+r.Name+" is due: "+r.Instruction)
 		}
+		warned := make(map[string]bool)
+		for _, w := range p.Watches {
+			if w.ReportState == domain.ReportSilent && w.MatchState == string(domain.ReportDone) && !warned[w.ReportID] {
+				t.Facts = append(t.Facts, unconfirmedCompletion(f.plainName(ctx, w.SessionID)))
+				warned[w.ReportID] = true
+			}
+		}
 		for _, r := range p.Reports {
 			switch r.State {
 			case domain.ReportNeedsInput:
@@ -733,7 +740,9 @@ func (f *Filter) unpausedText(ctx context.Context, projectID domain.ProjectID, p
 	for _, w := range p.Watches {
 		worker := f.sessionLink(ctx, projectID, w.SessionID)
 		summary = append(summary, fmt.Sprintf("watch %s fired on %s", w.FollowUpID, worker))
-		if w.Conditional {
+		if w.ReportState == domain.ReportSilent && w.MatchState == string(domain.ReportDone) {
+			details = append(details, fmt.Sprintf("%s Your follow-up for watch %s: %s", unconfirmedCompletion(worker), w.FollowUpID, w.Instruction))
+		} else if w.Conditional {
 			details = append(details, fmt.Sprintf("Worker %s confirmed what watch %s waited for: %s", worker, w.FollowUpID, w.Instruction))
 		} else {
 			details = append(details, fmt.Sprintf("Worker %s reported %s, which watch %s waited for. Your follow-up for it: %s", worker, w.ReportState, w.FollowUpID, w.Instruction))

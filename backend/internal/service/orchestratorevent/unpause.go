@@ -219,7 +219,7 @@ func matchedWatches(followUps []domain.OrchestratorFollowUp, held []domain.Repor
 			if rec.SessionID == f.TargetSessionID && (f.Matches(rec) && f.Kind == domain.FollowUpEventWatch || f.TimerMatches(rec)) {
 				out = append(out, domain.FiredWatch{
 					FollowUpID: f.ID, SessionID: rec.SessionID, ReportID: rec.ID, ReportState: rec.State,
-					Instruction: f.Instruction, Conditional: f.Conditional(),
+					Instruction: f.Instruction, Conditional: f.Conditional(), MatchState: f.MatchState,
 				})
 				break
 			}
