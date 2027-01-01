@@ -8,7 +8,7 @@ import type { CloudCpClientEvent } from "./cloud-cp";
 export const CLOUD_PREVIEW_EVENT_TYPES = [
 	"chat.user_message", "chat.user_message_edited", "chat.turn_steered", "chat.assistant_delta", "chat.activity",
 	"chat.approval_requested", "chat.approval_decided", "chat.input_requested", "chat.input_resolved",
-	"chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted",
+	"chat.turn_started", "chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted",
 ];
 /** The events that say what started a turn, and whether it was taken back. */
 export const CLOUD_PROMPT_EVENT_TYPES = ["chat.user_message", "chat.turn_interrupted"];
@@ -33,6 +33,11 @@ export function missesPrompts(events: readonly CloudCpClientEvent[]): boolean {
  * may belong to a turn the chat hides, so it is left out.
  */
 export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hideWakes: boolean): PreviewableMessage[] {
+	return shownChatMessages(cloudPreviewPage(events, hideWakes), hideWakes);
+}
+
+/** The chat those messages are read from. */
+export function cloudPreviewPage(events: readonly CloudCpClientEvent[], hideWakes: boolean): { items: ConversationItem[]; turns: ConversationTurn[] } {
 	const snapshot = cloudConversationSnapshot({ id: "", orgId: "", harness: "", kind: "orchestrator" }, events, undefined, { partial: true });
 	const prompted = promptedTurns(events);
 	const items = (snapshot.items as unknown as ConversationItem[]).flatMap((item): ConversationItem[] => {
@@ -40,5 +45,5 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 		if (item.kind !== "activity" || item.detail?.event !== "steer") return [item];
 		return [{ ...item, detail: { ...item.detail, content: steerContent(item.detail.content as ConversationContentSummary[] | undefined) } }];
 	});
-	return shownChatMessages({ items, turns: snapshot.turns as unknown as ConversationTurn[] }, hideWakes);
+	return { items, turns: snapshot.turns as unknown as ConversationTurn[] };
 }
