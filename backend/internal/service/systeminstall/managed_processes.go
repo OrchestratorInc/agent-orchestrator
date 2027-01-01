@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ type managedProcessSnapshot struct {
 
 type managedProcess struct {
 	pid, parent int
+	otherUser   bool
 	started     time.Time
 	executable  string
 	command     string
@@ -36,7 +38,7 @@ func (s *Service) snapshotManagedProcesses(ctx context.Context) (managedProcessS
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	probed := time.Now()
-	argv := []string{"ps", "-axww", "-o", "pid=,ppid=,etime=,comm=,args="}
+	argv := []string{"ps", "-axww", "-o", "pid=,ppid=,uid=,stat=,etime=,comm=,args="}
 	if s.goos == "windows" {
 		// InputObject @() preserves an array even in Windows PowerShell 5.1.
 		argv = []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
@@ -90,7 +92,7 @@ func (s *Service) snapshotManagedProcesses(ctx context.Context) (managedProcessS
 				continue
 			}
 			fields := strings.Fields(line)
-			if len(fields) < 4 {
+			if len(fields) < 6 {
 				return snapshot, errors.New("invalid process inventory")
 			}
 			pid, err := strconv.Atoi(fields[0])
@@ -101,15 +103,23 @@ func (s *Service) snapshotManagedProcesses(ctx context.Context) (managedProcessS
 			if err != nil || parent < 0 {
 				return snapshot, errors.New("invalid process parent")
 			}
-			elapsed, ok := parseProcessElapsed(fields[2])
+			uid, err := strconv.Atoi(fields[2])
+			if err != nil {
+				return snapshot, errors.New("invalid process owner")
+			}
+			// An exited process its parent has not reaped runs no files.
+			if strings.HasPrefix(fields[3], "Z") {
+				continue
+			}
+			elapsed, ok := parseProcessElapsed(fields[4])
 			if !ok {
 				return snapshot, errors.New("invalid process start time")
 			}
 			command := line
-			for _, field := range fields[:3] {
+			for _, field := range fields[:5] {
 				command = strings.TrimSpace(strings.TrimPrefix(command, field))
 			}
-			snapshot.processes = append(snapshot.processes, managedProcess{pid: pid, parent: parent, started: probed.Add(-elapsed), command: command})
+			snapshot.processes = append(snapshot.processes, managedProcess{pid: pid, parent: parent, otherUser: uid != os.Geteuid(), started: probed.Add(-elapsed), command: command})
 		}
 	}
 	for i := range snapshot.processes {
@@ -205,20 +215,21 @@ func (s *Service) managedReleasesRunning(ctx context.Context, snapshot managedPr
 	beforeSwitch := func(process managedProcess) bool {
 		return process.started.Before(switched.Add(managedSwitchMargin))
 	}
+	// Linux ages stop while a VM is paused, so an old process can look new there.
+	mayBeOld := func(process managedProcess) bool {
+		return s.goos == "linux" || beforeSwitch(process)
+	}
 	children := map[int][]managedProcess{}
-	hasChild := map[int]bool{}
 	var suspects, probes []managedProcess
 	for _, process := range snapshot.processes {
-		hasChild[process.parent] = true
-		if beforeSwitch(process) {
-			children[process.parent] = append(children[process.parent], process)
-		}
+		children[process.parent] = append(children[process.parent], process)
 		explicit := mark(process.command)
 		switch {
 		case s.commandUsesPaths(process.command, shared...):
-			// Anything started through a shared path after the switch runs current.
-			if beforeSwitch(process) {
+			if mayBeOld(process) {
 				suspects = append(suspects, process)
+			} else {
+				probes = append(probes, process)
 			}
 		case !explicit && processNamed(process.command, record.CLI):
 			probes = append(probes, process)
@@ -226,30 +237,38 @@ func (s *Service) managedReleasesRunning(ctx context.Context, snapshot managedPr
 	}
 	// A script launcher or host is not itself a release file; the agent it started is.
 	families := make([][]managedProcess, len(suspects))
+	lookups := slices.Clone(probes)
 	for i, suspect := range suspects {
 		seen := map[int]bool{suspect.pid: true}
 		family := []managedProcess{suspect}
 		for next := 0; next < len(family); next++ {
 			for _, child := range children[family[next].pid] {
-				if !seen[child.pid] {
+				// What an old process started after the switch says nothing about its own release.
+				if !seen[child.pid] && (beforeSwitch(child) || !beforeSwitch(suspect)) {
 					seen[child.pid] = true
 					family = append(family, child)
 				}
 			}
 		}
 		families[i] = family
-		probes = append(probes, family...)
+		lookups = append(lookups, family...)
 	}
-	executables := s.processExecutables(ctx, probes)
+	executables := s.processExecutables(ctx, lookups)
 	for _, process := range probes {
-		if executables[process.pid] == "" && beforeSwitch(process) {
+		// Another user's process is unreadable; only a shared path ties it to these releases.
+		if executables[process.pid] == "" && mayBeOld(process) && !process.otherUser {
 			return nil, false
 		}
+	}
+	for _, process := range lookups {
 		mark(executables[process.pid])
 	}
 	for _, family := range families {
+		if executables[family[0].pid] == "" {
+			return nil, false
+		}
 		// A terminal host stays open after its agent exits.
-		if host := family[0].pid; !hasChild[host] && orchestratorExecutable(executables[host]) {
+		if host := family[0].pid; len(children[host]) == 0 && orchestratorExecutable(executables[host]) {
 			continue
 		}
 		identified := false

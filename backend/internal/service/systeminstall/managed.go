@@ -627,6 +627,11 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 		processes, snapErr := s.snapshotManagedProcesses(ctx)
 		if snapErr != nil {
 			// Unknown process state is never proof that an old release is unused.
+			for target, use := range usage {
+				if len(use.releases) > 1 && ctx.Err() == nil {
+					s.noteManagedCleanup(ctx, target, "kept old releases: running processes could not be listed")
+				}
+			}
 			return
 		}
 		for target, use := range usage {
@@ -656,7 +661,14 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 		_, markerErr := os.Stat(marker)
 		// Reviewers have no release row; only a native agent's process shows its copy.
 		sessions, reviewers, err := s.harnessInUse(ctx, target)
-		if err != nil || len(reviewers) > 0 && (!reviewerProcessNamesRelease[target] || !os.IsNotExist(markerErr)) {
+		if err != nil {
+			gate.Unlock()
+			continue
+		}
+		if len(reviewers) > 0 && (!reviewerProcessNamesRelease[target] || !os.IsNotExist(markerErr)) {
+			if len(usage[target].releases) > 1 {
+				s.noteManagedCleanup(ctx, target, "kept old releases: a running reviewer may use any of them")
+			}
 			gate.Unlock()
 			continue
 		}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func TestManagedCleanupRetainsDetachedNativeProcessRelease(t *testing.T) {
 				if name == "mutable launcher" {
 					command = "node " + filepath.Join(f.root, "bin", "codex")
 				}
-				_, err := io.WriteString(out, "123 1 01:00 "+command+"\n")
+				_, err := io.WriteString(out, "123 1 0 S 01:00 "+command+"\n")
 				return err
 			})
 			f.s.RemoveUnusedManagedReleases(context.Background())
@@ -44,7 +45,7 @@ func TestManagedCleanupRetainsDetachedNativeProcessRelease(t *testing.T) {
 				t.Fatalf("deleted a release without proving its detached process exited: %v", err)
 			}
 			f.s.commands = commandRunnerFunc(func(_ context.Context, _ []string, out, _ io.Writer) error {
-				_, err := io.WriteString(out, "1 0 01:00 ao /usr/local/bin/ao\n")
+				_, err := io.WriteString(out, "1 0 0 S 01:00 ao /usr/local/bin/ao\n")
 				return err
 			})
 			f.s.RemoveUnusedManagedReleases(context.Background())
@@ -61,7 +62,7 @@ func TestBrewCleanupRetainsDetachedProviderHub(t *testing.T) {
 	s.deferredCleanups = map[Target]string{TargetKimi: "kimi-code"}
 	alive := true
 	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
-		text := "1 0 01:00 ao /usr/local/bin/ao\n"
+		text := "1 0 0 S 01:00 ao /usr/local/bin/ao\n"
 		if argv[0] == "ps" && alive {
 			text = "/opt/homebrew/Cellar/kimi-code/1.2.0/bin/kimi --provider-hub\n"
 		}
@@ -69,7 +70,7 @@ func TestBrewCleanupRetainsDetachedProviderHub(t *testing.T) {
 			text = "/opt/homebrew/Cellar/kimi-code\n"
 		}
 		if len(argv) > 0 && argv[0] == "ps" && !strings.HasPrefix(text, "1 ") {
-			text = "123 1 01:00 " + text
+			text = "123 1 0 S 01:00 " + text
 		}
 		_, err := io.WriteString(out, text)
 		return err
@@ -86,10 +87,9 @@ func TestBrewCleanupRetainsDetachedProviderHub(t *testing.T) {
 }
 
 func TestManagedReleasesRunningIdentifiesTheRealRelease(t *testing.T) {
-	const (
-		beforeSwitch = "2-00:00:00"
-		afterSwitch  = "10:00"
-	)
+	own, other := strconv.Itoa(os.Geteuid()), strconv.Itoa(os.Geteuid()+1)
+	beforeSwitch, afterSwitch := own+" S 2-00:00:00", own+" S 10:00"
+	exited, otherUser := own+" Z 2-00:00:00", other+" S 2-00:00:00"
 	switched := time.Now().Add(-24 * time.Hour)
 	root := filepath.Join(t.TempDir(), "with spaces")
 	launcher := filepath.Join(root, "bin", "codex")
@@ -103,6 +103,7 @@ func TestManagedReleasesRunningIdentifiesTheRealRelease(t *testing.T) {
 		{name: "longer release name", ps: "9 1 " + beforeSwitch + " codex " + release("v10"), want: []string{"v10"}},
 		{name: "another root", ps: "9 1 " + beforeSwitch + " codex " + root + "-other/codex/versions/v1/bin/codex", lsof: "p9\nn" + root + "-other/codex/versions/v1/bin/codex"},
 		{name: "launcher started after the switch", ps: "9 1 " + afterSwitch + " codex " + launcher},
+		{name: "old launcher process a clock jump makes look new", ps: "9 1 " + afterSwitch + " codex " + launcher, lsof: "p9\nn" + release("v2"), want: []string{"v2"}},
 		{name: "launcher started before the switch", ps: "9 1 " + beforeSwitch + " codex " + launcher, lsof: "p9\nftxt\nn" + release("v2"), want: []string{"v2"}},
 		{name: "script launcher known by its native child", ps: "9 1 " + beforeSwitch + " node node " + launcher + "\n10 9 " + beforeSwitch + " codex codex", lsof: "p9\nn/usr/bin/node\np10\nn" + release("v2"), want: []string{"v2"}},
 		{name: "a child started after the switch proves nothing", ps: "9 1 " + beforeSwitch + " node node " + launcher + "\n10 9 " + afterSwitch + " codex codex", lsof: "p9\nn/usr/bin/node\np10\nn" + release("v2"), unknown: true},
@@ -112,6 +113,11 @@ func TestManagedReleasesRunningIdentifiesTheRealRelease(t *testing.T) {
 		{name: "terminal host with an unidentified child", ps: "9 1 " + beforeSwitch + " ao /app/ao pty-host " + launcher + "\n10 9 " + beforeSwitch + " node node", lsof: "p9\nn/app/ao\np10\nn/usr/bin/node", unknown: true},
 		{name: "agent whose prompt names a host", ps: "9 1 " + beforeSwitch + " node node " + launcher + " ao pty-host", lsof: "p9\nn/usr/bin/node", unknown: true},
 		{name: "unreadable renamed agent", ps: "9 1 " + beforeSwitch + " codex codex", unknown: true},
+		{name: "exited agent not yet reaped", ps: "9 1 " + exited + " codex [codex] <defunct>"},
+		{name: "exited child of a known agent", ps: "9 1 " + beforeSwitch + " codex " + launcher + "\n10 9 " + exited + " sh [sh] <defunct>", lsof: "p9\nn" + release("v2"), want: []string{"v2"}},
+		{name: "unreadable child of a known agent", ps: "9 1 " + beforeSwitch + " codex " + launcher + "\n10 9 " + beforeSwitch + " ssh-agent ssh-agent -D", lsof: "p9\nn" + release("v2"), want: []string{"v2"}},
+		{name: "another user's agent", ps: "9 1 " + otherUser + " codex codex"},
+		{name: "another user's process on the shared launcher", ps: "9 1 " + otherUser + " node node " + launcher + "\n10 9 " + beforeSwitch + " codex codex", lsof: "p10\nn" + release("v2"), unknown: true},
 		{name: "unreadable launcher process", ps: "9 1 " + beforeSwitch + " codex " + launcher, unknown: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -192,6 +198,24 @@ func TestManagedReleasesRunningReadsARealProcess(t *testing.T) {
 	running, known := s.managedReleasesRunning(t.Context(), snapshot, TargetCodex, managedRecord{CLI: "codex"}, time.Now(), []string{"v1", "v2"})
 	if !known || !running["v1"] || running["v2"] {
 		t.Fatalf("running=%v known=%v; want only v1", running, known)
+	}
+	if runtime.GOOS != "linux" {
+		return
+	}
+	script := exec.Command(self, "-test.run=^TestSleepUntilKilled$", launcher) //nolint:gosec // this test binary stands in for a script runtime
+	script.Env = agent.Env
+	if err := script.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = script.Process.Kill()
+		_ = script.Wait()
+	})
+	if snapshot, err = s.snapshotManagedProcesses(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if running, known := s.managedReleasesRunning(t.Context(), snapshot, TargetCodex, managedRecord{CLI: "codex"}, time.Now().Add(-time.Hour), []string{"v1", "v2"}); known {
+		t.Fatalf("running=%v; a script whose release is unreadable was trusted for looking new", running)
 	}
 }
 
@@ -317,7 +341,7 @@ func TestBrewCleanupRetainsMutableScriptLauncher(t *testing.T) {
 			text = "/opt/homebrew/Cellar/kimi-code\n"
 		}
 		if len(argv) > 0 && argv[0] == "ps" && !strings.HasPrefix(text, "1 ") {
-			text = "123 1 01:00 " + text
+			text = "123 1 0 S 01:00 " + text
 		}
 		_, err := io.WriteString(out, text)
 		return err

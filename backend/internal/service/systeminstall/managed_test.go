@@ -132,7 +132,7 @@ func newManagedCodexFixture(t *testing.T, sessions []domain.SessionRecord) *mana
 	})
 	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, stdout, _ io.Writer) error {
 		if len(argv) > 0 && argv[0] == "ps" {
-			_, err := io.WriteString(stdout, "1 0 01:00 /usr/local/bin/ao /usr/local/bin/ao\n")
+			_, err := io.WriteString(stdout, "1 0 0 S 01:00 /usr/local/bin/ao /usr/local/bin/ao\n")
 			return err
 		}
 		if len(argv) == 2 && argv[1] == "--version" {
@@ -688,7 +688,7 @@ func TestReviewerKeepsOnlyTheReleaseItRuns(t *testing.T) {
 	versions := filepath.Join(f.root, "codex", "versions")
 	executable := ""
 	f.s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
-		text := "9 1 2-00:00:00 codex " + filepath.Join(f.root, "bin", "codex") + " app-server\n"
+		text := "9 1 0 S 2-00:00:00 codex " + filepath.Join(f.root, "bin", "codex") + " app-server\n"
 		if argv[0] == "lsof" {
 			text = executable
 		}
@@ -714,6 +714,26 @@ func TestReviewerKeepsOnlyTheReleaseItRuns(t *testing.T) {
 	f.s.RemoveUnusedManagedReleases(t.Context())
 	if got := installed(); !slices.Equal(got, []string{"v2", "v3"}) {
 		t.Fatalf("releases = %v; want the reviewer's v2 and current v3", got)
+	}
+}
+
+func TestScriptAgentReviewerKeepsEveryRelease(t *testing.T) {
+	f := newManagedCodexFixture(t, nil)
+	f.update(t, "1.1.0")
+	f.update(t, "1.2.0")
+	if err := os.Rename(filepath.Join(f.root, "codex"), filepath.Join(f.root, string(TargetCopilot))); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(f.root, string(TargetCopilot), "versions", "v1")
+	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{{SessionID: "worker-1", Harness: domain.ReviewerHarness(TargetCopilot), HandleID: "pane-1"}}}
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("deleted a release a script agent's reviewer could run: %v", err)
+	}
+	f.s.reviewers = nil
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("the unused release was kept once no reviewer ran: %v", err)
 	}
 }
 
