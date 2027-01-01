@@ -6,10 +6,12 @@ import { CLOUD_CHAT_NEWEST, cloudChatHistoryPartial } from "../lib/cloud-chat-hi
 import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, cloudPreviewPage, missesPrompts } from "../lib/cloud-message-preview";
 import type { CloudCpOrganization, CloudCpSession } from "../lib/cloud-cp/types";
 import { clientForSessionHost } from "../lib/host-clients";
+import { listedSessions } from "../lib/listed-session";
 import type { WorkspaceSummary } from "../types/workspace";
 import { cloudOrgQueryKey } from "./useCloudOrg";
 import { useCloudCp } from "./useCloudCp";
 import { toSnapshot } from "./useConversation";
+import { machineIdQueryOptions } from "./useHostMove";
 import { useOrchestratorMode } from "./useOrchestratorMode";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
@@ -75,14 +77,14 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
  * read them for: another account's lists can still be cached. A shared bot's own organization is not that account's.
  */
 function sessionTitleOf(queryClient: QueryClient, hostId: string | undefined, cloud?: { baseUrl: string; userId: string }): SessionTitleOf {
-	return ({ projectId, sessionId }) => {
+	return (target) => {
 		const workspaces = cloud
 			? queryClient.getQueryData<WorkspaceSummary[]>([...sharedCloudWorkspacesQueryKey, cloud.baseUrl, cloud.userId])
 			: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId));
-		const listed = workspaces?.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId);
+		const listed = listedSessions(target, workspaces ?? [], queryClient.getQueryData(machineIdQueryOptions.queryKey))[0]?.session;
 		if (listed || !cloud) return listed?.title;
 		const org = queryClient.getQueryData<CloudCpOrganization>([...cloudOrgQueryKey, cloud.baseUrl, cloud.userId]);
-		return queryClient.getQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, cloud.baseUrl, org?.id ?? ""])?.find((session) => session.id === sessionId)?.displayName;
+		return queryClient.getQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, cloud.baseUrl, org?.id ?? ""])?.find((session) => session.id === target.sessionId)?.displayName;
 	};
 }
 

@@ -116,11 +116,11 @@ export function ComposerChip({ kind, value, label, text, mark, className, ...pro
  * A sent session link's chip face: its agent's logo (a bot's mascot) once a
  * session list has it, Orchestrator's mascot until then, and its words, or the session's name for a bare link.
  */
-export function LinkedSessionChipFace({ href, label, sourceHostId, sourceKind }: { href: string; label: string; sourceHostId?: string; sourceKind?: "cloud" }) {
+export function LinkedSessionChipFace({ href, label, bare, sourceHostId, sourceKind }: { href: string; label: string; bare: boolean; sourceHostId?: string; sourceKind?: "cloud" }) {
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
 	return (
 		<LinkedSession href={href} workspaces={source.workspaces} ready={source.ready}>
-			{({ title, mark }) => <ComposerChipFace kind="session" value={href} label={label === href ? title || label : label} text={label} mark={mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />} />}
+			{({ title, mark }) => <ComposerChipFace kind="session" value={href} label={bare ? title || label : label} text={label} mark={mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />} />}
 		</LinkedSession>
 	);
 }

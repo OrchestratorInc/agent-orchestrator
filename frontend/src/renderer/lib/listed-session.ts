@@ -14,7 +14,8 @@ export function workspacePlace(workspace: Pick<WorkspaceSummary, "kind" | "hostI
 	return workspace.kind === CLOUD_PROJECT_KIND ? CLOUD_LINK_HOST : workspace.hostId ?? LOCAL_HOST;
 }
 
-function listedSessions(target: SessionLinkTarget, workspaces: readonly WorkspaceSummary[], machineId?: string): ListedSession[] {
+/** The sessions a link names in `workspaces`, only from the machine or Cloud when it names one. */
+export function listedSessions(target: SessionLinkTarget, workspaces: readonly WorkspaceSummary[], machineId?: string): ListedSession[] {
 	const place = target.hostId && target.hostId === machineId ? LOCAL_HOST : target.hostId;
 	return workspaces.flatMap((workspace) => {
 		if (workspace.id !== target.projectId || (place && workspacePlace(workspace) !== place)) return [];

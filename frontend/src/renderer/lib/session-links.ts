@@ -79,12 +79,22 @@ export function isWebSessionLink(value: string): boolean {
 	return value.startsWith(WEB_SESSION_LINK_PREFIX);
 }
 
+/** The in-app route of a session's web link: plain for a session in `workspaces`, else naming the machine or Cloud the link names. */
 export function sessionLinkForWebLink(value: string, workspaces: Array<{ id: string; sessions: Array<{ id: string; url?: string }> }>): string | undefined {
 	for (const workspace of workspaces) {
 		const session = workspace.sessions.find((entry) => entry.url === value);
 		if (session) return sessionLink(workspace.id, session.id);
 	}
-	return undefined;
+	const target = parseWebSessionLink(value);
+	return target && sessionLink(target.projectId, target.sessionId, target.hostId);
+}
+
+function parseWebSessionLink(value: string): SessionLinkTarget | undefined {
+	if (!isWebSessionLink(value) || !URL.canParse(value)) return undefined;
+	const { origin, pathname, searchParams } = new URL(value);
+	const hostId = searchParams.get("host")?.trim();
+	const path = `${origin}${pathname}`;
+	return hostId && isWebSessionLink(path) ? parseSessionLink(`${SESSION_LINK_PREFIX}${path.slice(WEB_SESSION_LINK_PREFIX.length)}?host=${encodeURIComponent(hostId)}`) : undefined;
 }
 
 /** The canonical artifact route for a slash-separated path inside a session's artifact directory. */
@@ -246,7 +256,7 @@ export function findSessionLinks(text: string): Array<{ start: number; end: numb
 }
 
 // A bare session link in raw Markdown, where emphasis, quotes, brackets and table bars can follow it.
-const MARKDOWN_SESSION_LINK = /ao:\/\/sessions\/[^\s<>()[\]{}*`'"|“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…]+/g;
+const MARKDOWN_SESSION_LINK = /(?:ao:\/\/sessions|https:\/\/orchestrator\.inc\/open\/session)\/[^\s<>()[\]{}*`'"|“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…]+/g;
 const PRIVATE_USE = /[\ue000-\uf8ff]/;
 
 /**
@@ -261,7 +271,7 @@ export function markSessionLinks(markdown: string, titleOf: (target: SessionLink
 	let cursor = 0;
 	for (const match of markdown.matchAll(MARKDOWN_SESSION_LINK)) {
 		const link = match[0].replace(/[_~.,;:!?]+$/, "");
-		const target = markdown.slice(0, match.index).endsWith("](") ? undefined : parseSessionLink(link);
+		const target = markdown.slice(0, match.index).endsWith("](") ? undefined : parseSessionLink(link) ?? parseWebSessionLink(link);
 		const title = target && titleOf(target)?.trim();
 		if (!title) continue;
 		const end = match.index + link.length;
