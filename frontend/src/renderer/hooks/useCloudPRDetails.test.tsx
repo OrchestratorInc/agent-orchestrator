@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { CloudCpError, type CloudCpPullRequestDetails, type CloudCpPullRequestSummary } from "../lib/cloud-cp";
+import { prCanMerge, prMergeRoute } from "../lib/pr-display";
 import type { WorkspaceSession } from "../types/workspace";
 import { mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "./useCloudPRDetails";
 import { usePRCommentWrites } from "./usePRCommentWrites";
@@ -49,14 +50,28 @@ async function retryDetails(result: { current: ReturnType<typeof useCloudPRDetai
 }
 
 describe("useCloudPRDetails", () => {
-	it.each(["reviews", "checks"] as const)("keeps the last verified %s time across an unavailable read", async (section) => {
+	it.each(["merged", "closed"] as const)("does not reopen a %s PR when Retry omits the summary", async (state) => {
+		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce({
+			...details, summary: { ...live, state }, unavailableSections: ["threads"],
+		});
+		const { result } = renderHook(() => useCloudPRDetails(pr, cloudSession), { wrapper });
+		await waitFor(() => expect(result.current.pr?.state).toBe(state));
+		await retryDetails(result, { ...details, detailsObservedAt: "2026-12-01T00:00:02Z" });
+		expect(result.current.pr?.state).toBe(state);
+		expect(prCanMerge(result.current.pr!)).toBe(false);
+	});
+
+	it.each([
+		["reviews", "abc", 2], ["checks", "abc", 2],
+		["reviews", "def", 3], ["checks", "def", 3],
+	] as const)("rejects stale %s after a partial read on head %s", async (section, headSha, earliest) => {
 		const response = (second: number, sectionSecond: number, unavailableSections: string[]): CloudCpPullRequestDetails => {
 			const at = `2026-12-01T00:00:0${second}Z`;
 			const sectionAt = `2026-12-01T00:00:0${sectionSecond}Z`;
 			return {
 				...details, detailsObservedAt: at, unavailableSections,
 				summary: {
-					...live, observedAt: at, updatedAt: at,
+					...live, headSha: second === 2 ? live.headSha : headSha, observedAt: at, updatedAt: at,
 					review: { ...live.review, decision: second === 2 ? "changes_requested" : "approved" },
 					ciObservedAt: section === "checks" ? sectionAt : at,
 					reviewObservedAt: section === "reviews" ? sectionAt : at,
@@ -69,17 +84,17 @@ describe("useCloudPRDetails", () => {
 		const { result } = renderHook(() => useCloudPRDetails(pr, cloudSession), { wrapper });
 		await waitFor(() => expect(result.current.pr?.detailsObservedAt).toBe(first.detailsObservedAt));
 		await retryDetails(result, partial);
-		expect(result.current.pr?.detailsObservedAt).toBe(partial.detailsObservedAt);
-		await retryDetails(result, response(4, 1, []));
+		expect(result.current.pr).toMatchObject({ headSha, detailsObservedAt: partial.detailsObservedAt });
+		await retryDetails(result, response(4, earliest - 1, []));
 		expect(result.current.pr).toMatchObject({
 			detailsObservedAt: partial.detailsObservedAt, unavailableSections: [section], mergeability: { state: "unknown" },
 		});
-		await retryDetails(result, response(4, 2, []));
+		await retryDetails(result, response(4, earliest, []));
 		expect(result.current.pr?.mergeability.state).toBe("mergeable");
 	});
 
 	it.each(["none", "github"] as const)("keeps the %s merge restriction when a failure precedes a response without permissions", async (via) => {
-		const mergeAccess = { permission: "unknown", via } as const;
+		const mergeAccess = { permission: via === "github" ? "write" : "read", via } as const;
 		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce({
 			...details, summary: { ...live, mergeAccess }, unavailableSections: ["threads"],
 		});
@@ -90,6 +105,7 @@ describe("useCloudPRDetails", () => {
 		await retryDetails(result, { ...details, summary: live, detailsObservedAt: "2026-12-01T00:00:02Z" });
 		expect(result.current.pr?.description).toBe(details.description);
 		expect(result.current.pr?.mergeAccess).toEqual(mergeAccess);
+		expect(prMergeRoute(result.current.pr!)).toBe(via === "github" ? "github" : "maintainer");
 	});
 
 	it("gives the PR the details the control plane read, in local AO's fields", async () => {

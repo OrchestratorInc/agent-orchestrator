@@ -7802,9 +7802,12 @@ describe("SessionInspector Cloud reviews", () => {
       pullRequests: [listedCloudPR({ ...listed, url: listed.htmlUrl!, repository: listed.repo })],
     });
     const pending = Promise.withResolvers<never>();
-    cloudCpMock.getPullRequestDetails.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
+    const complete = {
       detailsObservedAt: "2026-06-15T12:01:00Z", checks: [], threads: [], conversation: [], commits: [], requestedReviewers: [], labels: [],
-    });
+    };
+    cloudCpMock.getPullRequestDetails.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
+      ...complete, unavailableSections: ["threads"], requestedReviewers: [{ login: "sam" }],
+    }).mockResolvedValueOnce({ ...complete, detailsObservedAt: "2026-06-15T12:02:00Z" });
     renderWithQuery(
       <SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />,
       undefined,
@@ -7823,8 +7826,14 @@ describe("SessionInspector Cloud reviews", () => {
     expect(block.getByText("Open on GitHub")).toBeInTheDocument();
     expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledTimes(1);
     await userEvent.click(block.getByRole("button", { name: "Retry" }));
-    expect(await block.findByText(/No comments yet/)).toBeInTheDocument();
+    expect(await block.findByRole("button", { name: "Reviewers" })).toBeVisible();
+    expect(block.queryByText(/No comments yet/)).not.toBeInTheDocument();
+    expect(block.getByRole("alert")).toHaveTextContent("Some PR details are unavailable (Review threads).");
     expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledTimes(2);
+    await userEvent.click(block.getByRole("button", { name: "Retry" }));
+    expect(await block.findByText(/No comments yet/)).toBeInTheDocument();
+    expect(block.queryByRole("alert")).not.toBeInTheDocument();
+    expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledTimes(3);
   });
   beforeEach(() => {
     cloudCpMockState.enabled = true;

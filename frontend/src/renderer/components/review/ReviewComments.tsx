@@ -269,7 +269,7 @@ function ReviewPRBlockView({
 	);
 	// The PR's threads could not be read: say so above whatever the summary already gave,
 	// which stays while Retry runs.
-	const detailsFailedRow = !block.provider && cloudRead ? (
+	const detailsFailedRow = cloudRead ? (
 		cloudRead.recovery ? (
 			<div className="px-3"><CloudDetailsNotice pr={cloudRead.pr} read={cloudRead.recovery} /></div>
 		) : <p className={cn(inspectorEmptyClass, "m-0 px-3 py-2")} role="status">{t("inspector.loadingReviews")}</p>

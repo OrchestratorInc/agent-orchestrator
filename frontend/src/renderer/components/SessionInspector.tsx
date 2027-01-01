@@ -3578,11 +3578,12 @@ function CloudReviewsSection({
 		if (!reads[index].enabled) return [];
 		const read = query.data;
 		const merged = read?.details && mergeCloudPRDetails(pr, read.details, read.accepted?.restriction);
-		if (merged?.detailsObservedAt) return [merged];
-		cloudDetails.set(canonicalPRUrl(pr.url) ?? pr.url, {
-			pr, recovery: read || query.isError ? cloudPRDetailsRecovery(reads[index].enabled, query) : undefined,
-		});
-		return [];
+		if (!merged?.detailsObservedAt || merged.unavailableSections?.length) {
+			cloudDetails.set(canonicalPRUrl(pr.url) ?? pr.url, {
+				pr: merged ?? pr, recovery: read || query.isError ? cloudPRDetailsRecovery(reads[index].enabled, query) : undefined,
+			});
+		}
+		return merged?.detailsObservedAt ? [merged] : [];
 	});
 	const cloudSession = {
 		...session,

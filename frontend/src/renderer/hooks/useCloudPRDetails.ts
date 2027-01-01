@@ -135,7 +135,8 @@ export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) 
 					const details = await client.getPullRequestDetails(orgId!, session!.id, pr!.number, pr!.url);
 					const next = mergeCloudPRDetails(pr!, details, accepted?.restriction);
 					if (next === pr) return { accepted };
-					if (accepted && (!currentDetails(accepted, details) || (!details.summary && accepted.headSha !== next.headSha))) {
+					const conflictsWithAccepted = !details.summary && accepted && (accepted.headSha !== next.headSha || accepted.state !== next.state);
+					if (conflictsWithAccepted || (accepted && !currentDetails(accepted, details))) {
 						return previous?.details?.unavailableSections?.length ? previous : { accepted };
 					}
 					const { headSha, state, updatedAt, observedAt, detailsObservedAt } = next;
@@ -143,8 +144,9 @@ export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) 
 					const sectionTime = (section: "reviews" | "checks") => {
 						const field = section === "reviews" ? "reviewObservedAt" : "ciObservedAt";
 						const prior = baseline[field] || baseline.observedAt || baseline.updatedAt;
+						if (details.unavailableSections?.includes(section)) return headSha === baseline.headSha ? prior : observedAt || updatedAt;
 						const incoming = next[field] || observedAt || updatedAt;
-						return details.unavailableSections?.includes(section) || Date.parse(prior) > Date.parse(incoming) ? prior : incoming;
+						return Date.parse(prior) > Date.parse(incoming) ? prior : incoming;
 					};
 					const restriction = prMergeRoute(next) === "ao" ? undefined : next.mergeAccess;
 					return {
