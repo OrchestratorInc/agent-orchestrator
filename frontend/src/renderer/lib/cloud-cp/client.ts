@@ -726,7 +726,7 @@ export interface CloudCpClient {
 		sessionId: string,
 		body: CloudCpSendMessageRequest,
 		/** quotesOthers: the text is not the sender's own, such as a pull request's comment. */
-		options?: CloudCpMutationOptions & { quotesOthers?: boolean },
+		options?: CloudCpMutationOptions & { quotesOthers?: boolean; keepQuestionsOpen?: boolean },
 	): Promise<CloudCpSendMessageResponse>;
 	sendSessionReviewToWorker(
 		orgId: string,
@@ -1645,7 +1645,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 
 		sendSessionMessage: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages${o?.quotesOthers ? "?quotesOthers=true" : ""}`, {
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages`, {
+				query: { quotesOthers: o?.quotesOthers ? "true" : undefined, keepQuestionsOpen: o?.keepQuestionsOpen ? "true" : undefined },
 				body,
 				headers: userTimezoneHeaders(),
 				signal: o?.signal,
