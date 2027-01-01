@@ -108,9 +108,12 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		_ = json.Unmarshal(event.Payload, &p)
 		t.Kind, t.Ref = domain.WakeTriggerRoutine, string(p.SessionID)
 		t.Routines = []string{routineName(p.Name)}
-		if p.Reason == domain.RoutineWorkerTimedOut {
+		switch p.Reason {
+		case domain.RoutineWorkerStartFailed:
+			t.Why = text
+		case domain.RoutineWorkerTimedOut:
 			t.Why = "Routine run " + p.Name + " ran too long and is being stopped."
-		} else {
+		default:
 			t.Why = "Routine run " + p.Name + " is waiting for an approval or an answer."
 		}
 		t.Facts = append(t.Facts, t.Why)
@@ -652,6 +655,9 @@ func (f *Filter) render(ctx context.Context, event domain.OrchestratorEvent) (st
 		var p domain.RoutineWorkerPayload
 		if err := json.Unmarshal(event.Payload, &p); err != nil {
 			return "", errors.Errorf("decode routine.worker event: %w", err)
+		}
+		if p.Reason == domain.RoutineWorkerStartFailed {
+			return "Routine " + routineName(p.Name) + " failed to start. " + p.Error, nil
 		}
 		worker := fmt.Sprintf("%s (hidden routine worker %s)", p.Name, p.SessionID)
 		if p.Reason == domain.RoutineWorkerTimedOut {
