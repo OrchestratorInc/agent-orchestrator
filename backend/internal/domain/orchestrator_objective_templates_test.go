@@ -11,7 +11,7 @@ import (
 
 func TestObjectiveTemplateDefaults(t *testing.T) {
 	rules, ok := OrchestratorObjectiveTemplateRules("pr-reviewer")
-	if !ok || !OrchestratorObjectiveTemplateNeedsPRWatch("pr-reviewer") || !strings.Contains(rules, "Watch only") || !strings.Contains(rules, `"addressed"`) {
+	if !ok || !OrchestratorObjectiveTemplateNeedsPRWatch("pr-reviewer") {
 		t.Fatalf("PR Reviewer rules = %q", rules)
 	}
 	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Review my PRs"}}
@@ -49,7 +49,7 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 			t.Errorf("%s does not come set up", id)
 			continue
 		}
-		for _, want := range []string{"--limit 1000", "5 or fewer PRs", "more than 5", "tell the user how many", "Watch "} {
+		for _, want := range []string{"--limit 1000", "5 or fewer PRs", "more than 5", "tell the user how many", "Watch another PR only when the user asks"} {
 			if !strings.Contains(rules, want) {
 				t.Errorf("%s rules are missing %q", id, want)
 			}
@@ -57,8 +57,8 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 		if id != "pr-reviewer" && !strings.Contains(rules, "--repo <name>") {
 			t.Errorf("%s does not scope its search before the limit", id)
 		}
-		if id != "pr-reviewer" && !strings.Contains(rules, "set the watch again") && !strings.Contains(rules, "Set no watch on a PR your workers are fixing") {
-			t.Errorf("%s says neither to set its watch again nor to leave its workers' PRs alone", id)
+		if strings.Contains(rules, "watch limit") || strings.Contains(rules, "watch again") {
+			t.Errorf("%s has the orchestrator count or renew its watches", id)
 		}
 		cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Do " + id}}
 		cfg.SeedObjectiveRoutines(id, time.Now())
@@ -69,10 +69,7 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 			t.Errorf("%s routines = %+v", id, cfg.Routines)
 		}
 	}
-	if rules, _ := OrchestratorObjectiveTemplateRules("ios-engineer"); !strings.Contains(rules, "Watch each other PR your morning check picked out") {
-		t.Error("ios-engineer no longer watches the PRs no worker is on")
-	}
-	for id, promise := range map[string]string{"cost-cutter": "only after the user agrees to that exact item", "metric-optimizer": "one change at a time", "qa-engineer": "latest commit", "ios-engineer": "Set no watch on a PR your workers are fixing"} {
+	for id, promise := range map[string]string{"cost-cutter": "only after the user agrees to that exact item", "metric-optimizer": "one change at a time", "qa-engineer": "latest commit"} {
 		if rules, _ := OrchestratorObjectiveTemplateRules(id); !strings.Contains(strings.ToLower(rules), strings.ToLower(promise)) {
 			t.Errorf("%s rules lost %q", id, promise)
 		}

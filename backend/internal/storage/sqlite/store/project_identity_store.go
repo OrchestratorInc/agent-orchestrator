@@ -235,7 +235,7 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 		if err == nil && updated && identity.Color == "" {
 			err = saveDefaultColors(ctx, q)
 		}
-		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch && before.PRWatchLimit == identity.PRWatchLimit) {
+		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch) {
 			return err
 		}
 		_, err = q.BumpProjectIdentityRevision(ctx, domain.ProjectID(id))

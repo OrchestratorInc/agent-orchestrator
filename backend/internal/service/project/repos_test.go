@@ -766,30 +766,17 @@ func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
 	}
 }
 
-func TestPRWatchLimitIsSetOnAskAndResetWithTheObjective(t *testing.T) {
+func TestAPRWatchLimitFromAnOlderClientIsIgnored(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)
 	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web"), Name: ptr("Web")}); err != nil {
 		t.Fatal(err)
 	}
-	limit := func(n int) *int { return &n }
-	if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{PRWatchLimit: limit(10)}); err == nil {
-		t.Fatal("a limit was set without an objective")
-	}
-	p, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Test my PRs."), PRWatch: boolPtr(true)})
-	if err != nil || p.Identity.PRWatchLimit != domain.DefaultPRWatchLimit {
-		t.Fatalf("default limit = %+v, %v", p.Identity, err)
-	}
-	for _, bad := range []int{0, -1, domain.MaxWatchedPRs + 1} {
-		if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{PRWatchLimit: limit(bad)}); err == nil {
-			t.Fatalf("limit %d was accepted", bad)
+	for _, limit := range []int{-1, 12, 51} {
+		p, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Test my PRs."), PRWatch: new(true), PRWatchLimit: &limit})
+		if err != nil || !p.Identity.PRWatch || p.Identity.PRWatchLimit != 0 {
+			t.Fatalf("limit %d: %+v, %v", limit, p.Identity, err)
 		}
-	}
-	if p, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{PRWatchLimit: limit(domain.MaxWatchedPRs)}); err != nil || p.Identity.PRWatchLimit != domain.MaxWatchedPRs {
-		t.Fatalf("raised limit = %+v, %v", p.Identity, err)
-	}
-	if p, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Review PRs."), PRWatch: boolPtr(true)}); err != nil || p.Identity.PRWatchLimit != domain.DefaultPRWatchLimit {
-		t.Fatalf("a new objective should start from the default limit: %+v, %v", p.Identity, err)
 	}
 }
 

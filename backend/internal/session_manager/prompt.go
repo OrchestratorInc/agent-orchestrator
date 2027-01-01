@@ -61,8 +61,6 @@ type systemPromptConfig struct {
 	// ObjectiveRules is how a V2 orchestrator works toward it; stale ones were written for an earlier objective.
 	ObjectiveRules string
 	PRWatch        bool
-	// PRWatchLimit is how many different PRs it may watch at once.
-	PRWatchLimit int
 	// BackgroundCI says PR event watches are on for this machine.
 	BackgroundCI bool
 	// TimeZone is the user's IANA zone name; empty omits the section.

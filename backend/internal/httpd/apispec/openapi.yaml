@@ -37481,6 +37481,8 @@ components:
         prWatch:
           type: boolean
         prWatchLimit:
+          deprecated: true
+          description: Deprecated and never set. Any number of PRs can be watched.
           type: integer
         setUp:
           type: boolean
@@ -41955,6 +41957,8 @@ components:
           - "null"
           - boolean
         prWatchLimit:
+          deprecated: true
+          description: Deprecated and ignored. Any number of PRs can be watched.
           type:
           - "null"
           - integer

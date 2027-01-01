@@ -562,6 +562,6 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 func setObjective(cfg *systemPromptConfig, project domain.ProjectRecord, file string) {
 	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Objective) != "" {
 		cfg.Objective, cfg.ObjectiveFile = identity.Objective, file
-		cfg.ObjectiveRules, cfg.PRWatch, cfg.PRWatchLimit = identity.ObjectiveRules, identity.PRWatch, identity.PRWatchMax()
+		cfg.ObjectiveRules, cfg.PRWatch = identity.ObjectiveRules, identity.PRWatch
 	}
 }

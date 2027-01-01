@@ -60,27 +60,22 @@ ao orchestrator set-config <id> [flags]
 ### ao orchestrator set-objective-rules
 
 Replace the rules an orchestrator follows for its objective, and attach or
-remove its PR watch tool. Attach PR watch only when the objective has you come
-back to the same pull requests, or the user asks you to watch one. Turning off
-PR Watch cancels all open PR watches for this orchestrator, including those
-that matched but haven't delivered a follow-up yet.
+remove its PR watch tool. Attach PR watch when the user asks you to follow a
+pull request; PRs your workers open are followed without it. Enabling the tool
+creates no watches: use `ao follow-up watch --requested-by user --pr` for each
+PR the user names. Turning it off cancels the PR watches you set for yourself;
+those the user asked for stay until you cancel them.
 
-Enabling the tool creates no watches.
-Record which PRs qualify, the trigger and the next action in the rules, then
-use `ao follow-up watch --requested-by <who> --pr` for each qualifying PR. Add a daily 9 am brief
-only when the objective needs it. Turning it off preserves user-created routines. Pass the whole
+Add a daily 9 am brief only when the objective needs it. Turning it off
+preserves user-created routines. Pass the whole
 text; an empty string clears them, and the orchestrator then writes its own.
 These are separate from `--orchestrator-rules`, which are the user's and win
 where they differ. The objective itself is changed only by the user, in the
 orchestrator's settings.
 
 ```
-ao orchestrator set-objective-rules <id> [--rules "<text>"] [--pr-watch on|off] [--pr-watch-limit <n>|all] [--morning-brief on|off] [--json]
+ao orchestrator set-objective-rules <id> [--rules "<text>"] [--pr-watch on|off] [--morning-brief on|off] [--json]
 ```
-
-`--pr-watch-limit` is how many different PRs the orchestrator may watch at once,
-5 by default and at most 50 (`all`). Raise it only when the user asks you to
-watch more or all of their PRs; a new objective starts again at 5.
 
 ---
 

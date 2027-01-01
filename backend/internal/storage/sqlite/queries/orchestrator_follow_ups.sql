@@ -81,24 +81,29 @@ SET attempts = attempts + 1
 WHERE id = sqlc.arg(id);
 
 -- name: ListOpenOrchestratorPRWatches :many
--- The watches to look at: not matched yet, in orchestrators that are not archived and still have PR Watch. A needs_user
--- watch does not need PR Watch: Orchestrator sets it on workers' PRs, and it outlives the worker.
+-- The watches to look at: not matched yet, in orchestrators that are not archived.
 SELECT f.* FROM orchestrator_follow_ups AS f
 JOIN projects AS p ON p.id = f.project_id
 WHERE f.status = 'open' AND f.target_kind = 'pr' AND f.due_at IS NULL AND p.archived_at IS NULL
-  AND (f.match_event = 'needs_user' OR json_extract(NULLIF(p.config, ''), '$.identity.prWatch') = 1)
 ORDER BY f.created_at, f.id;
 
--- name: ListAllOpenOrchestratorPRWatches :many
--- Every open PR watch, matched or not and in any project, for the PR watch limits.
+-- name: ListOpenOrchestratorPRWatchesByProject :many
+-- A project's open PR watches, matched or not, to refuse a second one for the same event.
 SELECT * FROM orchestrator_follow_ups
-WHERE status = 'open' AND target_kind = 'pr'
+WHERE project_id = sqlc.arg(project_id) AND status = 'open' AND target_kind = 'pr'
 ORDER BY created_at, id;
 
+-- name: RearmOrchestratorPRWatch :execrows
+UPDATE orchestrator_follow_ups
+SET due_at = NULL, outcome = '', attempts = attempts + 1
+WHERE id = sqlc.arg(id) AND status = 'open' AND target_kind = 'pr';
+
 -- name: CancelOpenOrchestratorPRWatchesByProject :execrows
+-- The watches an orchestrator set for itself. Those the user asked for stay, and so do the ones on its workers' PRs.
 UPDATE orchestrator_follow_ups
 SET status = 'canceled', closed_at = sqlc.arg(closed_at)
-WHERE project_id = sqlc.arg(project_id) AND status = 'open' AND target_kind = 'pr';
+WHERE project_id = sqlc.arg(project_id) AND status = 'open' AND target_kind = 'pr' AND requested_by = 'orchestrator'
+  AND NOT (match_event = 'needs_user' AND COALESCE(json_extract(NULLIF(pr_seen, ''), '$.needs.worked'), 0));
 
 -- name: SetOrchestratorPRWatchSeen :exec
 UPDATE orchestrator_follow_ups

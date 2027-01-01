@@ -49,7 +49,7 @@ var builtInV2PromptHash = sync.OnceValue(func() string {
 func objectiveV2Prompt(cfg systemPromptConfig) string {
 	return orchestratorv2.ObjectiveSection(orchestratorv2.ObjectiveInput{
 		ID: cfg.Project.ID, Objective: cfg.Objective, File: cfg.ObjectiveFile,
-		Rules: cfg.ObjectiveRules, PRWatch: cfg.PRWatch, PRWatchLimit: cfg.PRWatchLimit,
+		Rules: cfg.ObjectiveRules, PRWatch: cfg.PRWatch,
 	})
 }
 
