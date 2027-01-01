@@ -14,7 +14,7 @@ const ROUTE_WORDS = new Set([
 	"compact", "composer-draft", "config-options", "connect", "connectors", "conversation", "decline", "delegate", "dequeue", "details",
 	"device", "devices", "diffs", "dirs", "edit", "endpoints", "ensure-chat", "exit-agent", "file", "files", "finish",
 	"fork", "fork-options", "fs", "github-availability", "github-owners", "history", "identity", "imports", "initialize",
-	"inputs", "interface-transition", "interrupt", "kill", "live", "manifest", "mcp", "merge", "messages", "models",
+	"inputs", "instructions", "interface-transition", "interrupt", "kill", "live", "manifest", "mcp", "merge", "messages", "models",
 	"notice-acknowledgement", "notifications", "open", "orchestrator", "orchestrator-notifications", "orchestrators",
 	"pairings", "part-hashes", "paths", "pause", "permission-modes", "pin", "pr", "prepare", "prepare-git", "preview", "prewarm",
 	"projects", "proposals", "provider-switch", "prs", "push", "quality", "read", "read-all", "refresh", "released",

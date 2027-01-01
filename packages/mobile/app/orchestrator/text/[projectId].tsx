@@ -1,0 +1,64 @@
+import { Stack, useLocalSearchParams } from "expo-router";
+import { useEffect, useState } from "react";
+import { StyleSheet, View } from "react-native";
+import { AoError } from "../../../../shared/telemetry/ao-error";
+import { userFacingError } from "../../../lib/connectionError";
+import { LoadingState } from "../../../lib/LoadingState";
+import { ORCHESTRATOR_TEXT, OrchestratorTextEditor } from "../../../lib/orchestrator/OrchestratorTextEditor";
+import { dropTextHandoff, textHandoff, type OrchestratorTextField } from "../../../lib/orchestrator/textHandoff";
+import { useOrchestratorTarget } from "../../../lib/orchestrator/useOrchestratorTarget";
+import { EmptyState } from "../../../lib/ui";
+
+export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
+
+/** An orchestrator's objective or the user's instructions, full screen. */
+export default function OrchestratorTextScreen() {
+	const { projectId, hostId, field: named, handoffKey } = useLocalSearchParams<{ projectId: string; hostId: string; field?: string; handoffKey?: string }>();
+	const field: OrchestratorTextField = named === "instructions" ? "instructions" : "objective";
+	const { backend, presentation, readOnly, refresh } = useOrchestratorTarget(projectId, hostId);
+	const [handoff] = useState(() => textHandoff(handoffKey));
+	useEffect(() => () => dropTextHandoff(handoffKey), [handoffKey]);
+	const [loaded, setLoaded] = useState(handoff?.text);
+	const [error, setError] = useState<string>();
+	const missing = loaded === undefined;
+	useEffect(() => {
+		if (!missing || !backend || !presentation) return;
+		if (field === "objective") {
+			setLoaded(presentation.objective ?? "");
+			return;
+		}
+		let current = true;
+		backend.readInstructions(projectId)
+			.then((text) => { if (current) setLoaded(text); })
+			.catch((cause) => { if (current) setError(userFacingError(cause)); });
+		return () => { current = false; };
+	}, [backend, field, missing, presentation, projectId]);
+
+	return (
+		<View style={styles.screen}>
+			<Stack.Screen options={{ title: ORCHESTRATOR_TEXT[field].title }} />
+			{error ? <EmptyState icon="unplug" title="Couldn't load instructions" message={error} />
+				: loaded === undefined ? (backend && presentation ? <View style={styles.center}><LoadingState label="Loading" /></View> : <EmptyState icon="unplug" title="This orchestrator isn't available" />)
+				: (
+					<OrchestratorTextEditor
+						field={field}
+						initial={loaded}
+						readOnly={readOnly}
+						save={async (text) => {
+							if (!backend) throw new AoError("ORCHESTRATOR_UNAVAILABLE", "This orchestrator isn't available right now. Try again once it's connected.");
+							const stored = field === "instructions"
+								? await backend.saveInstructions(projectId, text)
+								: await backend.saveIdentity(projectId, { objective: text }).then((identity) => (identity ? identity.objective ?? "" : text));
+							handoff?.onSaved(stored);
+							refresh();
+						}}
+					/>
+				)}
+		</View>
+	);
+}
+
+const styles = StyleSheet.create({
+	screen: { flex: 1 },
+	center: { flex: 1, alignItems: "center", justifyContent: "center" },
+});

@@ -8,9 +8,10 @@ import { haptics } from "../haptics";
 import { InlineHost } from "../native-host";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
-import { radius, space, type } from "../tokens";
+import { space, type } from "../tokens";
 import { InlineBanner } from "../InlineBanner";
 import type { OrchestratorBackend } from "./backend";
+import { DetailsSection } from "./DetailsSection";
 
 /** What went wrong with a routine's last run, in the desktop's words; a run that went well says nothing. */
 const WENT_WRONG: Record<string, string> = {
@@ -73,7 +74,7 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, readOnl
 	};
 	return (
 		<>
-			<Text style={styles.section}>Routines</Text>
+			<DetailsSection title="Routines">
 			{routines.map((routine) => {
 				const wrong = routine.lastResult && !routine.paused ? WENT_WRONG[routine.lastResult] : undefined;
 				return (
@@ -103,6 +104,7 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, readOnl
 					</View>
 				);
 			})}
+			</DetailsSection>
 			{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 		</>
 	);
@@ -110,8 +112,7 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, readOnl
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
-		section: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
-		row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.md, backgroundColor: t.bgSurface },
+		row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingHorizontal: space.md, paddingVertical: space.sm },
 		text: { flex: 1, minWidth: 0 },
 		name: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		quiet: { color: t.textTertiary },

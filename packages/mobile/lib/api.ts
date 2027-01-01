@@ -229,6 +229,7 @@ export type ProjectDetail = ProjectInfo & {
 	config?: {
 		agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
 		worker?: { agent?: string; agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string } };
+		orchestratorRules?: string;
 		reviewers?: { harness?: string; agentConfig?: { model?: string; mode?: string; effort?: string } }[];
 	};
 	/** The repos a workspace project's agents work in. */
@@ -2468,6 +2469,23 @@ export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: stri
 	}
 	const answer = await res.json().catch(() => undefined) as { project?: { identity?: unknown } } | undefined;
 	return parseOrchestratorIdentity(answer?.project?.identity);
+}
+
+/** What the user told an orchestrator to always do or avoid. */
+export async function getOrchestratorInstructions(cfg: ServerConfig, projectId: string): Promise<string> {
+	return (await getProject(cfg, projectId)).config?.orchestratorRules ?? "";
+}
+
+/** Resolves to the instructions as stored. */
+export async function setOrchestratorInstructions(cfg: ServerConfig, projectId: string, instructions: string): Promise<string> {
+	try {
+		const res = await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/instructions`, { method: "PATCH", body: JSON.stringify({ orchestratorRules: instructions }) });
+		const { project } = (await res.json()) as { project?: ProjectDetail };
+		return project ? project.config?.orchestratorRules ?? "" : instructions;
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.code === "ROUTE_NOT_FOUND") throw new AoError("PROJECT_INSTRUCTIONS_UNSUPPORTED", "Update Orchestrator on this machine to change its instructions from your phone.", { cause });
+		throw cause;
+	}
 }
 
 const MAX_REPO_NAME_ATTEMPTS = 50;

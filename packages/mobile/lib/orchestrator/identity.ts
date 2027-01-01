@@ -52,7 +52,7 @@ export function parseOrchestratorIdentity(raw: unknown): OrchestratorIdentity | 
 
 /** How a machine's project orchestrator is shown: as a V2 orchestrator with a name and face, or as its project. */
 export type OrchestratorPresentation =
-	| { kind: "orchestrator"; name: string; look: string; character: BotCharacter; objective?: string; objectiveTemplate?: string; objectiveRules?: string }
+	| { kind: "orchestrator"; name: string; look: string; character: BotCharacter; objective?: string; objectiveTemplate?: string }
 	| { kind: "project"; name: string };
 
 /**
@@ -71,6 +71,5 @@ export function orchestratorPresentation(mode: OrchestratorMode, projectName: st
 		character: identity.color ? parseBotLook(identity.color).character : DEFAULT_BOT_CHARACTER,
 		...(identity.objective ? { objective: identity.objective } : {}),
 		...(identity.objectiveTemplate ? { objectiveTemplate: identity.objectiveTemplate } : {}),
-		...(identity.objectiveRules ? { objectiveRules: identity.objectiveRules } : {}),
 	};
 }
