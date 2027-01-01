@@ -64,7 +64,7 @@ const nothingToPick = () => undefined;
 export function wheelLogins({ accountsOf, loginOf, read }: AgentLogins): WheelLogins {
 	const shared = { onPick: nothingToPick, onOpen: () => read(true) };
 	return {
-		read: () => read(),
+		read,
 		of: (agent) => {
 			const login = loginOf(agent);
 			if (login) return { agent, options: [agentLoginOption(login, ROW_AVATAR)], current: login.account, currentLabel: login.title, ...shared };
