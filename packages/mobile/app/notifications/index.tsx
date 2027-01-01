@@ -271,7 +271,7 @@ function NotificationsContent() {
 				if (current()) show(results, cloudResult);
 			} else {
 				// Each machine's rows as it answers, so a slow one holds up only its own.
-				if (targets.length < hosts.length) show([], null);
+				show([], null);
 				await Promise.all([
 					...reads.map((read) => read.then((result) => { if (current()) show([result], null); })),
 					cloudRequest.then((result) => { if (result && current()) show([], result); }),

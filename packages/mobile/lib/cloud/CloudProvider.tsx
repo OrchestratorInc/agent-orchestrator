@@ -82,7 +82,7 @@ export type CloudState = {
 	 */
 	signOut(options?: { keepPush?: boolean }): Promise<void>;
 	refresh(): Promise<void>;
-	/** The same refresh, settled once the projects and sessions are in; the rest finishes behind it. */
+	/** The same refresh, settled once the projects and sessions, shared ones included, are in; the rest finishes behind it. */
 	refreshBoard(): Promise<void>;
 	refreshProjects(): Promise<void>;
 	refreshSessions(): Promise<void>;
@@ -716,8 +716,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			return { board: resolved, all: resolved };
 		}
 		const own = generation.current;
-		const board = Promise.all([refreshProjects(), refreshSessions()]);
-		const all = Promise.all([board, refreshConnections(), refreshNotifications(), refreshShared()]).then(() => {
+		const board = Promise.all([refreshProjects(), refreshSessions(), refreshShared()]);
+		const all = Promise.all([board, refreshConnections(), refreshNotifications()]).then(() => {
 			if (own !== generation.current) return;
 			void refreshPeople();
 			// So does the push registration: notifications just allowed, or a

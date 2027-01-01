@@ -176,28 +176,30 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 	let outageSince = 0;
 	const runner: Runner = {
 		config: seed?.config ?? null,
-		refresh: () => start(false),
+		refresh: () => busy ?? start(false),
 		pull: async () => {
-			if (busy && !board) await busy.catch(() => {});
 			if (stopped) return;
-			if (!busy) void start(connected).catch(() => {});
+			// A refresh with its board in only waits for the unread count: read again beside it.
+			if (!board) void start(connected).catch(() => {});
 			await board;
 		},
 		stop: () => { stopped = true; if (timer) clearTimeout(timer); if (upgradeTimer) clearInterval(upgradeTimer); },
 	};
 	const start = (together: boolean): Promise<void> => {
-		if (busy) return busy;
-		board = new Promise<void>((resolve) => {
-			settleBoard = () => {
-				board = null;
-				resolve();
-			};
+		let settle = () => {};
+		const own = new Promise<void>((resolve) => { settle = resolve; });
+		const settleOwn = () => {
+			if (board === own) board = null;
+			settle();
+		};
+		board = own;
+		settleBoard = settleOwn;
+		const run = (runner.config ? poll(together) : connect()).finally(() => {
+			if (busy === run) busy = null;
+			settleOwn();
 		});
-		busy = (runner.config ? poll(together) : connect()).finally(() => {
-			busy = null;
-			settleBoard();
-		});
-		return busy;
+		busy = run;
+		return run;
 	};
 	const update = (patch: Partial<HostSnapshot>) => { if (!stopped) publish(patch); };
 	// Every change to what is known about the machine goes through here, so
