@@ -2607,6 +2607,38 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Type your approval to deploy.")).toBeVisible();
 	});
 
+	it("draws a Cloud reaction that joined running work on its message, and what was said to it", () => {
+		const createdAt = "2026-08-11T10:01:00Z";
+		const turn = (id: string, hasEventPrompt = false) => ({ id, hasEventPrompt, state: "completed" as const, requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt });
+		const said = (id: string, turnId: string, sequence: number, text: string) => ({ kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt });
+		const quote = { type: "excerpt", text: "Deploying now.", annotationId: "bot-reaction:1", sourceMessageId: "answer", sourceRevision: 0, snapshot: { version: 1 as const, captureMode: "exact" as const, rawText: "Deploying now.", sourceRange: { start: 0, end: 14, offsetUnit: "utf-16" as const } } };
+		const chat = (...answer: ReturnType<typeof said>[]) => (
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace sessionRole="orchestrator" orchestratorV2 snapshot={{
+						...chatFixtureEmpty, latestSequence: 6, turns: [turn("t1"), turn("t2", true)],
+						items: [
+							said("answer", "t1", 1, "Deploying now."),
+							{ kind: "message", id: "wake", turnId: "t2", sequence: 2, revision: 0, role: "user", origin: "automation", text: "CI finished", streaming: false, createdAt },
+							said("private", "t2", 3, "Checking the workers."),
+							{ kind: "activity", id: "reaction", turnId: "t2", sequence: 4, revision: 0, activityKind: "system", status: "completed", summary: "Steered: 👍", createdAt,
+								detail: { event: "steer", origin: "human", text: "👍", clientMessageId: "c1", content: [quote] } },
+							...answer,
+							said("reply", "t2", 6, "[silent]"),
+						],
+					}} excerptsEnabled onSend={vi.fn()} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>
+		);
+		const { rerender } = render(chat());
+		expect(screen.getByText("👍").closest("[data-bubble-row]")).toHaveTextContent("Deploying now.");
+		expect(document.querySelectorAll("[data-bubble-row]")).toHaveLength(1);
+		expect(screen.queryByText("Checking the workers.")).toBeNull();
+		rerender(chat(said("question", "t2", 5, "What would you change?")));
+		expect(screen.getByText("What would you change?")).toBeVisible();
+		expect(screen.queryByText("Checking the workers.")).toBeNull();
+	});
+
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
 		const turnId = "turn-routine";
 		const at = "2026-08-11T10:01:00Z";

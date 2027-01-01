@@ -10,5 +10,5 @@ type SteerDetail = { event?: string; content?: unknown };
 /** Whether a message that joined a running turn is only a reaction, which nobody waits on an answer to. */
 export function isReactionSteer(detail: SteerDetail | undefined): boolean {
 	return detail?.event === "steer" && Array.isArray(detail.content) &&
-		detail.content.some((block: { excerpt?: { reference?: { id?: string } } }) => isReactionId(block?.excerpt?.reference?.id));
+		detail.content.some((block: { annotationId?: string; excerpt?: { reference?: { id?: string } } }) => isReactionId(block?.annotationId ?? block?.excerpt?.reference?.id));
 }

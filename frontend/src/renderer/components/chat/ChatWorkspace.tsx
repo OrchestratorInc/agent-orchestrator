@@ -221,7 +221,7 @@ import {
 } from "./ChatTimelineItems";
 import { FollowUpFiredLabel, TurnFollowUpLines, useTurnFollowUps } from "../bots/OrchestratorFollowUpLine";
 import { QuickReplies } from "./QuickReplyStrip";
-import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
+import { BotMessageAction, BotReactions, JoinedReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { drawnAsMessage, TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
@@ -274,7 +274,7 @@ import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motio
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredAutomation, steeredAutomationOf, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
-import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, offeredReplies, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
+import { accountFailure, daemonTurnIds, drawnText, isDeliveredSteer, isHumanSteer, joiningAnswer, offeredReplies, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider, ChatSubagentLinks, ComposerLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
@@ -1311,8 +1311,8 @@ function ChatWorkspaceContent({
 	welcomeHeadingSeed: number;
 }) {
 	const bot = Boolean(useContext(ChatBotIdentity));
-	const { snapshot, localEchos, reactionEntries } = useMemo(() => {
-		if (!bot) return { snapshot: sourceSnapshot, localEchos: sourceEchos, reactionEntries: [] };
+	const { snapshot, localEchos, reactionEntries, joinedReactions } = useMemo(() => {
+		if (!bot) return { snapshot: sourceSnapshot, localEchos: sourceEchos, reactionEntries: [], joinedReactions: [] };
 		let batched: BatchedReports | undefined;
 		return botTranscript(sourceSnapshot, sourceEchos, item => {
 			if (sessionRole !== "orchestrator") return false;
@@ -3078,6 +3078,7 @@ function ChatWorkspaceContent({
 	const [pendingReaction, setPendingReaction] = useState<BotReaction & { key: string }>();
 	const removedReactionKey = "ao.chat.removedReactions." + draftScopeKey;
 	const [removedReactions, setRemovedReactions] = useState(() => bot ? readRemovedReactions(removedReactionKey) : new Set<string>());
+	const stableJoinedReactions = useStableList(joinedReactions, item => item.id, sameContent);
 	const stableReactions = useStableList(reactionEntries, entry => entry[0], sameContent);
 	const visibleReactions = useMemo(() => {
 		if (!pendingReaction && !stableReactions.length) return undefined;
@@ -3189,6 +3190,7 @@ function ChatWorkspaceContent({
 
 	return (
  <BotReactions.Provider value={visibleReactions}>
+ <JoinedReactions.Provider value={stableJoinedReactions}>
  <BotMessageAction.Provider value={botActionsEnabled ? actOnBotMessage : undefined}>
  <FileAnnotationContext.Provider value={fileAnnotationContext}>
 		<section
@@ -3714,6 +3716,7 @@ function ChatWorkspaceContent({
 		</section>
  </FileAnnotationContext.Provider>
  </BotMessageAction.Provider>
+ </JoinedReactions.Provider>
  </BotReactions.Provider>
 	);
 }
@@ -5987,6 +5990,7 @@ export function Timeline({
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
 	const collapseEmptyTurns = useContext(BubbleReplies);
 	const botEraBubbles = useContext(BotEraLook)?.bubbles;
+	const joinedReactions = useContext(JoinedReactions);
 	const drawsBubbles = collapseEmptyTurns || Boolean(botEraBubbles);
 	const grouped = useMemo(() => {
 		const hiddenTurns = hiddenTimelineTurnIds(snapshot);
@@ -6051,7 +6055,13 @@ export function Timeline({
 			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : withAnswers(group.items, since), Boolean(first && daemonTurns?.has(first))];
 		};
 		const facts = { ...turnFacts(snapshot.turns), open: running };
-		const ruledItems = (group: TimelineGroup) => daemonTurns ? shownWakeItems(group.items, group.outcome, daemonTurns, given.some((item) => item.turnId === group.turnId), facts) : group.items;
+		const wakeItems = (group: TimelineGroup, wakes: ReadonlySet<string>, answered: boolean) => {
+			const reactions = joinedReactions.filter((item) => item.turnId === group.turnId && !group.items.some((other) => other.id === item.id));
+			if (!reactions.length) return shownWakeItems(group.items, group.outcome, wakes, answered, facts);
+			const items = [...group.items, ...reactions].sort((a, b) => a.sequence - b.sequence);
+			return shownWakeItems(items, group.outcome, wakes, answered, facts).filter((item) => !reactions.includes(item));
+		};
+		const ruledItems = (group: TimelineGroup) => daemonTurns ? wakeItems(group, daemonTurns, given.some((item) => item.turnId === group.turnId)) : group.items;
 		const typesReply = (group: TimelineGroup) => { const tail = ruledItems(group).at(-1); return tail?.kind === "message" && tail.role === "assistant" && tail.streaming && tail.text.trim() !== ""; };
 		// A waiting message takes the working row only when no running turn draws its own.
 		const nextPrompt = queuedWaits && drawn.some((group) => group.live && group !== queuedPrompt && ((Boolean(group.liveStartupLabel || group.liveProviderFailure) && ruledItems(group).some((item) => !answers.has(item.id))) || typesReply(group) || userAwaits(...awaitedWork(group)))) ? undefined : queuedPrompt;
@@ -6068,7 +6078,7 @@ export function Timeline({
 			})
 			// In V1, a stretch the chat spent in V2 still shows only what V2 showed.
 			: !wakeTurnIds ? drawn : drawn.flatMap((group) => {
-				const items = shownWakeItems(group.items, group.outcome, wakeTurnIds, false, facts);
+				const items = wakeItems(group, wakeTurnIds, false);
 				if (items === group.items) return [group];
 				return items.length > 0 || group.live ? [{ ...group, items: [...items] }] : [];
 			});
@@ -6102,7 +6112,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return { listed: folded, every };
-	}, [batchedReports, collapseEmptyTurns, drawsBubbles, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, collapseEmptyTurns, drawsBubbles, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, joinedReactions, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
 	const { visibleGroups, tailBot } = useMemo(() => {
 		const collapsed = collapseEmptyModeSwitches(grouped.listed);
 		const sharing = drawsBubbles ? collapsed.visibleGroups : withOneLiveRow(collapsed.visibleGroups, hideWakeTurns);
@@ -9613,7 +9623,7 @@ function echoMatchesItem(
 	item: ConversationItem,
 	backgroundQueuedTurnIds: ReadonlySet<string>,
 ): boolean {
-	if (isHumanSteer(item)) return Boolean(item.detail?.clientMessageId) && item.detail?.clientMessageId === echo.clientMessageId;
+	if (isDeliveredSteer(item)) return Boolean(item.detail?.clientMessageId) && item.detail?.clientMessageId === echo.clientMessageId;
 	if (item.kind !== "message" || item.role !== "user" || item.origin !== "human") return false;
 	if (echo.opening) return true;
 	// A background wake keeps its echo in the timeline while the durable turn sits queued.

@@ -826,6 +826,10 @@ export interface SystemEventDetail {
 			selectedText?: string;
 		};
 		fileReference?: ChatFileReference;
+		annotationId?: string;
+		sourceMessageId?: string;
+		sourceRevision?: number;
+		snapshot?: ChatExcerptSnapshot;
 	}>;
 }
 

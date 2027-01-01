@@ -74,7 +74,7 @@ type SentReaction = Reaction & { key?: string };
 export function reactionOf(item: ConversationItem): SentReaction | undefined {
 	if (item.kind === "activity") {
 		if (item.detail?.event !== "steer" || !Array.isArray(item.detail.content)) return undefined;
-		return reactionIn(steeredReferences(item.detail), item.detail.text ?? item.summary);
+		return reactionIn([...item.detail.content as ConversationContentSummary[], ...steeredReferences(item.detail)], item.detail.text ?? item.summary);
 	}
 	if (item.role !== "user") return undefined;
 	return reactionIn(item.content, item.text);

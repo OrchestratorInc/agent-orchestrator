@@ -196,6 +196,20 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
+	wake("reacted", "Checking the workers.")
+	if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-reacted", domain.ConversationActivity{
+		ID: "reaction", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "👎", ProviderItemID: "reaction",
+		Detail: json.RawMessage(`{"event":"steer","origin":"human","text":"👎","content":[{"type":"excerpt","excerpt":{"reference":{"id":"bot-reaction:1"}}}]}`),
+	}, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("words before a reaction joined", "Nothing new since the merge.")
+	if err := s.AppendAssistantDelta(ctx, conversation.ID, "item-reacted-after", "provider-wake-reacted", "What would you change?", "reply-reacted-after", at); err != nil {
+		t.Fatal(err)
+	}
+	expect("words after a reaction joined", "What would you change?")
+	turn("after-reaction", domain.MessageOriginHuman, "Nothing new since the merge.")
+
 	open("6")
 	say("6", "Should I merge now?")
 	expect("reply repeating an open question card", "Nothing new since the merge.")
