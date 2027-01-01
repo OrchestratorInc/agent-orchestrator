@@ -20,10 +20,18 @@ import (
 // A quick-tunnel address changes on connector restart. The host publishes its
 // current address outward; clients still reach the daemon directly, never
 // through AO Cloud. A failed publish is retried on the next tick.
-func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.BridgeService, controlPlaneURL string, log *slog.Logger) {
+func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.BridgeService, slack slackOffer, log *slog.Logger) {
 	client := newHostClient()
 	lastSent, nextAt, refusedWait := "", time.Time{}, refusedRetry
+	noteSlack := func(offered bool) {
+		if err := slack.note(offered); err != nil {
+			log.Warn("remember whether AO Cloud offers Slack", "err", err)
+		}
+	}
 	publish := func() {
+		if state, err := mobilebridge.Load(bridge.ConfigPath); err == nil && state.AccountTokenHash == "" {
+			noteSlack(false)
+		}
 		address, hash := accountListingAddress(bridge)
 		key := address + "\x00" + hash
 		// Sent again now and then: the desktop also writes the listing, so the
@@ -31,9 +39,12 @@ func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.Brid
 		if address == "" || hash == "" || (key == lastSent && time.Now().Before(nextAt)) {
 			return
 		}
-		err := publishRemoteHostAddress(ctx, client, controlPlaneURL, bridge.HostID, address, hash, bridge.ConfigPath)
+		slackOffered, err := publishRemoteHostAddress(ctx, client, slack.controlPlaneURL, bridge.HostID, address, hash, bridge.ConfigPath)
 		if err == nil || errors.Is(err, errAddressRefused) {
 			bridge.NoteAccountListing(hash, err == nil)
+		}
+		if err == nil {
+			noteSlack(slackOffered)
 		}
 		switch {
 		case errors.Is(err, errAddressRefused):
@@ -42,6 +53,9 @@ func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.Brid
 			// then less often, without a warning every tick.
 			if key != lastSent {
 				refusedWait = refusedRetry
+			} else if refusedWait > refusedRetry {
+				// Twice in a row: the computer is most likely unlinked.
+				noteSlack(false)
 			}
 			lastSent, nextAt = key, time.Now().Add(refusedWait)
 			refusedWait = min(2*refusedWait, maxRefusedRetry)
@@ -105,29 +119,30 @@ func accountListingAddress(bridge *controllers.BridgeService) (string, string) {
 	return "", ""
 }
 
-func publishRemoteHostAddress(ctx context.Context, client *http.Client, controlPlaneURL, hostID, address, hash, statePath string) error {
+// publishRemoteHostAddress reports whether AO Cloud, taking the address, offers Slack bots.
+func publishRemoteHostAddress(ctx context.Context, client *http.Client, controlPlaneURL, hostID, address, hash, statePath string) (slackOffered bool, err error) {
 	target, err := mobilebridge.ControlPlaneTarget(controlPlaneURL, "/api/cloud/v1/remote-hosts/"+url.PathEscape(hostID)+"/address")
 	if err != nil {
-		return err
+		return false, err
 	}
 	body, _ := json.Marshal(map[string]string{"url": address})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return false, err
 	}
 	response, err := mobilebridge.DoHostRequest(client, req, body, hash, statePath)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	switch {
 	case response.StatusCode == http.StatusNoContent:
 	case mobilebridge.IsHostDigestRefusal(response):
-		return errAddressRefused
+		return false, errAddressRefused
 	default:
-		return errors.Errorf("control plane returned %d", response.StatusCode)
+		return false, errors.Errorf("control plane returned %d", response.StatusCode)
 	}
-	return nil
+	return response.Header.Get("X-AO-Slack") == "1", nil
 }
 
 // botKeyActive asks AO Cloud whether a bot's key still works on this machine.
