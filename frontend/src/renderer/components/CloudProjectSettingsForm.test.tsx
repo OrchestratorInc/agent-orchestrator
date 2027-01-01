@@ -565,6 +565,33 @@ describe("Cloud project settings", () => {
 		expect(project.identity!.objective).toBe("Keep CI green.");
 	});
 
+	it("forgets a page switch made during a save once clearing the objective is cancelled", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		let finish = () => {};
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			if (objective === "Keep CI green.!") await new Promise<void>((resolve) => { finish = resolve; });
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(objective, "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
+		await userEvent.click(screen.getByRole("button", { name: "Agents" }));
+		await userEvent.clear(objective);
+		await act(async () => finish());
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(objective).toHaveValue("Keep CI green.!"));
+		await userEvent.type(objective, "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await waitFor(() => expect(project.identity!.objective).toBe("Keep CI green.!!"));
+		await screen.findByText(/^Saved/);
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+	});
+
 	it("keeps settings open when closing would clear the objective, until that is answered", async () => {
 		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
 		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });

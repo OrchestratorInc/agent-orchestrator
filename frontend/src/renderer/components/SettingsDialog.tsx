@@ -242,7 +242,8 @@ function useSettingsLayer(
 	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded && (cloudSettingsProject !== undefined || cloudProjectRecord.isError)));
 	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
-		if (pendingProjectSection && projectSaveState.phase === "failed" && projectSaveState.shownInline) {
+		const answerNeeded = projectSaveState.blocked && !projectSaveState.requestPending;
+		if (pendingProjectSection && (answerNeeded || (projectSaveState.phase === "failed" && projectSaveState.shownInline))) {
 			setPendingProjectSection(null);
 			return;
 		}
