@@ -427,12 +427,15 @@ function useSettingsLayer(
 			else if (!isProjectSettings && globalHistory.next !== undefined) { noteSettingsNavigation(); globalHistory.forward(); setFocusAgentId(undefined); }
 		},
 	};
-	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing" && activeProjectSection !== "sandbox" &&
-		(projectSaveState.phase === "failed" ||
-			(projectSaveState.phase === "pending" && !projectSaveState.unsaveable) ||
-			projectSaveState.phase === "saving" ||
-			projectSaveState.phase === "saved" ||
-			Boolean(remoteHostId && projectSaveState.replacementError));
+	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing" && (
+		activeProjectSection === "sandbox"
+			? projectSaveState.phase === "failed" && projectSaveState.retry !== undefined
+			: projectSaveState.phase === "failed" ||
+				(projectSaveState.phase === "pending" && !projectSaveState.unsaveable) ||
+				projectSaveState.phase === "saving" ||
+				projectSaveState.phase === "saved" ||
+				Boolean(remoteHostId && projectSaveState.replacementError)
+	);
 
 	return {
 		modal: settingsModal,
