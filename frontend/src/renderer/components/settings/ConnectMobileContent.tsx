@@ -227,7 +227,7 @@ function AndroidIcon({ className }: { className?: string }) {
 const STORE_SEGMENT_CLASS =
 	"inline-flex items-center gap-1.5 px-2.5 text-settings-label transition-colors duration-(--duration-fast) hover:bg-[color-mix(in_oklch,var(--color-bg-settings-input),var(--foreground)_6%)]";
 
-interface MobileStatus {
+export interface MobileStatus {
 	enabled: boolean;
 	/** An AO account holds this machine's account token, listed or not. */
 	accountLinked?: boolean;

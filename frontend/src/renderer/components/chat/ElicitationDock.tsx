@@ -18,6 +18,7 @@ import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelin
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { slackAnswerLabel } from "./slack-labels";
 import { AnsweredReview } from "./ReviewQuestion";
 import { SecretRequestForm, SecretRequestHistory } from "./SecretRequestForm";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -157,11 +158,13 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	// there is no answer to show. An answer needs no "Answered" label above it.
 	const showsAnswers = answered && properties.length > 0;
 	const ending = showsAnswers ? null : <p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">{outcome}</p>;
+	const slackPlace = answered ? response.slackPlace : undefined;
+	const answeredFrom = slackPlace === undefined ? undefined : slackAnswerLabel(t, slackPlace);
 
 	const offer = reviewOffer(activity);
 	if (offer) return <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
 	if (cardQuestions(activity, harness, "show")) {
-		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} />;
+		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} answeredFrom={answeredFrom} />;
 	}
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
@@ -212,6 +215,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 						</Fragment>
 					);
 				})}
+				{answeredFrom ? <p className="self-end px-1 text-xs text-muted-foreground">{answeredFrom}</p> : null}
 			</section>
 		);
 	}
@@ -239,6 +243,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
 				</div>
 			)}
+			{answeredFrom ? <p className="px-1.5 pb-1 text-muted-foreground">{answeredFrom}</p> : null}
 		</section>
 	);
 }
