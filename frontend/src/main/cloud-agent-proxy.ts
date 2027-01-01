@@ -76,40 +76,47 @@ async function loadSecret(dataDir: string): Promise<Buffer> {
 	return secret;
 }
 
-// How long a paused side waits for a stuck write before both ends close. A write
+// How long the relay waits for a stuck write before both ends close. A write
 // reports nothing until all of it is out, so large ones get time for 1 Mbit/s.
 export function stalledWriteMs(waitingBytes: number): number {
 	return 120_000 + Math.min(waitingBytes, DEVTOOLS_MAX_CLIENT_MESSAGE) / 125;
 }
 
-function relay(from: WebSocket, to: WebSocket, stalledMs: typeof stalledWriteMs, onStalled: () => void): void {
+function relay(from: WebSocket, to: WebSocket, stalledMs: typeof stalledWriteMs, onStalled: () => void): () => void {
 	let stalled: ReturnType<typeof setTimeout> | undefined;
 	const clearStall = () => {
 		clearTimeout(stalled);
 		stalled = undefined;
+	};
+	// Pausing limits memory. Independently, even the last few queued bytes
+	// can stall. Only a completed write or a shrinking queue buys more time.
+	const watchWrite = () => {
+		const waiting = to.bufferedAmount;
+		if (waiting === 0 || stalled || to.readyState !== WebSocket.OPEN) return;
+		stalled = setTimeout(() => {
+			stalled = undefined;
+			if (to.bufferedAmount < waiting) return watchWrite();
+			onStalled();
+			from.terminate();
+			to.terminate();
+		}, stalledMs(waiting));
+		stalled.unref();
 	};
 	from.once("close", clearStall);
 	to.once("close", clearStall);
 	from.on("message", (data, isBinary) => {
 		if (to.readyState !== WebSocket.OPEN) return;
 		to.send(data, { binary: isBinary }, () => {
-			if (to.bufferedAmount <= MAX_SOCKET_BACKLOG) {
-				clearStall();
-				if (from.isPaused) from.resume();
-			}
+			clearStall();
+			watchWrite();
+			if (to.bufferedAmount <= MAX_SOCKET_BACKLOG && from.isPaused) from.resume();
 		});
-		if (to.bufferedAmount > MAX_SOCKET_BACKLOG) {
-			from.pause();
-			stalled ??= setTimeout(() => {
-				onStalled();
-				from.terminate();
-				to.terminate();
-			}, stalledMs(to.bufferedAmount));
-			stalled.unref();
-		}
+		if (to.bufferedAmount > MAX_SOCKET_BACKLOG) from.pause();
+		watchWrite();
 	});
 	// A paused socket would not finish its own close.
 	to.once("close", () => from.resume());
+	return watchWrite;
 }
 
 function cpUrl({ base, orgId, sessionId }: Target, tail: string, search = ""): URL {
@@ -277,6 +284,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				if (socket.destroyed) return void upstream.terminate();
 				(devtools ? devtoolsWss : wss).handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
+					const watchWrite = relay(accepted, upstream, stalledMs, pageLost);
 					// A paused service leaves an idle inspector socket open. Check it
 					// from main even when the inspector renderer is minimized.
 					if (devtools) {
@@ -284,6 +292,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 						let received = 0;
 						upstream.on("pong", () => { waiting = false; });
 						const timer = setInterval(() => {
+							if (upstream.bufferedAmount) watchWrite();
 							if (upstream.readyState !== WebSocket.OPEN || upstream.isPaused || upstream.bufferedAmount) {
 								waiting = false;
 								return;
@@ -300,7 +309,6 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 					}
 					// A message it cannot take, such as one past maxPayload.
 					accepted.on("error", pageLost);
-					relay(accepted, upstream, stalledMs, pageLost);
 					relay(upstream, accepted, stalledMs, pageLost);
 					accepted.once("close", () => upstream.close());
 				});

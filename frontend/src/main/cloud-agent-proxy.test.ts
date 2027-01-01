@@ -390,6 +390,35 @@ describe("cloud agent proxy", () => {
 		wss.close();
 	});
 
+	it.each([512, 2 * 1024 * 1024])("disconnects a stalled inspector write starting at %i bytes even with a small tail", async (initial) => {
+		const { baseUrl } = await startCp();
+		const wss = new WebSocketServer({ noServer: true });
+		cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, () => {}));
+		proxy = createCloudAgentProxy(() => dataDir, undefined, () => 100, 25);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const disconnected = vi.fn();
+		proxy.onPageDisconnected(disconnected);
+		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF?window=7`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
+		await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
+		try {
+			const send = WebSocket.prototype.send;
+			vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, data, options, done) {
+				if (this === viewer) return send.call(this, data, options, done);
+				Object.defineProperty(this, "bufferedAmount", { configurable: true, value: initial });
+				if (initial > 512) setTimeout(() => {
+					Object.defineProperty(this, "bufferedAmount", { value: 512 });
+					done?.();
+				}, 30);
+			});
+			viewer.send("write");
+			await vi.waitFor(() => expect(disconnected.mock.calls).toEqual([["7", true]]));
+		} finally {
+			viewer.terminate();
+			for (const client of wss.clients) client.terminate();
+			wss.close();
+		}
+	});
+
 	it("detects a silent inspector outage without waiting for a socket close", async () => {
 		const { baseUrl } = await startCp();
 		const wss = new WebSocketServer({ noServer: true, autoPong: false });
