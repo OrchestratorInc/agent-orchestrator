@@ -1816,6 +1816,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
 		ArtifactVersions:   lcStack.ArtifactVersions,
+		PlaybackCopies:     sessionSvc.PlaybackCopies(),
 		ShareLinks:         sessionSvc.ShareLinks(),
 		HostID:             hostIdentity.HostID,
 		CloudAccess:        store,

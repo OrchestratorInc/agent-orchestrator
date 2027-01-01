@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/playbackcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	"github.com/aoagents/agent-orchestrator/backend/internal/receivedskills"
@@ -61,6 +62,7 @@ type APIDeps struct {
 	Sessions          controllers.SessionService
 	SessionMoves      controllers.SessionMover
 	ArtifactVersions  controllers.ArtifactVersionService
+	PlaybackCopies    *playbackcopy.Maker
 	// ShareLinks is the session service's record of published artifact links.
 	ShareLinks         *sessionartifacts.ShareLinks
 	Automations        controllers.AutomationService
@@ -332,6 +334,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
+			PlaybackCopies:           deps.PlaybackCopies,
 			SideChats:                deps.SideArtifacts,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
 			Snapshots:                artifactSnapshots(cfg.DataDir),

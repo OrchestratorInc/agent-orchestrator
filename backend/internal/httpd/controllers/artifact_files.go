@@ -245,6 +245,7 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 		writeArtifactFileNotFound(w, r)
 		return
 	}
+	c.PlaybackCopies.Delete(sess.Metadata.ArtifactDir, clean)
 	if err := removeArtifactFile(sess.Metadata.ArtifactDir, clean); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			writeArtifactFileNotFound(w, r)
