@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,12 +103,14 @@ func TestVerifiedAuthenticationTurnLookupSearchesOnlyTurnCompletedArchiveRows(t 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := &planRecorder{DBTX: raw, t: t}
-			turn, err := gen.New(recorder).SelectVerifiedAuthenticationTurn(ctx, gen.SelectVerifiedAuthenticationTurnParams{
+			params := gen.SelectVerifiedAuthenticationTurnParams{
 				ConversationID: conversation.ID,
 				Generation:     tc.generation,
 				ProviderTurnID: tc.turn,
 				AfterAt:        sql.NullTime{Time: histClock, Valid: true},
-			})
+				CompletedAfter: sql.NullTime{Time: histClock, Valid: true},
+			}
+			turn, err := gen.New(recorder).SelectVerifiedAuthenticationTurn(ctx, params)
 			if err != nil {
 				t.Fatalf("select verified authentication turn: %v", err)
 			}
@@ -125,7 +128,34 @@ func TestVerifiedAuthenticationTurnLookupSearchesOnlyTurnCompletedArchiveRows(t 
 			if strings.Contains(plan, "idx_conversation_provider_events_branch") || strings.Contains(plan, "SCAN e") {
 				t.Errorf("archive lookup walks the branch's whole provider-event archive:\n%s", plan)
 			}
+			// A verified completion at the lower bound must be excluded by SQL,
+			// before fetching the turn or evaluating its archive evidence.
+			params.CompletedAfter.Time = completedAt
+			if _, err := gen.New(raw).SelectVerifiedAuthenticationTurn(ctx, params); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("already verified turn: got %v, want no rows", err)
+			}
 		})
+	}
+	// A turn already in flight when another turn verified the account can
+	// still advance verification. Only its completion needs to be newer.
+	verifiedAt := startAt.Add(time.Millisecond)
+	if err := s.RecordAccount(ctx, conversation.ID, domain.ConversationAccount{AuthVerifiedAt: &verifiedAt}, completedAt); err != nil {
+		t.Fatal(err)
+	}
+	account, err := s.ReconcileConversationAuthentication(ctx, conversation.ID, "", "", completedAt)
+	if err != nil || account == nil || account.AuthVerifiedAt == nil || !account.AuthVerifiedAt.Equal(completedAt) {
+		t.Fatalf("overlapping verification: account=%+v err=%v", account, err)
+	}
+	// A pending reauthentication demand takes precedence over the verification
+	// watermark. A successful turn after the demand still clears it at equality.
+	requiredAt := startAt.Add(-time.Millisecond)
+	demand := domain.ConversationAccount{ReauthRequiredAt: &requiredAt, AuthVerifiedAt: &completedAt, AuthenticationState: "required"}
+	if err := s.RecordAccount(ctx, conversation.ID, demand, completedAt); err != nil {
+		t.Fatal(err)
+	}
+	account, err = s.ReconcileConversationAuthentication(ctx, conversation.ID, "", "", completedAt)
+	if err != nil || account == nil || account.ReauthRequiredAt != nil || account.AuthenticationState != "authenticated" {
+		t.Fatalf("reauthentication at verification boundary: account=%+v err=%v", account, err)
 	}
 }
 
