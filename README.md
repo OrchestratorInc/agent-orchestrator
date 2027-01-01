@@ -4,10 +4,10 @@
 
 ### Orchestrator.inc
 
-<h4>Stop babysitting agents. Start merging real work.</h4>
+<h4>Stop babysitting agents. Start shipping real work.</h4>
 
 <p>
-  Run a fleet of coding agents while keeping branches, reviews, and CI failures manageable.
+  Run a fleet of coding agents on any machine or in the cloud, with any harness and any subscription.
 </p>
 
 [![GitHub stars](https://img.shields.io/github/stars/OrchestratorInc/agent-orchestrator?style=flat&logo=github&color=1A9BF0)](https://github.com/OrchestratorInc/agent-orchestrator/stargazers)
@@ -25,7 +25,7 @@
 
 <br />
 
-<img src="docs/assets/readme/hero.png" alt="Orchestrator.inc Kanban showing worker sessions grouped by live status" width="100%" />
+<img src="docs/assets/readme/site/home-hero.jpg" alt="Orchestrator.inc on a Mac: the orchestrator chat with a conversion chart, its worker sessions in the sidebar, and pull requests and artifacts on the right" width="100%" />
 
 </div>
 
@@ -33,7 +33,7 @@
 
 ## Why Orchestrator.inc
 
-One coding agent can handle a task. Running several means splitting the work, keeping branches from colliding, and following every change through CI, review, and merge. Orchestrator.inc is a local desktop workspace for that: every task gets its own agent, branch, and worktree, and your code stays on your machine.
+One coding agent can handle a task. Running several means splitting the work, keeping branches from colliding, and following every change through CI, review, and merge. Orchestrator.inc is a desktop workspace for that: every task gets its own agent, branch, and worktree. It runs on your machine by default, or in the cloud when you want it.
 
 ## Features
 
@@ -41,19 +41,34 @@ One coding agent can handle a task. Running several means splitting the work, ke
 
 Tell a project's main agent what you want built. It plans the work, starts a worker for each piece in its own worktree, and comes back only when something needs you.
 
-<img src="docs/assets/readme/site/orchestrator.jpg" alt="The orchestrator splitting a billing feature into three workers, each in its own worktree with a different coding agent" width="100%" />
+<img src="docs/assets/readme/site/home-orchestrator.jpg" alt="The orchestrator splitting a request into three tasks and starting a different coding agent on each" width="100%" />
 
 ### One board for every session
 
 Sessions sort themselves into lanes from the agent, its PR, CI, and reviews, so whatever needs you is on top.
 
-<img src="docs/assets/readme/site/board.jpg" alt="The Kanban board with Working, Needs you, In review, and Ready to merge lanes" width="100%" />
+<img src="docs/assets/readme/hero.png" alt="The Kanban board with Building, Validating, In review, and Ready lanes" width="100%" />
 
-### CI fails, the right agent fixes it
+### Open a PR and forget it
 
-Failed checks, review comments, and merge conflicts go back to the worker that owns the branch until the PR is approved. A reviewer agent can read every PR before a person does.
+Whatever comes back on a pull request goes to the worker that owns the branch, until the PR is ready to merge.
 
-<img src="docs/assets/readme/site/feedback.jpg" alt="A pull request timeline where a failed check and a review comment are routed back to Claude Code, which pushes a fix" width="100%" />
+- **CI failures.** The agent reads the logs, fixes the problem, and pushes again.
+- **Review comments.** It makes the change and replies on the thread.
+- **Merge conflicts.** It resolves them when the base branch moves on.
+
+A built-in reviewer agent can read every PR before a person does, on the agent and model you choose.
+
+<img src="docs/assets/readme/site/home-feedback.jpg" alt="A worker chat where a review comment and a merge conflict on a pull request come back to the agent, which handles each one" width="100%" />
+
+### Agents that can click and type
+
+Agents test and use real apps, and you can watch each step.
+
+- **Browser use.** Each worker gets a built-in browser to preview and test its app. Agents ask before risky actions such as paying, sending, or deleting.
+- **Computer use.** Agents can click and type in native app windows on your machine. It is off until you turn it on in **Settings → Computer use agents**.
+
+<img src="docs/assets/readme/site/home-computer-use.jpg" alt="An agent filling in an environment variable form in the built-in browser" width="100%" />
 
 ### Everything about a session in one window
 
@@ -61,7 +76,7 @@ The left sidebar lists **Sessions** (chats outside any project) above your **Pro
 
 ### Use the agent you already trust
 
-Pick the agent and model per task, then work in structured chat or the agent's own terminal UI. You can switch the agent, model, or reasoning effort mid-session, or move between chat and terminal UI. Each worker also gets a browser to preview and test its app.
+Pick the agent and model per task, then work in structured chat or the agent's own terminal UI. You can switch the agent, model, or reasoning effort mid-session, or move between chat and terminal UI.
 
 #### Supported agents
 
@@ -147,6 +162,20 @@ Orchestrator ships adapters for the 45 agents below. Worker, Chat, and reviewer 
 
 <br />
 
+### Artifacts
+
+Reports, plans, HTML pages, images, and videos an agent makes for you are kept as artifacts, outside the Git worktree. Open them next to the chat, go back to earlier versions, and comment on any part to send the note to the agent that made it. Publish one as a link that stays private until you share it. See the [artifacts guide](https://docs.orchestrator.inc/guides/artifacts).
+
+### Automations
+
+Run a prompt on a schedule, such as daily issue triage or weekly release notes, and look back at every run.
+
+### Build it together
+
+Share a Cloud session or a whole Cloud project with teammates. They can watch or take turns writing, from the desktop app or their phone.
+
+<img src="docs/assets/readme/site/home-team.jpg" alt="A shared session where a teammate asks the agent for a teaser video" width="100%" />
+
 ### Orchestrator for Mobile
 
 Control the agents running on your desktop from your phone. Install the app for [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) or [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Scan the QR code in **Settings → Mobile** to pair it with your desktop. It works on your home Wi-Fi and away from home.
@@ -156,7 +185,7 @@ Control the agents running on your desktop from your phone. Install the app for 
 - **Start work.** Create a new worker and pick its agent and model.
 - **Review.** Check pull requests and reviewer results.
 
-<img src="docs/assets/readme/site/mobile.jpg" alt="The mobile app showing an agent asking which mail provider to use and the reply sent from the phone" width="100%" />
+<img src="docs/assets/readme/site/home-mobile.jpg" alt="The mobile app listing workers across a laptop and the cloud, with pull request status on each" width="100%" />
 
 ### Cloud Agents
 
@@ -166,7 +195,9 @@ Run workers in hosted workspaces instead of on your machine. Choose **New cloud 
 - **Follow along.** Open the chat, files, and terminal from the desktop app.
 - **Nothing on your machine.** The code, worktrees, and agents all live in the cloud.
 
-See the [Cloud guide](https://docs.orchestrator.inc/guides/cloud) for setup.
+Local agents are free and unlimited. Cloud agents need a paid plan; see [pricing](https://orchestrator.inc/#pricing) and the [Cloud guide](https://docs.orchestrator.inc/guides/cloud).
+
+<img src="docs/assets/readme/site/home-cloud.jpg" alt="Three cloud workers with their diffs and CI status" width="100%" />
 
 ### Remote hosts
 
