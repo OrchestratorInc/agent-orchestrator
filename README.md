@@ -25,62 +25,94 @@
 
 <br />
 
-<img src="docs/assets/readme/site/home-hero.jpg" alt="Orchestrator.inc on a Mac: the orchestrator chat with a conversion chart, its worker sessions in the sidebar, and pull requests and artifacts on the right" width="100%" />
+<img src="docs/assets/readme/site/home-hero.jpg" alt="The orchestrator splitting a request into three tasks and starting a different coding agent on each" width="100%" />
 
 </div>
 
 <br />
 
-## Why Orchestrator.inc
+Tell the orchestrator what you want built. It splits the work, starts a coding agent on each piece in its own branch and worktree, and follows every pull request through CI and review until it is ready to merge.
 
-One coding agent can handle a task. Running several means splitting the work, keeping branches from colliding, and following every change through CI, review, and merge. Orchestrator.inc is a desktop workspace for that: every task gets its own agent, branch, and worktree. It runs on your machine by default, or in the cloud when you want it.
+## See the whole fleet
+
+Every session sits on one board, sorted by its agent, pull request, CI, and reviews.
+
+<img src="docs/assets/readme/site/home-board.jpg" alt="The board with Building, Validating, In review, and Ready lanes" width="100%" />
 
 ## Features
 
-### The orchestrator runs the fleet
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/readme/site/home-feedback.jpg" alt="An agent fixing failing checks, answering a review comment, and resolving merge conflicts on one pull request" width="100%" />
+      <h3>Open a PR and forget it</h3>
+      <p>CI failures, review comments, and merge conflicts go back to the agent that owns the branch. A reviewer agent can check every PR first.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/readme/site/home-browser.jpg" alt="An agent filling in a form in the built-in browser" width="100%" />
+      <h3>Agents that click and type</h3>
+      <p>Agents test what they build in a built-in browser, and ask before anything risky. Turn on computer use to let them work in native apps too.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/readme/site/home-mobile.jpg" alt="The mobile app listing workers on a laptop and in the cloud" width="100%" />
+      <h3>Control it from your pocket</h3>
+      <p>Get pinged when an agent needs you, then reply, approve, or start new work. Free for <a href="https://apps.apple.com/app/ao-mobile/id6792552173">iPhone</a> and <a href="https://play.google.com/store/apps/details?id=aoagents.dev">Android</a>; scan the QR code in <b>Settings → Mobile</b> to pair.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/readme/site/home-cloud.jpg" alt="Three cloud workers with their diffs and CI status" width="100%" />
+      <h3>Run it in the cloud</h3>
+      <p>Close your laptop and agents keep going. Local agents are free and unlimited; cloud agents need a <a href="https://orchestrator.inc/#pricing">paid plan</a>. <a href="https://docs.orchestrator.inc/guides/cloud">Cloud guide</a></p>
+    </td>
+  </tr>
+</table>
 
-Tell a project's main agent what you want built. It plans the work, starts a worker for each piece in its own worktree, and comes back only when something needs you.
+**And also**
 
-<img src="docs/assets/readme/site/home-orchestrator.jpg" alt="The orchestrator splitting a request into three tasks and starting a different coding agent on each" width="100%" />
+- **Chat or terminal.** Use structured chat or the agent's own terminal UI, and switch agent, model, or reasoning effort mid-session.
+- **Artifacts.** Reports, pages, images, and videos are kept with their versions. Comment on any part, or [publish a link](https://docs.orchestrator.inc/guides/artifacts).
+- **Automations.** Run a prompt on a schedule and look back at every run.
+- **Team sharing.** Share a Cloud session or project so teammates can watch or take turns writing.
+- **Device tab.** Open an iOS Simulator, an Android Emulator, or a connected Android phone beside the chat.
+- **Remote hosts** (experimental). [Run Orchestrator on your own Linux VM](docs/self-hosted-remote.md) and use it from your desktop and phone.
 
-### One board for every session
+## Works with the agents you already use
 
-Sessions sort themselves into lanes from the agent, its PR, CI, and reviews, so whatever needs you is on top.
+Bring your own subscription or API key, and mix agents in the same project.
 
-<img src="docs/assets/readme/hero.png" alt="The Kanban board with Building, Validating, In review, and Ready lanes" width="100%" />
+<p>
+<img src="frontend/src/renderer/assets/agents/claude-code.svg" alt="Claude Code" width="28" height="28" />
+&nbsp;&nbsp;
+<img src="frontend/src/renderer/assets/agents/codex.svg" alt="Codex" width="28" height="28" />
+&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/cursor-dark.svg" /><img src="frontend/src/renderer/assets/agents/cursor-light.svg" alt="Cursor" width="28" height="28" /></picture>
+&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/opencode-dark.svg" /><img src="frontend/src/renderer/assets/agents/opencode-light.svg" alt="opencode" width="28" height="28" /></picture>
+&nbsp;&nbsp;
+<img src="frontend/src/renderer/assets/agents/aider.svg" alt="Aider" width="28" height="28" />
+&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/copilot-dark.svg" /><img src="frontend/src/renderer/assets/agents/copilot-light.svg" alt="GitHub Copilot" width="28" height="28" /></picture>
+&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/grok-dark.svg" /><img src="frontend/src/renderer/assets/agents/grok-light.svg" alt="Grok Build" width="28" height="28" /></picture>
+&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/kimi-dark.svg" /><img src="frontend/src/renderer/assets/agents/kimi-light.svg" alt="Kimi" width="28" height="28" /></picture>
+&nbsp;&nbsp;
+<img src="docs/assets/readme/agents/pi-coding-agent.svg" alt="Pi" width="28" height="28" />
+&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/amp-dark.svg" /><img src="frontend/src/renderer/assets/agents/amp-light.svg" alt="Amp" width="28" height="28" /></picture>
+&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/auggie-dark.svg" /><img src="frontend/src/renderer/assets/agents/auggie-light.svg" alt="Auggie" width="28" height="28" /></picture>
+&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="frontend/src/renderer/assets/agents/droid-dark.svg" /><img src="frontend/src/renderer/assets/agents/droid-light.svg" alt="Droid" width="28" height="28" /></picture>
+</p>
 
-### Open a PR and forget it
+<details>
+<summary><b>See all 45 supported agents</b></summary>
 
-Whatever comes back on a pull request goes to the worker that owns the branch, until the PR is ready to merge.
+<br />
 
-- **CI failures.** The agent reads the logs, fixes the problem, and pushes again.
-- **Review comments.** It makes the change and replies on the thread.
-- **Merge conflicts.** It resolves them when the base branch moves on.
-
-A built-in reviewer agent can read every PR before a person does, on the agent and model you choose.
-
-<img src="docs/assets/readme/site/home-feedback.jpg" alt="A worker chat where a review comment and a merge conflict on a pull request come back to the agent, which handles each one" width="100%" />
-
-### Agents that can click and type
-
-Agents test and use real apps, and you can watch each step.
-
-- **Browser use.** Each worker gets a built-in browser to preview and test its app. Agents ask before risky actions such as paying, sending, or deleting.
-- **Computer use.** Agents can click and type in native app windows on your machine. It is off until you turn it on in **Settings → Computer use agents**.
-
-<img src="docs/assets/readme/site/home-computer-use.jpg" alt="An agent filling in an environment variable form in the built-in browser" width="100%" />
-
-### Everything about a session in one window
-
-The left sidebar lists **Sessions** (chats outside any project) above your **Projects**; pin a session or project to keep it at the top. Each session opens with a tab bar for its chat, extra terminals, and files. The right sidebar shows **Summary**, **Files**, and **Browser**, plus **Reviews** for a worker until its PRs are merged or closed, and **Side chat**, **Artifacts**, and other tabs when the session has them. For local workers, a **Device** tab opens an iOS Simulator, an Android Emulator or a connected Android phone.
-
-### Use the agent you already trust
-
-Pick the agent and model per task, then work in structured chat or the agent's own terminal UI. You can switch the agent, model, or reasoning effort mid-session, or move between chat and terminal UI.
-
-#### Supported agents
-
-Orchestrator ships adapters for the 45 agents below. Worker, Chat, and reviewer support differ by agent; the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) have the current matrix.
+Worker, Chat, and reviewer support differ by agent; the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) have the current matrix.
 
 <table>
   <tr valign="middle">
@@ -160,48 +192,7 @@ Orchestrator ships adapters for the 45 agents below. Worker, Chat, and reviewer 
   </tr>
 </table>
 
-<br />
-
-### Artifacts
-
-Reports, plans, HTML pages, images, and videos an agent makes for you are kept as artifacts, outside the Git worktree. Open them next to the chat, go back to earlier versions, and comment on any part to send the note to the agent that made it. Publish one as a link that stays private until you share it. See the [artifacts guide](https://docs.orchestrator.inc/guides/artifacts).
-
-### Automations
-
-Run a prompt on a schedule, such as daily issue triage or weekly release notes, and look back at every run.
-
-### Build it together
-
-Share a Cloud session or a whole Cloud project with teammates. They can watch or take turns writing, from the desktop app or their phone.
-
-<img src="docs/assets/readme/site/home-team.jpg" alt="A shared session where a teammate asks the agent for a teaser video" width="100%" />
-
-### Orchestrator for Mobile
-
-Control the agents running on your desktop from your phone. Install the app for [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) or [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Scan the QR code in **Settings → Mobile** to pair it with your desktop. It works on your home Wi-Fi and away from home.
-
-- **Get alerts.** A push notification tells you when an agent has a question or needs approval.
-- **Reply.** Answer in chat, approve the request, or open the agent's terminal.
-- **Start work.** Create a new worker and pick its agent and model.
-- **Review.** Check pull requests and reviewer results.
-
-<img src="docs/assets/readme/site/home-mobile.jpg" alt="The mobile app listing workers across a laptop and the cloud, with pull request status on each" width="100%" />
-
-### Cloud Agents
-
-Run workers in hosted workspaces instead of on your machine. Choose **New cloud project** and pick a GitHub repository to start.
-
-- **Keep running.** Tasks keep going with your laptop closed.
-- **Follow along.** Open the chat, files, and terminal from the desktop app.
-- **Nothing on your machine.** The code, worktrees, and agents all live in the cloud.
-
-Local agents are free and unlimited. Cloud agents need a paid plan; see [pricing](https://orchestrator.inc/#pricing) and the [Cloud guide](https://docs.orchestrator.inc/guides/cloud).
-
-<img src="docs/assets/readme/site/home-cloud.jpg" alt="Three cloud workers with their diffs and CI status" width="100%" />
-
-### Remote hosts
-
-Run Orchestrator on your own Linux VM and use it from the desktop and mobile apps. Install it on the VM with one command and sign in to the same account; the host then shows up on your devices. Sessions stay on the machine that started them. Manage and update hosts in **Settings → Remote hosts**. Setup is in [docs/self-hosted-remote.md](docs/self-hosted-remote.md). This is experimental.
+</details>
 
 ## Install
 
