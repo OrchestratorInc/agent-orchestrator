@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -401,6 +402,10 @@ func providerCatalogFingerprint(agentID string, env map[string]string) string {
 		// --list-models, so a modification time would invalidate every discovery.
 		return ";" + fingerprintConfigPaths(paths)
 	}
+	if agentID == "opencode" || agentID == "kilocode" || agentID == "mimo-code" {
+		// Discovery itself rewrites this cache, often unchanged: a modification time would reset the retry budget.
+		return providerCacheDigest(paths[0]) + models
+	}
 	var stamp strings.Builder
 	for _, path := range paths {
 		if info, err := os.Stat(path); err == nil {
@@ -408,6 +413,22 @@ func providerCatalogFingerprint(agentID string, env map[string]string) string {
 		}
 	}
 	return stamp.String() + models
+}
+
+func providerCacheDigest(path string) string {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = file.Close() }()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return ""
+	}
+	return fmt.Sprintf(";%s:%x", path, hash.Sum(nil)[:8])
 }
 
 // Preserve explicit JSON provider containers even when their model array is empty.
