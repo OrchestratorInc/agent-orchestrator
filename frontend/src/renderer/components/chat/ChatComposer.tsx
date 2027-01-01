@@ -1345,7 +1345,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const onFlush = () => flushPendingDraftPersist();
 		const onBeforeUnload = (event: BeforeUnloadEvent) => {
 			flushPendingDraftPersist();
-			const windowRisks = flushAndGetWindowChatDraftRisks();
+			const windowRisks = flushAndGetWindowChatDraftRisks({ unload: true });
 			if (windowRisks.length === 0) return;
 			aoBridge.app?.setChatDraftRisk?.(windowRisks, chatDraftDialogCopy(windowRisks));
 			event.preventDefault();

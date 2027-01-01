@@ -69,12 +69,18 @@
 			"error",
 			{
 				"allow": [
+					"ao-document",
 					"ao-markdown",
+					"ao-markdown-writable",
 					"center-panel-shell--fullscreen",
 					"chat-diff-removed-bar",
 					"diff-code",
+					"doc-footnotes",
+					"doc-source-preview",
+					"markdown-alert-title",
 					"markdown-body",
 					"markdown-code",
+					"markdown-table",
 					"nightly-warning",
 					"session-tab-scroll-region",
 					"session-topbar-session-chrome",

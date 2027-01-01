@@ -1,6 +1,7 @@
+import { useArtifactName } from "../hooks/useMoreArtifacts";
 import { useQuery } from "@tanstack/react-query";
 import { artifactFileIcon } from "./artifact-file-icon";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
@@ -22,11 +23,19 @@ import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { useDownscaledImage } from "../lib/downscaled-image";
 import { LOCAL_HOST } from "../lib/hosts";
+import type { ArtifactView } from "../lib/artifact-view";
+
+const SlideDeckThumbnail = lazy(() => import("./SlideDeckThumbnail").then((module) => ({ default: module.SlideDeckThumbnail })));
+const SheetThumbnail = lazy(() => import("./sheet/SheetThumbnail").then((module) => ({ default: module.SheetThumbnail })));
 
 const PAGE_WIDTH = 1000;
 const PAGE_HEIGHT = 625;
 const MARKDOWN_PAGE_WIDTH = 700;
+/** The width an opened document has (52rem), so its lines break in the same places. */
+const DOCUMENT_PAGE_WIDTH = 832;
 const VISIBILITY_MARGIN_PX = 200;
+/** Working out a larger file's own view would hold up the app, so only the snapshot window does: the rows it is given name no size. */
+const LIVE_VIEW_BYTES = 100 * 1024;
 
 function visibleContainerRect(element: HTMLElement): DOMRect | null {
 	if (typeof window === "undefined") return null;
@@ -45,7 +54,8 @@ function versionedUrl(url: string, version: string): string {
 }
 
 /** Gallery previews load near the viewport; local pages keep the isolated inline origin, Cloud and remote pages an opaque sandbox. */
-export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pageHeight = PAGE_HEIGHT, panelVisible = true }: { row: ArtifactRow; previewLive?: boolean; /** Draws a text file's first lines at reading size, for a hover card, instead of a shrunken page. */ excerpt?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean }) {
+export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pageHeight = PAGE_HEIGHT, panelVisible = true, view }: { row: ArtifactRow; previewLive?: boolean; /** Draws a text file's first lines at reading size, for a hover card, instead of a shrunken page. */ excerpt?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean; /** The view of its own a local page is drawn in. */ view?: ArtifactView }) {
+	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	const container = useRef<HTMLSpanElement>(null);
 	// A hover card is mounted only while it is open, so its excerpt draws at once.
@@ -100,6 +110,9 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 		retry: false,
 	});
 	const pageAvailable = !framed && page && contentUrl ? (pageCheck.isError ? false : pageCheck.data) : undefined;
+	const leftToSnapshot = Boolean(view) && (row.size ?? 0) > LIVE_VIEW_BYTES;
+	const [viewState, setViewState] = useState<"loading" | "ready" | "page">("loading");
+	const onViewState = useCallback((state: "ready" | "page" | "failed") => state === "failed" ? setFailed(true) : setViewState(state), []);
 	const onFrameState = useCallback((state: "loading" | "failed" | "ready") => setFrame({ url: page, state }), [page]);
 	const frameState = framed && page ? (frame.url === page ? frame.state : "loading") : undefined;
 	// A cloud PDF or video keeps the link it loaded with, so an access renewal does
@@ -198,6 +211,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	const content = file.data && !file.data.binary ? file.data.content.slice(0, MAX_ARTIFACT_TEXT_BYTES) : "";
 	const preview = isMarkdown ? stripMarkdownFrontmatter(content) : content;
 	const text = plainText && content.trim() ? content.slice(0, 4000) : "";
+	const markdownWidth = view === "document" ? DOCUMENT_PAGE_WIDTH : MARKDOWN_PAGE_WIDTH;
 	const Icon = artifactFileIcon(row);
 	const accessPending = cloud && cloudPreviewable && !access.data && access.fetchStatus === "fetching";
 	const imagePending = checkImage && imageStatus.isPending;
@@ -208,7 +222,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	// A preview that failed to load for a reason that may pass (the network, an expired access link, a read error).
 	const loadFailed = failed || access.isError || (!framed && Boolean(page) && pageCheck.isError) || (readText && file.isError) || (checkImage && (imageStatus.isError || (imageStatus.data !== undefined && imageStatus.data >= 400))) || frameState === "failed";
 	// What a snapshot of this card may wait for: the preview drawn, nothing worth drawing for good, or a failure to try again later.
-	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (isVideo && !panelVisible) || (video && !videoReady && !failed)
+	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (view && pageAvailable && !failed && !leftToSnapshot && viewState === "loading") || (isVideo && !panelVisible) || (video && !videoReady && !failed)
 		? "loading"
 		: loadFailed ? "error" : unavailable ? "unavailable" : "content";
 	const placeholder = (
@@ -221,7 +235,8 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 			artifactOrigin={cloud ? access.data?.replace(/\/+$/, "") : contentUrl ? new URL(rawUrl ?? contentUrl).origin : undefined}
 			content={excerpt ? markdownExcerpt(preview) : content}
 			filePath={row.path}
-			presentation="thumbnail"
+			documentLook={view !== undefined}
+			presentation={view === "document" && !excerpt ? "card" : "thumbnail"}
 			sessionId={row.sessionId}
 			truncated={file.data?.contentTruncated ?? false}
 			version={file.dataUpdatedAt}
@@ -229,7 +244,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	) : null;
 	return (
 		<span inert ref={container} data-preview-state={previewState} className={cn("pointer-events-none absolute inset-0 block overflow-hidden", isMarkdown || plainText || (excerpt && (table || mermaid)) ? "ao-document-surface" : "bg-[var(--solid-muted,var(--muted))]")} aria-hidden="true">
-			{accessPending || imagePending || unavailable ? placeholder : !visible || downscaling ? null : image ? (
+			{accessPending || imagePending || unavailable || (page && leftToSnapshot) ? placeholder : !visible || downscaling ? null : image ? (
 				<img src={imageSrc} alt="" decoding="sync" onError={() => setFailed(true)} className="h-full w-full object-cover object-top" />
 			) : video ? (
 				<>
@@ -244,13 +259,17 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 						onThumbnailState={onFrameState}
 						source={cloud ? "cloud" : "host"}
 						thumbnail={{ width, height: pageHeight, fallback: placeholder }}
-						title={row.name}
+						title={nameOf(row.name)}
 						url={page}
 					/>
+				) : pageAvailable && view === "slides" && viewState !== "page" ? (
+					<Suspense fallback={null}><SlideDeckThumbnail onState={onViewState} row={row} /></Suspense>
+				) : pageAvailable && view === "sheet" && viewState !== "page" ? (
+					<Suspense fallback={null}><SheetThumbnail onState={onViewState} row={row} /></Suspense>
 				) : pageAvailable ? (
 					<iframe
 						src={page}
-						title={row.name}
+						title={nameOf(row.name)}
 						sandbox="allow-scripts allow-same-origin"
 						loading="eager"
 						tabIndex={-1}
@@ -280,7 +299,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 			) : (
 				<span
 					className="absolute left-0 top-0 block origin-top-left"
-					style={{ width: MARKDOWN_PAGE_WIDTH, height: PAGE_HEIGHT, transform: `scale(${width / MARKDOWN_PAGE_WIDTH})` }}
+					style={{ width: markdownWidth, height: PAGE_HEIGHT, transform: `scale(${width / markdownWidth})` }}
 				>
 					{markdownPage}
 				</span>
