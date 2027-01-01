@@ -50,6 +50,9 @@ import { OrchestratorTurnContext, useOrchestratorChat } from "./orchestratorChat
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
+import { offeredReplies, sentSince } from "./quickReplies";
+import { useKeepUnchanged } from "../keepUnchanged";
+import { type QuickReplyActions, QuickRepliesContext, QuickReplyStrip } from "./QuickReplyStrip";
 import { botReplyOf } from "./botMentions";
 import { BotReplyRow } from "./BotReplyRow";
 import { type Join, type Joins, joinsBetween, joinsWithin } from "./bubbleRuns";
@@ -296,6 +299,7 @@ function Timeline({
 	jumpHidden,
 	sendAnchor,
 	liveReplies,
+	quickReplies,
 	emptyHeading,
 }: {
 	snapshot: ConversationSnapshot;
@@ -386,6 +390,8 @@ function Timeline({
 	sendAnchor?: SendAnchor;
 	/** Streaming replies' newer text than `snapshot` has (see useConversation's `liveReplies`). */
 	liveReplies?: LiveReplies;
+	/** Takes a tap on a reply the orchestrator offered. Absent where there is no chat to answer. */
+	quickReplies?: QuickReplyActions;
 	/** What an empty conversation asks for, when not the default "Start with a task" (an orchestrator's). */
 	emptyHeading?: string;
 }) {
@@ -693,6 +699,10 @@ function Timeline({
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
 	}, [anchor, orchestrator.on, orchestrator.botReplies, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
+	// The replies its latest message offers, gone from the moment anything is sent.
+	const offer = useKeepUnchanged(useMemo(() => orchestrator.v2 ? offeredReplies(snapshot, items) : undefined, [items, orchestrator.v2, snapshot]));
+	const offerShown = offer && !sentSince(anchor, offer.sequence) ? offer : undefined;
+	const shownReplies = useMemo(() => offerShown && quickReplies ? { ...quickReplies, offer: offerShown } : undefined, [offerShown, quickReplies]);
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
@@ -1401,6 +1411,7 @@ function Timeline({
 						<QueuedAnswers.Provider value={queuedAnswers}>
 						<RevealFocusedField.Provider value={revealField}>
 						<MessageMenuProvider on={beforeOrchestrator !== undefined} hold={holdForMenu}>
+						<QuickRepliesContext.Provider value={shownReplies}>
 						<ReaderOpens.Provider value={readerOpens}>
 						<FlatList<ConversationGroup>
 							ref={listRef}
@@ -1536,6 +1547,7 @@ function Timeline({
 							/>}
 						/>
 						</ReaderOpens.Provider>
+						</QuickRepliesContext.Provider>
 						</MessageMenuProvider>
 						</RevealFocusedField.Provider>
 						</QueuedAnswers.Provider>
@@ -1925,6 +1937,7 @@ const TimelineItem = memo(function TimelineItem({
 			<View style={[styles.assistantRow, joined]}>
 				{item.senderLabel ? <Text style={styles.sender}>{item.senderLabel}</Text> : null}
 				<AssistantReply message={item} conversationId={conversationId} completed={completed} above={above} below={below} />
+				<QuickReplyStrip messageId={item.id} />
 			</View>
 		);
 	}

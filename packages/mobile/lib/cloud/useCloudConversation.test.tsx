@@ -1884,3 +1884,22 @@ describe("queued messages", () => {
 		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
 	});
 });
+
+it("sends a message under a key once, and takes a key already used as delivered", async () => {
+	const sendMessage = vi.fn(async (..._args: unknown[]) => ({}));
+	await open(Object.assign(cloud(), { sendMessage }));
+	await settle();
+	act(() => streams.onLive?.({ viewers: [] }));
+	// No answer may mean only the answer was lost: asked again under the same key, it says.
+	sendMessage.mockRejectedValueOnce(new CloudError("Lost", { status: 0 }));
+	await act(async () => { await chat.send("Merge it", [], { onceKey: "quick-reply:s1:t9" }); });
+	expect(sendMessage.mock.calls.map((call) => call[3])).toEqual(["quick-reply:s1:t9", "quick-reply:s1:t9"]);
+	sendMessage.mockRejectedValueOnce(new CloudError("Refused", { status: 503 }));
+	await act(async () => { await expect(chat.send("Merge it", [], { onceKey: "quick-reply:s1:t9" })).rejects.toThrow("Refused"); });
+	sendMessage.mockRejectedValueOnce(new CloudError("Used", { status: 409, code: "IDEMPOTENCY_CONFLICT" }));
+	await act(async () => { await chat.send("Merge it", [], { onceKey: "quick-reply:s1:t9" }); });
+	sendMessage.mockRejectedValueOnce(new CloudError("Lost", { status: 0 }));
+	await act(async () => { await expect(chat.send("Merge it")).rejects.toThrow("Lost"); });
+	sendMessage.mockRejectedValueOnce(new CloudError("Used", { status: 409, code: "IDEMPOTENCY_CONFLICT" }));
+	await act(async () => { await expect(chat.send("Merge it")).rejects.toThrow("Used"); });
+});

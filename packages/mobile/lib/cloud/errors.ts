@@ -38,6 +38,11 @@ export class CloudAuthError extends CloudError {
 	}
 }
 
+/** The control plane's answer to a key reused with a different command. */
+export function idempotencyConflict(cause: unknown): boolean {
+	return cause instanceof CloudError && cause.code?.toUpperCase() === "IDEMPOTENCY_CONFLICT";
+}
+
 /** Codes the control plane uses when the organization's plan does not allow a request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"PLAN_REQUIRED",

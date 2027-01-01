@@ -91,6 +91,9 @@ import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { useOrchestratorSetup } from "../chat/useOrchestratorSetup";
 import type { MessageSource } from "../chat/messageFinder";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "../chat/messageActions";
+import { quickReplyKey } from "../chat/quickReplies";
+import { useQuickReplyPick } from "../chat/QuickReplyStrip";
+import { useComposerMachineState } from "../chat/useComposerMachineState";
 import { useReadingVisit } from "../chat/newMessages";
 import { useOnScreen } from "../chat/useChatViewLease";
 import { useForeground } from "../useForeground";
@@ -578,7 +581,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		? (file: MessageFile) => cloudAttachmentUri(client, orgId, sessionId, file)
 		: null, [client, orgId, sessionId]);
 	const { send: sendMessage, steer: steerTurn } = conversation;
-	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => {
+	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], onceKey?: string) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
@@ -595,7 +598,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		// before the switched session is read, is the new agent's too.
 		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
-		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(excerpts?.[0] ? { excerpt: excerpts[0] } : {}), ...(mentions.length ? { mentions } : {}) });
+		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(excerpts?.[0] ? { excerpt: excerpts[0] } : {}), ...(mentions.length ? { mentions } : {}), ...(onceKey ? { onceKey } : {}) });
 		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, attachmentLimit, bots, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
@@ -640,6 +643,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			throw error;
 		}
 	}, [agentSwitchRunning, sendMessage, switchedTo]);
+	const pickReply = useQuickReplyPick(async (text, offer) => { await sendFromComposer(text, undefined, undefined, undefined, quickReplyKey(sessionId, offer)); });
+	// Cloud is no paired machine, so only the phone's own network can be away.
+	const phoneOffline = useComposerMachineState(CLOUD_HOST_ID)?.kind === "offline";
+	const repliesOff = !canAnswer || settingUp || phoneOffline || conversation.sending || conversation.wake.phase === "refused";
+	const quickReplies = useMemo(() => ({ disabled: repliesOff, onPick: pickReply }), [pickReply, repliesOff]);
 	const [quoteRequest, setQuoteRequest] = useState<ResponseQuoteRequest>();
 	const requestSequence = useRef<number | undefined>(undefined);
 	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => {
@@ -1215,6 +1223,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 								emptyHeading={orchestratorFace?.objective}
 								nextTurnId={turnLifecycle?.nextTurnId}
 								sendAnchor={sendAnchor}
+								quickReplies={quickReplies}
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
 								bottomInset={composerHeight}

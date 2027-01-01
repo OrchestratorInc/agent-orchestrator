@@ -12,6 +12,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import type { Joins } from "./bubbleRuns";
 import { orchestratorMessageOf, orchestratorMessageText } from "./orchestratorChat";
 import { useOrchestratorChat } from "./orchestratorChatContext";
+import { QuickReplyStrip } from "./QuickReplyStrip";
 import { ReplyBubbles } from "./ReplyBubbles";
 import type { ConversationActivity } from "./types";
 
@@ -25,6 +26,7 @@ export function OrchestratorMessageRow({ activity, conversationId, above, below 
 	return (
 		<View style={[styles.row, above && styles.closeAbove, below && styles.closeBelow]} testID="orchestrator-message">
 			{face ? <ReplyBubbles text={text} streaming={false} selectionSource={{ conversationId, messageId: activity.id, revision: activity.revision }} turnId={activity.turnId} above={above} below={below} /> : <View style={styles.plain}><ChatMarkdown text={text} /></View>}
+			<QuickReplyStrip messageId={activity.id} />
 		</View>
 	);
 }
