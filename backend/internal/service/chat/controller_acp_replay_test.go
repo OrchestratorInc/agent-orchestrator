@@ -10,10 +10,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/museacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
@@ -79,7 +82,11 @@ func TestACPReplayProviderHelper(t *testing.T) {
 				}
 				time.Sleep(time.Millisecond)
 			}
-			for range acpReplayFrames {
+			frames := acpReplayFrames
+			if raw := os.Getenv("AO_TEST_CHAT_ACP_FRAMES"); raw != "" {
+				frames, _ = strconv.Atoi(raw)
+			}
+			for range frames {
 				if _, err := fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"replay-provider","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}}}`); err != nil {
 					os.Exit(1)
 				}
@@ -274,6 +281,100 @@ func TestACPReplayProjectsExactlyOnceAcrossDaemonRestarts(t *testing.T) {
 		t.Fatal("restart after completion ACK did not retain a ready native conversation")
 	}
 	t.Log("third daemon-style restart reattached ready to the same native conversation")
+}
+
+func TestStopWhileACPTurnSettles(t *testing.T) {
+	t.Run("keeping the queue sends the queued message", func(t *testing.T) {
+		stopWhileACPTurnSettles(t, (*chatsvc.Controller).InterruptPreservingQueue, domain.TurnStateCompleted)
+	})
+	t.Run("a user's Stop cancels the queued message", func(t *testing.T) {
+		stopWhileACPTurnSettles(t, (*chatsvc.Controller).Interrupt, domain.TurnStateInterrupted)
+	})
+}
+
+func stopWhileACPTurnSettles(t *testing.T, stop func(*chatsvc.Controller, context.Context) error, wantQueued domain.TurnState) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	st := openStore(t)
+	dataDir := t.TempDir()
+	releasePath := filepath.Join(dataDir, "release")
+	settling, settle := make(chan struct{}, 2), make(chan struct{})
+	logger := slog.New(slog.DiscardHandler)
+	driver := acp.New(acp.Config{
+		Harness: domain.HarnessOpenCode,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+			ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true,
+		},
+		Probe: func(context.Context) error { return nil },
+		PromptResponseFailure: func(acpsdk.PromptResponse, string) error {
+			settling <- struct{}{}
+			<-settle
+			return nil
+		},
+		Launch: func(context.Context, acp.LaunchConfig) (acp.Launch, error) {
+			return acp.Launch{
+				Command: os.Args[0], Args: []string{"-test.run=^TestACPReplayProviderHelper$"},
+				Env: map[string]string{
+					"AO_TEST_CHAT_ACP_REPLAY": "1", "AO_TEST_CHAT_ACP_RELEASE": releasePath, "AO_TEST_CHAT_ACP_FRAMES": "1",
+				},
+			}, nil
+		},
+	}, logger)
+	var ids atomic.Uint64
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+		Drivers: fakeRegistry{driver: driver}, Activity: &recordingActivity{}, Log: logger,
+		NewID: func() string { return fmt.Sprintf("settle-%d", ids.Add(1)) }, DataDir: dataDir,
+	})
+	t.Cleanup(func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer stopCancel()
+		svc.StopAll(stopCtx)
+		if err := persistenthost.Shutdown(stopCtx, dataDir, string(testSession)); err != nil {
+			t.Errorf("host cleanup: %v", err)
+		}
+	})
+	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessOpenCode, DataDir: dataDir, WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := ctrl.Send(ctx, ports.ChatUserMessage{Text: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := ctrl.Send(ctx, ports.ChatUserMessage{Text: "second"})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("queue: %+v, %v", queued, err)
+	}
+	if err := os.WriteFile(releasePath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-settling:
+	case <-ctx.Done():
+		t.Fatal("the first turn never settled")
+	}
+	time.AfterFunc(100*time.Millisecond, func() { close(settle) })
+	if err := stop(ctrl, ctx); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	for id, want := range map[string]domain.TurnState{first.ID: domain.TurnStateCompleted, queued.ID: wantQueued} {
+		var turn domain.ConversationTurn
+		awaitACPReplay(ctx, t, "turn settled", func() bool {
+			if turn, err = st.TurnByID(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			return turn.State.Terminal()
+		})
+		if turn.State != want {
+			t.Fatalf("turn %s = %s (%s), want %s", id, turn.State, turn.ErrorMessage, want)
+		}
+	}
 }
 
 func awaitACPReplay(ctx context.Context, t *testing.T, stage string, ready func() bool) {

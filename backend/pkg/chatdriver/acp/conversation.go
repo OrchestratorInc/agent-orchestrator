@@ -181,6 +181,7 @@ type conversation struct {
 	prepared           *preparedTurn
 	activeTurn         string
 	settlingTurn       string
+	completedTurn      string
 	turnCancel         context.CancelFunc
 	interrupt          *interruptAttempt
 	pending            map[string]*parkedPermission
@@ -1778,6 +1779,9 @@ func (c *conversation) finishPrompt(
 	if c.activeTurn == turnID {
 		c.activeTurn = ""
 		c.settlingTurn = ""
+		if c.proc != nil && c.proc.terminate != nil {
+			c.completedTurn = turnID
+		}
 		c.turnCancel = nil
 		c.turnCtx = nil
 		c.resetPromptSteeringLocked()
@@ -2369,7 +2373,11 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	active := c.activeTurn
 	sessionID := c.sessionID
 	if active == "" || c.settlingTurn == active || (providerTurnID != "" && providerTurnID != active) {
+		settling := providerTurnID != "" && (providerTurnID == c.settlingTurn || providerTurnID == c.completedTurn)
 		c.mu.Unlock()
+		if settling {
+			return ports.ErrChatTurnSettling
+		}
 		return ports.ErrChatNoActiveTurn
 	}
 	if prior := c.interrupt; prior != nil {
