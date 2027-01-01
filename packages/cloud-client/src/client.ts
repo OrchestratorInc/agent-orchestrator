@@ -776,6 +776,18 @@ export class CloudClient {
     );
   }
 
+  readArtifactPreviews(
+    orgId: string,
+    sessionId: string,
+    paths: string[],
+    options: RequestOptions = {},
+  ): Promise<SessionArtifactList> {
+    return this.request(
+      this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/artifacts/previews`),
+      { method: "POST", body: { paths }, signal: options.signal },
+    );
+  }
+
   /**
    * Returns a short-lived path prefix that serves the session's artifact files
    * without a bearer header. Append a file's URL-escaped path to filesPrefix.

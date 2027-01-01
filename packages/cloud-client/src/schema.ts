@@ -2740,6 +2740,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Read the current metadata and available private previews for up to 64 paths from a gallery. This read checks session access again and never wakes the sandbox. Deleted paths are omitted. Match both path and sha256 to the displayed list before showing a returned image. */
+        post: operations["readArtifactPreviews"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/access": {
         parameters: {
             query?: never;
@@ -18894,7 +18914,7 @@ export interface operations {
     listSessionArtifacts: {
         parameters: {
             query?: {
-                /** @description Include available private image previews. Older servers ignore this option. Clients must also handle files without previews. */
+                /** @description Include available private image previews, with up to 64 inline JPEGs. Use readArtifactPreviews for additional images. Older servers ignore this option. Not all files have previews. */
                 imagePreviews?: boolean;
             };
             header?: {
@@ -19014,6 +19034,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionRenderAccess"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    readArtifactPreviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paths: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Current files at the requested paths, sorted by path. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionArtifactList"];
                 };
             };
             default: components["responses"]["Error"];
