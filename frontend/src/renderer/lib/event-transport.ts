@@ -629,7 +629,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown; sessionFolders?: unknown };
+									payload?: { conversationId?: unknown; chatDelta?: unknown; activity?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown; sessionFolders?: unknown };
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
