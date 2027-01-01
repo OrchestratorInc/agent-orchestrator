@@ -168,6 +168,15 @@ it("keeps a dragged browser tab inside the current tab strip bounds", () => {
 	expect(constrain(760, 1060, -300)).toMatchObject({ x: 110, y: 0 });
 });
 
+const releaseDraft = vi.hoisted(() => {
+	let release: (id: string, reason: "closed" | "discarded") => void;
+	window.ao!.browser.onAnnotationReleased = (listener) => {
+		release = listener;
+		return () => undefined;
+	};
+	return (id: string, reason: "closed" | "discarded") => release(id, reason);
+});
+
 let annotationCount = 0;
 function annotationPayload(
 	body: string,
@@ -2220,10 +2229,11 @@ describe("BrowserPanel", () => {
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 
 		act(() => {
-			annotationSubmitListeners.forEach((listener) => listener(annotationPayload("Make this button blue.")));
+			annotationSubmitListeners.forEach((listener) => listener({ ...annotationPayload("Make this button blue."), deliveryId: "daemon-error" }));
 		});
 
 		expect(await screen.findByText("Orchestrator daemon is not ready.")).toBeInTheDocument();
+		act(() => releaseDraft("daemon-error", "discarded"));
 	});
 
 	it("keeps a failed annotation queued so the user can retry it", async () => {
@@ -2277,8 +2287,9 @@ describe("BrowserPanel", () => {
 		uploadCloudAttachment.mockReset().mockRejectedValueOnce(Object.assign(new Error("Quota exceeded"), { code: "CLOUD_ATTACHMENT_UPLOAD_FAILED" }));
 		const cloud = { client: { sendSessionMessage: vi.fn() }, baseUrl: "https://cloud.test", userId: "user-1", orgId: "org-1", attachments: true };
 		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl: "https://agent.example/" }));
-		act(() => result.current.enqueue({ ...annotationPayload("Fix this."), snapshot: { mimeType: "image/png", data: "cG5n" } }));
+		act(() => result.current.enqueue({ ...annotationPayload("Fix this."), deliveryId: "quota-error", snapshot: { mimeType: "image/png", data: "cG5n" } }));
 		await waitFor(() => expect(result.current).toMatchObject({ status: "error", error: "Quota exceeded" }));
+		act(() => releaseDraft("quota-error", "discarded"));
 	});
 
 	it("sends a Cloud session's annotations to the control plane, and only the rest again after a failure", async () => {
@@ -2309,9 +2320,10 @@ describe("BrowserPanel", () => {
 	it("does not retry a discarded failed batch when a new one is submitted", async () => {
 		postMock.mockResolvedValueOnce({ error: { message: "Away." } }).mockResolvedValue({ data: {} });
 		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", navUrl: "http://localhost:5173/" }));
-		act(() => result.current.enqueue(annotationPayload("Discard this.")));
+		act(() => result.current.enqueue({ ...annotationPayload("Discard this."), deliveryId: "discarded" }));
 		await waitFor(() => expect(result.current.status).toBe("error"));
 		act(() => result.current.beginPicking());
+		act(() => releaseDraft("discarded", "discarded"));
 		act(() => result.current.enqueue(annotationPayload("Only this.")));
 		await waitFor(() => expect(result.current.status).toBe("sent"));
 		expect(postMock).toHaveBeenCalledTimes(2);
@@ -2327,6 +2339,73 @@ describe("BrowserPanel", () => {
 		act(() => result.current.enqueue({ ...payload, sessionToken: "again" }));
 		await waitFor(() => expect(result.current.status).toBe("sent"));
 		expect(postMock).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(["tab switch", "tab close", "route change", "session change", "reload", "account switch"])(
+		"retries only the failed part with its original key after %s", async (change) => {
+			const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Away")).mockResolvedValue({});
+			const original = { navUrl: "https://agent.example/a", sessionId: `session-${change}`, userId: "first" };
+			const mount = () => renderHook(({ navUrl, sessionId, userId }) => useBrowserAnnotationQueue({
+				sessionId, navUrl,
+				cloud: { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId, orgId: "org-1", attachments: false },
+			}), { initialProps: original });
+			const payload = { ...annotationPayload(`start ${"word ".repeat(1200)}end`), deliveryId: change };
+			let hook = mount();
+			act(() => hook.result.current.enqueue(payload));
+			await waitFor(() => expect(hook.result.current.status).toBe("error"));
+			expect(sendSessionMessage).toHaveBeenCalledTimes(2);
+			if (change === "route change") {
+				hook.unmount();
+				hook = mount();
+			} else if (change === "tab switch" || change === "tab close") {
+				hook.rerender({ ...original, navUrl: "https://agent.example/b" });
+				if (change === "tab close") act(() => releaseDraft(change, "closed"));
+			} else {
+				if (change === "reload") hook.rerender({ ...original, navUrl: "" });
+				else {
+					hook.rerender(change === "session change" ? { ...original, sessionId: "different" } : { ...original, userId: "different" });
+					expect(hook.result.current.queuedCount).toBe(0);
+					act(() => hook.result.current.retryQueued());
+					expect(sendSessionMessage).toHaveBeenCalledTimes(2);
+				}
+				hook.rerender(original);
+			}
+			expect(hook.result.current.status).toBe("error");
+			act(() => hook.result.current.retryQueued());
+			await waitFor(() => expect(hook.result.current.status).toBe("sent"));
+			const calls = sendSessionMessage.mock.calls;
+			expect(calls).toHaveLength(3);
+			expect(calls[0][2].text).toContain("start");
+			expect(calls[2][2].text).toContain("end");
+			expect(calls[2]).toEqual(calls[1]);
+			expect(calls[2][3]).not.toEqual(calls[0][3]);
+		},
+	);
+
+	it("keeps queued work and a late failure after the originating tab and route close", async () => {
+		let failPart!: (error: Error) => void;
+		const sendSessionMessage = vi.fn().mockResolvedValueOnce({})
+			.mockImplementationOnce(() => new Promise((_, reject) => { failPart = reject; })).mockResolvedValue({});
+		const mount = () => renderHook(() => useBrowserAnnotationQueue({
+			sessionId: "late-failure", navUrl: "https://agent.example/",
+			cloud: { client: { sendSessionMessage }, baseUrl: "https://cloud.test", userId: "first", orgId: "org-1", attachments: false },
+		}));
+		const first = mount();
+		act(() => first.result.current.enqueue({ ...annotationPayload(`start ${"word ".repeat(1200)}end`), deliveryId: "late" }));
+		await waitFor(() => expect(sendSessionMessage).toHaveBeenCalledTimes(2));
+		act(() => first.result.current.enqueue({ ...annotationPayload("Next tab"), deliveryId: "next", tabId: "other" }));
+		first.unmount();
+		releaseDraft("late", "closed");
+		releaseDraft("next", "closed");
+		failPart(new Error("Away"));
+		const back = mount();
+		await waitFor(() => expect(back.result.current.status).toBe("error"));
+		act(() => back.result.current.retryQueued());
+		await waitFor(() => expect(back.result.current.status).toBe("sent"));
+		const calls = sendSessionMessage.mock.calls;
+		expect(calls).toHaveLength(4);
+		expect(calls[2][2].text).toContain("Next tab");
+		expect(calls[3]).toEqual(calls[1]);
 	});
 
 	it("retains accepted parts and retry keys across a route unmount, scoped to the Cloud account", async () => {

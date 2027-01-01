@@ -12,6 +12,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 	type FocusEvent,
 	type FormEvent,
 	type KeyboardEvent,
@@ -219,17 +220,80 @@ export type BrowserAnnotationQueueModel = {
 	retryQueued: () => void;
 };
 
-// Native drafts outlive SessionView. Keep their in-flight turns and retry
-// keys in the shell until main confirms completion, discard or tab teardown.
+type AnnotationWork = { payload: BrowserAnnotationSubmitPayload; delivery: AnnotationDelivery; discarded?: boolean };
+type QueueState = Pick<BrowserAnnotationQueueModel, "status" | "error" | "queuedCount">;
+
+// A native draft and submitted work have independent lifetimes. Closing a tab
+// releases its draft, but Retry still owns the original delivery and keys.
 const nativeDeliveries = new Map<string, Map<string, AnnotationDelivery>>();
-window.ao?.browser?.onAnnotationReleased?.((id) => nativeDeliveries.delete(id));
+const queues = new Map<string, AnnotationQueue>();
+
+function sameDraft(a: BrowserAnnotationSubmitPayload, b: BrowserAnnotationSubmitPayload) {
+	return a.deliveryId || b.deliveryId ? a.deliveryId === b.deliveryId : isSameAnnotationBatch(a, b);
+}
+
+class AnnotationQueue {
+	waiting: AnnotationWork[] = [];
+	failed: (AnnotationWork & { error: string })[] = [];
+	active?: AnnotationWork;
+	private listeners = new Set<() => void>();
+	private state: QueueState = { status: "idle", error: "", queuedCount: 0 };
+	private timer?: number;
+
+	constructor(private readonly scope: string) {}
+
+	subscribe = (listener: () => void) => {
+		queues.set(this.scope, this);
+		this.listeners.add(listener);
+		return () => {
+			this.listeners.delete(listener);
+			this.releaseIfIdle();
+		};
+	};
+
+	snapshot = () => this.state;
+
+	private releaseIfIdle() {
+		if (!this.listeners.size && !this.active && !this.waiting.length && !this.failed.length) {
+			window.clearTimeout(this.timer);
+			if (queues.get(this.scope) === this) queues.delete(this.scope);
+		}
+	}
+
+	show(status: AnnotationStatus, error = "") {
+		window.clearTimeout(this.timer);
+		this.state = { status, error, queuedCount: this.waiting.length + this.failed.length };
+		if (status === "sent") this.timer = window.setTimeout(() => this.show("idle"), 2000);
+		for (const listener of this.listeners) listener();
+		this.releaseIfIdle();
+	}
+
+	refresh(sent = false) {
+		if (this.active) this.show("sending");
+		else if (this.failed.length) this.show("error", this.failed[0]!.error);
+		else this.show(sent ? "sent" : "idle");
+	}
+
+	discard(id: string) {
+		const keep = (work: AnnotationWork) => work.payload.deliveryId !== id;
+		const count = this.waiting.length + this.failed.length;
+		this.waiting = this.waiting.filter(keep);
+		this.failed = this.failed.filter(keep);
+		if (this.active?.payload.deliveryId === id) this.active.discarded = true;
+		if (count !== this.waiting.length + this.failed.length) this.refresh();
+	}
+}
+
+window.ao?.browser?.onAnnotationReleased?.((id, reason) => {
+	nativeDeliveries.delete(id);
+	if (reason === "discarded") for (const queue of queues.values()) queue.discard(id);
+});
 
 export function useBrowserAnnotationQueue({
 	sessionId,
 	hostId,
 	cloud,
 	sourcePreviewUrl,
-	navUrl,
 }: {
 	sessionId?: string;
 	hostId?: string;
@@ -237,60 +301,24 @@ export function useBrowserAnnotationQueue({
 	sourcePreviewUrl?: string;
 	navUrl?: string;
 }): BrowserAnnotationQueueModel {
-	const [state, setState] = useState<{ status: AnnotationStatus; error: string; queuedCount: number }>({
-		status: "idle",
-		error: "",
-		queuedCount: 0,
-	});
-	const annotationQueueRef = useRef<BrowserAnnotationSubmitPayload[]>([]);
-	const failedRef = useRef<BrowserAnnotationSubmitPayload | null>(null);
+	const scope = JSON.stringify([hostId, cloud?.baseUrl, cloud?.userId, cloud?.orgId, sessionId]);
+	const queue = useMemo(() => queues.get(scope) ?? new AnnotationQueue(scope), [scope]);
+	const state = useSyncExternalStore(queue.subscribe, queue.snapshot);
 	const deliveriesRef = useRef(new Map<string, AnnotationDelivery>());
-	const annotationSendingRef = useRef(false);
-	const sessionIdRef = useRef(sessionId ?? "");
-	const hostIdRef = useRef(hostId);
-	const cloudRef = useRef(cloud);
-	const sourcePreviewUrlRef = useRef(sourcePreviewUrl);
-	const generationRef = useRef(0);
-	const sentTimerRef = useRef<number | null>(null);
-
-	const resetQueue = useCallback(() => {
-		generationRef.current += 1;
-		if (sentTimerRef.current !== null) window.clearTimeout(sentTimerRef.current);
-		sentTimerRef.current = null;
-		annotationQueueRef.current = [];
-		failedRef.current = null;
-		annotationSendingRef.current = false;
-		setState({ status: "idle", error: "", queuedCount: 0 });
-	}, []);
 
 	const drainAnnotationQueue = useCallback(() => {
-		if (annotationSendingRef.current || !sessionIdRef.current) {
-			return;
-		}
-
-		const payload = annotationQueueRef.current.shift();
-		setState((current) => ({ ...current, queuedCount: annotationQueueRef.current.length }));
-		if (!payload) return;
-
-		annotationSendingRef.current = true;
-		const sendGeneration = generationRef.current;
-		const sendSessionId = sessionIdRef.current;
-		const cloudTarget = cloudRef.current;
-		const client = clientForSessionHost(hostIdRef.current);
-		let deliveries = deliveriesRef.current;
-		if (payload.deliveryId) {
-			deliveries = nativeDeliveries.get(payload.deliveryId) ?? new Map<string, AnnotationDelivery>();
-			nativeDeliveries.set(payload.deliveryId, deliveries);
-		}
-		const delivery = annotationDelivery(
-			deliveries,
-			JSON.stringify([hostIdRef.current, cloudTarget?.baseUrl, cloudTarget?.userId, cloudTarget?.orgId, sendSessionId, payload.tabId, payload.pageKey]),
-			!!payload.deliveryId,
-		);
+		if (queue.active || !sessionId) return;
+		const work = queue.waiting.shift();
+		if (!work) return;
+		queue.active = work;
+		const { payload, delivery } = work;
+		const sendSessionId = sessionId;
+		const cloudTarget = cloud;
+		const client = clientForSessionHost(hostId);
 		const previousTurn = delivery.turn;
 		let endTurn = (): void => undefined;
 		delivery.turn = new Promise((resolve) => { endTurn = resolve; });
-		setState({ status: "sending", error: "", queuedCount: annotationQueueRef.current.length });
+		queue.show("sending");
 
 		void (async () => {
 			let sent = false;
@@ -298,6 +326,7 @@ export function useBrowserAnnotationQueue({
 			try {
 				// A send from before the queue was reset may still be running.
 				if (previousTurn) await previousTurn;
+				if (work.discarded) return;
 				if (delivery.batch !== annotationBatch(payload)) {
 					const accepted = cloudTarget?.client.listChatEvents
 						? await reconcileAnnotationDelivery(delivery, payload, cloudTarget.client.listChatEvents, cloudTarget.orgId, sendSessionId)
@@ -329,10 +358,10 @@ export function useBrowserAnnotationQueue({
 						screenshotPaths = staged.data.paths;
 					}
 					let sendPayload = payload;
-					if (hostIdRef.current && sourcePreviewUrlRef.current) {
+					if (hostId && sourcePreviewUrl) {
 						let pageUrl = "";
 						try {
-							pageUrl = await aoBridge.remotes.resolvePreviewUrl(hostIdRef.current, sendSessionId, payload.session.page.url);
+							pageUrl = await aoBridge.remotes.resolvePreviewUrl(hostId, sendSessionId, payload.session.page.url);
 						} catch { /* A disconnected host cannot resolve a preview capability. */ }
 						sendPayload = { ...payload, session: { ...payload.session, page: { ...payload.session.page, url: pageUrl } } };
 					}
@@ -343,6 +372,7 @@ export function useBrowserAnnotationQueue({
 					);
 				}
 				for (let message = delivery.pending[0]; message; message = delivery.pending[0]) {
+					if (work.discarded) return;
 					message.attempted = true;
 					if (cloudTarget) {
 						const { attachmentIds, key, text } = message;
@@ -385,96 +415,43 @@ export function useBrowserAnnotationQueue({
 					: apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
 			} finally {
 				endTurn();
-				if (sendGeneration !== generationRef.current || sendSessionId !== sessionIdRef.current) return;
-				annotationSendingRef.current = false;
-				if (!sent) {
-					failedRef.current = payload;
-					setState({
-						status: "error",
-						error: failureMessage,
-						queuedCount: annotationQueueRef.current.length + 1,
-					});
-					return;
+				queue.active = undefined;
+				if (!sent && !work.discarded && !queue.waiting.some(next => sameDraft(payload, next.payload))) {
+					queue.failed.push({ ...work, error: failureMessage });
 				}
-
-				const queuedCount = annotationQueueRef.current.length;
-				setState({ status: queuedCount > 0 ? "queued" : "sent", error: "", queuedCount });
-				if (queuedCount > 0) {
-					drainAnnotationQueue();
-				} else {
-					if (sentTimerRef.current !== null) window.clearTimeout(sentTimerRef.current);
-					sentTimerRef.current = window.setTimeout(() => {
-						sentTimerRef.current = null;
-						setState((current) =>
-							current.status === "sent" ? { status: "idle", error: "", queuedCount: 0 } : current,
-						);
-					}, 2_000);
-				}
+				if (queue.waiting.length) drainAnnotationQueue();
+				else queue.refresh(sent);
 			}
 		})();
-	}, []);
+	}, [cloud, hostId, queue, sessionId, sourcePreviewUrl]);
 
-	useEffect(() => {
-		cloudRef.current = cloud;
-	}, [cloud]);
+	const beginPicking = useCallback(() => queue.show("picking"), [queue]);
+	const cancelPicking = useCallback(() => queue.refresh(), [queue]);
+	const failPicking = useCallback((message: string) => queue.show("error", message), [queue]);
 
-	useEffect(() => {
-		sessionIdRef.current = sessionId ?? "";
-		hostIdRef.current = hostId;
-		sourcePreviewUrlRef.current = sourcePreviewUrl;
-		resetQueue();
-	}, [cloud?.baseUrl, cloud?.orgId, cloud?.userId, hostId, resetQueue, sessionId, sourcePreviewUrl]);
-
-	useEffect(() => {
-		if (navUrl) return;
-		resetQueue();
-	}, [navUrl, resetQueue]);
-
-	useEffect(
-		() => () => {
-			if (sentTimerRef.current !== null) window.clearTimeout(sentTimerRef.current);
-		},
-		[],
-	);
-
-	const beginPicking = useCallback(() => {
-		setState((current) => ({ ...current, status: "picking", error: "" }));
-	}, []);
-
-	const cancelPicking = useCallback(() => {
-		setState((current) => ({
-			status: annotationQueueRef.current.length > 0 ? "queued" : current.status === "sending" ? "sending" : "idle",
-			error: "",
-			queuedCount: annotationQueueRef.current.length,
-		}));
-	}, []);
-
-	const failPicking = useCallback((message: string) => {
-		setState({ status: "error", error: message, queuedCount: annotationQueueRef.current.length });
-	}, []);
-
-	const enqueue = useCallback(
-		(payload: BrowserAnnotationSubmitPayload) => {
-			// A failed copy may since have been edited or discarded. Only Retry
-			// may resend it. The host retains each page’s current annotations.
-			failedRef.current = null;
-			annotationQueueRef.current = annotationQueueRef.current.filter((queued) => !isSameAnnotationBatch(payload, queued));
-			annotationQueueRef.current.push(payload);
-			setState({ status: "queued", error: "", queuedCount: annotationQueueRef.current.length });
-			drainAnnotationQueue();
-		},
-		[drainAnnotationQueue],
-	);
+	const enqueue = useCallback((payload: BrowserAnnotationSubmitPayload) => {
+		let deliveries = deliveriesRef.current;
+		if (payload.deliveryId) {
+			deliveries = nativeDeliveries.get(payload.deliveryId) ?? new Map<string, AnnotationDelivery>();
+			nativeDeliveries.set(payload.deliveryId, deliveries);
+		}
+		const delivery = annotationDelivery(deliveries, JSON.stringify([scope, payload.tabId, payload.pageKey]), !!payload.deliveryId);
+		// An edited draft can replace every comment while keeping its native ID.
+		const different = (work: AnnotationWork) => !sameDraft(payload, work.payload);
+		queue.failed = queue.failed.filter(different);
+		queue.waiting = queue.waiting.filter(different);
+		queue.waiting.push({ payload, delivery });
+		queue.show("queued");
+		drainAnnotationQueue();
+	}, [drainAnnotationQueue, queue, scope]);
 
 	const retryQueued = useCallback(() => {
-		if (failedRef.current) {
-			annotationQueueRef.current.unshift(failedRef.current);
-			failedRef.current = null;
-		}
-		if (annotationQueueRef.current.length === 0) return;
-		setState({ status: "queued", error: "", queuedCount: annotationQueueRef.current.length });
+		const failed = queue.failed.shift();
+		if (!failed) return;
+		queue.waiting.unshift(failed);
+		queue.show("queued");
 		drainAnnotationQueue();
-	}, [drainAnnotationQueue]);
+	}, [drainAnnotationQueue, queue]);
 
 	return useMemo(
 		() => ({
@@ -1098,11 +1075,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	};
 
 	const toggleAnnotationMode = async () => {
-		if (!canAnnotate || status === "sending") return;
+		if (sessionEnded || status === "sending") return;
 		if (canRetryAnnotation) {
 			retryQueued();
 			return;
 		}
+		if (!canAnnotate) return;
 		const next = !(annotationMode || status === "picking");
 		try {
 			await setAnnotationMode(next);
@@ -1632,7 +1610,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								}
 								aria-pressed={annotationMode || status === "picking"}
 								className="browser-panel__annotate-btn relative aria-pressed:before:opacity-0"
-								disabled={!canAnnotate || status === "sending"}
+								disabled={sessionEnded || (!canRetryAnnotation && !canAnnotate) || status === "sending"}
 								onClick={() => void toggleAnnotationMode()}
 								size="icon-sm"
 								type="button"

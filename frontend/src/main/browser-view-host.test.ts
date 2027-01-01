@@ -6922,11 +6922,11 @@ describe("agent browser runtime", () => {
 			await invoke("browser:annotation:complete", { ...first, success: true });
 			expect(last("browser:annotation:released")).toBeUndefined();
 			await invoke("browser:annotation:discard", { viewId });
-			expect(last("browser:annotation:released")).toBe(first.deliveryId);
+			expect(last("browser:annotation:released")).toEqual({ id: first.deliveryId, reason: "discarded" });
 			const next = await submit();
 			expect(next.deliveryId).not.toBe(first.deliveryId);
 			await invoke("browser:annotation:complete", { ...next, success: true });
-			expect(last("browser:annotation:released")).toBe(next.deliveryId);
+			expect(last("browser:annotation:released")).toEqual({ id: next.deliveryId, reason: "sent" });
 		});
 
 		it("delivers a late batch without touching what a newer run saved on the same page", async () => {
