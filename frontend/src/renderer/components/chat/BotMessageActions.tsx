@@ -1,3 +1,4 @@
+import { REACTION_PREFIX } from "../../../../../packages/shared/chat/reaction";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Smile, Undo2, X } from "@/components/app-icons";
@@ -78,7 +79,7 @@ export function readRemovedReactions(storageKey: string): Set<string> {
 	return new Set();
 }
 
-export const REACTION_PREFIX = "bot-reaction:";
+export { REACTION_PREFIX };
 
 export function reactionKey(messageId: string, revision: number, start: number) {
 	return JSON.stringify([messageId, revision, start]);

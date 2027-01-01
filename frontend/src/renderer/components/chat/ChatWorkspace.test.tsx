@@ -2580,6 +2580,33 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSend).not.toHaveBeenCalled();
 	});
 
+	it("leaves nothing in the chat after a reaction the orchestrator stays silent on", () => {
+		const createdAt = "2026-08-11T10:01:00Z";
+		const turn = (id: string) => ({ id, state: "completed" as const, requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt });
+		const said = (id: string, turnId: string, sequence: number, text: string) => ({ kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt });
+		const chat = (reply: string) => (
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace sessionRole="orchestrator" orchestratorV2 snapshot={{
+						...chatFixtureEmpty, latestSequence: 3, turns: [turn("t1"), turn("t2")],
+						items: [
+							said("answer", "t1", 1, "Deploying now."),
+							{ kind: "message", id: "reaction", turnId: "t2", sequence: 2, revision: 0, role: "user", origin: "human", text: "👍", streaming: false, createdAt,
+								content: [{ type: "excerpt", text: "Deploying now.", annotationId: "bot-reaction:1", sourceMessageId: "answer", sourceRevision: 0, snapshot: { version: 1, captureMode: "exact", rawText: "Deploying now.", sourceRange: { start: 0, end: 14, offsetUnit: "utf-16" } } }] },
+							said("reply", "t2", 3, reply),
+						],
+					}} excerptsEnabled onSend={vi.fn()} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>
+		);
+		const { rerender } = render(chat("[silent]"));
+		expect(document.querySelectorAll("[data-bubble-row]")).toHaveLength(1);
+		expect(document.querySelectorAll("[data-bubble-turn]")).toHaveLength(1);
+		expect(screen.getByText("👍").closest("[data-bubble-row]")).toHaveTextContent("Deploying now.");
+		rerender(chat("Type your approval to deploy."));
+		expect(screen.getByText("Type your approval to deploy.")).toBeVisible();
+	});
+
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
 		const turnId = "turn-routine";
 		const at = "2026-08-11T10:01:00Z";

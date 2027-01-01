@@ -219,6 +219,13 @@ describe("orchestratorV2Items", () => {
 		const told = tell("t1", "PR #12 is green again.");
 		expect(ids(orchestratorV2Items([failing, reply, told], [turn("t1")]))).toEqual(ids([failing, reply, told]));
 	});
+	it("keeps a wake hidden when only a reaction joined it, and nothing of a silent reply to one", () => {
+		const reaction = activity("system", { event: "steer", text: "👍", content: [{ type: "excerpt", excerpt: { reference: { id: "bot-reaction:1" } } }] } as ConversationActivity["detail"], "t1");
+		const silent = message("assistant", "provider", "[silent]", "t1");
+		expect(orchestratorV2Items([message("user", "daemon", "Why you woke", "t1"), message("assistant", "provider", "Private.", "t1"), reaction, silent], [turn("t1")])).toEqual([]);
+		const sent = message("user", "human", "👍", "t1");
+		expect(ids(orchestratorV2Items([sent, silent], [turn("t1")]))).toEqual(ids([sent]));
+	});
 	it("shows a wake the user's message joined only from that message on, unless nothing followed it", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");
 		const before = message("assistant", "provider", "Checking the workers.", "t1");

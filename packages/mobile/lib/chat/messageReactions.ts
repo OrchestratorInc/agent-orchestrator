@@ -1,11 +1,11 @@
 // Emoji reactions and replies to one message in an orchestrator's chat, in the
 // form the desktop sends and reads (its BotMessageActions.tsx): a message that
 // carries one excerpt, whose id says what it is. Pure, so it is unit-tested.
+import { REACTION_PREFIX } from "../../../shared/chat/reaction";
 import type { ActivityDetail, ChatExcerpt, ConversationContentSummary, ConversationItem } from "./types";
 
 export const REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🤔", "🔥"] as const;
 
-const REACTION_PREFIX = "bot-reaction:";
 const REPLY_PREFIX = "bot-reply:";
 /** The most quoted text the daemon takes with one message. */
 const MOST_BYTES = 24 * 1024;

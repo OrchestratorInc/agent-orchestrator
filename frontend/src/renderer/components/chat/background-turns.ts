@@ -1,5 +1,6 @@
 import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn, type QuickReply } from "../../types/conversation";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
+import { isReactionSteer } from "../../../../../packages/shared/chat/reaction";
 import { mcpToolName } from "../../../../../packages/shared/chat/mcp-tool";
 import { botEras, withoutTag } from "../../lib/bot-chat";
 import { automationOf } from "./AutomationMessage";
@@ -24,7 +25,7 @@ export const turnUpdates = (items: readonly ConversationItem[], carried: Readonl
 
 const isYours = (item: ConversationItem) =>
 	isUserQueuePrompt(item) || relayedVia(item) !== null ||
-	(item.kind === "activity" && ((isSteer(item) && !item.detail?.senderSessionId) || item.activityKind === "approval" || item.activityKind === "user_input"));
+	(item.kind === "activity" && ((isSteer(item) && !isReactionSteer(item.detail) && !item.detail?.senderSessionId) || item.activityKind === "approval" || item.activityKind === "user_input"));
 
 /**
  * Whether a turn the orchestrator settled stays in view or folds into the
@@ -209,7 +210,7 @@ export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "item
 
 /** A message the user sent into a running turn, not another session's or a service's steer. */
 export const isHumanSteer = (item: ConversationItem): item is ConversationActivity =>
-	item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && (item.detail?.origin ?? "human") === "human";
+	item.kind === "activity" && isSteer(item) && !isReactionSteer(item.detail) && !item.detail?.senderSessionId && (item.detail?.origin ?? "human") === "human";
 
 const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
 

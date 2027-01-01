@@ -14,7 +14,8 @@ import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithH
 import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
-import { answeredQuestionRequestId, isHumanSteer } from "./timelineModel";
+import { isReactionSteer } from "../../../shared/chat/reaction";
+import { answeredQuestionRequestId, isHumanSteer as isSteeredByUser } from "./timelineModel";
 import type { ControllerState, ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
 export const ORCHESTRATOR_MESSAGE_EVENT = "orchestrator_message";
@@ -198,8 +199,10 @@ function isYours(item: ConversationItem): boolean {
 	if (isUserWritten(item)) return true;
 	if (item.kind !== "activity") return false;
 	if (item.activityKind === "approval" || item.activityKind === "user_input") return true;
-	return item.activityKind === "system" && item.detail?.event === "steer" && !item.detail.senderSessionId;
+	return item.activityKind === "system" && item.detail?.event === "steer" && !isReactionSteer(item.detail) && !item.detail.senderSessionId;
 }
+
+const isHumanSteer = (item: ConversationItem) => isSteeredByUser(item) && item.kind === "activity" && !isReactionSteer(item.detail);
 
 const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
 
@@ -259,7 +262,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		if (at !== undefined) asked.set(item.turnId!, Math.max(at, asked.get(item.turnId!) ?? -1));
 	}
 	for (const item of recorded) {
-		if (item.turnId && (isHumanSteer(item) || (item.kind === "activity" && item.detail?.event === "steer" && item.detail.authoredByUser))) asked.delete(item.turnId);
+		if (item.turnId && (isHumanSteer(item) || (item.kind === "activity" && item.detail?.event === "steer" && item.detail.authoredByUser && !isReactionSteer(item.detail)))) asked.delete(item.turnId);
 	}
 	for (const item of items) {
 		if (!item.turnId) continue;

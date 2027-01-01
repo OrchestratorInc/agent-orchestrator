@@ -99,6 +99,15 @@ describe("a wake the user's message joined", () => {
 		expect(shown([lead("wake"), say("private", 2, "Noted the merge."), answer], "completed")).toEqual(["wake-lead", "ask"]);
 	});
 
+	it("stays a wake when only a reaction joined it, and still answers what the user typed before one", () => {
+		const reaction: ConversationActivity = { ...steer, id: "reaction", sequence: 5, detail: { event: "steer", origin: "human", text: "👍", content: [{ type: "excerpt", excerpt: { reference: { id: "bot-reaction:1" } } }] as never } };
+		const silent = say("silent", 6, "[silent] Just a thumbs up.");
+		expect(shown([lead("wake"), reaction, silent], "completed")).toEqual([]);
+		expect(userAwaits([lead("wake"), reaction], true)).toBe(false);
+		expect(userAwaits([lead("wake"), steer, reaction], true)).toBe(true);
+		expect(shown([lead("wake"), steer, say("answer", 4, "All green."), reaction, silent], "completed")).toContain("answer");
+	});
+
 	it("keeps the wake hidden when an agent's message joined it", () => {
 		const agent = { ...steer, detail: { ...steer.detail, senderSessionId: "proj-7" } };
 		expect(shown([lead("wake"), agent, say("answer", 4, "Noted.")], "completed")).toEqual([]);
