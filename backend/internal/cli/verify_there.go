@@ -148,11 +148,11 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 		_ = objects.Close()
 		_ = os.Remove(objects.Name())
 	}()
-	tested, err := verify.Pack(ctx, root, order.With, objects)
+	packed, err := verify.Pack(ctx, root, order.With, objects)
 	if err != nil {
 		return nil, notTestedError{reason: "the change cannot be sent to " + name + ": " + err.Error()}
 	}
-	order.Checkouts = []verify.Packed{tested}
+	order.Checkouts = []verify.Packed{packed}
 	for repo, folder := range run.folders {
 		top, err := verify.Git(ctx, folder, "rev-parse", "--show-toplevel")
 		if err != nil {
@@ -177,15 +177,17 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 		}
 	}()
 	forwarding, stopForwarding := context.WithCancel(ctx)
-	defer stopForwarding()
+	var hide func()
+	// From the end of the test on, the app's port there can be another run's.
+	tested := sync.OnceFunc(func() {
+		if hide != nil {
+			hide()
+		}
+		stopForwarding()
+	})
+	defer tested()
 	var show func(app string)
 	if run.show != nil {
-		var hide func()
-		defer func() {
-			if hide != nil {
-				hide()
-			}
-		}()
 		show = func(app string) {
 			var shown verifyShown
 			address, err := there.forwardApp(forwarding, app, log)
@@ -199,7 +201,7 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 			_ = json.NewEncoder(conn).Encode(shown) // a connection that ended says so when it is read
 		}
 	}
-	result, err := receiveVerify(conn, log, run.outDir, show)
+	result, err := receiveVerify(conn, log, run.outDir, show, tested)
 	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -242,8 +244,9 @@ func (c *commandContext) forwardApp(ctx context.Context, app string, log io.Writ
 
 // receiveVerify prints the output of the test that runs at the other end of
 // conn, and puts its files in outDir. show gets the address there of an app that
-// a person takes part in; it is nil when nobody does.
-func receiveVerify(conn net.Conn, log io.Writer, outDir string, show func(app string)) (*verify.Result, error) {
+// a person takes part in; it is nil when nobody does. tested is called when the
+// test has ended, before its files arrive.
+func receiveVerify(conn net.Conn, log io.Writer, outDir string, show func(app string), tested func()) (*verify.Result, error) {
 	in := bufio.NewReader(&watchedConn{conn})
 	waits := show == nil
 	for {
@@ -272,6 +275,7 @@ func receiveVerify(conn net.Conn, log io.Writer, outDir string, show func(app st
 			show(frame.App)
 		}
 		if frame.Result != nil {
+			tested()
 			left, err := unpackFiles(in, outDir, frame.Result)
 			if err != nil {
 				outcome := "failed"

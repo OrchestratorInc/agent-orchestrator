@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -343,6 +344,48 @@ func TestATestWithAPersonNeedsAMachineThatWaits(t *testing.T) {
 	}
 }
 
+// A report with a video takes a while, and the app's port there is free by then.
+func TestTheAppIsNotForwardedWhileTheReportArrives(t *testing.T) {
+	app := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(app.Close)
+	shown, after := "", ""
+	gone := false
+	aRemoteHostThat(t, func(ctx context.Context, conn io.ReadWriter) error {
+		if err := aPeer(t, make(chan string, 1), verifyFrame{WithMe: true}, verifyFrame{App: app.URL + "/"})(ctx, conn); err != nil {
+			return err
+		}
+		if err := json.NewEncoder(conn).Encode(verifyFrame{Result: &verify.Result{OK: true}}); err != nil {
+			return err
+		}
+		address, err := url.Parse(shown)
+		if err != nil {
+			return err
+		}
+		for range 100 {
+			open, err := net.Dial("tcp", address.Host) //nolint:noctx // on this computer
+			if gone = err != nil; gone {
+				break
+			}
+			_ = open.Close()
+			time.Sleep(50 * time.Millisecond)
+		}
+		tab.mu.Lock()
+		after = tab.url
+		tab.mu.Unlock()
+		return nil
+	}, func(address string) { shown = address })
+	shopCheckout(t, runningApp(t))
+	t.Setenv("AO_SESSION_ID", "shop-1")
+	tab.show(agentsPreview)
+	_, _, err := executeCLI(t, noBrowserProgram, "verify", "--with-me", "--out", t.TempDir(), "--", "true")
+	if err == nil || !strings.Contains(err.Error(), "its report did not arrive") {
+		t.Errorf("err = %v", err)
+	}
+	if shown == "" || !gone || after != agentsPreview {
+		t.Errorf("shown at %q; while the report arrives: gone = %v, the Browser tab shows %q", shown, gone, after)
+	}
+}
+
 // The app is not shown, so its test does not start.
 func TestATestDoesNotStartWithoutItsPerson(t *testing.T) {
 	var result verify.Result
@@ -373,7 +416,7 @@ func deliver(t *testing.T, folder, outDir string, result verify.Result, after in
 	}
 	here, there := net.Pipe()
 	go func() { _, _ = there.Write(data); _ = there.Close() }()
-	got, err := receiveVerify(here, &log, outDir, nil)
+	got, err := receiveVerify(here, &log, outDir, nil, func() {})
 	if err == nil && got.OK != result.OK {
 		t.Errorf("result = %+v", got)
 	}

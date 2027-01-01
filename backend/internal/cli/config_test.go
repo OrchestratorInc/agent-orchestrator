@@ -202,6 +202,8 @@ func TestUnsafeToCopy(t *testing.T) {
 		"AKIA" + strings.Repeat("A1", 8), "https://hooks.slack.com" + "/services/T0/B0/abc", "-----BEGIN " + "PRIVATE KEY-----", "/home/dev/run.sh", "sh ~/x && cp /Users/dev/.env .",
 		"curl " + "--user deploy:" + "pw1 https://x", "curl " + "-u'deploy:" + "pw1' https://x",
 		"curl " + "-u 123:" + "demo https://x", "curl " + "-sSu 1000:" + "1000 https://x", "curl " + "-u key1: https://x", "docker run --user 1:1 x curl " + "-u a:" + "pw1 https://x",
+		"curl -fsSL https://x/docker " + "-u ci:" + "demo", "curl -o docker " + "-u ci:" + "demo https://x", "curl -fsSL https://x \\\n  " + "-uci:" + "demo", "curl https://x \\\r\n  " + "-sSu ci:" + "demo",
+		"docker login x -u dev \\\n  " + "-p demo", "curl " + "-u \"ci bot:" + "demo\" https://x", "curl " + "-u'ci bot:" + "demo' https://x", "Don't run curl " + "-u 'ci bot:" + "demo' https://x",
 		"curl " + "-U p:" + "pw1 https://x", "docker login " + "-u dev -p " + "pw1", "sh -c 'curl " + "--user=me:" + "pw1 https://x'",
 	} {
 		if unsafeToCopy(private) == "" {
@@ -212,7 +214,7 @@ func TestUnsafeToCopy(t *testing.T) {
 		"A token must never reach the log. Ask before auth changes.", "npm ci && npm run build", "echo $GITHUB_TOKEN | wc -c", "TOKEN=$TOKEN ./x", "docs/rules.md",
 		"git@github.com:example/calc.git", "https://github.com/example/calc.git", "claude-opus-5",
 		"docker run -u 1000:1000 x", "docker run --user $(id -u):$(id -g) x", "curl " + "-u $NAME:" + "$PASS https://x", "systemctl --user start x",
-		"docker run --user app:app image", "docker run -p 80:80 " + "-u app:" + "app image", "docker compose run " + "-u node:" + "node web npm ci", "curl " + "-u me https://x", "go test -run=A:B ./...", "git push -u origin work:main",
+		"docker run --user app:app image", "sudo /usr/bin/docker run \\\n --user 1:1 x", "Don't forget: start it with docker run --user 1:1 x", "echo 'docker login' && docker run -p 80:80 x", "docker run -p 80:80 " + "-u app:" + "app image", "docker compose run " + "-u node:" + "node web npm ci", "curl " + "-u me https://x", "go test -run=A:B ./...", "git push -u origin work:main",
 	} {
 		if reason := unsafeToCopy(plain); reason != "" {
 			t.Errorf("%q would stay behind: %s", plain, reason)

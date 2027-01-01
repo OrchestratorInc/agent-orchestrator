@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -176,43 +177,108 @@ func unsafeToCopy(text string) string {
 	return ""
 }
 
-// literalLogin is whether a command in text has a login as name:password. What
-// such a flag means depends on the program: Docker's --user is a user and a group.
+// literalLogin is whether a command in text has a login as name:password. It
+// reads the words as a shell does, and also split at every quote, for a command
+// inside quotes, a list or a sentence.
 func literalLogin(text string) bool {
-	written := func(s string) bool { return s != "" && !strings.ContainsAny(s[:1], "$<{`") }
+	text = continuedLine.ReplaceAllString(text, " ")
 	for command := range strings.FieldsFuncSeq(text, func(r rune) bool { return strings.ContainsRune(";|&()\n", r) }) {
-		words := strings.FieldsFunc(command, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("\"'\\,[]", r) })
-		login, flags := false, loginFlag
-		for i, word := range words {
-			switch path.Base(word) {
-			case "docker", "podman", "nerdctl", "docker-compose":
+		if hasLogin(strings.FieldsFunc(command, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("\"'\\,[]", r) })) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(shellCommands(text), hasLogin)
+}
+
+// hasLogin is whether the words of one command have a login. What such a flag
+// means depends on the program: Docker's --user is a user and a group.
+func hasLogin(words []string) bool {
+	written := func(s string) bool { return s != "" && !strings.ContainsAny(s[:1], "$<{`") }
+	login, named, flags := false, false, loginFlag
+	for i, word := range words {
+		program := word
+		if !strings.Contains(word, "://") {
+			program = path.Base(word)
+		}
+		switch program {
+		case "docker", "podman", "nerdctl", "docker-compose":
+			// After a flag or an address, it is a file or a name and not the program.
+			if !named {
 				login, flags = false, containerLoginFlag
-			case "curl":
-				flags = curlLoginFlag
-			case "login":
-				login = true
 			}
-			found := flags.FindStringSubmatch(word)
-			if found == nil {
-				continue
-			}
-			value := found[1]
-			if value == "" && i+1 < len(words) {
-				value = words[i+1]
-			}
-			if flags == containerLoginFlag {
-				if login && written(value) {
-					return true
-				}
-				continue
-			}
-			name, password, both := strings.Cut(value, ":")
-			if both && (written(password) || password == "" && written(name)) {
+		case "curl":
+			flags = curlLoginFlag
+		case "login":
+			login = true
+		}
+		named = named || strings.HasPrefix(word, "-") || strings.Contains(word, "://") || flags != loginFlag
+		found := flags.FindStringSubmatch(word)
+		if found == nil {
+			continue
+		}
+		value := found[1]
+		if value == "" && i+1 < len(words) {
+			value = words[i+1]
+		}
+		if flags == containerLoginFlag {
+			if login && written(value) {
 				return true
 			}
+			continue
+		}
+		name, password, both := strings.Cut(value, ":")
+		if both && (written(password) || password == "" && written(name)) {
+			return true
 		}
 	}
 	return false
+}
+
+var continuedLine = regexp.MustCompile(`\\\r?\n`)
+
+// shellCommands are the commands in text as words, with their quotes removed.
+func shellCommands(text string) (commands [][]string) {
+	var words []string
+	var word strings.Builder
+	quote, escaped := rune(0), false
+	endWord := func() {
+		if word.Len() > 0 {
+			words = append(words, word.String())
+			word.Reset()
+		}
+	}
+	for _, r := range text {
+		switch {
+		case escaped:
+			escaped = false
+			word.WriteRune(r)
+		case r == '\\' && quote != '\'':
+			escaped = true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+		case r == '"', r == '\'' && !apostrophe(word.String()):
+			quote = r
+		case unicode.IsSpace(r) && r != '\n':
+			endWord()
+		case strings.ContainsRune(";|&()\n", r):
+			endWord()
+			commands, words = append(commands, words), nil
+		default:
+			word.WriteRune(r)
+		}
+	}
+	endWord()
+	return append(commands, words)
+}
+
+// apostrophe is whether a ' after this part of a word is one, as in "don't".
+func apostrophe(word string) bool {
+	last, _ := utf8.DecodeLastRuneInString(word)
+	return unicode.IsLetter(last) && !strings.HasPrefix(word, "-")
 }
 
 // The flags that take a login, with its value when that is in the same word.
