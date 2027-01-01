@@ -1432,7 +1432,8 @@ html[data-window-translucent="true"] [data-orchestrators-list] {
 	padding-block: var(--space-1);
 }
 
-.settings-grouped-rows > * + * {
+.settings-grouped-rows > * + *,
+.settings-grouped-rows > fieldset > * + * {
 	border-top: 1px solid var(--color-border);
 }
 
@@ -1495,7 +1496,8 @@ button.settings-row-bar {
 	background-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
-[data-project-settings] .settings-grouped-rows > * + * {
+[data-project-settings] .settings-grouped-rows > * + *,
+[data-project-settings] .settings-grouped-rows > fieldset > * + * {
 	border-top-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
@@ -10483,7 +10485,8 @@ html[data-new-desktop-ui] .settings-grouped-rows {
 	border-radius: var(--radius-control);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .settings-grouped-rows > * + * {
+html[data-new-desktop-ui]:not([data-theme="light"]) .settings-grouped-rows > * + *,
+html[data-new-desktop-ui]:not([data-theme="light"]) .settings-grouped-rows > fieldset > * + * {
 	border-top-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
 }
 

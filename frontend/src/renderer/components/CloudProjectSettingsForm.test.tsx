@@ -512,20 +512,52 @@ describe("Cloud project settings", () => {
 		expect(mocks.identity).toHaveBeenCalledTimes(1);
 	});
 
-	it("edits an orchestrator's objective rules by what its own organization offers, not the active one's", async () => {
-		const offering = (features: string[]) => ({ providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "contract", kind: "b2b", features });
-		mocks.me.mockResolvedValue({
-			activeOrganizationId: "active",
-			organizations: [
-				{ id: "active", name: "Active", role: "owner", offering: offering([]) },
-				{ id: "org", name: "Project's", role: "owner", offering: offering(["orchestrator.objectives"]) },
-			],
-		});
-		project.identity = { name: "Nova", color: "blue", objective: "Keep CI green.", objectiveRules: "- Fix flaky tests" } as CloudCpProject["identity"];
-		mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
-		mount("general", vi.fn(), true);
-		await userEvent.click(await screen.findByRole("button", { name: "Edit objective" }));
-		expect(await screen.findByRole("textbox", { name: "How it works toward it" })).toHaveValue("- Fix flaky tests");
+	it("carries a V2 orchestrator's instructions over and patches only the edited one", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		project.config = { ...project.config, agentRules: "Run focused tests.", orchestratorRules: "Ask before a review." };
+		const view = mount("general", vi.fn(), true);
+		await userEvent.type(await screen.findByRole("textbox", { name: "Your instructions" }), " Be brief.");
+		await userEvent.click(document.body);
+		await waitFor(() => expect(mocks.patch.mock.calls).toEqual([["org", "project", { config: { orchestratorRules: "Ask before a review. Be brief." } }]]));
+		view.unmount();
+		mount("agents", vi.fn(), true);
+		expect(await screen.findByRole("textbox", { name: "Instructions" })).toHaveValue("Run focused tests.");
+	});
+
+	it("stays open with the typed objective while its save fails, and closes once it is saved", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		mocks.identity.mockRejectedValue(new CloudCpError("offline", { status: 503 }));
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(objective, " Always.");
+		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+		expect(await screen.findByText("offline")).toBeInTheDocument();
+		expect(objective).toHaveValue("Keep CI green. Always.");
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => ({ project: { ...project, identity: { ...project.identity!, objective } } }));
+		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toBeNull());
+		expect(mocks.identity).toHaveBeenLastCalledWith("org", "project", { objective: "Keep CI green. Always." });
+	});
+
+	it("keeps settings open when closing would clear the objective, until that is answered", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.clear(objective);
+		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+		await screen.findByText("Clear the objective?");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(objective).toHaveValue("Keep CI green.");
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toBeNull());
+		expect(mocks.identity).not.toHaveBeenCalled();
 	});
 
 	it("gives a V2 orchestrator's pull request settings their own page", async () => {
