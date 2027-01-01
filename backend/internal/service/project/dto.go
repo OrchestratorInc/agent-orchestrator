@@ -23,6 +23,10 @@ type AddInput struct {
 	// Repos, with no Path, creates a project whose root Orchestrator owns
 	// under its data folder, holding these repos (possibly none).
 	Repos []AddRepoInput `json:"repos,omitempty"`
+	// NewOrchestrator, in Orchestrator V2, makes a new orchestrator with the
+	// folder's repos when a project already uses that folder, instead of
+	// failing with PATH_ALREADY_REGISTERED. V1 ignores it.
+	NewOrchestrator bool `json:"newOrchestrator,omitempty"`
 }
 
 // CloneInput is the body shape for POST /api/v1/projects/clone. The daemon

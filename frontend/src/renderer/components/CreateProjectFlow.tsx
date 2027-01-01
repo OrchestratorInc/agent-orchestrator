@@ -47,6 +47,7 @@ import { additionalReposProblem, canonicalGitHubUrl, sameRepository } from "../l
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useProjectAgentDefaults } from "../hooks/useAgentReadinessQuery";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useSettings } from "../hooks/useSettings";
 import type { ProjectAgentDefaults } from "../lib/agent-select-options";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
@@ -56,8 +57,10 @@ import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { ipcErrorMessage } from "../lib/ipc-error-message";
-import { CloudCpError } from "../lib/cloud-cp";
-import { CODER_PROVIDER } from "../lib/cloud-offering";
+import { CloudCpError, type CloudCpCreateOrchestratorRequest, type CloudCpProject } from "../lib/cloud-cp";
+import { CODER_PROVIDER, ORCHESTRATORS_FEATURE } from "../lib/cloud-offering";
+import { createOrchestratorOnUsedRepository } from "../lib/used-repository";
+import { nextBotColor } from "../lib/bot-palette";
 import { useCloudSession } from "../lib/cloud-session";
 import { cloudOfferBadgeLabel, useCloudOffer } from "../lib/cloud-free";
 import { reportProjectPlacementBackedOut, reportProjectPlacementChosen, reportProjectPlacementShown } from "../lib/cloud-telemetry";
@@ -1447,6 +1450,7 @@ function CloudProjectCard({
 	const { client } = useCloudCp();
 	const { org } = useCloudOrg();
 	const queryClient = useQueryClient();
+	const orchestratorV2 = useOrchestratorMode() === "v2";
 	// The org's offering decides where the project's sessions run: the org's
 	// default provider, chosen in Settings. With more than one provider the
 	// project records it (config.sandboxProvider), so changing the default later
@@ -1515,10 +1519,26 @@ function CloudProjectCard({
 		if (!githubAppRepos.data.some((repo) => repo.githubRepositoryId === selectedRepoId)) setSelectedRepoId("");
 	}, [appConnected, selectedRepoId, githubAppRepos.data]);
 
+	const createOwnOrchestrator = (orgId: string, repo: { name: string; githubRepositoryId: string }, config: CloudCpCreateOrchestratorRequest["config"]) => {
+		const extraIds = extraRepoUrls.filter((url) => url !== "").map((url) => {
+			const id = githubAppRepos.data?.find((item) => sameRepository(canonicalGitHubUrl(item.fullName), url))?.githubRepositoryId;
+			if (!id) throw new Error(t("createProject.couldNotAdd"));
+			return id;
+		});
+		return createOrchestratorOnUsedRepository<CloudCpProject>({
+			name: repo.name,
+			repositoryIds: [repo.githubRepositoryId, ...extraIds],
+			create: async (name) => (await client.createOrchestrator(orgId, { name, color: nextBotColor([]), config })).project,
+			addRepository: async (projectId, id) => (await client.addProjectRepository(orgId, projectId, id)).project,
+			remove: (projectId) => client.deleteProject(orgId, projectId),
+		});
+	};
+
 	const createProject = async (selection: { workerAgent: string; orchestratorAgent: string }) => {
 		if (isCreating || org === undefined || (!standalone && selectedRepo === undefined)) return;
 		setSubmitError(null);
 		setIsCreating(true);
+		let ownConfig: CloudCpCreateOrchestratorRequest["config"];
 		try {
 			const coder = coderSetup.coderConfig();
 			if (coderTemplateMissing) {
@@ -1532,11 +1552,14 @@ function CloudProjectCard({
 				return;
 			}
 			const additionalRepos = standalone ? [] : extraRepoUrls.filter((url) => url !== "");
-			const config = {
+			ownConfig = {
 				worker: { agent: selection.workerAgent },
 				orchestrator: { agent: selection.orchestratorAgent },
 				...(coder ? { coder } : {}),
 				...(offersSandboxChoice && effectiveSandboxProvider ? { sandboxProvider: effectiveSandboxProvider } : {}),
+			};
+			const config = {
+				...ownConfig,
 				// Every session clones these beside the main repository.
 				...(additionalRepos.length > 0 ? { repos: additionalRepos.map((url) => ({ url })) } : {}),
 			};
@@ -1554,7 +1577,8 @@ function CloudProjectCard({
 			await finishCreate(project, offering);
 			onCreated(project.id);
 		} catch (err) {
-			// A repository backs at most one active project per workspace; the
+			// In V2 a used repository becomes the person's own orchestrator.
+			// Otherwise a repository backs at most one active project per workspace; the
 			// control plane rejects a duplicate with `project_repository_exists`.
 			// The project they asked for already exists, so open it and say so:
 			// opening it silently reads as if a new project was created. If it
@@ -1566,6 +1590,17 @@ function CloudProjectCard({
 				org !== undefined &&
 				selectedRepo !== undefined
 			) {
+				if (orchestratorV2 && offering.features.includes(ORCHESTRATORS_FEATURE)) {
+					try {
+						const project = await createOwnOrchestrator(org.id, selectedRepo, ownConfig);
+						await finishCreate(project, offering);
+						onCreated(project.id);
+					} catch (cause) {
+						setSubmitError(cause instanceof Error ? cause.message : t("createProject.couldNotAdd"));
+						setIsCreating(false);
+					}
+					return;
+				}
 				const repoId = selectedRepo.githubRepositoryId;
 				const repoFullName = selectedRepo.fullName.toLowerCase();
 				try {

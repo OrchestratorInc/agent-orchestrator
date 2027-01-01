@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { orchestratorModeSnapshot } from "../lib/orchestrator-mode-snapshot";
-import { settingsQueryKey, useSettings } from "./useSettings";
+import { type Settings, settingsQueryKey, useSettings } from "./useSettings";
 
 export type OrchestratorMode = "v1" | "v2";
 
@@ -25,6 +25,11 @@ export function useShownOrchestratorMode(): OrchestratorMode {
 /** V2 from the settings already loaded, without a fetch of its own. */
 export function useOrchestratorV2Cached(): boolean {
 	return useSettings(undefined, false).settings?.orchestratorMode === "v2";
+}
+
+/** V2 from the settings already loaded, for a callback that runs later than the render. */
+export function isOrchestratorV2(queryClient: QueryClient): boolean {
+	return queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode === "v2";
 }
 
 /** Whether this daemon knows the setting at all, so the switch can show. */

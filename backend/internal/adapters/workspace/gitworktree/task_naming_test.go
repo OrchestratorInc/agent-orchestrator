@@ -7,7 +7,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -128,6 +131,52 @@ func TestRenameTaskBranchRetriesConcurrentBranchConflict(t *testing.T) {
 	}
 	if got := gitOutput(t, git, repo, "rev-parse", "ao/fix-login/root"); got != gitOutput(t, git, repo, "rev-parse", "main") {
 		t.Fatal("competing branch changed")
+	}
+}
+
+func TestProjectsSharingARepositoryNeverShareABranch(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"alpha": repo, "beta": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actualRun := ws.run
+	var renaming, overlaps atomic.Int32
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "branch -m -- ") {
+			if renaming.Add(1) > 1 {
+				overlaps.Add(1)
+			}
+			defer renaming.Add(-1)
+			time.Sleep(20 * time.Millisecond)
+		}
+		return actualRun(ctx, binary, args...)
+	}
+	for round := range 5 {
+		branches := make([]string, 2)
+		errs := make([]error, 2)
+		var group sync.WaitGroup
+		for i, name := range []string{"alpha", "beta"} {
+			group.Go(func() {
+				id := fmt.Sprintf("%s-%d", name, round)
+				root, err := ws.Create(t.Context(), ports.WorkspaceConfig{ProjectID: domain.ProjectID(name), SessionID: domain.SessionID(id), Branch: "ao/" + id + "/root"})
+				if err != nil {
+					errs[i] = err
+					return
+				}
+				info, err := ws.RenameTaskBranch(t.Context(), ports.WorkspaceProjectInfo{Root: root}, "ao/fix-login/root")
+				branches[i], errs[i] = info.Root.Branch, err
+			})
+		}
+		group.Wait()
+		if errs[0] != nil || errs[1] != nil || branches[0] == branches[1] {
+			t.Fatalf("round %d: branches = %q, errors = %v", round, branches, errs)
+		}
+	}
+	if overlaps.Load() != 0 {
+		t.Fatalf("%d renames overlapped in one repository", overlaps.Load())
 	}
 }
 

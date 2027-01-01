@@ -21,6 +21,8 @@ type AddRepoInput struct {
 	Path  string                     `json:"path" minLength:"1"`
 	Name  string                     `json:"name,omitempty"`
 	Setup *domain.WorkspaceRepoSetup `json:"setup,omitempty"`
+
+	defaultBranch string
 }
 
 // UpdateRepoInput is the body shape for PATCH /api/v1/projects/{id}/repos/{name}.
@@ -183,6 +185,44 @@ func (m *Service) addOwned(ctx context.Context, in AddInput) (Project, error) {
 	}
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
+	return m.addOwnedLocked(ctx, in, name)
+}
+
+// addSharedFolder makes a new orchestrator with the repos of a folder that
+// existing already uses. A name taken from the folder gets a number when
+// another orchestrator has it; a name the caller chose does not.
+func (m *Service) addSharedFolder(ctx context.Context, in AddInput, path, name string, existing domain.ProjectRecord, activeProjects []domain.ProjectRecord) (Project, error) {
+	folderRepo := AddRepoInput{Path: path, Name: convertedRepoName(path, nil)}
+	if in.Config != nil && in.Config.DefaultBranch != "" {
+		cfg := *in.Config
+		folderRepo.defaultBranch, cfg.DefaultBranch = cfg.DefaultBranch, ""
+		in.Config = &cfg
+	}
+	in.Repos = []AddRepoInput{folderRepo}
+	if existing.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		children, err := m.store.ListWorkspaceRepos(ctx, existing.ID)
+		if err != nil {
+			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load workspace repositories")
+		}
+		if resolveGitOriginURL(path) == "" {
+			in.Repos = nil
+		}
+		for _, child := range children {
+			in.Repos = append(in.Repos, AddRepoInput{Path: child.SourcePathUnder(existing.Path), Name: child.Name})
+		}
+	}
+	if in.Name == nil {
+		base := name
+		for i := 2; orchestratorNameTaken(activeProjects, "", name) != nil; i++ {
+			suffix := " " + strconv.Itoa(i)
+			runes := []rune(base)
+			name = string(runes[:min(len(runes), maxDisplayNameLen-len(suffix))]) + suffix
+		}
+	}
+	return m.addOwnedLocked(ctx, in, name)
+}
+
+func (m *Service) addOwnedLocked(ctx context.Context, in AddInput, name string) (Project, error) {
 	var id domain.ProjectID
 	if in.ProjectID != nil {
 		id = domain.ProjectID(strings.TrimSpace(*in.ProjectID))
@@ -391,13 +431,17 @@ func (m *Service) prepareAddedRepo(ctx context.Context, row domain.ProjectRecord
 		}
 		setup = *in.Setup
 	}
+	defaultBranch := in.defaultBranch
+	if defaultBranch == "" {
+		defaultBranch = resolveWorkspaceChildDefaultBranch(ctx, path)
+	}
 	return domain.WorkspaceRepoRecord{
 		ProjectID:     domain.ProjectID(row.ID),
 		Name:          name,
 		RelativePath:  name,
 		SourcePath:    path,
 		RepoOriginURL: resolveGitOriginURL(path),
-		DefaultBranch: resolveWorkspaceChildDefaultBranch(ctx, path),
+		DefaultBranch: defaultBranch,
 		RegisteredAt:  at,
 		GitStatus:     domain.GitStatusReady,
 		Setup:         setup,

@@ -284,6 +284,57 @@ func TestWorkspaceCommitsWorkWithoutAGitIdentity(t *testing.T) {
 	}
 }
 
+func TestAddUsedFolderMakesIndependentOrchestratorInV2Only(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	mode := domain.OrchestratorModeV1
+	f.mgr = project.NewWithDeps(project.Deps{Store: f.store, DataDir: f.dataDir, OrchestratorMode: func(context.Context) (domain.OrchestratorMode, error) { return mode, nil }})
+	shop := f.repo(t, "shop")
+	gitIn(t, shop, "branch", "develop")
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: shop}); err != nil {
+		t.Fatal(err)
+	}
+	again := project.AddInput{Path: shop, NewOrchestrator: true}
+	_, err := f.mgr.Add(ctx, again)
+	wantCode(t, err, "PATH_ALREADY_REGISTERED")
+
+	mode = domain.OrchestratorModeV2
+	_, err = f.mgr.Add(ctx, project.AddInput{Path: shop})
+	wantCode(t, err, "PATH_ALREADY_REGISTERED")
+	_, err = f.mgr.Add(ctx, project.AddInput{Path: shop, NewOrchestrator: true, ClonePreparationID: "same-add-again"})
+	wantCode(t, err, "PATH_ALREADY_REGISTERED")
+	_, err = f.mgr.Add(ctx, project.AddInput{Path: shop, NewOrchestrator: true, Name: ptr("Shop")})
+	wantCode(t, err, "ORCHESTRATOR_NAME_TAKEN")
+
+	alias := filepath.Join(t.TempDir(), "shop")
+	if err := os.Symlink(shop, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	for _, want := range []struct {
+		in         project.AddInput
+		id         domain.ProjectID
+		name, base string
+	}{
+		{again, "shop-2", "shop 2", ""},
+		{project.AddInput{Path: alias, NewOrchestrator: true, Config: &domain.ProjectConfig{DefaultBranch: "develop"}}, "shop-3", "shop 3", "develop"},
+	} {
+		got, err := f.mgr.Add(ctx, want.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ID != want.id || got.Name != want.name || !got.RootManaged || len(got.WorkspaceRepos) != 1 || got.WorkspaceRepos[0].Name != "shop" {
+			t.Fatalf("new orchestrator = %+v, want %+v with the one repo", got, want)
+		}
+		repos, err := f.store.ListWorkspaceRepos(ctx, string(got.ID))
+		if err != nil || repos[0].DefaultBranch != want.base {
+			t.Fatalf("repos = %+v, %v; want base %s", repos, err, want.base)
+		}
+	}
+	if first, err := f.mgr.Get(ctx, "shop"); err != nil || first.Project.Path != shop || first.Project.RootManaged {
+		t.Fatalf("the first orchestrator changed: %+v, %v", first.Project, err)
+	}
+}
+
 func TestOrchestratorIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)

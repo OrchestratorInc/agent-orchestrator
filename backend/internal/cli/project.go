@@ -49,6 +49,8 @@ type addProjectRequest struct {
 	Name        *string        `json:"name,omitempty"`
 	Config      *projectConfig `json:"config,omitempty"`
 	AsWorkspace bool           `json:"asWorkspace,omitempty"`
+	// NewOrchestrator is sent only after PATH_ALREADY_REGISTERED: an older daemon refuses a field it does not know.
+	NewOrchestrator bool `json:"newOrchestrator,omitempty"`
 }
 
 type projectSummary struct {
@@ -379,7 +381,9 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 			"the path may be a parent folder containing direct child git repositories; " +
 			"Orchestrator initializes/adopts the parent as the root repo and gitignores children.\n\n" +
 			"A repository with no remote needs --default-branch: Orchestrator does not " +
-			"take a default from the checked-out branch.",
+			"take a default from the checked-out branch.\n\n" +
+			"In Orchestrator V2, a folder that is already in use becomes a new, independent " +
+			"orchestrator with the same repos. In V1 the command fails with PATH_ALREADY_REGISTERED.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.path == "" {
@@ -408,7 +412,7 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 			var res projectResult
-			if err := ctx.postJSON(cmd.Context(), "projects", req, &res); err != nil {
+			if err := ctx.addProject(cmd.Context(), req, &res); err != nil {
 				return err
 			}
 			if err := ctx.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("registered project %s at %s", res.Project.ID, res.Project.Path)); err != nil {
@@ -433,6 +437,19 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.defaultBranch, "default-branch", "", "Base branch for new worktrees; needed when the repository has no remote")
 	f.BoolVar(&opts.asWorkspace, "as-workspace", false, "Register a parent folder as a workspace project (root-as-repo plus direct child repos)")
 	return markJSON(cmd)
+}
+
+// addProject registers a folder. One a project already uses becomes a new
+// orchestrator in Orchestrator V2; V1 and older daemons keep the refusal.
+func (c *commandContext) addProject(ctx context.Context, req addProjectRequest, res *projectResult) error {
+	err := c.postJSON(ctx, "projects", req, res)
+	if refusedWithCode(err, "PATH_ALREADY_REGISTERED") {
+		req.NewOrchestrator = true
+		if again := c.postJSON(ctx, "projects", req, res); !refusedWithCode(again, "INVALID_JSON") {
+			return again
+		}
+	}
+	return err
 }
 
 func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {

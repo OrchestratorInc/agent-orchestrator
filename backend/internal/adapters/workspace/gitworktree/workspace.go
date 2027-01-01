@@ -42,8 +42,8 @@ var (
 	ErrUnsafePath = ports.ErrWorkspaceUnsafePath
 )
 
-// teardownLocks serializes the repo-touching git worktree teardown sequences
-// (destroy, ForceDestroy, forceDestroyPath) per repository. Each writes shared
+// teardownLocks serializes the repo-touching git sequences (worktree add and
+// teardown, task branch renames, shared config writes) per repository. Each writes shared
 // `.git/worktrees/*` metadata, and project removal now tears down all of a
 // project's sessions concurrently, so interleaved prune/remove/list commands
 // against one repo would race. Different repositories are independent and stay
@@ -2663,6 +2663,12 @@ func (w *Workspace) enableWorktreeConfig(ctx context.Context, repo string) error
 		}
 		return errors.Errorf("gitworktree: inspect repository metadata: %w", err)
 	}
+	// Git fails at once when another command holds the shared config file.
+	unlock, err := repoTeardownLock(repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	args := []string{"-C", repo, "config", "extensions.worktreeConfig", "true"}
 	cmd := aoprocess.CommandContext(ctx, w.binary, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
