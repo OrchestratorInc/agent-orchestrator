@@ -9,6 +9,6 @@ import (
 )
 
 func TestWatchWithoutRootsCarriesOriginStack(t *testing.T) {
-	_, err := workspacewatch.Watch(context.Background())
+	_, _, err := workspacewatch.Watch(context.Background())
 	errorstest.RequireOriginStack(t, err, "workspacewatch")
 }
