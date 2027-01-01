@@ -94,6 +94,14 @@ export function useResizable({
 		[getCssTargets],
 	);
 
+	const paintedWidth = useCallback(
+		() =>
+			cssTargets()
+				.map((target) => target.getBoundingClientRect().width)
+				.find((width) => width > 0),
+		[cssTargets],
+	);
+
 	const apply = useCallback(
 		(next: number) => {
 			const clamped = Math.min(maxValue(), Math.max(minValue(), next));
@@ -189,9 +197,7 @@ export function useResizable({
 			captureTarget.setPointerCapture?.(pointerId);
 			const startX = event.clientX;
 			// Seed from the painted box when CSS max-width holds width below the var.
-			const visualWidth = cssTargets()
-				.map((target) => target.getBoundingClientRect().width)
-				.find((width) => width > 0);
+			const visualWidth = paintedWidth();
 			const seedWidth =
 				visualWidth !== undefined && Math.abs(visualWidth - widthRef.current) > 0.5 ? visualWidth : widthRef.current;
 			const floor = minValue();
@@ -238,7 +244,7 @@ export function useResizable({
 			window.addEventListener("blur", finish);
 			activeDragCleanupRef.current = finish;
 		},
-		[applyOnFrame, cacheMinDuringDrag, cssTargets, edge, flushPending, maxValue, minValue, reclamp, storageKey],
+		[applyOnFrame, cacheMinDuringDrag, edge, flushPending, maxValue, minValue, paintedWidth, reclamp, storageKey],
 	);
 
 	const onCollapsedPointerDown = useCallback(
@@ -293,8 +299,11 @@ export function useResizable({
 	const liveWidth = useCallback(() => {
 		const floor = minValue();
 		const ceiling = maxValue();
-		return { now: Math.min(ceiling, Math.max(floor, widthRef.current)), min: floor, max: ceiling };
-	}, [maxValue, minValue]);
+		// CSS can hold an over-wide panel slightly above the drag limit after the window narrows.
+		const painted = widthRef.current > ceiling ? paintedWidth() : undefined;
+		const now = painted ?? Math.min(ceiling, Math.max(floor, widthRef.current));
+		return { now, min: floor, max: Math.max(ceiling, now) };
+	}, [maxValue, minValue, paintedWidth]);
 
 	const widthRange = useCallback(() => {
 		const { now, min: floor, max: ceiling } = liveWidth();
