@@ -98,7 +98,7 @@ func startOrchestrator(t *testing.T, mgr *Manager, store *fakeStore) {
 func shipPrompt(t *testing.T, version string) {
 	t.Helper()
 	previous := builtInV2PromptHash
-	builtInV2PromptHash = func() string { return version }
+	builtInV2PromptHash = func(bool) string { return version }
 	t.Cleanup(func() { builtInV2PromptHash = previous })
 }
 

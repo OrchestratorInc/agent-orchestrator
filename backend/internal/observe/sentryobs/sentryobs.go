@@ -260,6 +260,7 @@ var safeErrorCodes = map[string]struct{}{
 	"SHELL_TERMINAL_NO_SESSION_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SHELL":                   {},
 	"SHELL_TERMINAL_NO_WORKING_DIR":             {},
+	"SLACK_SEND_FAILED":                         {},
 	"SPAWN_BROWSER_CAPABILITY_FAILED":           {},
 	"SPAWN_COMMIT_FAILED":                       {},
 	"SPAWN_CREATE_FAILED":                       {},

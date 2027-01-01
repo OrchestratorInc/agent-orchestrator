@@ -312,6 +312,7 @@ type sessionLifecycle interface {
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
 	SetBrowserScripts(enabled func(context.Context) bool, available func() bool)
 	SetBackgroundCIEnabled(enabled func(context.Context) bool)
+	SetSlackOffered(offered func() bool)
 	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool)
 	RefreshClaudeInChrome(ctx context.Context)
 	ClaudeInChromeProgress() domain.ClaudeInChromeProgress

@@ -412,7 +412,7 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
 		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID}, SentAt: sentAt, Taken: ref.Taken,
-		AnswerEdited: edited,
+		AnswerEdited: edited, Edited: queued.Edited,
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -1073,6 +1073,8 @@ type steerProviderInput struct {
 	SentAt       time.Time
 	Taken        bool
 	AnswerEdited bool
+	// Edited is whether the message was changed in the app while it waited.
+	Edited bool
 }
 
 func makeSteerActivity(
@@ -1121,6 +1123,9 @@ func makeSteerActivity(
 		}
 		if providerInputs[0].AnswerEdited {
 			detail["answerEdited"] = true
+		}
+		if providerInputs[0].Edited {
+			detail["edited"] = true
 		}
 	}
 	if len(msg.Content) > 0 {

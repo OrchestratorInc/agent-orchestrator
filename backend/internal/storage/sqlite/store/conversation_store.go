@@ -3457,7 +3457,7 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 	}
 	return domain.QueuedTurn{
 		TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
-		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
+		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0, Edited: row.Revision > 0,
 		DeliveryContentJSON: row.DeliveryContentJson,
 		SenderDisplayName:   row.SenderDisplayName,
 		SenderHost:          senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
@@ -6245,7 +6245,15 @@ func (s *Store) UserSteeredTurn(ctx context.Context, turnID string) (bool, error
 	return false, nil
 }
 
+// turnPrompt is what a turn was asked, to send it again.
 func (s *Store) turnPrompt(ctx context.Context, conversationID, turnID string, state domain.TurnState) (domain.RetryPrompt, error) {
+	prompt, err := s.sentTurnPrompt(ctx, conversationID, turnID, state)
+	prompt.Text = domain.WithoutSlackReply(prompt.Text)
+	prompt.ProviderInputText = domain.WithoutSlackReply(prompt.ProviderInputText)
+	return prompt, err
+}
+
+func (s *Store) sentTurnPrompt(ctx context.Context, conversationID, turnID string, state domain.TurnState) (domain.RetryPrompt, error) {
 	row, err := s.qr.SelectRetryableConversationPrompt(ctx, gen.SelectRetryableConversationPromptParams{
 		ID: turnID, ConversationID: conversationID, State: state,
 	})

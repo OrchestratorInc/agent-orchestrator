@@ -1,4 +1,5 @@
 import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn, type QuickReply } from "../../types/conversation";
+import { SLACK_NEEDED_EVENT } from "../../../../../packages/shared/chat/slack";
 import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
 import { followsReaction, isReactionSteer } from "../../../../../packages/shared/chat/reaction";
 import { mcpToolName } from "../../../../../packages/shared/chat/mcp-tool";
@@ -51,6 +52,10 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 /** Orchestrator V2: a tell, digest or mentioned bot's answer the daemon recorded for the user; it shows even on a turn AO opened. */
 export const isOrchestratorMessage = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "system" && (item.detail?.event === "orchestrator_message" || item.detail?.event === "bot_reply");
+
+/** A message the orchestrator sent in Slack, or could not send before Slack is set up. The user always sees that, but it is not said to them here. */
+export const isSlackRecord = (item: ConversationItem) =>
+	item.kind === "activity" && (item.detail?.event === "slack_sent" || item.detail?.event === SLACK_NEEDED_EVENT);
 
 /** Orchestrator V2: a reply tagged for the digest or as silent. The daemon digests, tells or logs it; the chat never shows it. */
 export const isDigestReply = (item: ConversationItem) =>
@@ -318,7 +323,7 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const own = said.some(isYours) || Boolean(outcome && accountFailure(outcome));
 	const reaction = said.find(isReaction);
 	const answer = own ? fromUserSteer(withoutRepeatedQuestion(said, answered), items, outcome)
-		: said.filter((item) => isOrchestratorMessage(item) || (reaction && isSpoken(item) && followsReaction(item, reaction)));
+		: said.filter((item) => isOrchestratorMessage(item) || isSlackRecord(item) || (reaction && isSpoken(item) && followsReaction(item, reaction)));
 	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;

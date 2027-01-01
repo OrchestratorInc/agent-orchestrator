@@ -130,7 +130,7 @@ func TestOrchestratorPromptLinksAutomationsOnlyInV1(t *testing.T) {
 	if strings.Contains(v1, "## Routines") {
 		t.Error("V1 orchestrator prompt has the V2 routines rule")
 	}
-	v2 := orchestratorV2SystemPrompt(project)
+	v2 := orchestratorV2SystemPrompt(project, true)
 	if strings.Contains(v2, "ao://automations") {
 		t.Error("V2 orchestrator prompt still links the Automations page")
 	}

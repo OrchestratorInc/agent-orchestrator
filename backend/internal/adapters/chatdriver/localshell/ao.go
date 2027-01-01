@@ -55,6 +55,7 @@ var aoCommands = map[string][]string{
 	"search":       nil,
 	"send":         nil,
 	"session":      nil,
+	"slack":        {"send"},
 	"spawn":        nil,
 	"status":       nil,
 	"subagent":     nil,
