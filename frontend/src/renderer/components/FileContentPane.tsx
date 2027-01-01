@@ -559,8 +559,9 @@ export function FileContentPane({
 		return <PanelMessage>{t("files.loadingDiff")}</PanelMessage>;
 	}
 	const cloudSessionUnavailable = ["SESSION_PAUSED", "SESSION_TERMINATED", "WORKER_UNAVAILABLE"].includes(apiErrorCode(query.error?.cause) ?? "");
-	// A document being written in stays through a failed refresh.
-	if (query.error && !((cloudSessionUnavailable || documentView) && query.data)) {
+	const distantVideo = followsArtifactEvents && Boolean(hostId) && fileMediaKind(path) === "video";
+	// A document being written in, or a video its player reports on itself, stays through a failed refresh.
+	if (query.error && !((cloudSessionUnavailable || documentView || distantVideo) && query.data)) {
 		return (
 			<PanelMessage action={retryAction}>
 				{query.error.message || t("files.error.loadFile")}
