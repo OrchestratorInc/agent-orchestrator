@@ -161,3 +161,8 @@ it("restores coding messages intact", async () => {
 	const page = savedChatPage({ sessionId: "s", harness: "codex", items });
 	expect(readSavedChat(page, "s")?.items.map(m => m.text)).toEqual(texts);
 });
+
+it("keeps history on token expiry and removes it on lost access", async () => {
+	const { lostChatAccess } = await import("../../../shared/cloud/saved-chat");
+	expect([401, 403, 404, 410].map(status => lostChatAccess({ status }))).toEqual([false, true, true, true]);
+});

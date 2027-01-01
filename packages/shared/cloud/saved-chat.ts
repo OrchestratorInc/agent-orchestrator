@@ -49,7 +49,7 @@ export function readSavedChat(value: unknown, sessionId: string) {
 }
 
 export function lostChatAccess(error: unknown) {
-	return error instanceof Object && "status" in error && [401, 403, 404, 410].includes(Number(error.status));
+	return error instanceof Object && "status" in error && [403, 404, 410].includes(Number(error.status));
 }
 
 export type ChatScope = [baseUrl: string, account: string, org: string, session: string, shared: boolean];
