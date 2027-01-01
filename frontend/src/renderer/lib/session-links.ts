@@ -89,7 +89,7 @@ export function sessionLinkForWebLink(value: string, workspaces: Array<{ id: str
 	return target && sessionLink(target.projectId, target.sessionId, target.hostId);
 }
 
-function parseWebSessionLink(value: string): SessionLinkTarget | undefined {
+export function parseWebSessionLink(value: string): SessionLinkTarget | undefined {
 	if (!isWebSessionLink(value) || !URL.canParse(value)) return undefined;
 	const { origin, pathname, searchParams } = new URL(value);
 	const hostId = searchParams.get("host")?.trim();
