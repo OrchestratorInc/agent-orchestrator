@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // Conversation persistence for Chat sessions.
@@ -4480,6 +4481,29 @@ func (s *Store) SetTurnArtifacts(
 	return rows > 0, nil
 }
 
+// SetTurnQuickReplies records the one-click replies offered with a provider
+// turn's message, replacing any earlier ones. It reports whether a turn matched.
+func (s *Store) SetTurnQuickReplies(ctx context.Context, conversationID, providerTurnID string, replies []quickreply.Reply) (bool, error) {
+	if providerTurnID == "" {
+		return false, nil
+	}
+	encoded, err := json.Marshal(domain.ConversationQuickReplies{Replies: replies})
+	if err != nil {
+		return false, errors.Errorf("encode quick replies for %s: %w", providerTurnID, err)
+	}
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	rows, err := q.UpdateConversationTurnQuickReplies(ctx, gen.UpdateConversationTurnQuickRepliesParams{
+		QuickRepliesJson: string(encoded),
+		ConversationID:   conversationID,
+		ProviderTurnID:   providerTurnID,
+	})
+	if err != nil {
+		return false, errors.Errorf("set quick replies for %s: %w", providerTurnID, err)
+	}
+	return rows > 0, nil
+}
+
 // ResolveApproval marks an approval answered. It only matches a still-pending
 // row, so a card the user left on screen cannot answer a newer request.
 func (s *Store) ResolveApproval(
@@ -6040,6 +6064,12 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		// Dropped whole when unreadable, like the diff: a partial list would look complete.
 		if err := json.Unmarshal([]byte(row.ArtifactsJson), &artifacts); err == nil && len(artifacts.Files) > 0 {
 			turn.Artifacts = &artifacts
+		}
+	}
+	if row.QuickRepliesJson != "" {
+		var quick domain.ConversationQuickReplies
+		if err := json.Unmarshal([]byte(row.QuickRepliesJson), &quick); err == nil && len(quick.Replies) > 0 {
+			turn.QuickReplies = &quick
 		}
 	}
 	if row.PlanJson != "" {

@@ -3114,10 +3114,17 @@ html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-ste
 }
 
 /* A step's boxes lift off the chat's canvas with a tint of the text colour, which reads
-   in light, dark and translucent windows alike. */
+   in light, dark and translucent windows alike. A reply's code blocks, diagrams and
+   tables take the same fill. */
 .activity-step-branch > *,
-.activity-file-inset > .chat-code {
+.activity-file-inset > .chat-code,
+.chat-md :is(.chat-code, [data-markdown="code-block"], [data-markdown="table-scroller"]) {
 	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--color-bg-primary));
+}
+
+/* A chip in a filled table steps up a tone, so it still reads on the fill. */
+.chat-md [data-markdown="table-scroller"]:not(.chat-reply-bubble *) :is(.bg-surface, :not(pre) > [data-markdown="code"]) {
+	background-color: var(--color-raised);
 }
 
 html[data-new-desktop-ui] .activity-row-toggle[data-step-open] {
@@ -3241,13 +3248,13 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream [data-markdown="a"] { @apply text-markdown-link underline decoration-markdown-link/45 underline-offset-2; }
 .chat-md-stream [data-markdown="blockquote"] { @apply my-2.5 border-l-2 border-border-strong pl-3 text-muted-foreground; }
 .chat-md-stream [data-markdown="hr"] { @apply my-3 border-border; }
-.chat-md-stream [data-markdown="table-scroller"] { @apply my-2.5 overflow-x-auto rounded-lg border border-border; }
+.chat-md-stream [data-markdown="table-scroller"] { @apply my-2.5 overflow-x-auto rounded-panel border border-border; }
 .chat-md-stream [data-markdown="table"] { @apply w-full border-collapse text-xs; }
 .chat-md-stream [data-markdown="thead"] { @apply bg-raised/40; }
 .chat-md-stream [data-markdown="th"] { @apply border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground; }
 .chat-md-stream [data-markdown="td"] { @apply border-b border-border/60 px-2.5 py-1.5 align-top; }
 .chat-md-stream :not(pre) > [data-markdown="code"] { @apply rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]; }
-.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-[var(--radius-panel)] border border-border bg-background; }
+.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-[var(--radius-panel)] border border-border; }
 .chat-md-stream [data-markdown="code-header"] { @apply flex min-h-10 items-center gap-2.5 pt-1 pr-2 pl-3 text-control leading-5 text-muted-foreground; }
 .chat-md-stream [data-markdown="code-block"] pre { @apply scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3; }
 .chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center; }
@@ -5272,6 +5279,25 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);
 }
 
+/* A quick reply under the orchestrator's message: an opaque fill with no outline.
+   The one it recommends is drawn as the person's own bubble: the bot's colour, white text. */
+.chat-quick-reply {
+	background: color-mix(in oklab, var(--foreground) 12%, var(--background));
+}
+
+.chat-quick-reply:not(:disabled):hover {
+	background: color-mix(in oklab, var(--foreground) 16%, var(--background));
+}
+
+.chat-quick-reply[data-recommended] {
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 82%, black);
+	color: #fff;
+}
+
+.chat-quick-reply[data-recommended]:not(:disabled):hover {
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 72%, black);
+}
+
 /* Under a bot's panel, the Summary sections that follow it (Artifacts, the
    account) read like the panel's own: the same small heading, and the same
    30px from one list to the next heading. Session Summaries are unchanged. */
@@ -5562,7 +5588,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
    lines sit on the bubble's fill, whether the block is a piece of its own, still
    being written, or part of a longer message. */
 [data-bubble-turn] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) .chat-code,
-[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble :is(.chat-code, [data-markdown="code-block"]) {
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble :is(.chat-code, [data-markdown="code-block"], [data-markdown="table-scroller"]) {
 	background: transparent;
 }
 

@@ -204,7 +204,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 		move("attempt", { config: null });
 		try {
 			lastRaceAt = Date.now();
-			const result = await connectToHost(host.id);
+			const result = await connectToHost(host.id, { recordRecency: false });
 			if (stopped) return;
 			if (!result.ok || result.hostId !== host.id) {
 				runner.config = null;
@@ -262,7 +262,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 				resumed: false,
 			})) return;
 			lastRaceAt = Date.now();
-			const result = await connectToHost(host.id);
+			const result = await connectToHost(host.id, { recordRecency: false });
 			if (stopped || !result.ok || result.hostId !== host.id) return;
 			if (!connected || runner.config !== current) {
 				// A poll refused the token meanwhile and dropped the connection: a

@@ -1,5 +1,5 @@
-import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useIsFocused } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ServerConfig } from "../config";
 import { holdFilesBackend, useHeldBackend } from "../heldBackend";
 import type { WorkspaceManifest } from "./api";
@@ -32,15 +32,15 @@ export function useChangeSummary(config: ServerConfig | null, machine: string, s
  * turn reports edits — so an idle conversation costs nothing.
  */
 export function useBackendChangeSummary(backend: FilesBackend | null, sessionId: string, signal: string): ChangeSummary | null {
+	const focused = useIsFocused();
 	const [summary, setSummary] = useState<ChangeSummary | null>(null);
-	const latest = useRef(0);
-
-	const load = useCallback(() => {
-		if (!backend || !sessionId) return;
-		const ticket = ++latest.current;
-		backend.manifest(sessionId)
+	useEffect(() => { setSummary(null); }, [backend, sessionId]);
+	useEffect(() => {
+		if (!focused || !backend || !sessionId) return;
+		const controller = new AbortController();
+		backend.manifest(sessionId, controller.signal)
 			.then((manifest) => {
-				if (ticket !== latest.current) return;
+				if (controller.signal.aborted) return;
 				setSummary((previous) => previous
 					&& previous.files === manifest.summary.files
 					&& previous.additions === manifest.summary.additions
@@ -48,10 +48,7 @@ export function useBackendChangeSummary(backend: FilesBackend | null, sessionId:
 			})
 			// A failed read keeps the last answer: the pill is a shortcut, not a status.
 			.catch(() => {});
-	}, [backend, sessionId]);
-
-	useEffect(() => { setSummary(null); }, [backend, sessionId]);
-	useEffect(() => { load(); }, [load, signal]);
-	useFocusEffect(useCallback(() => { load(); }, [load]));
+		return () => controller.abort();
+	}, [focused, backend, sessionId, signal]);
 	return summary;
 }
