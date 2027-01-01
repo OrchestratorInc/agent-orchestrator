@@ -476,6 +476,10 @@ export function stepTab(tab: SheetTab, step: SheetStep): SheetTab {
 			next.heights = sized(tab.heights, step.at, step.count, step.height);
 			next.rowCount = Math.max(tab.rowCount, step.at + step.count);
 			break;
+		case "addTab":
+		case "deleteTab":
+		case "renameTab":
+			break;
 	}
 	return next;
 }
