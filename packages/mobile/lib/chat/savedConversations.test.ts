@@ -477,3 +477,17 @@ it("removes Cloud pages after an in-flight write and cancels pending pages witho
 	await saver.flush();
 	expect(savedKeys()).toEqual(["host.a/chat"]);
 });
+
+it("round-trips long Cloud scopes and can remove just one account", async () => {
+	const { chatPageKey, matchesChat } = await import("../../../shared/cloud/saved-chat");
+	const key = (account: string) => chatPageKey("https://cloud-staging.example.test", account, "o".repeat(36), "s".repeat(36), true);
+	const first = "a".repeat(31);
+	const second = "b".repeat(300);
+	await save(key(first), page("first"));
+	await save(key(second), page("second"));
+	expect(await loadSavedConversation(key(first))).toMatchObject({ items: [{ text: "first" }] });
+	expect(savedFileNames().every(name => name.length <= 200)).toBe(true);
+	await createConversationSaver().removeWhere(candidate => matchesChat(candidate, ([, user]) => user === first));
+	expect(await loadSavedConversation(key(first))).toBeNull();
+	expect(await loadSavedConversation(key(second))).toMatchObject({ items: [{ text: "second" }] });
+});

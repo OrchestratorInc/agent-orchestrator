@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createHash, createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 // In-memory stand-ins for the native modules savedConversations reaches, for
 // tests under node: the cache directory (expo-file-system), AES-GCM
@@ -146,7 +146,10 @@ async function aesDecryptAsync(sealed: AESSealedData, key: AESEncryptionKey, opt
 	return new Uint8Array(Buffer.concat([decipher.update(combined.subarray(12, combined.length - 16)), decipher.final()]));
 }
 
-export const cryptoModule = { AESEncryptionKey, AESSealedData, aesEncryptAsync, aesDecryptAsync };
+export const cryptoModule = {
+	CryptoDigestAlgorithm: { SHA256: "SHA-256" },
+	digestStringAsync: async (_algorithm: string, value: string) => createHash("sha256").update(value).digest("hex"),
+	AESEncryptionKey, AESSealedData, aesEncryptAsync, aesDecryptAsync };
 
 export const secureStoreModule = {
 	WHEN_UNLOCKED_THIS_DEVICE_ONLY: 5,
