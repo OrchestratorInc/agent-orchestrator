@@ -412,6 +412,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 		disabledReason: account.validationState === "valid" ? undefined : t(account.validationState === "invalid" ? "settings.agentAccounts.signedOut" : "settings.harness.health.authUnverified"),
 		name: account.name || undefined,
 		email: account.email || undefined,
+		color: account.color || undefined,
 		letters: letters.get(account.id),
 	})), [letters, providerAccounts, t]);
 	const savedId = readBinding && current.isSuccess && current.data.agent === session.provider ? current.data.accountId : undefined;

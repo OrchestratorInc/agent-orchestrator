@@ -3046,7 +3046,8 @@ function ChatWorkspaceContent({
 					key={limitedTurn.id}
 					className="justify-end"
 					usageLimit={limitedTurn.usageLimit}
-					limitedAt={limitedTurn.completedAt}
+					// Cloud reports the limit with its reset, so no lookup follows there.
+					limitedAt={session?.cloud ? undefined : limitedTurn.completedAt}
 					onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
 					resumeOn={retryControl.resumeOn}
 					onAutoResumeChange={retryControl.setAutoResume
@@ -3058,10 +3059,9 @@ function ChatWorkspaceContent({
 					disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
 					error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
 						(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
-					// Until an agent is picked, say that picking one is a way on. A Cloud
-					// chat's agents are the account's, which this computer's readiness does not cover.
-					hint={agentSwitch && !agentSwitch.account?.progress && !agentSwitch.disabled && !agentSwitch.pending && !agentSwitch.cloudOrgId
-						? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} />
+					// Until an agent is picked, say that picking one is a way on.
+					hint={agentSwitch && !agentSwitch.account?.progress && !agentSwitch.disabled && !agentSwitch.pending
+						? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} agents={agentSwitch.agents} />
 						: undefined}
 				/>
 			) : null}
