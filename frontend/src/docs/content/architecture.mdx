@@ -1,120 +1,75 @@
 ---
 title: Architecture
-description: How the Go daemon, Electron app, storage, controllers, and adapters fit together.
+description: How Orchestrator is built, for contributors and the curious.
 ---
 
-Orchestrator is a local, single-user system built around a long-running Go daemon. The Electron/React desktop app, optional CLI, and Expo mobile app connect to it over HTTP, server-sent events (SSE), and terminal streams.
+Orchestrator is one program running in the background, called the daemon, with several apps that talk to it. The daemon is written in Go. It owns the data, starts the agents and watches pull requests. You don't need any of this to use Orchestrator.
 
-<Callout type="info">
-	This page is a technical reference for contributors and users who want to understand Orchestrator internals. For everyday controls and workflows, start with the [Dashboard guide](/dashboard).
-</Callout>
-
-## System overview
-
-<Diagram label="Clients talk to the Go daemon, which owns storage, agents and pull-request data" caption="Every client is an HTTP client of the daemon. Only the daemon opens SQLite or starts agents.">
+<Diagram label="Clients talk to the Go daemon, which owns storage, agents and pull-request data" caption="Only the daemon opens the database or starts agents.">
 	<DiagramColumn title="Clients">
 		<DiagramNode icon="dashboard" title="Desktop app" detail="Electron and React" />
-		<DiagramNode icon="terminal" title="ao CLI" detail="Optional" />
-		<DiagramNode icon="smartphone" title="Mobile app" detail="Expo, opt-in" />
+		<DiagramNode icon="terminal" title="ao CLI" detail="Go" />
+		<DiagramNode icon="smartphone" title="Mobile app" detail="Expo" />
 	</DiagramColumn>
-	<DiagramColumn title="Local daemon">
-		<DiagramNode icon="server" title="Go daemon" detail="HTTP API" parts={["SSE events", "Terminal mux", "Browser bridge"]} primary />
-		<DiagramNode icon="layers" title="Services and managers" detail="Sessions, projects, reactions" />
+	<DiagramColumn title="Daemon">
+		<DiagramNode icon="server" title="HTTP API" detail="127.0.0.1:3001" parts={["Events", "Terminals", "Browser"]} primary />
+		<DiagramNode icon="layers" title="Services" detail="Sessions, projects, reviews" />
 	</DiagramColumn>
-	<DiagramColumn title="Owned by the daemon">
-		<DiagramNode icon="archive" title="SQLite" detail="Under ~/.ao/data" />
-		<DiagramNode icon="plug" title="Adapters" detail="Agent, runtime, workspace" />
-		<DiagramNode icon="chat" title="Native Chat drivers" />
-		<DiagramNode icon="pull-request" title="SCM observer" detail="GitHub and GitLab" />
+	<DiagramColumn title="Behind it">
+		<DiagramNode icon="archive" title="SQLite" detail="~/.ao/data" />
+		<DiagramNode icon="plug" title="Agents" detail="One adapter each" />
+		<DiagramNode icon="pull-request" title="GitHub and GitLab" />
 	</DiagramColumn>
 </Diagram>
 
-The desktop app finds, starts, and supervises the daemon. Its renderer uses a generated typed client to call the API. The CLI is also an HTTP client; it does not open SQLite or launch agent adapters directly.
+## Clients are thin
 
-## Sessions and worktrees
+The app, the CLI and the phone all use the same HTTP API. None of them reads the database or starts an agent, so they always agree with each other, and you can use them at the same time.
 
-Workers in Git projects use isolated worktrees. A workspace can include its root repository and child repositories. Scratch and standalone sessions use Orchestrator-managed directories. Each session uses one agent interface at a time:
+## Sessions
 
-- **Terminal UI** runs the harness in a detached native pseudo-terminal (PTY) host on macOS/Linux. Windows uses ConPTY.
-- **Chat** runs a native provider controller without an agent terminal runtime.
+A session ties together an agent, a worktree and a conversation. Its agent runs in one of two ways:
 
-Orchestrator saves Chat conversation history, including provider identity, messages, activities, approvals, structured input, usage, compaction, and rollback state.
+- **Terminal UI.** The agent's own program runs in a pseudo-terminal: a native host process on macOS and Linux, ConPTY on Windows. The host is separate from the daemon, so agents survive a daemon restart.
+- **Chat.** The daemon talks to the agent through its protocol, such as the Agent Client Protocol (ACP) or Codex's app server, and stores the conversation.
 
-Sessions of harnesses that support handoff, such as Claude Code and Codex, can move the same provider conversation between Terminal UI and Chat (see [Chat versus Terminal UI](/plugins/agents#chat-versus-terminal-ui)). Orchestrator finishes or interrupts the old controller before starting the replacement, so both controllers are never active at once. The session and worktree stay the same.
+Only one runs at a time. Switching stops one before it starts the other.
 
-## Saved facts and derived status
+## Status is worked out, not stored
 
-<span id="durable-facts-derived-status" />
+The daemon stores facts: what the agent last did, whether the session ended, and what GitHub says about the pull request. The status on a card is calculated from those each time it's read, so it can't drift from what really happened.
 
-Orchestrator saves session facts and derives the status shown in the app when it reads a session. Saved facts include:
+For the same reason, a failed check on a process doesn't count as proof that an agent died.
 
-- Agent activity: active, idle, waiting for input, blocked, or exited.
-- Whether the session has been terminated.
-- The current interface mode, controller handle, and generation.
-- Interface-transition checkpoints and queued messages.
-- Pull request, check, and review-comment facts.
+## Live updates
 
-The service layer combines these facts to show labels such as working, needs input, CI failed, or ready to merge. This keeps a displayed status tied to the underlying activity and pull-request data.
+Database triggers write every change to a log. The daemon reads the log and sends small events to `GET /api/v1/events`, and clients fetch only what changed. After a disconnect, `Last-Event-ID` picks up where they left off.
 
-Failed or unknown runtime probes are observations, not proof of death. Cleanup also refuses to force-delete a dirty registered worktree.
+## Pull requests
 
-## Storage and live updates
+An observer polls GitHub and GitLab, using ETags so that unchanged data costs almost nothing. When it sees a failed check, a review or a conflict, the daemon decides whether to message the agent. Each problem has a signature, so the same one isn't sent twice.
 
-Orchestrator stores local data in SQLite under `~/.ao/data` by default. Database triggers append changes to `change_log`. A background poller reads that log and tells in-process subscribers and `GET /api/v1/events` which data to refresh.
+## Network
 
-The event stream supports replay with `Last-Event-ID`. Clients use it to invalidate targeted queries rather than transferring every full session or Chat payload on each update.
+The main API listens only on `127.0.0.1` and has no password. That address can't be changed.
 
-All application state stays under `~/.ao`, including the run file, managed worktrees, Electron data, and mobile configuration. `AO_DATA_DIR` and `AO_RUN_FILE` override the daemon's data and discovery paths. A new `AO_DATA_DIR` starts a separate instance: it also holds the worktrees and the daemon's other state, while `~/.ao/electron` and `~/.ao/host` stay in place.
+Phone and remote access start a second listener, only when you turn them on. Every request to it needs a device token, an account token or the connection password. Two routes are exceptions: `GET /api/v1/identity`, which lets a phone check that it has the right computer, and `POST /hooks/<key>`, which checks the automation's own key and signature.
 
-## Services and adapters
+That listener can't shut down the daemon or control the browser, telemetry or mobile settings.
 
-HTTP controllers validate requests and call domain services. Services decide how data is read and changed. Session and lifecycle managers coordinate multi-step work. External systems connect through Go interfaces and adapters.
+## Browser
 
-Adapters currently support 44 agent harnesses, native PTY and ConPTY hosts, Git worktrees, native Chat drivers, and GitHub/GitLab source-control observation. Orchestrator uses the provider binaries and sign-ins already installed on the machine.
+Each session's Browser tab is an isolated view in the desktop app. The daemon passes an agent's commands to it and returns the results. The phone can't control it.
 
-Issue intake from GitHub or GitLab requires opt-in in both daemon and project settings. Orchestrator reads issues but does not change them. Recurring Automations run through a local scheduler. These features are separate from repository lifecycle reactions.
+## Rules that don't change
 
-## Pull requests and lifecycle reactions
+1. Status is never stored.
+2. A failed check isn't proof that a session died.
+3. A folder with uncommitted changes is never force-deleted.
+4. All state lives in `~/.ao`.
+5. The main listener stays on this computer, without exceptions.
+6. Logic belongs in the daemon, not in the clients.
 
-The source-control observer connects to GitHub and GitLab. GitHub authentication happens only when needed. Orchestrator uses HTTP ETags to avoid fetching unchanged data and compares changed pull-request details before updating SQLite. The observer notifies lifecycle logic when CI fails, a review requests changes, or a merge conflict appears.
+## Contribute
 
-The daemon also exposes pull-request merge and comment-resolution actions plus reviewer-agent routes. Desktop clients receive concise summaries rather than raw CI logs or complete review bodies.
-
-## Network boundaries
-
-The primary daemon listener binds `127.0.0.1` (port `3001` unless `AO_PORT` sets another) and is unauthenticated. It serves the desktop app and CLI and is never configurable to a public bind. A caller that presents an agent token (`AO_TOKEN`) is held to that token's grant; a caller without one is not limited.
-
-Connect mobile starts a second listener only when you enable it. Every request needs a bearer credential: a paired device's own token, the linked account's token, or the connection password. The listener serves the mobile app API and terminal connection. It does not serve shutdown, telemetry, mobile-control, browser-control, or desktop computer-use routes.
-
-Direct connections use plain HTTP and are intended for trusted networks. A managed connector can provide an HTTPS endpoint to this authenticated listener for remote access. Current Tailscale pairing has additional limits described in the access guide. Only two routes skip the credential check: `GET /api/v1/identity`, which the phone uses to verify the computer and app version before sending a credential, and `POST /hooks/<key>`, which starts a **When called** automation and is checked by that automation's own key and optional signature. See [Connect mobile](/configuration/remote-access).
-
-## Terminal and browser bridges
-
-`/mux` lets clients connect to a terminal. Terminal UI sessions attach to the agent runtime. Chat sessions can use a separate shell in the worktree.
-
-Browser automation uses a local connection between the daemon and Electron. The daemon authorizes and matches commands to results. Electron displays each session's browser in an isolated `WebContentsView`. The mobile listener cannot control the browser.
-
-The temporary browser profile is isolated per session. Named profiles save cookies and storage and can be reused across sessions. Sessions using the same named profile share its browser state. Orchestrator copies imported browser data into Orchestrator-owned storage and does not change the source profile.
-
-The architecture above describes local sessions. Cloud execution is a separate gated integration requiring build enablement, account access, and a reachable control plane. Standalone local workers are projectless; they are not Cloud sessions.
-
-## Load-bearing rules
-
-1. Never store display status; derive it from durable facts.
-2. Never treat failed probes as proof that a session died.
-3. Never force-delete dirty worktrees.
-4. Keep all app state under `~/.ao` unless an explicit supported override applies.
-5. Keep the primary listener on loopback; only Connect mobile may create the authenticated opt-in LAN listener.
-6. Keep the CLI and UI thin; domain logic belongs in the daemon.
-7. Emit change events through SQLite triggers and the background poller.
-8. Add new migrations; never modify an already-merged migration.
-
-<span id="next" />
-
-## Next steps
-
-<Cards>
-	<Card title="Dashboard" href="/dashboard" description="See how these capabilities appear in the desktop app." />
-	<Card title="Platforms" href="/platforms" description="Understand desktop and mobile platform behavior." />
-	<Card title="Troubleshooting" href="/troubleshooting" description="Diagnose daemon, controller, terminal, and SCM problems." />
-</Cards>
+Start with [CONTRIBUTING.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/CONTRIBUTING.md). The [architecture notes](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/architecture.md) in the repository go much deeper. Agent adapters live in `backend/internal/adapters/agent/`.

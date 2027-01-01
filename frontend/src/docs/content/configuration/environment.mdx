@@ -1,0 +1,67 @@
+---
+title: Environment variables
+description: Variables for servers, scripts and unusual setups.
+---
+
+Most people never need these. Set them before Orchestrator starts. For the desktop app, put them in your shell's startup file, such as `~/.zshrc`, then quit Orchestrator completely and open it again. For `ao service`, run `ao service install` again after you change one.
+
+## Common
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `AO_PORT` | `3001` | The local port. |
+| `AO_DATA_DIR` | `~/.ao/data` | Where data is stored. |
+| `AO_RUN_FILE` | `~/.ao/running.json` | The file that tells `ao` how to find the running Orchestrator. |
+| `AO_TRACKER_INTAKE` | `off` | `on` allows [issue intake](/plugins/trackers). |
+| `AO_GITLAB_TOKEN` | unset | Your GitLab token. See [GitHub and GitLab](/plugins/scm) for self-managed hosts. |
+| `AO_TERMINATE_ON_PR_MERGE` | `on` | Whether sessions end after their pull requests merge. Projects and sessions can override it. |
+| `AO_LOG_LEVEL` | `debug` | `trace`, `debug`, `info`, `warn` or `error`. |
+
+## Privacy
+
+| Variable | What it does |
+| --- | --- |
+| `DO_NOT_TRACK=1` | Turns off usage analytics. |
+| `AO_TELEMETRY_REMOTE=off` | The same. |
+| `AO_LOCAL_ONLY=1` | Turns on [Local only](/configuration/privacy#local-only). |
+
+## Agent updates
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `AO_HARNESS_UPDATE_CHECKS` | `on` | Checks for new versions of your agents. |
+| `AO_HARNESS_UPDATE_INTERVAL` | `6h` | How often it checks. At least `1h`. |
+| `AO_UPDATE_WHILE_RUNNING` | `on` | `off` waits until an agent's sessions end before updating it. |
+| `AO_UPDATE_WHEN_IDLE` | `on` | `off` never stops idle sessions to update their agent. |
+| `AO_VERSION_REFRESH` | `on` | Moves idle sessions to a newly installed version. `AO_TUI_VERSION_REFRESH` does this for terminal sessions only. |
+| `AO_VERSION_REFRESH_IDLE` | `10m` | How long a session has to be idle first. |
+| `AO_MANAGED_HARNESS_INSTALLS` | `on` | `off` updates agents in place instead of keeping versions side by side. |
+
+## Advanced
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `AO_REQUEST_TIMEOUT` | `60s` | Time limit for API requests. |
+| `AO_SHUTDOWN_TIMEOUT` | `10s` | How long a clean shutdown may take. |
+| `AO_INSTALLER_SHUTDOWN_TIMEOUT` | automatic | How long shutdown waits for agent installs. |
+| `AO_ALLOWED_ORIGINS` | `app://renderer` | Web origins allowed to call the API. Your value replaces the default, so include `app://renderer`. |
+| `AO_ALLOW_NEWER_SCHEMA` | `off` | Opens data from a newer version. Can damage your data. |
+
+## Inside a session
+
+Orchestrator sets these for your agents and setup scripts:
+
+| Variable | Value |
+| --- | --- |
+| `AO_SESSION_ID` | The session's ID. |
+| `AO_PROJECT_ID` | The project's ID. |
+| `AO_ISSUE_ID` | The issue the session was started for. |
+| `AO_WORKTREE_PATH` | The session's folder, in setup and cleanup steps. |
+
+## Run a second copy
+
+A new data folder starts an empty, separate Orchestrator. Change all three, or the two will clash:
+
+```bash
+AO_DATA_DIR=~/ao-test/data AO_RUN_FILE=~/ao-test/running.json AO_PORT=3101 ao serve
+```

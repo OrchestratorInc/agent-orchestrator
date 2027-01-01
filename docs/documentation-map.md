@@ -31,7 +31,7 @@ being listed in the contract layer does not make their prose drift-proof.
 | [docs/documentation-coverage.md](documentation-coverage.md) | Public-manual coverage, release baseline, and unverified hands-on paths.     |
 | [docs/adr/](adr/)                                           | Architecture decision records: why a boundary exists, not just what it is.   |
 | https://docs.orchestrator.inc                                          | Published product documentation for end users.                               |
-| [frontend/src/docs/content/](../frontend/src/docs/content/)  | MDX sources for the public manual; `meta.json` files preserve navigation and order. |
+| [frontend/src/docs/content/](../frontend/src/docs/content/)  | MDX sources for the public manual; `meta.json` files preserve navigation and order. Writing rules are in its [AGENTS.md](../frontend/src/docs/AGENTS.md). |
 
 These documents explain intent and rationale. They are reviewed by people and
 CI checks only that their links, repo paths and npm scripts exist
@@ -41,7 +41,7 @@ _what_ against the contract layer below.
 For capability claims, compare the worker, Chat-driver, and reviewer registries
 separately. For user flows, check the renderer and daemon wiring as well as
 DTOs. The public manual uses the latest stable desktop release as its user
-baseline: **v0.16.1, published 17 December 2026 UTC** at the time of this review.
+baseline: **v0.16.3, published 28 December 2026 UTC** at the time of this review.
 Contributor docs such as `docs/STATUS.md` describe the checked-out revision of
 `main`, which can be ahead of that release. Gated Cloud behavior needs a
 separate deployed-environment check; source and a healthy public endpoint do

@@ -20,14 +20,6 @@ msgstr "Agent"
 msgid "Back to the docs home"
 msgstr "Quay lại trang chủ tài liệu"
 
-msgctxt "sidebar section"
-msgid "Built-in capabilities"
-msgstr "Tính năng tích hợp sẵn"
-
-msgctxt "header tab"
-msgid "Capabilities"
-msgstr "Tính năng"
-
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "Chọn ngôn ngữ"
@@ -45,8 +37,8 @@ msgid "Collapse sidebar"
 msgstr "Thu gọn thanh bên"
 
 msgctxt "sidebar section"
-msgid "Configuration"
-msgstr "Cấu hình"
+msgid "Conversations and files"
+msgstr "Hội thoại và tệp"
 
 msgctxt "code block"
 msgid "Copied"
@@ -99,6 +91,14 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Ẩn thanh bên"
 
+msgctxt "header tab"
+msgid "Integrations"
+msgstr "Tích hợp"
+
+msgctxt "sidebar section"
+msgid "Integrations"
+msgstr "Tích hợp"
+
 msgctxt "article footer"
 msgid "Last updated {date}"
 msgstr "Cập nhật lần cuối {date}"
@@ -134,10 +134,6 @@ msgctxt "search dialog"
 msgid "No results found"
 msgstr "Không tìm thấy kết quả"
 
-msgctxt "sidebar section"
-msgid "Notifications"
-msgstr "Thông báo"
-
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "Trên trang này"
@@ -160,6 +156,10 @@ msgstr "Tổng quan"
 msgid "Page not found"
 msgstr "Không tìm thấy trang"
 
+msgctxt "sidebar section"
+msgid "Phone, servers and Cloud"
+msgstr "Điện thoại, máy chủ và Cloud"
+
 msgctxt "article footer"
 msgid "Previous"
 msgstr "Trước"
@@ -180,8 +180,8 @@ msgid "Reference"
 msgstr "Tham khảo"
 
 msgctxt "sidebar section"
-msgid "Runtimes"
-msgstr "Môi trường chạy"
+msgid "Review and CI"
+msgstr "Đánh giá và CI"
 
 msgctxt "search"
 msgid "Search"
@@ -195,6 +195,10 @@ msgctxt "header"
 msgid "Sections"
 msgstr "Các phần"
 
+msgctxt "sidebar section"
+msgid "Settings"
+msgstr "Cài đặt"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Hiện thanh bên"
@@ -203,13 +207,13 @@ msgctxt "header"
 msgid "Switch theme"
 msgstr "Đổi giao diện"
 
+msgctxt "sidebar section"
+msgid "Switch to Orchestrator"
+msgstr "Chuyển sang Orchestrator"
+
 msgctxt "table of contents"
 msgid "Table of contents"
 msgstr "Mục lục"
-
-msgctxt "sidebar section"
-msgid "Terminals"
-msgstr "Terminal"
 
 msgid "The page you are looking for might have been removed, had its name changed, or is temporarily unavailable."
 msgstr "Trang bạn đang tìm có thể đã bị xóa, đổi tên hoặc tạm thời không khả dụng."
@@ -220,10 +224,6 @@ msgstr "Trang này chưa được dịch nên đang hiển thị bằng tiếng 
 msgctxt "mobile menu"
 msgid "Toggle menu"
 msgstr "Bật/tắt menu"
-
-msgctxt "sidebar section"
-msgid "Trackers"
-msgstr "Trình theo dõi"
 
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
@@ -237,5 +237,5 @@ msgid "View on GitHub"
 msgstr "Xem trên GitHub"
 
 msgctxt "sidebar section"
-msgid "Workspaces"
-msgstr "Không gian làm việc"
+msgid "Work with agents"
+msgstr "Làm việc với tác nhân"

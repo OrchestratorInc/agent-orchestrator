@@ -7,14 +7,14 @@ export type NavPage = { type: "page"; name: ReactNode; url: string; external?: b
 export type NavFolder = { type: "folder"; name: ReactNode; children: NavPage[] };
 export type NavEntry = NavPage | NavFolder;
 export type NavGroup = { title: string; entries: NavEntry[] };
-export type TabId = "docs" | "guides" | "capabilities";
+export type TabId = "docs" | "guides" | "integrations";
 export type NavTab = { id: TabId; url: string; groups: NavGroup[] };
 
 // The header's tabs. Docs holds the manual, with each sidebar section as a
 // labelled group of pages, and the reference pages as the last group. Guides
-// and Capabilities each open one folder of the manual.
+// opens one folder, grouped by its separators, and Integrations another.
 const GUIDES_FOLDER = "/guides";
-export const CAPABILITIES_SECTION = "Built-in capabilities";
+export const INTEGRATIONS_SECTION = "Integrations";
 export const REFERENCE_SECTION = "Reference";
 
 function pagesOf(node: Node, overview: string): NavPage[] {
@@ -28,6 +28,18 @@ function entryOf(node: Node, overview: string): NavEntry | null {
   if (node.type === "page") return { type: "page", name: node.name, url: node.url, external: node.external };
   if (node.type === "folder") return { type: "folder", name: node.name, children: pagesOf(node, overview) };
   return null;
+}
+
+/** A folder's pages, split into groups by its separators. The index page comes first, under the folder's own title. */
+function groupsOf(folder: Node, overview: string): NavGroup[] {
+  if (folder.type !== "folder") return [];
+  const groups: NavGroup[] = [{ title: typeof folder.name === "string" ? folder.name : "", entries: [] }];
+  if (folder.index) groups[0]!.entries.push({ type: "page", name: overview, url: folder.index.url });
+  for (const child of folder.children) {
+    if (child.type === "separator") groups.push({ title: typeof child.name === "string" ? child.name : "", entries: [] });
+    else groups[groups.length - 1]!.entries.push(...pagesOf(child, overview));
+  }
+  return groups.filter((group) => group.entries.length > 0);
 }
 
 function folderUrl(node: Node): string | undefined {
@@ -46,21 +58,21 @@ export function buildNav(tree: PageTree.Root, overview: string, homeUrl = "/"): 
 
   const sectionGroups: NavGroup[] = [];
   const reference: NavEntry[] = [];
-  const guides: NavEntry[] = [];
-  const capabilities: NavEntry[] = [];
+  const guides: NavGroup[] = [];
+  const integrations: NavEntry[] = [];
 
   for (const section of sections) {
-    if (section.name === CAPABILITIES_SECTION) {
+    if (section.name === INTEGRATIONS_SECTION) {
       for (const node of section.nodes) {
         if (node.type === "folder") {
-          if (node.index) capabilities.push({ type: "page", name: overview, url: node.index.url });
+          if (node.index) integrations.push({ type: "page", name: overview, url: node.index.url });
           for (const child of node.children) {
             const entry = entryOf(child, overview);
-            if (entry) capabilities.push(entry);
+            if (entry) integrations.push(entry);
           }
         } else {
           const entry = entryOf(node, overview);
-          if (entry) capabilities.push(entry);
+          if (entry) integrations.push(entry);
         }
       }
       continue;
@@ -75,7 +87,7 @@ export function buildNav(tree: PageTree.Root, overview: string, homeUrl = "/"): 
     const pages: NavPage[] = [];
     for (const node of section.nodes) {
       if (node.type === "folder" && folderUrl(node)?.startsWith(GUIDES_FOLDER)) {
-        guides.push(...pagesOf(node, overview));
+        guides.push(...groupsOf(node, overview));
         continue;
       }
       pages.push(...pagesOf(node, overview));
@@ -98,8 +110,8 @@ export function buildNav(tree: PageTree.Root, overview: string, homeUrl = "/"): 
         ...(reference.length > 0 ? [{ title: REFERENCE_SECTION, entries: reference }] : []),
       ],
     },
-    { id: "guides", url: firstUrl(guides), groups: [{ title: "Guides", entries: guides }] },
-    { id: "capabilities", url: firstUrl(capabilities), groups: [{ title: CAPABILITIES_SECTION, entries: capabilities }] },
+    { id: "guides", url: firstUrl(guides.flatMap((group) => group.entries)), groups: guides },
+    { id: "integrations", url: firstUrl(integrations), groups: [{ title: INTEGRATIONS_SECTION, entries: integrations }] },
   ];
 }
 

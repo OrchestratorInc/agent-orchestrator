@@ -1,5 +1,5 @@
 {
-	"title": "Configuration",
+	"title": "Settings",
 	"defaultOpen": false,
-	"pages": ["projects", "lifecycle-automation", "remote-access"]
+	"pages": ["projects", "worktrees", "skills", "lifecycle-automation", "privacy", "environment"]
 }

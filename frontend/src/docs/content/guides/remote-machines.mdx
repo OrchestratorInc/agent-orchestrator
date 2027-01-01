@@ -1,0 +1,47 @@
+---
+title: Use your other computers
+description: See and control the sessions on one computer from another.
+---
+
+Run agents on the powerful machine and work from your laptop. Sessions, chats and terminals on the other computer appear in your app as if they were local.
+
+## With an Orchestrator account
+
+1. Sign in to the same account on both computers.
+2. On the one you want to reach, open **Settings → Remote hosts** and set **Allow access from your devices** to **Full access** or **View only**.
+3. On the other one, make sure **Connect to remote hosts** is on. The machine shows up in about 30 seconds.
+
+With **View only**, your other devices can look but not send messages, type in terminals or change anything.
+
+Set it to **Off** to stop access. This also disconnects your phone.
+
+## Without an account
+
+1. On the computer you want to reach, open **Settings → Remote hosts** and choose **Full access** or **View only**.
+2. Beside **Pairing link**, choose **Copy**.
+3. On the other one, open **Settings → Remote hosts → Add host** and paste the link.
+
+If you can't copy between them, choose **Show address and code** on the first and **Enter address and code instead** on the second. Codes work once and expire after 10 minutes.
+
+## Use Tailscale
+
+By default, connections away from home go through a Cloudflare tunnel, and Cloudflare can read that traffic. To keep it on your own network, turn on **Use Tailscale** in **Settings → Remote hosts → This computer**.
+
+You need Tailscale running on both devices, with **MagicDNS** and **HTTPS certificates** turned on for your network. If something is missing, the setting tells you what.
+
+While it's on, this computer can be reached only through Tailscale, even from the same Wi-Fi. If Tailscale stops, devices can't connect until it's back.
+
+## From a terminal
+
+```bash
+ao hosts
+ao task start "Fix the flaky test" --project my-app --host workstation
+```
+
+`ao hosts` lists your machines. Add `--host <name>` to run most commands on one of them.
+
+To move a session to another computer, use its menu or `ao session move`.
+
+## Bring your skills along
+
+A remote machine only has the skills installed on it. Turn on **Settings → Remote hosts → Share my skills with remote hosts** to send yours. Skills contain instructions and scripts, so share them only with machines you trust. See [Share skills](/configuration/skills).

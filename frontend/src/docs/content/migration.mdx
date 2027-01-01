@@ -1,103 +1,64 @@
 ---
-title: Migration
-description: Move from the frozen npm CLI and older Orchestrator architecture to the desktop app or the current CLI.
+title: Move from the npm version
+description: Switch from the old @aoagents/ao package to the current app, and bring your projects.
 ---
 
-## Move to the desktop app
-
-The desktop app is the recommended install. It runs the Go daemon and checks for updates automatically. For a terminal-only setup, the [CLI installer](/installation#install-the-cli-only) installs the current `ao` and its daemon on macOS or Linux without the app.
-
-The npm package `@aoagents/ao` is frozen at `0.10.3`. Existing users can still use it, but it will receive no new features or fixes. New users should install the desktop app or the current CLI instead.
+If you installed Orchestrator with npm, you have version 0.10.3. It was the last one and gets no more updates. The current version is a desktop app with its own `ao` command.
 
 <Steps>
 <Step>
 
-### Preserve active work
+### Save your work
 
-Before changing installs, inspect any active sessions and worktrees. Commit, push, or otherwise preserve changes you need. Orchestrator will not force-delete dirty registered worktrees, but you should not rely on cleanup as a backup strategy.
+Commit and push anything you need from your old sessions.
 
 </Step>
 <Step>
 
-### Open the desktop build
-
-Download the current desktop application from [Installation](/installation). Existing npm users may also run:
+### Remove the old package
 
 ```bash
-ao start
+npm uninstall -g @aoagents/ao
 ```
 
-The frozen CLI uses this as a bridge to fetch and open the desktop build. It no longer represents the primary product distribution.
-
-The old `ao` stays on your `PATH` at `0.10.3` and can run before the current one. Remove it with `npm uninstall -g @aoagents/ao`, then use the `ao` bundled with the app or install the CLI. `ao doctor` reports which `ao` your shell finds.
+If you leave it, your terminal may keep running the old `ao`.
 
 </Step>
 <Step>
 
-### Add or import projects
+### Install the new version
 
-Open the desktop app and add each local repository you want to use.
-
-To import legacy projects with the optional CLI, stop the daemon first, because `ao import` writes to the database the daemon owns: quit Orchestrator completely, then run `ao stop` if `ao status` still reports a daemon. Run `ao import --dry-run` to see what Orchestrator will import from `~/.agent-orchestrator` (use `--from <path>` for another location) and which settings it will drop. Then run `ao import` and reopen Orchestrator. The import reads the legacy files without changing them and skips projects that already exist, so you can run it again. Use `--yes` only in an intentional script. Do not copy old session folders into the current database by hand.
-
-`ao import` brings over projects and settings, not agent conversations. To continue existing Claude Code, Codex, or other agent conversations from this computer in Orchestrator, see [Import existing sessions](/guides/import-sessions); for Conductor chats, see [Move from Conductor](/guides/migrate-from-conductor).
+[Download the app](/installation), or install only the CLI.
 
 </Step>
 <Step>
 
-### Verify your tools
+### Bring your projects
 
-Confirm GitHub and at least one agent harness are still authenticated:
+Quit Orchestrator completely, then see what would be imported:
 
 ```bash
-gh auth status
-ao agent ls --refresh
+ao stop
+ao import --dry-run
 ```
 
-If an agent's sign-in expired, use **Login** for it in **Settings → Agents**, or sign in with the agent's own command, then run `ao agent ls --refresh` again.
+If it looks right, run `ao import` and open the app. Your old files aren't changed, and you can run it again safely.
+
+This brings projects and settings, not conversations. To continue chats from Claude Code or Codex, [import them](/guides/import-sessions).
 
 </Step>
 </Steps>
 
-## What changed since the npm product
+## What changed
 
-| Older documentation | Current product |
+| Before | Now |
 | --- | --- |
-| Node.js/Next.js orchestrator | Long-running Go daemon with Electron/React desktop UI |
-| Global CLI as the main entry point | Desktop app is canonical; CLI is optional and thin |
-| Flat files under `~/.agent-orchestrator` | SQLite and all app state under `~/.ao` |
-| Stored lifecycle status | Status derived at read time from durable facts |
-| Runtime plugin matrix and YAML-first setup | Daemon adapters and project settings through the app/API |
-| Browser dashboard on port 3000 | Packaged desktop interface over a loopback daemon |
-| Terminal-only sessions | One committed Chat or Terminal UI controller per session; native PTY/ConPTY hosts |
-| Repository-only work | Git workspaces plus projectless standalone workers |
+| `agent-orchestrator.yaml` | [Project settings](/configuration/projects) in the app |
+| Dashboard in a browser on port 3000 | Desktop app and [phone app](/configuration/remote-access) |
+| `~/.agent-orchestrator` | `~/.ao` |
+| Plugins from npm | Everything is [built in](/plugins) |
+| `reactions:` in the YAML file | [Switches on each session](/guides/reactions) |
+| Slack and Discord plugins | The [webhook](/plugins/webhook) |
+| `ao batch-spawn` | `ao spawn` once per task, or ask the orchestrator |
 
-<span id="historical-package-names" />
-
-Old `agent-orchestrator.yaml` examples and Node plugin packages are not authoritative for the Go rewrite. Reconfigure projects through the desktop app instead of copying unsupported legacy fields.
-
-## Data locations
-
-Current Orchestrator state defaults to `~/.ao`:
-
-- `~/.ao/data` contains durable daemon database files.
-- `~/.ao/running.json` advertises the supervised daemon process and port.
-- Managed worktrees and Orchestrator metadata remain under the Orchestrator home.
-- `~/.ao/electron` contains the desktop app's Chromium data.
-- `~/.ao/data/mobile/config.json` contains mobile-listener settings and its rotating password. Orchestrator writes the file with mode `0600` and keeps a comparison hash in memory. `AO_DATA_DIR` changes this location.
-
-Do not delete the old or new data directories until you have inspected and preserved active worktrees.
-
-## Updates
-
-Installed desktop builds check for updates on launch and periodically while running; **Settings → Updates** controls automatic updates and the channel. If an update is unavailable through the app, download the latest desktop artifact directly. A CLI-only install updates with `ao update`. Running a package-manager update cannot move the frozen npm package beyond `0.10.3`.
-
-<span id="next" />
-
-## Next steps
-
-<Cards>
-	<Card title="Installation" href="/installation" description="Install the current desktop build." />
-	<Card title="Architecture" href="/architecture" description="Understand the current Go/Electron design." />
-	<Card title="Troubleshooting" href="/troubleshooting" description="Resolve migration and startup problems." />
-</Cards>
+`ao import` lists any old setting it can't bring over.

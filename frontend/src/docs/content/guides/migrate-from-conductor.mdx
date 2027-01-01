@@ -1,143 +1,76 @@
 ---
 title: Move from Conductor
-description: Bring Conductor repositories, settings, chats, and Cloud work to Orchestrator.
+description: Bring your repositories, settings and chats from Conductor.
 ---
 
-Conductor Cloud went read-only on 13 November 2026, and Conductor began deleting Cloud data on 20 November. The local Conductor app keeps working until early 2027, and its files stay on your Mac. This guide moves both to Orchestrator. Orchestrator only reads Conductor's files; it never changes them.
+Conductor Cloud has been read-only since 13 November 2026 and its data is being deleted. The Mac app works until early 2027. Orchestrator only reads Conductor's files and never changes them.
 
-## Save your Conductor Cloud work
+## Save your Cloud work first
 
-If Conductor still lets you reach your Cloud workspaces, do these steps in Conductor. Orchestrator cannot read Conductor Cloud, so anything you do not move out is lost when Conductor deletes it.
+Do this in Conductor while you still can. Orchestrator can't read Conductor Cloud.
 
-<Steps>
-<Step>
+1. **Push every branch** you want to keep. In each workspace's terminal:
 
-### Push every branch
+   ```bash
+   git add -A && git commit -m "WIP: move from Conductor" && git push -u origin HEAD
+   ```
 
-Push each branch you want to keep, including unfinished work. In the workspace terminal:
+   Ignored files such as `.env` aren't pushed. Copy those yourself.
 
-```sh
-git add -A && git commit -m "WIP: move from Conductor" && git push -u origin HEAD
-```
+2. **Move chats you want to continue.** Right-click a Cloud workspace and choose **Transfer to local**.
+3. **Export your account** from **Settings → Account → Export data**.
+4. **Copy your settings:** install script, environment variables, run actions and routines. Conductor hides saved secrets, so get those from where you keep them.
 
-Git does not push ignored files such as `.env`. Copy those separately.
+## Move a repository
 
-</Step>
-<Step>
+1. **Add it.** Choose **New project → Open a local folder** and pick the original repository, not a folder under `~/conductor/workspaces`.
 
-### Transfer the workspaces you want to continue
+2. **Bring the settings.** Start a session in the project and send:
 
-Right-click each Cloud workspace and choose **Transfer to local**. Conductor moves the workspace and its chats to your Mac, and Orchestrator can then import those chats.
+   ```text title="Prompt"
+   Set up this project's Conductor settings in Orchestrator.
+   ```
 
-</Step>
-<Step>
+   The agent reads your Conductor settings, shows you what it will add, and waits for your OK.
 
-### Export your account
+3. **Import the chats.** Open **Project settings → General → Earlier chats** and choose **Import chats…**. Then open each one once before you archive its workspace in Conductor, because that copies over its uncommitted changes.
 
-Choose **Settings → Account → Export data** and keep the archive.
-
-</Step>
-<Step>
-
-### Write down your Cloud settings
-
-Copy your Cloud Computer install script, Cloud environment variables, run actions, and routines somewhere safe. Conductor hides secret values after you save them, so get each secret from where you keep it. You set them up again in Orchestrator.
-
-</Step>
-</Steps>
-
-## Move a local repository
-
-<Steps>
-<Step>
-
-### Add the repository
-
-Choose **New project → Open a local folder** and pick the repository Conductor uses as the root, not a folder under `~/conductor/workspaces`. Orchestrator creates its own worktree and branch for each session, so your Conductor workspaces stay where they are.
-
-</Step>
-<Step>
-
-### Ask your agent to set up the Conductor settings
-
-Start a session in the project and send:
-
-```text title="Prompt"
-Set up this project's Conductor settings in Orchestrator.
-```
-
-The agent reads `.conductor/settings.toml`, `.conductor/settings.local.toml`, `conductor.json`, your `~/.conductor/settings.toml`, and the scripts you saved in the Conductor app. It shows you what it plans to add and what it skips, and makes the changes after you agree:
+<Accordions>
+<Accordion title="What each Conductor setting becomes">
 
 | Conductor | Orchestrator |
 | --- | --- |
-| `scripts.setup` | a **Setup** step |
-| `scripts.archive` | a **Cleanup** step |
-| `environment_variables` and `environment_variables.local` | project **Environment** variables |
-| `prompts.general` | agent rules |
-| `.worktreeinclude` | nothing to convert: Orchestrator reads it itself (see [Setup and rules](/configuration/projects#setup-and-rules)) |
-| `file_include_globs`, or the default `.env*`, without a `.worktreeinclude` | a **Setup** step that copies those files into each new worktree |
+| `scripts.setup` | A **Setup** step |
+| `scripts.archive` | A **Cleanup** step |
+| Environment variables | **Project settings → Environment** |
+| `prompts.general` | Worker instructions |
+| `.worktreeinclude` | Works as it is |
+| `file_include_globs` | A **Setup** step that copies the files |
 
-Orchestrator does not set the `CONDUCTOR_*` variables, so the agent rewrites each command that uses one. For example, `$CONDUCTOR_WORKSPACE_PATH` becomes `$AO_WORKTREE_PATH` in a Setup step. Check the result in **Project settings → Scripts** and **Environment**.
+`CONDUCTOR_*` variables don't exist here, so the agent rewrites commands that use them. For example, `$CONDUCTOR_WORKSPACE_PATH` becomes `$AO_WORKTREE_PATH`.
 
-</Step>
-<Step>
+</Accordion>
+<Accordion title="Which chats are listed">
 
-### Import your chats
+All of them, however old, including ones from archived workspaces. Chats you deleted in Conductor aren't, and neither are Codex chats whose history is no longer on this Mac.
 
-Open **Project settings → General → Earlier chats** and choose **Import chats…**. Conductor runs Claude Code and Codex on your Mac, so the chats from your Conductor workspaces are listed here. Orchestrator also reads Conductor's own chat history, so a Claude chat that Claude Code has no history for on this Mac, such as one from a workspace you transferred from Conductor Cloud, is listed too. Importing such a chat writes it into Claude Code's history on this Mac, so Claude Code can continue it. Each one becomes an Orchestrator session you can continue. Conductor chats are listed however old they are, including chats from archived workspaces and from workspace folders that no longer exist. Chats you deleted in Conductor are not listed, and neither is a Codex chat whose history Codex no longer has on this Mac.
+</Accordion>
+</Accordions>
 
-Import a workspace's chats and open each one once before you archive the workspace in Conductor. The first open copies the workspace's uncommitted changes into the session.
+## Continue in Orchestrator Cloud
 
-</Step>
-</Steps>
+1. Create a [Cloud project](/guides/cloud) from the same repository.
+2. In its **Project settings**, paste your install and setup scripts into **Setup**, your archive script into **Cleanup**, and your variables into **Environment**.
+3. Replace `$CONDUCTOR_ROOT_PATH` and `$CONDUCTOR_WORKSPACE_PATH` with `$AO_WORKTREE_PATH`, and `$CONDUCTOR_WORKSPACE_NAME` with `$AO_SESSION_ID`.
+4. Start a session on each branch you pushed.
 
-## Move Conductor Cloud work
+Conductor Cloud ran Amazon Linux, so check commands such as `dnf install`. A chat that stayed in Conductor Cloud can't be continued.
 
-<Steps>
-<Step>
-
-### Create a Cloud project
-
-Follow [Cloud sessions](/guides/cloud) to create a project from the same GitHub repository. Each session gets its own remote workspace, as in Conductor Cloud.
-
-</Step>
-<Step>
-
-### Copy your scripts
-
-Open the Cloud project's **Project settings** and copy each Conductor Cloud setting by hand:
-
-- **Scripts → Setup:** your Cloud Computer install script first, then the repository's setup script.
-- **Scripts → Cleanup:** the archive script.
-- **Environment:** your Cloud environment variables and secrets.
-- **Instructions:** the general prompt.
-
-Orchestrator Cloud does not set the `CONDUCTOR_*` variables. Use `$AO_WORKTREE_PATH` for `$CONDUCTOR_ROOT_PATH` and `$CONDUCTOR_WORKSPACE_PATH`, and `$AO_SESSION_ID` for `$CONDUCTOR_WORKSPACE_NAME`. Conductor Cloud ran Amazon Linux; check package commands such as `dnf install` in the new workspace.
-
-</Step>
-<Step>
-
-### Continue the work
-
-Start a session on each branch you pushed. For a workspace you transferred to your Mac, import its chats as in [Import your chats](#import-your-chats). A chat that stays in Conductor Cloud cannot be continued; keep the export for reference.
-
-</Step>
-</Steps>
-
-## Teams and your phone
+## Where things went
 
 | Conductor | Orchestrator |
 | --- | --- |
-| Shared chats and presence | **Share session** with **Can watch** or **Can write**, or share the whole project. People find it under **Shared with you**. |
-| Reassign to | **Request turn** and **Take over** in a shared Chat |
-| iOS app | **Settings → Mobile**, or **Mobile → Connect mobile** in the sidebar footer |
-| Routines | **Automations** |
-
-Sharing needs everyone signed in to Orchestrator.
-
-<details>
-<summary>Verification scope</summary>
-
-Checked against the Orchestrator source and Conductor's public documentation on 11 November 2026. The chat import was tested with a database in Conductor 0.94's format, filled with real Claude Code and Codex chats, and both agents continued the imported chats. It was not tested with a database written by Conductor itself, and Conductor Cloud could not be tested.
-
-</details>
+| Shared chats | **Share session**, with **Can watch** or **Can write** |
+| Reassign to | **Request turn** and **Take over** |
+| iOS app | [Connect your phone](/configuration/remote-access) |
+| Routines | [Automations](/guides/automations) |

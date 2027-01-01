@@ -1,40 +1,34 @@
 ---
 title: Bring your own compute
-description: Run Cloud sessions in your own compute provider account, on your own bill.
+description: Run Cloud sessions in your own Daytona, E2B, Freestyle or boat.dev account.
 ---
 
-Bring-your-own compute runs your Cloud sessions in a compute account your organization owns: Freestyle (with your own key), Daytona, E2B or boat.dev. Settings lists the providers your organization can connect. The sandboxes, their disks and their bill are yours. Orchestrator still runs the session: it starts and pauses the sandbox, installs its worker, and streams the chat and terminal to the app. Orchestration on your own compute uses your organization's usage credits.
+Orchestrator Cloud can run its sessions in your organization's own account with a compute provider. The machines, the data on them and the bill are yours. Orchestrator still starts, pauses and connects to them, which uses your organization's credits.
 
-It is offered per organization. When your organization does not have it, none of what follows appears in the app. Coder keeps its own page, **Settings > Coder**, and works as before.
+This is turned on per organization. If you don't see **Settings → Compute**, you don't have it. Owners and admins set it up.
 
 ## Connect an account
 
-Organization owners and admins connect accounts in **Settings > Compute**.
+1. Open **Settings → Compute** and choose **Add connection**.
+2. Pick the provider, name the connection, and enter its key. Orchestrator checks the key right away.
+3. If the row says **Account not prepared**, choose **Prepare account**. This builds an image in your account so that sessions start quickly.
+4. Wait for **Ready**.
 
-1. Choose **Add connection**, then pick the provider.
-2. Give the connection a name your team will recognize, and fill in the fields the provider asks for. Keys and tokens are masked as you type, stored encrypted, and never shown again. Only Orchestrator Cloud's control plane calls your provider with them; they never enter a sandbox.
-3. Choose **Connect**. Orchestrator checks the key at once with one read-only call to your provider. A key the provider refuses shows why, for example "Not valid: invalid key".
-4. When the row says **Account not prepared**, choose **Prepare account**. Orchestrator builds its base image, template or snapshot in your account so sessions start quickly. The row shows progress until it says **Ready**. Providers that need no preparation are ready as soon as the key checks out.
+Keys are stored encrypted, are never shown again, and never reach the machines that run your sessions.
 
-Each row shows the provider, where the connection stands, and how many sessions run on it. The row's menu has **Validate**, **Prepare again**, **Rotate key** and **Delete**. A new key is checked before sessions use it. A connection cannot be deleted while sessions still run on it; end them first. When no session runs on it but sandboxes of ended sessions are still in your account, **Delete anyway** removes the connection and leaves those sandboxes there.
+## Use it for your sessions
 
-## Make it where sessions run
+Open **Settings → General → Cloud** and choose your connection under **Default cloud sandbox**. To go back, choose the Orchestrator VM.
 
-Your own compute works the way Coder does. In **Settings > General > Cloud**, **Default cloud sandbox** lists the Orchestrator VM, Coder when your organization has it, and each of your connections, for example "Team Daytona (Daytona)". A connection that is not ready yet is listed but cannot be chosen. Owners and admins choose one: new projects run their cloud sessions there, and sessions go there when a project has not picked one. Choose the Orchestrator VM again to go back. Deleting the connection that is the default goes back to the built-in default.
+## Change or remove it
 
-## When a start fails
+The menu on each connection can check it, prepare it again, or replace its key. You can't delete a connection while sessions are running on it.
 
-When a start fails, the session says whose failure it was. "Your Daytona account refused the start: quota exceeded" means your provider refused it, and **Open connection** takes you to the connection to fix it. When Orchestrator itself failed on your compute, the session says so, so you don't go looking in your account.
+## When a session won't start
 
-## When a task is refused
-
-- **Not validated yet:** the connection's key has not been checked or was refused. Owners and admins validate it, or rotate the key, in **Settings > Compute** (**Open Compute settings**).
-- **Not prepared yet:** prepare the account in **Settings > Compute**.
-- **Out of usage credits:** tasks on your own compute use credits for orchestration. Choose **Top up** to buy credits in **Settings > Billing**.
-
-<details>
-<summary>Verification scope</summary>
-
-This guide was checked against the desktop source and the public Cloud contract on 4 December 2026, with the control plane faked. Providers, credits and availability differ by organization; use the choices shown in your app as the final check.
-
-</details>
+| Message | What to do |
+| --- | --- |
+| Your provider refused the start | The problem is in your provider account, such as a quota. Choose **Open connection**. |
+| Not validated yet | Check or replace the key in **Settings → Compute**. |
+| Not prepared yet | Choose **Prepare account**. |
+| Out of usage credits | An owner or admin can **Top up** in **Settings → Billing**. |

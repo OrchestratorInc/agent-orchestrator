@@ -16,6 +16,7 @@ import (
 
 type harnessRow struct {
 	ID       string `json:"id"`
+	Name     string `json:"name"`
 	Terminal bool   `json:"terminal"`
 	Chat     bool   `json:"chat"`
 	Reviewer bool   `json:"reviewer"`
@@ -50,7 +51,7 @@ func writeReferences(w io.Writer) error {
 		}
 		_, hasReviewer := reviews.Reviewer(domain.ReviewerHarness(h))
 		rows = append(rows, harnessRow{
-			ID: string(h), Terminal: !h.ChatOnly(),
+			ID: string(h), Name: manifest.Name, Terminal: !h.ChatOnly(),
 			Chat: chat.SupportsChat(h), Reviewer: hasReviewer,
 		})
 	}

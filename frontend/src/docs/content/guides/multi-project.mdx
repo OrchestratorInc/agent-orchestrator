@@ -1,71 +1,39 @@
 ---
-title: Multi-project
-description: Manage repositories, multi-repository workspaces, and Scratch sessions from one desktop.
+title: Work across repositories
+description: Manage several projects, or give one session more than one repository.
 ---
 
-The desktop sidebar shows every registered project and its sessions. Add a repository as a separate project, or group a root and its child repositories in a workspace.
+## Several separate projects
 
-## Add projects
+Add each repository with **+** beside **Projects**. Each has its own settings, board and sessions, and they all run at the same time.
 
-In the desktop app, click **+** next to **Projects** and choose **Import a repo** to clone one, **Open a local folder** for a repository already on disk, or **Open a workspace** for a folder of repositories. From the CLI, register an existing local repository:
+## One project with several repositories
 
-```bash
-ao project add --path /absolute/path/to/web --id web
-ao project add --path /absolute/path/to/api --id api
-ao project ls
+If a task often touches more than one repository, such as an API and its web app, group them. Put them in one folder:
+
+```text
+product/
+  api/
+  web/
 ```
 
-`ao project add` requires a local path. It does not clone remote URLs; use **Import a repo** in the app for that. `ao start` only resolves and opens the desktop app; it does not register the current directory.
+Then choose **New project → Open a workspace** and select the parent folder. Each session gets a copy of every repository in it, so one agent can change both sides.
 
-## Workspace and Scratch projects
-
-Register a parent directory containing direct child repositories as one workspace project:
+In a terminal:
 
 ```bash
-ao project add --path /absolute/path/to/product --as-workspace
+ao project add --path ~/code/product --as-workspace
 ```
 
-Scratch projects use plain directories managed by Orchestrator. For work without a project, run `ao spawn --standalone --agent codex --name notes`. Standalone sessions need an explicit agent and cannot use project, branch, issue, PR, or orchestrator options. Scratch projects do not support Git branches or PRs either.
+## No repository at all
 
-## Give each project its own roles
+For notes, research or a quick question, click **+** beside **Sessions** in the sidebar and pick an agent. It works in a plain folder, with no branches or pull requests.
 
-Open each project's settings (its row menu → **Project settings**). **Agents** sets the worker, orchestrator, and reviewer agents and their models; **Scripts** holds setup and cleanup steps; **General** holds the automatic review default. Set worker and orchestrator rules with `ao project set-config`. Select the global **Default session interface** in **Settings → General**. From the CLI, `ao spawn --mode chat|tui` overrides it for one session; if Chat cannot start, New task can offer **Create as Terminal UI** for an agent that has one (or **Start without approvals** when only the approval mode is missing). Project configuration is typed and independent; changing one project does not set global YAML defaults for the others.
+## Use the right project from a terminal
 
-## Spawn in the right project
-
-```bash
-ao spawn --project api --name api-issue --issue 42 --mode chat
-ao spawn --project web --name web-fix --prompt "Fix the header" --mode tui
-```
-
-When `--project` is omitted, Orchestrator resolves `AO_PROJECT_ID`, the project of `AO_SESSION_ID`, then the closest registered project containing the current directory. It does not fall back to a sole Scratch project. Supplying the project explicitly is clearest in scripts.
-
-## Inspect across projects
-
-The desktop sidebar and sessions board are the live multi-project view. From the CLI:
+Commands use the project of the folder you're in. In scripts, name it:
 
 ```bash
 ao project ls
-ao session ls
-ao session ls --project api
-ao session ls --project api --json
+ao spawn --project api --name "Fix auth" --prompt "Fix the token refresh"
 ```
-
-To check daemon health, use [`ao status`](/cli#ao-status). It does not list sessions. The [command reference](/cli/commands) lists every flag.
-
-## Stop and clean up
-
-Kill one session with `ao session kill <session-id>`. Use `ao session cleanup --dry-run` before reclaiming eligible terminated-session workspaces. Dirty worktrees are preserved.
-
-`ao stop` stops the daemon and takes no project argument. Closing a view does not end a session. Use `exit-agent` and `resume-agent` to stop or restart its controller. Use `kill` and `restore` to end or relaunch the session.
-
-Some detached terminal and Chat processes can survive a daemon restart. Reconnecting depends on the provider. See [Dashboard](/dashboard) for session controls.
-
-## Use mobile across projects
-
-Connect Mobile exposes the same registered projects and session modes through the authenticated mobile listener. Mobile prefers Chat for new workers and orchestrators when a compatible harness is installed, while Terminal UI remains selectable.
-
-<Cards>
-	<Card title="Projects" href="/configuration/projects" description="Current typed project settings." />
-	<Card title="Connect Mobile" href="/configuration/remote-access" description="Pair the native mobile app." />
-</Cards>

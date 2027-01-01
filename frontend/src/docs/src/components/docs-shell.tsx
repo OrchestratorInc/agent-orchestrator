@@ -25,7 +25,7 @@ function useNav() {
 function tabLabel(i18n: I18n, id: TabId): string {
   if (id === "docs") return i18n._(msg`Docs`);
   if (id === "guides") return navLabel(i18n, "Guides");
-  return i18n._(msg({ message: "Capabilities", context: "header tab" }));
+  return i18n._(msg({ message: "Integrations", context: "header tab" }));
 }
 
 function groupTitle(i18n: I18n, title: string): string {

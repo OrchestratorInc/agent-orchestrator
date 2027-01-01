@@ -1,0 +1,68 @@
+---
+title: Write good tasks
+description: What to put in a prompt so an agent finishes the job, with examples to copy.
+---
+
+A good task is small enough to review in one sitting and says how you'll know it's done.
+
+Include three things:
+
+1. **The problem.** What happens now, and what should happen.
+2. **The limits.** What to leave alone.
+3. **The finish line.** The test, command or behavior that proves it works.
+
+## Examples
+
+**Fix a bug**
+
+```text title="Prompt"
+Saving settings with an empty display name shows "Unknown error".
+Reproduce it, add a failing test, and make the smallest fix.
+Show the message "Enter a name" instead. Don't touch the other settings fields.
+Open a pull request when the tests pass.
+```
+
+**Add a feature**
+
+```text title="Prompt"
+Add a "Copy link" button to each row on the invoices page.
+Use the existing icon button and toast. It should copy the full invoice URL.
+Add a component test, then show me the page in the preview.
+```
+
+**Refactor safely**
+
+```text title="Prompt"
+Move the date helpers out of utils.ts into their own file.
+No behavior changes. The existing tests must pass without edits.
+```
+
+**Investigate first**
+
+```text title="Prompt"
+The nightly import got slow after last Tuesday. Find the cause.
+Don't change any code yet. Write up what you found and the options.
+```
+
+## When the job is bigger
+
+Open the project's **Orchestrator** and describe the outcome you want. It splits the work, starts a worker for each part, and reports back.
+
+```text title="Prompt"
+We need CSV export on orders, invoices and customers.
+Plan it so each page is its own pull request, and tell me the plan before you start.
+```
+
+## Keep corrections short
+
+Say what to change and what to keep:
+
+```text title="Prompt"
+Keep the API change. Undo the edits to the shared client.
+```
+
+If an agent is going the wrong way, stop it and say so early. If you'd rather keep what it has and try another idea, [fork the session](/guides/session-forks).
+
+## Say it once
+
+Rules that apply to every task, such as "run `npm test` before you finish", belong in the project's **Instructions**. See [Project settings](/configuration/projects#instructions). Agents also read the files they always do, such as `AGENTS.md` or `CLAUDE.md`.

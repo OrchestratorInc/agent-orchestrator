@@ -1,282 +1,172 @@
 ---
-title: Projects
-description: Configure project workers, orchestrators, setup, reviews, and issue intake.
+title: Project settings
+description: Setup scripts, instructions, branches and reviews for one project.
 ---
 
-A project groups work in one repository, a multi-repository workspace, or an Orchestrator-managed Scratch directory. Orchestrator stores project settings in its database. There is no current `agent-orchestrator.yaml` project registry.
+Open a project's menu in the sidebar and choose **Project settings**. Changes apply to sessions you start afterwards.
 
-To start, choose **Add project** in the desktop sidebar, select a repository, choose a worker agent in Project Settings, and create a small task. A worker implements the task in its own workspace. An orchestrator supervises workers. A reviewer is a separate agent run that checks a worker's pull request.
+<span id="setup-and-rules" />
 
-Use Project Settings for interactive edits. The CLI's `set-config` command has the limits described in [Update from the CLI](#update-from-the-cli).
+## Setup and cleanup
 
-## Project kinds
+Each session starts with a fresh copy of your repository, without `node_modules` or ignored files such as `.env`. Use **Project settings → Scripts** to get it ready.
 
-<span id="choose-the-workspace" />
-
-| Kind | Use it for |
-| --- | --- |
-| Single repository | A normal Git project. Each session gets an isolated worktree. |
-| Workspace | A root repository and its direct child repositories, managed together. |
-| Scratch | Work in a plain Orchestrator-managed directory without Git branches or pull requests. |
-
-Add and manage projects in the desktop sidebar. The CLI equivalents are:
+**Setup** steps run before the agent starts:
 
 ```bash
-ao project add --path /absolute/path/to/repo
-ao project add --path /absolute/path/to/workspace --as-workspace
-ao project ls
-ao project get <project-id>
-ao project rm <project-id>
+npm ci
 ```
 
-## Project settings
+If a step fails, the agent doesn't start, so you find out right away. Each step can take up to 30 minutes unless you change its limit.
 
-<span id="local-reference" />
+**Cleanup** steps run before the folder is removed, for example to drop a test database. If one fails, the folder is kept and you can choose **Retry cleanup**.
 
-### Configuration fields
+Steps run with `sh` on macOS and Linux, and `cmd` on Windows. For a team that uses both, call one script, such as `node scripts/setup.mjs`.
 
-<span id="current-configuration-fields" />
+### Copy ignored files
 
-| Field | Purpose |
-| --- | --- |
-| `canonicalRepoURL` | Trusted upstream for numeric PR claims. It does not change where Orchestrator checks out or pushes. |
-| `autoReview` | Default automatic-review setting copied to new worker sessions. |
-| `reviewQuestionOff` | When `true`, Orchestrator V2 does not ask whether to review a ready pull request. **Skip for now** on its review card sets this. It does not ask while `workersRequestReview` is on either. |
-| `workersRequestReview` | When `true`, new workers request an Orchestrator review of their own PR once it is ready, and again after each fix. When unset, workers ask the user or orchestrator before starting one. |
-| `defaultBranch` | Base branch for new Git worktrees. Defaults to `auto`. |
-| `sessionPrefix` | Prefix for generated session identifiers and the orchestrator's branch name. Defaults to the first 12 characters of the project ID. |
-| `env` | Extra environment variables passed to agent runtimes. Names that start with `AO_` are reserved and refused. |
-| `symlinks` | Repository-relative paths linked into each session workspace. |
-| `postCreate` | Shell commands Orchestrator runs after creating a workspace. A step whose first line is `# ao-timeout: <N>m` runs for at most N minutes (1 to 120). |
-| `preRemove` | Shell commands Orchestrator runs before permanently removing a managed Git worktree. A step may set its own time limit the same way. |
-| `agentConfig` | Default `model`, `permissions` (`default`, `accept-edits`, `auto`, or `bypass-permissions`; when none is saved, new sessions use `auto`, except Unreal Agent, which uses `bypass-permissions`, and Mastra Code, which uses `default`), `effort`, `mode` (Amp only: `low`, `medium`, `high`, or `ultra`), and `terminateOnPrMerge` settings. Both roles inherit these unless the role sets its own. No `set-config` field flag sets `effort`; use Project Settings or `--config-json`. |
-| `worker` | Worker harness and agent-config overrides. |
-| `orchestrator` | Orchestrator harness and agent-config overrides. |
-| `agentRules` | Standing instructions for workers. |
-| `agentRulesFile` | Repository-relative instructions appended to worker instructions. |
-| `orchestratorRules` | Standing instructions for orchestrators. |
-| `orchestratorRulesFile` | Repository-relative instructions appended to orchestrator instructions. |
-| `reviewerRules` | Standing instructions for native reviewers. See [Reviewer rules](#reviewer-rules). |
-| `reviewerRulesFile` | Repository-relative instructions appended to reviewer instructions, read from the default branch. |
-| `reviewers` | Harness used for Orchestrator review runs, with optional `agentConfig`. Only the first entry runs. |
-| `trackerIntake` | Opt-in, read-only issue intake that can start workers. Also requires `AO_TRACKER_INTAKE=on` in the daemon environment. |
-| `containerReap` | Project-wide opt-out from Orchestrator's session-container cleanup (`{"disabled": true}`). |
-| `terminateOnPrMerge` | Default for new workers: end the session once its pull request merges. Unset uses the daemon default (`AO_TERMINATE_ON_PR_MERGE`, on). No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
-| `autoInjectCI` | Default for new sessions: send failing CI checks and merge conflicts to the agent. Unset means on. No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
-| `autoInjectReview` | Default for new sessions: send pull-request review comments to the agent. Unset means on. No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
-| `browserTemporary` | When `true`, each session's desktop browser opens in a temporary signed-out profile that is cleared when the session ends. A profile chosen for one session still wins. |
-| `attribution` | `disableCommitTrailer` and `disablePRFooter` turn off Orchestrator's co-author trailer and PR footer. Matters only while the attribution beta is on. |
-| `doneReports` | Orchestrator V2: whether a worker's done report wakes the orchestrator, `wake` (default) or `log`. |
-| `silentWorkers` | Orchestrator V2: what a worker that stops mid-task without a report does, `log` (default), `wake`, or `off`. |
-| `paused` | Orchestrator V2: when `true`, holds every orchestrator wake except your own messages. |
-| `routines` | Orchestrator V2: scheduled wakes for the orchestrator. Manage them with `ao routine`. |
-| `digest` | Orchestrator V2: `{"enabled": true}` shows a "While you were away" summary in the chat. Off by default. |
-| `retention` | Orchestrator V2: `reportsDays` keeps delivered reports for 30 to 90 days (default 60). |
+Add a `.worktreeinclude` file to the root of your repository. It uses the same format as `.gitignore` and lists ignored files to copy into every session:
 
-`symlinks`, `agentRulesFile`, `orchestratorRulesFile`, and `reviewerRulesFile` must stay inside the repository. Orchestrator rejects absolute paths and paths that traverse outside it. Scratch projects do not support Git-only fields such as `defaultBranch` or `symlinks`.
-
-### Choose a base branch
-
-The default `defaultBranch: "auto"` resolves each repository separately. Orchestrator chooses the remote named by Git's `checkout.defaultRemote`, then `origin`, or the repository's only remote. It reads that remote's symbolic `HEAD` and fetches the advertised branch (retrying GitHub HTTPS remotes with `gh auth git-credential` if Git has no non-interactive credential helper configured). When the remote is unreachable or unauthenticated, Orchestrator falls back to the same remote's cached `HEAD`, or—if no cached `HEAD` exists—to that remote's sole fetched tracking branch or an unambiguous `main`/`master` tracking branch.
-
-Orchestrator never guesses from the currently checked-out branch. If a repository has no remote or its remote tracking branches are ambiguous, spawning fails with `DEFAULT_BRANCH_UNRESOLVED`.
-
-If a new task asks for a specific branch name, that name must be unused in the project repository and its remotes. Workspace projects check every registered repository. Choose another name if a branch already exists; Orchestrator will not switch to it or silently add a suffix.
-
-For a single repository or workspace root, set `defaultBranch` explicitly. For a workspace child, configure its primary remote with `checkout.defaultRemote` when needed, then set its cached remote `HEAD` with `git remote set-head`. Orchestrator-created repositories are an exception: Orchestrator records their branch choice when it creates them and backfills the choice for older Orchestrator-created repositories on first resolution.
-
-### Session branches
-
-Orchestrator names each session's branch. The `orchestrator/` prefix cannot be configured.
-
-| Session | Branch |
-| --- | --- |
-| Worker | `orchestrator/<session-id>/root`. A worker started from a prompt is renamed to `orchestrator/<task-slug>/root` once its task is named, unless the branch was already pushed. A name that is taken gets a `-2` style suffix. |
-| Orchestrator | `orchestrator/<sessionPrefix>-orchestrator` |
-| Workspace project session | `orchestrator/<session-id>`. It is renamed to `orchestrator/<task-slug>/root` on the same terms as a worker, including the `-2` style suffix. |
-
-Pull-request branches sit beside the session branch, as described in the [worker PR guide](/skills/using-ao/commands/pr.md). Sessions created before the rename keep their `ao/…` branches. To choose the name for one session, pass `ao spawn --branch <name>`.
-
-## Worker and orchestrator roles
-
-<span id="split-orchestrator-and-worker-roles" />
-
-Choose each role's harness and provider settings independently:
-
-```json
-{
-  "worker": {
-    "agent": "codex",
-    "agentConfig": { "model": "gpt-5.6-sol", "permissions": "bypass-permissions" }
-  },
-  "orchestrator": {
-    "agent": "claude-code",
-    "agentConfig": { "model": "claude-opus-4-5" }
-  }
-}
-```
-
-Project-wide `agentConfig` applies to both roles unless a role sets its own, so set models per role here rather than with `set-config --model`. Use the model names provided by the installed agent. Orchestrator uses the provider CLI and its existing sign-in; project settings do not store provider tokens. The example's `bypass-permissions` mode lets provider tools act without their normal approval prompts. Choose it only when that behavior is intended. Available permission modes depend on the provider.
-
-## Choose Chat or Terminal UI
-
-<span id="session-interface" />
-
-Chat support depends on the harness and its installed version. See the [agent capability catalog](/plugins/agents#chat-versus-terminal-ui).
-
-Choose the default in **Settings → General**; it starts as Chat. A choice made for a new task or with `ao spawn --mode chat|tui` takes precedence. If Orchestrator cannot read the saved default, it uses Terminal UI. `agentConfig.mode` is Amp's operating mode; it does not select Chat or Terminal UI.
-
-If you explicitly request Chat from an unsupported harness, spawning fails. An inherited Chat default falls back to Terminal UI. Sessions of harnesses that support handoff can switch interfaces without changing the Orchestrator session or worktree; see [Chat versus Terminal UI](/plugins/agents#chat-versus-terminal-ui). For switch choices and history behavior, see [Switch interfaces](/dashboard#switch-interfaces).
-
-## Setup and rules
-
-<span id="prepare-each-session" />
-<span id="give-agents-project-rules" />
-
-Use `env`, `symlinks`, and `postCreate` for repeatable workspace setup. A failing `postCreate` command prevents the agent from starting, so keep setup commands deterministic. Symlink restrictions are described in [Configuration fields](#configuration-fields).
-
-Git projects also honor a `.worktreeinclude` file at the repository root, the same file Claude Code and the Codex app read. It uses `.gitignore` syntax. Each new session workspace gets its own copy of every file that matches it and that Git ignores, such as `.env`, so tracked files are never duplicated. Orchestrator reads the file from your source checkout, so it works even when `.worktreeinclude` itself is not committed. Copying runs after `symlinks` and before `postCreate`: a path listed in `symlinks` stays a link, existing workspace files are not overwritten, and symlinks in the source checkout are skipped.
-
-Files that the session branch does not ignore are skipped. Add those paths to that branch's `.gitignore` if they are needed for setup. Temporary copies stay excluded from Git even if Orchestrator stops during copying.
-
-```text
+```text title=".worktreeinclude"
 .env
 .env.local
 config/secrets.json
 ```
 
-Open **Project Settings → Scripts** to edit the **Setup** and **Cleanup** steps. Each edit saves when you leave its field, and removing a step saves at once. The scripts run automatically at their workspace lifecycle events.
+Claude Code and the Codex app read the same file.
 
-Setup steps run in order in separate shells. Each step has its own time limit: 30 minutes unless you set one from 1 to 120 minutes for the step in **Project settings > Scripts**. There is no separate total setup timeout. Existing session-start and request deadlines can stop setup sooner. New Chat sessions have a total start budget of 10 minutes plus the setup steps' limits, including workspace creation, setup, and agent start. A failed or cancelled step stops launch. Cancellation stops the shell and its child processes before workspace rollback.
+To share one live file between sessions instead of copying it, use `symlinks`, described under [all fields](#configuration-fields).
 
-The same command list runs on every platform. Use `sh` syntax on macOS/Linux and `cmd` syntax on Windows. Quoting, variables, and command chaining differ. For a project used on multiple platforms, call a script that supports each platform, such as `node scripts/setup.mjs`.
+### Environment variables
 
-Cleanup steps use `preRemove`. They run in order after processes stop and before permanent worktree removal. They have no execution time limit unless you set one for a step (1 to 120 minutes); a step that runs out of time fails like any other. Daemon shutdown cancels them. A failed step preserves the worktree. Save a fix, then use **Retry cleanup** for terminated sessions. Dirty worktrees remain intact. Replacing an orchestrator is the exception: its cleanup gets 90 seconds, and Orchestrator removes the old worktree even if a step fails or runs out of time. Cleanup does not run on ordinary agent exit or app quit, and it excludes scratch workspaces.
+Set them in **Project settings → Environment**. Names that start with `AO_` are reserved.
 
-Edit inline worker and orchestrator rules in **Project Settings → Instructions**. In Orchestrator V2 they are in **Orchestrator settings** instead: **Your instructions** on **General**, and the workers' **Instructions** on **Agents**. You can also configure `agentRules`, `agentRulesFile`, `orchestratorRules`, and `orchestratorRulesFile` in project config. If both inline text and a file are set for a role, Orchestrator combines them. Rules files are read when a session starts, so an edit applies to sessions started after it.
+## Instructions
 
-For example, these fields link local setup files, install dependencies, and load worker rules. This is a configuration fragment; keep any other existing fields when applying it:
+**Project settings → Instructions** has rules for workers and for the orchestrator. Use it for things every task should follow:
 
-```json
-{
-  "symlinks": [".env"],
-  "postCreate": ["npm ci"],
-  "agentRulesFile": "AGENTS.md"
-}
+```text title="Prompt"
+Run npm test before you open a pull request.
+Never edit files in src/generated.
 ```
 
-## Reviewer agents
-
-<span id="choose-a-reviewer" />
-
-Choose reviewers separately in Project Settings. The [agent catalog](/plugins/agents) lists reviewer support and its limits. If you do not choose one, Orchestrator reviews with the project's default worker agent, using that worker's model and effort, when it is Claude Code, Codex, OpenCode, Muse, or Kimchi. Without a default worker agent, Orchestrator uses the session's worker harness when it is one of those, and Claude Code otherwise. Worker permissions never carry over to a reviewer. Select another reviewer harness explicitly.
-
-These configuration fields choose a reviewer and enable automatic review for new workers. The JSON is a fragment, so keep other fields when using the API:
-
-```json
-{
-  "reviewers": [{ "harness": "codex" }],
-  "autoReview": true
-}
-```
-
-Only the first entry of `reviewers` runs. Extra entries, including a repeated `--reviewer` flag, are stored but not used. An entry can set `agentConfig` for that reviewer: `model` and `effort`, or `mode` for a harness that offers modes instead of models, such as Amp. For example, `{ "harness": "codex", "agentConfig": { "model": "gpt-5.6-sol", "effort": "high" } }`. `autoReview` and `workersRequestReview` have no `set-config` flag; use the toggles in Project Settings or `--config-json`.
-
-`autoReview` sets the default for new workers. Existing sessions have their own toggle. Automatic review waits for an eligible PR head and an idle worker. It does not merge the pull request.
+To keep rules in the repository, point to a file:
 
 ```bash
-ao review trigger <worker-session-id>
-ao review ls <worker-session-id>
+ao project set-config my-app --agent-rules-file docs/agent-rules.md
 ```
 
-### Reviewer rules
+<span id="reviewer-rules" />
 
-Native reviewers check a pull request against the project's reviewer rules: `reviewerRules` for inline text and `reviewerRulesFile` for a file in the repository (each capped at 16 KB). If both are set, Orchestrator combines them. The reviewer receives these rules. A concrete violation of a rule is reported as a finding.
+Reviewers don't see these. Give them [their own rules](/guides/review-loop#tell-it-what-to-look-for).
 
-Reviewers never receive `agentRules` or `orchestratorRules`. Worker instructions such as "run the full build before committing" rarely suit a reviewer, so a project without reviewer rules reviews with none. To give reviewers your worker rules, point both fields at the same file.
+## Branches
 
-Orchestrator reads `reviewerRulesFile` for every review pass from the project's default branch, as resolved for `defaultBranch` (the remote-tracking branch when present, or the local branch fallback for local-only repositories), never from the pull request, so a change cannot edit the rules it is reviewed against. For multi-repo workspace projects, it reads the file from the workspace root repository. Orchestrator does not guarantee a fetch before reading the file, so commit edits to the default branch and fetch before reviewing; inline `reviewerRules` edits take effect immediately from the next review pass, including for a reviewer that is already running. If Orchestrator cannot read the file there, the review run fails preflight before a reviewer starts.
+New sessions start from your repository's default branch on the remote, not from the branch you have checked out. Change it under **General**.
 
-Set reviewer rules in project config or from the CLI. Settings does not edit them yet.
+If Orchestrator can't tell which branch that is, for example because there's no remote, set it yourself:
 
 ```bash
-ao project set-config <project-id> --reviewer-rules-file docs/review-rules.md
-ao project set-config <project-id> --reviewer-rules "Every new API endpoint needs an end-to-end test."
+ao project set-config my-app --default-branch main
 ```
+
+Session branches are named `orchestrator/<task>/root`. To choose a name for one session, use `ao spawn --branch <name>`. It has to be a new branch.
+
+## Reviews and pull requests
+
+Under **General**:
+
+- **Auto review PRs** reviews each new session's pull requests. See [Review with a second agent](/guides/review-loop).
+- **Workers request a built-in review** has workers ask for one when they're done.
+- **Add Orchestrator as a commit co-author** adds a line to each commit.
+
+Agents, models and permissions are covered in [Choose agents by role](/guides/per-role-agents).
 
 ## Update from the CLI
 
-Focused `ao project set-config` flags change only the fields they name; the rest of the saved configuration, including settings without a flag such as `effort`, is kept. A repeatable flag such as `--env` or `--reviewer` replaces that whole map or list. Field flags refuse a degraded project, whose configuration can't be read; use `--config-json` to replace it. `--config-json` replaces the entire project configuration. Before using it, inspect the current settings and preserve every field you need:
+See what's saved, then change only what you name:
 
 ```bash
-ao project get <project-id> --json
+ao project get my-app --json
+ao project set-config my-app --worker-agent codex
 ```
 
-The `--config-json` flag takes a JSON string, not a filename. The CLI silently ignores unknown keys, so a typo can replace the configuration with an empty object. The daemon API rejects unknown fields.
+Flags that take a list, such as `--env`, replace the whole list.
 
-For full-config CLI updates, include every field you want to keep and inspect the result afterward.
+<Callout type="warn" title="--config-json replaces everything">
+`ao project set-config <id> --config-json '{...}'` throws away every setting you leave out, and ignores misspelled names without telling you. Start from the output of `ao project get`, edit that, and check the result.
+</Callout>
 
-For example, this command replaces the entire configuration with one worker choice; it does not keep setup, rules, reviewers, effort, or any other field:
+<span id="current-configuration-fields" />
+<span id="local-reference" />
+<span id="project-settings" />
 
-```bash
-ao project set-config <project-id> --config-json '{"worker":{"agent":"codex"}}'
+## Configuration fields
+
+These are the names used by `--config-json` and the API.
+
+### Agents
+
+| Field | What it does |
+| --- | --- |
+| `worker`, `orchestrator` | The `agent` for that role, and its own `agentConfig`. |
+| `agentConfig` | Defaults for both roles: `model`, `effort`, `permissions` (`default`, `accept-edits`, `auto`, `bypass-permissions`), and `mode` for Amp (`low`, `medium`, `high`, `ultra`). |
+| `reviewers` | The reviewer, such as `[{"harness": "codex"}]`. Only the first is used. |
+
+```json
+{
+  "worker": { "agent": "codex" },
+  "orchestrator": { "agent": "claude-code", "agentConfig": { "effort": "high" } },
+  "reviewers": [{ "harness": "claude-code" }]
+}
 ```
 
-For interactive edits, use Project Settings. For a complete CLI reference, use `ao project set-config --help` or [CLI commands](/cli/commands). The current fields are listed in [Configuration fields](#configuration-fields).
+### Workspace
 
-## Choose a workspace or standalone directory
+| Field | What it does |
+| --- | --- |
+| `defaultBranch` | Base branch for new sessions. `auto` uses the remote's default. |
+| `sessionPrefix` | Start of session IDs. |
+| `env` | Environment variables. |
+| `symlinks` | Paths in the repository to link into each session. |
+| `postCreate` | Setup steps. Start one with `# ao-timeout: 10m` to set its limit. |
+| `preRemove` | Cleanup steps. |
+| `containerReap` | `{"disabled": true}` keeps containers that sessions started. |
+| `browserTemporary` | `true` starts each session's browser signed out. |
 
-Orchestrator chooses isolation from the project kind. Git projects use worktrees. Workspace projects materialize the root and its child repositories together. Scratch projects use Orchestrator-managed plain directories. There are no `workspace: clone` or `runtime: process` settings in the current configuration.
+### Instructions
 
-For work without a project, start a standalone worker:
+| Field | What it does |
+| --- | --- |
+| `agentRules`, `agentRulesFile` | Rules for workers. |
+| `orchestratorRules`, `orchestratorRulesFile` | Rules for the orchestrator. |
+| `reviewerRules`, `reviewerRulesFile` | Rules for reviewers, up to 16 KB each. The file is read from the default branch. |
 
-```bash
-ao spawn --standalone --agent codex --name notes --prompt "Draft release notes"
-```
+File paths are relative to the repository and can't leave it. If you set both, they're combined.
 
-Standalone workers require an explicit agent. Do not combine `--standalone` with project, branch, issue, PR, or orchestrator options.
+### Pull requests and issues
 
-## Tracker and source control
+| Field | What it does |
+| --- | --- |
+| `autoReview` | Review new sessions' pull requests automatically. |
+| `workersRequestReview` | Have workers ask for a review when they're done. |
+| `autoInjectCI` | Send failing checks and conflicts to the agent. On by default. |
+| `autoInjectReview` | Send review comments to the agent. On by default. |
+| `terminateOnPrMerge` | End the session after its pull request merges. |
+| `canonicalRepoURL` | The repository that pull request numbers refer to, if you work from a fork. |
+| `trackerIntake` | Start workers from issues. See [Issue intake](/plugins/trackers). |
+| `attribution` | `disableCommitTrailer` and `disablePRFooter` remove Orchestrator's co-author line and pull request footer. |
 
-<span id="tracker-and-scm" />
+### Orchestrator V2
 
-Orchestrator observes GitHub and GitLab repositories and can use their issue trackers. It resolves a repository from Git identity. The retired `tracker.plugin`, `scm.plugin`, `package`, and `path` settings are not used; see [Migration](/migration) for other old configuration examples. Linear is not supported.
+Experimental. These apply only when Orchestrator V2 is on.
 
-Set `canonicalRepoURL` when a numeric PR claim should use a particular upstream. It does not change checkout or push destinations. For issue spawning, select `--tracker-provider github|gitlab`. See [issue intake](/plugins/trackers) and [source-control setup](/plugins/scm), including self-managed GitLab hosts.
-
-Issue intake starts workers only when both the daemon has `AO_TRACKER_INTAKE=on` and the project has an enabled `trackerIntake` rule. Intake does not comment on or change issues.
-
-## Automations
-
-<span id="tune-automation-per-project" />
-
-Orchestrator handles CI, review feedback, and merge conflicts through built-in lifecycle rules. Project settings do not accept a `reactions` override. See [Automation reference](/configuration/lifecycle-automation) for the rules and scheduling limits.
-
-Create recurring work in **Automations**. Automations are saved resources, not project-configuration fields.
-
-## Resume or restore a session
-
-<span id="session-recovery" />
-
-Use **Resume agent** or `ao session resume-agent <id>` to restart a stopped controller in a session that is still active. Use **Restore** or `ao session restore <id>` to relaunch a terminated session when its harness supports recovery. `ao session kill <id>` terminates the session; `ao session exit-agent <id>` stops only its controller.
-
-Keep the harness installed and signed in. Recovery may restore the session, worktree, and supported provider conversation, but it cannot recreate arbitrary terminal screen history. Orchestrator does not force-delete a dirty registered worktree. `orchestratorSessionStrategy` and `opencodeIssueSessionStrategy` are not current configuration fields.
-
-## Common problems
-
-**The project does not appear in the dashboard.** Add it in the desktop app, run `ao project add --path /absolute/path/to/repo`, or run `ao setup` inside the repository. `ao start` opens the app; it does not register a repository. If the repository moved, remove and re-add it or relink it instead of editing `storageKey` manually.
-
-**The agent starts without environment variables.** List `.env` in the repository's `.worktreeinclude` to copy it into each session, or add it to `symlinks` to share one live file across sessions. Orchestrator copies nothing into worktrees unless one of these names the file.
-
-**Setup fails before the agent starts.** Check `postCreate`. A failing command stops the session before the agent launches.
-
-**Two projects have confusing session names.** Set `sessionPrefix` in Project Settings or typed config. Do not include path separators or traversal components.
-
-**GitHub or GitLab calls fail.** Check that the corresponding CLI or token is signed in. Orchestrator does not store provider tokens in project config.
-
-## Next steps
-
-<Cards>
-	<Card title="Per-role agents" href="/guides/per-role-agents" description="Choose worker and orchestrator harnesses." />
-	<Card title="Parallel work" href="/guides/parallel-issues" description="Start isolated sessions across projects." />
-</Cards>
+| Field | What it does |
+| --- | --- |
+| `doneReports` | `wake` (default) or `log`: whether a finished worker wakes the orchestrator. |
+| `silentWorkers` | `log` (default), `wake` or `off`: what happens when a worker stops without reporting. |
+| `paused` | `true` keeps the orchestrator asleep until you message it. |
+| `routines` | Scheduled wake-ups. Manage them with `ao routine`. |
+| `digest` | `{"enabled": true}` shows a "While you were away" summary. |
+| `retention` | `reportsDays` keeps reports for 30 to 90 days. |
+| `reviewQuestionOff` | `true` stops it from asking whether to review a pull request. |

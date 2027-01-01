@@ -15,8 +15,8 @@ import { generateReferences, remarkReferenceBlocks } from "./reference-blocks.mj
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
 const roots: string[] = [];
 const rows = [
-  { id: "copilot", terminal: true, chat: false, reviewer: true },
-  { id: "docker-agent", terminal: false, chat: true, reviewer: false },
+  { id: "copilot", name: "GitHub Copilot", terminal: true, chat: false, reviewer: true },
+  { id: "docker-agent", name: "Docker Agent", terminal: false, chat: true, reviewer: false },
 ];
 const marker = "{/* docsref:shipped-harnesses */}";
 const headers = [
@@ -44,10 +44,10 @@ async function render(source: string, data = rows, path = "index.mdx") {
 it.each(headers)("shares data between HTML and processed Markdown with authored headings: %s", async (header) => {
   const source = fixture(header);
   const { html, markdown } = await render(source, rows, header === headers[0] ? "index.mdx" : "index.ja.mdx");
-  expect(html).toContain("<tr><td><code>copilot</code></td><td>Yes</td><td>No</td><td>Yes</td></tr>");
-  expect(html).toContain("<tr><td><code>docker-agent</code></td><td>No</td><td>Yes</td><td>No</td></tr>");
-  expect(markdown).toMatch(/\| `copilot`\s*\| Yes\s*\| No\s*\| Yes\s*\|/);
-  expect(markdown).toMatch(/\| `docker-agent`\s*\| No\s*\| Yes\s*\| No\s*\|/);
+  expect(html).toContain("<tr><td>GitHub Copilot <code>copilot</code></td><td>Yes</td><td>No</td><td>Yes</td></tr>");
+  expect(html).toContain("<tr><td>Docker Agent <code>docker-agent</code></td><td>No</td><td>Yes</td><td>No</td></tr>");
+  expect(markdown).toMatch(/\| GitHub Copilot `copilot`\s*\| Yes\s*\| No\s*\| Yes\s*\|/);
+  expect(markdown).toMatch(/\| Docker Agent `docker-agent`\s*\| No\s*\| Yes\s*\| No\s*\|/);
   for (const heading of header.split("|").map((cell) => cell.trim()).filter(Boolean)) {
     expect(html).toContain(`<th>${heading}</th>`);
     expect(markdown).toContain(heading);
@@ -61,8 +61,8 @@ it("changes a rendered capability when the registry export changes, with identic
   const before = await render(source);
   const after = await render(source, rows.map((row) => ({ ...row, chat: true })));
   expect(before.html).toContain("<td>No</td>");
-  expect(after.html).toContain("<tr><td><code>copilot</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>");
-  expect(after.markdown).toMatch(/\| `copilot`\s*\| Yes\s*\| Yes\s*\| Yes\s*\|/);
+  expect(after.html).toContain("<tr><td>GitHub Copilot <code>copilot</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>");
+  expect(after.markdown).toMatch(/\| GitHub Copilot `copilot`\s*\| Yes\s*\| Yes\s*\| Yes\s*\|/);
   expect(after.markdown).not.toEqual(before.markdown);
 });
 
@@ -80,6 +80,7 @@ it.each([
   [rows[0], rows[0]],
   [...rows].reverse(),
   [{ ...rows[0], id: "a sentence or <markup>" }],
+  [{ ...rows[0], name: "<b>GitHub Copilot</b>" }],
   [{ ...rows[0], chat: "Yes" }],
   [{ ...rows[0], description: "Prose must not be generated" }],
 ])("rejects empty, unsorted or non-data exports: %j", async (...data) => {

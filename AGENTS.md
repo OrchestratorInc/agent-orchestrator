@@ -8,6 +8,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before choosing an issue. Then read the 
 | --- | --- |
 | `backend/` (Go daemon and `ao` CLI) | [backend/AGENTS.md](backend/AGENTS.md) |
 | `frontend/` (Electron and React desktop app), `packages/product-ui/` | [frontend/AGENTS.md](frontend/AGENTS.md), and [DESIGN.md](DESIGN.md) for anything visible |
+| `frontend/src/docs/` (public manual) | [frontend/src/docs/AGENTS.md](frontend/src/docs/AGENTS.md) |
 | `packages/mobile/` (Expo app) | [packages/mobile/AGENTS.md](packages/mobile/AGENTS.md) |
 
 ## Repo map

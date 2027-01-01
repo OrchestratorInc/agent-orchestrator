@@ -1,0 +1,28 @@
+---
+title: Share skills
+description: Give every agent, and every machine, the same skills.
+---
+
+A skill is a folder with a `SKILL.md` file that teaches an agent how to do something. Each agent looks for them in its own place, so a skill you wrote for one is often missing from the others.
+
+## Between agents
+
+Turn on **Settings → General → Share skills between agents**. Every agent then gets the skills in:
+
+- `~/.agents/skills`
+- `~/.claude/skills`
+- `~/.codex/skills`
+
+They show up in the `/` menu of any chat. This works only inside Orchestrator and doesn't change your agents' own setup. Open sessions pick it up the next time they resume.
+
+If a repository has a skill with the same name, the repository's version is used. A skill that relies on one agent's own tools may not work in another.
+
+## With your other machines
+
+Turn on **Settings → Remote hosts → Share my skills with remote hosts** to send your skills to every connected machine. Changes and deletions follow within about 10 minutes.
+
+Skills contain instructions and scripts that run on those machines, so share them only with machines you trust.
+
+- Files that look like secrets, such as `.env` and private keys, are left out. **Skills not shared** lists anything skipped and why.
+- Turning it off removes your skills from the other machines.
+- A machine can keep up to 500 skills from each computer. Each one can be up to 32 MB.

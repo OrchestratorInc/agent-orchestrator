@@ -39,17 +39,17 @@ export function frameworkTranslations(i18n: I18n): Record<string, string> {
 const NAV_LABELS: Record<string, MessageDescriptor> = {
   "Getting started": msg({ message: "Getting started", context: "sidebar section" }),
   "Using Orchestrator": msg({ message: "Using Orchestrator", context: "sidebar section" }),
-  "Built-in capabilities": msg({ message: "Built-in capabilities", context: "sidebar section" }),
+  Integrations: msg({ message: "Integrations", context: "sidebar section" }),
   Reference: msg({ message: "Reference", context: "sidebar section" }),
   Help: msg({ message: "Help", context: "sidebar section" }),
-  Configuration: msg({ message: "Configuration", context: "sidebar section" }),
+  Settings: msg({ message: "Settings", context: "sidebar section" }),
   Guides: msg({ message: "Guides", context: "sidebar section" }),
   Agents: msg({ message: "Agents", context: "sidebar section" }),
-  Notifications: msg({ message: "Notifications", context: "sidebar section" }),
-  Runtimes: msg({ message: "Runtimes", context: "sidebar section" }),
-  Terminals: msg({ message: "Terminals", context: "sidebar section" }),
-  Trackers: msg({ message: "Trackers", context: "sidebar section" }),
-  Workspaces: msg({ message: "Workspaces", context: "sidebar section" }),
+  "Work with agents": msg({ message: "Work with agents", context: "sidebar section" }),
+  "Review and CI": msg({ message: "Review and CI", context: "sidebar section" }),
+  "Conversations and files": msg({ message: "Conversations and files", context: "sidebar section" }),
+  "Phone, servers and Cloud": msg({ message: "Phone, servers and Cloud", context: "sidebar section" }),
+  "Switch to Orchestrator": msg({ message: "Switch to Orchestrator", context: "sidebar section" }),
 };
 
 /** Translates a sidebar label when it is one we know. Others pass through. */

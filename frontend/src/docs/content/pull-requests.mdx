@@ -1,0 +1,57 @@
+---
+title: Review and merge
+description: Read an agent's changes, send feedback, and merge its pull request.
+---
+
+When an agent opens a pull request, Orchestrator links it to the session and keeps its status up to date.
+
+## Check where it stands
+
+The session's **Summary** tab shows each pull request with its checks, reviews, open comments and conflicts. Failed checks link to their logs.
+
+## Read the changes
+
+Open **Files** to see what changed. You can look at uncommitted changes, every commit, or only the commits you pick. Nothing you do here is posted to GitHub.
+
+## Ask for changes
+
+- **Tell the agent in chat.** Good for anything you'd say out loud.
+- **Comment on the pull request.** Orchestrator passes review comments to the agent, which pushes a fix.
+- **Run a reviewer.** Open **Reviews** and choose **Review now** to have another agent check the work first. See [Review with a second agent](/guides/review-loop).
+
+<Annotated src="/docs/images/desktop/session-reviews.jpg" alt="The Reviews tab: the reviewer agent, Auto-review, Review now, and a review thread sent back to the worker" width={2160} height={1350}>
+	<Mark x={72.7} y={7.3} title="Reviews">There until the pull request is merged or closed.</Mark>
+	<Mark x={42.6} y={3.6} title="Reviewer">The reviewer runs in its own tab.</Mark>
+	<Mark x={93.0} y={15.9} title="Auto-review">Review every new version on its own.</Mark>
+	<Mark x={84.7} y={23.6} title="Review now">Run one review.</Mark>
+	<Mark x={80.6} y={32.7} title="Comments">Open and resolved comments.</Mark>
+	<Mark x={78.5} y={42.1} title="Sent to agent">The worker is fixing this one.</Mark>
+</Annotated>
+
+## Merge
+
+Use the button at the bottom of the pull request card. It's green when the pull request can merge. When it's grey, hover it to see why.
+
+The menu beside it changes how you merge: **Squash and merge** (the default), **Create a merge commit**, or **Rebase and merge**. Drafts show **Ready for review** instead, and repositories with a merge queue show **Add to merge queue**.
+
+If something has to happen first, such as pushing commits or fixing a conflict, the button offers that step.
+
+<Callout title="You decide what merges">
+Orchestrator never merges just because checks pass. Someone has to press the button or run the command.
+</Callout>
+
+## Connect an existing pull request
+
+To put an agent on a pull request it didn't open, start a worker with it:
+
+```bash
+ao spawn --project my-app --name "Finish PR 142" --claim-pr 142
+```
+
+Or attach it to a session that's already running:
+
+```bash
+ao session claim-pr <session-id> 142
+```
+
+This sends the pull request's feedback to that agent. It doesn't check out the branch, so ask the agent to do that first. Add `--review` if the agent should only review it.

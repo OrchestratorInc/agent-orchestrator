@@ -1,40 +1,30 @@
 ---
-title: Import existing sessions
-description: Import existing Claude Code, Codex, and other supported agent sessions from your terminal and continue them in Orchestrator.
+title: Import your chats
+description: Continue Claude Code, Codex and other chats you started in a terminal.
 ---
 
-You can import a Claude Code or Codex session you started in a terminal and continue the conversation in Orchestrator. The saved history must be available on the computer running Orchestrator.
+Orchestrator can pick up conversations you already have on this computer, with their history.
 
-## Import a Claude Code session
+## Import them
 
-1. Update the [desktop app](/installation) if the Import tab is missing.
-2. Open **Settings → Agents → Claude Code → Import**.
-3. Import the selected conversations with the **Import** button.
-4. Close the conversation in your original terminal before continuing it in Orchestrator.
-5. Open the imported session in Orchestrator to continue the conversation.
+1. Open **Settings → Agents**, pick the agent, and open **Import**.
+2. Select the conversations and choose **Import**.
+3. Close each one in your terminal, so that two copies don't run at once.
+4. Open it in Orchestrator and carry on.
 
-For Codex or another supported agent, select that agent under **Settings → Agents** and use its **Import** tab.
+To import only one project's chats, open **Project settings → General → Earlier chats** and choose **Import chats…**.
 
-For one project, open **Project settings → General → Earlier chats** and choose **Import chats…**. When a project's folder has chats that are not imported yet, its board also lists how many earlier chats the folder has, with **Review** to import them.
+Folders that aren't projects yet are added for you. The first time you open an imported chat, your uncommitted changes are copied into its new folder, so keep the original until then.
 
-## Import from the command palette
+## If one is missing
 
-Open **Cmd+K** on macOS or **Ctrl+K** on Windows/Linux. Search for **Import**. Choose **Import projects and their chats**, or **Import chats…** for the current local project.
+The list shows chats from the last 30 days, up to 100 for each project. If one isn't there:
 
-## What import does
+- Clear the search and filters, then choose **Scan again**.
+- Make sure it was on this computer. Claude Code keeps its history in `~/.claude/projects`.
 
-Import saves the conversation history and leaves the session idle. Opening it prepares its workspace and resumes the saved agent conversation. Git folders that are not yet projects become projects during import.
+Chats from Conductor have no age limit. See [Move from Conductor](/guides/migrate-from-conductor).
 
-For Git projects, the first open copies the source folder's uncommitted changes into the new session worktree. Keep the source folder available until that first open.
-
-The agent must be installed and signed in to continue. Claude Code supports both Chat and Terminal UI in Orchestrator.
-
-## If a conversation is missing
-
-The scan lists readable conversations active in the last 30 days, with up to 100 per project.
-
-Clear the search and project filters. Choose **Scan again**. Check that the history exists on this computer. Claude Code history normally lives under `~/.claude/projects`. Orchestrator uses `CLAUDE_CONFIG_DIR` instead when configured in its environment.
-
-## CLI import is a separate feature
-
-`ao import` imports projects and settings from the legacy Orchestrator store at `~/.agent-orchestrator`. Use the desktop steps above to import existing agent conversations.
+<Callout title="Not the same as ao import">
+The `ao import` command brings over projects from the old npm version of Orchestrator, not chats. See [Move from the npm version](/migration).
+</Callout>

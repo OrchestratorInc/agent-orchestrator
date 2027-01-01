@@ -1,5 +1,5 @@
 {
-	"title": "Built-in capabilities",
+	"title": "Integrations",
 	"defaultOpen": false,
-	"pages": ["agents", "runtimes", "workspaces", "trackers", "scm", "notifiers", "terminals"]
+	"pages": ["agents", "scm", "trackers", "notifiers", "webhook"]
 }

@@ -43,10 +43,9 @@ function platformSupportMarkdown(tag: string): string {
 }
 
 const HTML_ALIAS_TO_HEADING = new Map([
-  ["/configuration/lifecycle-automation.md#what-ao-handles", "#what-orchestrator-handles"],
-  ["/guides/review-loop.md#ao-reviewer-agents", "#orchestrator-reviewer-agents"],
-  ["/installation.md#where-ao-is", "#where-the-ao-command-is"],
-  ["/installation.md#where-ao-stores-data", "#where-orchestrator-stores-data"],
+  ["/configuration/lifecycle-automation.md#what-ao-handles", "#schedules"],
+  ["/guides/review-loop.md#ao-reviewer-agents", "#review-every-pull-request"],
+  ["/installation.md#where-ao-is", "#use-ao-from-your-terminal"],
 ]);
 
 function docsHref(href: string, currentPage = ""): string {

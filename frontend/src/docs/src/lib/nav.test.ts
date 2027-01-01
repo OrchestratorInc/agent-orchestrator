@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type * as PageTree from "fumadocs-core/page-tree";
 import { describe, expect, it } from "vitest";
-import { buildNav, CAPABILITIES_SECTION, locate, pageNeighbours, REFERENCE_SECTION } from "./nav";
+import { buildNav, INTEGRATIONS_SECTION, locate, pageNeighbours, REFERENCE_SECTION } from "./nav";
 
 const page = (name: string, url: string) => ({ type: "page" as const, name, url });
 const separator = (name: string) => ({ type: "separator" as const, name });
@@ -15,8 +15,8 @@ const tree = {
     page("Installation", "/installation"),
     separator("Using Orchestrator"),
     page("Dashboard", "/dashboard"),
-    { type: "folder", name: "Guides", index: page("Guides", "/guides"), children: [page("Review loop", "/guides/review-loop")] },
-    separator(CAPABILITIES_SECTION),
+    { type: "folder", name: "Guides", index: page("Guides", "/guides"), children: [separator("Review and CI"), page("Review loop", "/guides/review-loop")] },
+    separator(INTEGRATIONS_SECTION),
     { type: "folder", name: "Plugins", index: page("Plugins", "/plugins"), children: [page("Codex", "/plugins/agents/codex")] },
     separator(REFERENCE_SECTION),
     page("CLI", "/cli"),
@@ -26,14 +26,17 @@ const tree = {
 describe("buildNav", () => {
   const tabs = buildNav(tree, "Overview", "/ja/");
 
-  it("splits the manual into Docs, Guides and Capabilities", () => {
+  it("splits the manual into Docs, Guides and Integrations", () => {
     expect(tabs.map((tab) => [tab.id, tab.url])).toEqual([
       ["docs", "/ja/"],
       ["guides", "/guides"],
-      ["capabilities", "/plugins"],
+      ["integrations", "/plugins"],
     ]);
     expect(tabs[0]!.groups.map((group) => group.title)).toEqual(["Getting started", "Using Orchestrator", REFERENCE_SECTION]);
-    expect(tabs[1]!.groups[0]!.entries.map((entry) => entry.type === "page" && entry.url)).toEqual(["/guides", "/guides/review-loop"]);
+    expect(tabs[1]!.groups.map((group) => [group.title, group.entries.map((entry) => entry.type === "page" && entry.url)])).toEqual([
+      ["Guides", ["/guides"]],
+      ["Review and CI", ["/guides/review-loop"]],
+    ]);
   });
 
   it("finds the tab and group of a page", () => {
@@ -53,7 +56,7 @@ describe("buildNav", () => {
 describe("content/meta.json", () => {
   it("keeps the separators the header tabs are built from", () => {
     const meta = JSON.parse(readFileSync(join(process.cwd(), "content/meta.json"), "utf8")) as { pages: string[] };
-    expect(meta.pages).toContain(`---${CAPABILITIES_SECTION}---`);
+    expect(meta.pages).toContain(`---${INTEGRATIONS_SECTION}---`);
     expect(meta.pages).toContain(`---${REFERENCE_SECTION}---`);
   });
 });

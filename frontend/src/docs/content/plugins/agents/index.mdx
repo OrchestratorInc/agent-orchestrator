@@ -1,131 +1,85 @@
 ---
-title: Agent adapters
-description: The agent harnesses built into Orchestrator, with terminal and structured Chat capabilities.
+title: Agents
+description: Every coding agent Orchestrator can run, and what each one supports.
 ---
 
-Use the [capability table](#shipped-agent-harnesses) to find a worker that supports Terminal UI, Chat or both. The **Reviewer** column shows which agents can also review pull requests.
+Orchestrator uses agents installed on your computer, with the sign-ins they already have.
 
-Most agents require a local installation and sign-in. Check that Orchestrator can find your agent, then start a session:
+## Get an agent ready
+
+Open **Settings → Agents**, pick one, then choose **Install** and **Login**. From a terminal:
 
 ```bash
 ao agent ls --refresh
-ao spawn --project my-app --name task --agent codex
 ```
 
-Orchestrator uses the agent CLI and authentication you already installed for external harnesses. It does not bundle external provider credentials or install external adapters from npm.
+This shows which agents are installed and signed in.
+
+<Cards>
+	<Card title="Claude Code" description="Setup, importing chats and accounts." href="/plugins/agents/claude-code" />
+	<Card title="Codex" description="Setup and multiple accounts." href="/plugins/agents/codex" />
+	<Card title="Cursor" description="Setup and permissions." href="/plugins/agents/cursor" />
+	<Card title="OpenCode" description="Versions 1 and 2, and permissions." href="/plugins/agents/opencode" />
+	<Card title="Perplexity" description="Connect your computer and run a task." href="/plugins/agents/perplexity" />
+	<Card title="Hermes" description="What to know before you start." href="/plugins/agents/hermes" />
+	<Card title="Aider" description="Terminal or chat." href="/plugins/agents/aider" />
+</Cards>
 
 <span id="shipped-terminal-harnesses" />
+<span id="shipped-agent-harnesses" />
 
-## Shipped agent harnesses
+## What each agent supports
 
-Each row represents a worker. Orchestrator generates this table from the agent registries on `main`. Your installed release may differ.
+**Terminal UI** is the agent's own terminal, **Chat** is Orchestrator's chat, and **Reviewer** means it can review pull requests. Use the name in `code` with `--agent`. Antigravity is listed as Agy.
 
 {/* docsref:shipped-harnesses */}
 
-| Harness | Terminal UI | Chat | Reviewer |
+| Agent | Terminal UI | Chat | Reviewer |
 | --- | --- | --- | --- |
 
-Availability depends on your platform, installed versions, credentials and permissions. Check readiness locally. Use `--json` for scripts.
+This table comes from the newest code, so your version may have a few less.
 
-```bash
-ao agent ls --refresh
-ao agent ls --refresh --json
-```
+<span id="chat-versus-terminal-ui" />
 
-The readiness probe reports whether a harness is supported, installed, and authenticated. Spawn still performs authoritative validation.
+## Agents with special rules
 
-### fx (experimental)
+**No approval prompts in chat.** These agents can't ask you questions in chat, so chat needs **Bypass permissions**: Aider, CodeWhale, Continue, Crush, Mastra Code, Memcode, Pi, Tau and Unreal Agent. Amp and Perplexity also work with **Auto**, which doesn't ask either.
 
-Install fx from Settings → Agents on macOS or Linux (expected at
-`~/.local/bin/fx`; on Windows use WSL), then spawn it in Terminal UI or Chat mode. Chat uses `fx acp`.
+**Versions.** Qwen Code chat needs version 0.16 or newer, OMP 15, Prime Agent 0.10.8, and Docker Agent 1.150.0.
 
-```bash
-ao spawn --name fx-task --agent fx --mode tui
-```
+<Accordions>
+<Accordion title="Unreal Agent">
 
-## Chat versus Terminal UI
+Built into Orchestrator on macOS and Linux, so there's nothing to install. It works only in chat and needs **Bypass permissions**.
 
-Some workers support only one interface. For example, Autohand runs only in Terminal UI, while Unreal Agent and Docker Agent run only in Chat. Check the [capability table](#shipped-agent-harnesses) for your agent.
+</Accordion>
+<Accordion title="Docker Agent">
 
-These Chat drivers use the following transports:
+Works only in chat, on macOS and Linux. Set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GOOGLE_API_KEY` and it configures itself. To use your own configuration, set `AO_DOCKER_AGENT_CONFIG` to the full path of the file.
 
-| Harness | Chat transport |
-| --- | --- |
-| `codex` | Codex native app-server |
-| `claude-code` | `claude-agent-acp` using the user's Claude executable |
-| `opencode` | Native ACP (OpenCode 1) |
-| `opencode-v2` | Native ACP (OpenCode 2) |
-| `droid` | Native ACP |
-| `grok` | Native ACP (`grok agent stdio`) |
-| `kimi` | Native ACP |
-| `kimchi` | Native ACP |
-| `pi` | Separately installed ACP adapter; explicit bypass permissions required |
-| `cursor` | Native ACP |
-| `omp` | Native ACP |
-| `qwen` | Native ACP |
-| `hermes` | Native ACP (`hermes acp`) |
-| `unreal-agent` | Built into Orchestrator |
-| `docker-agent` | [Docker Agent standalone binary](https://github.com/docker/docker-agent/releases), v1.150.0 or newer; optional native config |
-| `deepseek-harness` | Native ACP (`dsh --profile acp`) |
-| `command-code` | Native ACP (`cmd acp`) |
-| `copilot` | Native ACP (`copilot --acp`) |
-| `agy` | Native ACP (`agy acp`); separately installed `agy_acp_server` fallback |
-| `auggie` | Native ACP (`auggie --acp`) |
-| `cline` | Native ACP (`cline --acp`) |
-| `goose` | Native ACP (`goose acp`) |
-| `kilocode` | Native ACP (`kilocode acp`) |
-| `kiro` | Native ACP (`kiro-cli acp`) |
-| `vibe` | Native ACP (`vibe-acp`) |
-| `gemini` | Native ACP (`gemini --acp`) |
-| `minimax-code` | Native ACP (`mcode acp`) |
-| `mimo-code` | Native ACP (`mimo acp`) |
-| `devin` | Native ACP (`devin acp`) |
-| `muse` | Native ACP (`muse acp`) |
-| `fx` | Native ACP (`fx acp`) |
-| `open-interpreter` | Native ACP (`interpreter acp`) |
-| `stakpak` | Native ACP (`stakpak acp`) |
-| `prime-agent` | Native ACP (`prime-agent --mode acp`), version 0.10.8 or newer |
-| `openhands` | Native ACP (`openhands acp`) |
-| `aider`, `amp`, `crush`, `continue`, `memcode`, `codewhale`, `mastra-code`, `tau`, `perplexity` | Orchestrator's headless bridge (`ao chat-bridge`): one non-interactive provider run per turn (memcode: one process per Chat) |
+</Accordion>
+<Accordion title="Grok">
 
-If both interfaces are available, use `ao spawn` with `--mode chat` or `--mode tui`. Sessions of `claude-code`, `codex`, `copilot`, `agy`, `qwen`, and `omp` can hand off between Chat and Terminal UI while retaining the Orchestrator session and worktree and the provider conversation. `hermes` sessions can also switch, but a switch to Chat starts a new Chat conversation, and a switch back to Terminal UI resumes that Chat conversation in the terminal, not the earlier Terminal one, or starts a fresh terminal when Orchestrator cannot find it. Subagents and an Orchestrator V2 orchestrator's home chat stay in Chat.
+Uses the login from the `grok` command. In chat, changing permissions on a running session needs a restart, and **Accept edits** isn't supported.
 
-Qwen Chat needs version 0.16 or newer; OMP Chat needs version 15 or newer. Unreal Agent is built into Orchestrator for macOS/Linux, is Chat-only, and requires bypass permissions because it has no interactive approval flow. DeepSeek Chat uses `dsh --profile acp`. Stakpak's ACP server does not reload a conversation's history on `session/load`, so a Stakpak Chat whose process has exited cannot be resumed. Bridged harnesses have no interactive approvals, so like Unreal Agent they require bypass permissions, which selects each CLI's own auto-approve flag. Amp Chat also opens in auto, which runs Amp with `--dangerously-allow-all` just as bypass does. Besides signing in, Perplexity needs the computer Orchestrator uses to be connected. Logging in from Settings → Agents → Perplexity or during first-run setup connects it automatically; otherwise select **Connect** in those settings, or run `perplexity connect` on that computer once. This also lets your Perplexity account's web sessions run commands and use files on that computer. Perplexity Chat opens in auto too: Perplexity runs shell commands without asking in every mode, including outside the worktree. Bridged Chats also do not receive Orchestrator's tools (such as HTML render and computer use) or the project's connectors; only MCP servers configured in the CLI itself are available. Check readiness and the provider options offered by your installed Orchestrator version before launching.
+</Accordion>
+<Accordion title="Stakpak">
 
-Chat registration does not imply interface handoff support. Use the switch action and its disabled reason in the session UI. Experimental reviewer modes and prompts do not sandbox tools or network access.
+A chat can't be resumed once the agent has stopped.
 
-## Choosing and configuring a harness
+</Accordion>
+<Accordion title="fx">
 
-Grok Build Chat uses the installed `grok agent stdio` and its existing cached
-login. Model and reasoning effort come from the live ACP session. Default
-permissions surface tool approvals in Chat. Auto enables Grok's native command
-reviewer through ACP metadata; only bypass-permissions launches Grok with
-`--always-approve`. Standing instructions are passed as native system rules.
-Accept-edits is unsupported, and changing permissions on a running Grok Chat
-requires restarting it. Native session history is loaded when the session is
-reopened. Restart existing Grok Chat providers after updating to apply these
-session-creation settings.
+Experimental. On Windows, use it inside WSL.
 
-Grok Chat does not yet support tool-free background tasks. Automatic task naming
-uses the prompt-derived fallback because the driver refuses launches that cannot
-enforce disabled native tools.
+</Accordion>
+<Accordion title="Agents that run once for each message">
 
-```bash
-ao spawn --project my-app --name auth-fix --agent claude-code --mode chat
-```
+In chat, Orchestrator runs Aider, Amp, CodeWhale, Continue, Crush, Mastra Code, Perplexity and Tau once for each message. They don't get Orchestrator's own tools or your project's connectors, only the MCP servers set up in the agent itself.
 
-To make Codex the default worker, use `ao project set-config my-app --worker-agent codex`. It changes only the worker agent and keeps the rest of the project config.
+</Accordion>
+</Accordions>
 
-`--agent` and `--harness` are aliases. Use `ao project set-config --help` for supported fields.
+## Don't see your agent?
 
-<Cards>
-	<Card title="Claude Code" description="Terminal UI and structured Chat." href="/plugins/agents/claude-code" />
-	<Card title="Codex" description="Terminal UI and native app-server Chat." href="/plugins/agents/codex" />
-	<Card title="OpenCode" description="Terminal UI and native ACP Chat." href="/plugins/agents/opencode" />
-	<Card title="Cursor" description="Terminal UI and native ACP Chat." href="/plugins/agents/cursor" />
-	<Card title="Hermes" description="Terminal UI and native ACP Chat." href="/plugins/agents/hermes" />
-	<Card title="Perplexity" description="Install the Computer CLI, connect your device, and start a session." href="/plugins/agents/perplexity" />
-	<Card title="Aider" description="Built-in terminal harness." href="/plugins/agents/aider" />
-</Cards>
-
-Docker Agent supports native ACP Chat on Unix. Without a config of your own, Orchestrator generates a private default config per session from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GOOGLE_API_KEY`/`GEMINI_API_KEY`. To use your own instead, set `AO_DOCKER_AGENT_CONFIG` to an absolute existing YAML config path before launching Orchestrator; its native provider credentials and hooks are preserved. Terminal mode, accept-edits, and reasoning-effort overrides are unavailable. Use the configured model choices. Local authentication is reported as configured or unknown; provider authorization is checked when a task runs.
+Agents are built into Orchestrator. To ask for one, [open an issue](https://github.com/OrchestratorInc/agent-orchestrator/issues).

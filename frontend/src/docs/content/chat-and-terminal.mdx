@@ -1,0 +1,59 @@
+---
+title: Chat and terminal
+description: Steer an agent, answer its questions, and switch between chat and its own terminal.
+---
+
+Every session opens as a chat or as the agent's own terminal. Pick the default in **Settings → General → Default session interface**. Agents that don't support chat open in the terminal.
+
+## Chat
+
+<Annotated src="/docs/images/desktop/session-chat.jpg" alt="A Chat session: the prompt, a folded Worked for row with the agent's steps, its reply, and the composer" width={2160} height={1350}>
+	<Mark x={43.8} y={11.1} title="Your message">Each message starts a turn.</Mark>
+	<Mark x={41.0} y={21.4} title="Worked for">Everything the agent did. Open it to see each step.</Mark>
+	<Mark x={49.0} y={32.3} title="Steps">Commands, searches and edits, with their output.</Mark>
+	<Mark x={36.1} y={52.9} title="Copy and fork">Copy the reply, or [fork the session](/guides/session-forks) from here.</Mark>
+	<Mark x={52.8} y={87.4} title="Message box">Type `/` for commands and skills, or `@` to add a file. **+** attaches images and files.</Mark>
+	<Mark x={43.1} y={94.3} title="Agent and model">Change the agent, model or effort (Cmd+Shift+M).</Mark>
+	<Mark x={67.0} y={94.3} title="Permissions">What the agent may do without asking.</Mark>
+</Annotated>
+
+- **Send while it works.** Your message waits for the next turn, or steers the current one. Choose which in **Settings → General → While agent is working**.
+- **Ask something on the side.** Type `/btw` and a question to open a [side chat](/guides/side-chats) without interrupting the agent.
+- **Search the conversation** with Cmd+F (Ctrl+F).
+- **Accept a suggested message** with Tab.
+
+Which controls you see depends on the agent.
+
+## Terminal
+
+The terminal shows the agent exactly as it looks on its own. Type in it as usual.
+
+Closing the tab doesn't stop the agent. It keeps running and reconnects when you come back.
+
+Press Cmd+T (Ctrl+T) to open a normal shell in the session's folder. This works in chat sessions too.
+
+## Switch interfaces
+
+Open the session's **⋮** menu and choose **Switch to chat UI** or **Switch to terminal UI**. The branch and files stay the same.
+
+If the agent is busy, you're asked what to do:
+
+- **Finish work, then switch** waits for the current work.
+- **Stop now and switch** interrupts it.
+
+Check the dialog before you confirm. Drafts, attachments and queued messages may need to be sent again. Older terminal output doesn't turn into chat messages.
+
+Claude Code, Codex, GitHub Copilot, Antigravity, Qwen Code and OMP keep their conversation when you switch. Hermes can switch too, but starts a new conversation in chat. If the option is missing, that agent can't switch.
+
+## Change the agent
+
+You can hand a session to a different agent without starting over. It gets a summary of the work so far and continues in the same folder.
+
+- **In chat:** open the agent and model menu, choose **Agent**, and pick another. It takes over with your next message.
+- **In the terminal:** open **⋮**, choose the agent row, pick one, and click **Switch**. The current agent has to be idle.
+
+Only agents that are installed and signed in are listed.
+
+## When an agent stops
+
+**Resume agent** in the session's menu starts it again with its conversation. If you archived the session, [restore it](/dashboard#archive-and-restore) first.

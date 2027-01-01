@@ -1,0 +1,63 @@
+---
+title: Schedule recurring work
+description: Run an agent every morning, every Friday, or whenever another service calls.
+---
+
+An automation starts an agent for you on a schedule, or when another service sends it a request. Use one for daily triage, release notes, dependency checks, or reacting to a new issue.
+
+## Create one
+
+1. Open **Automations** in the sidebar.
+2. Pick a starter, such as **Daily issue triage**, or choose **New automation**.
+3. Choose the project and agent, write the prompt, and set the schedule.
+4. Choose **Create automation**.
+
+To test it, set the time a few minutes ahead and watch the run history.
+
+<Callout title="Your computer has to be on">
+Local automations run only while your computer is awake and Orchestrator is running. After a restart, only the latest missed run is made up. For schedules that can't be missed, use [a server](/guides/server) or a [Cloud](/guides/cloud) project.
+</Callout>
+
+## Write a prompt that works alone
+
+Nobody is there to answer questions, so say what to do when something is missing:
+
+```text title="Prompt"
+List issues opened in the last 24 hours. For each one, suggest a priority
+and note anything missing. Don't comment on or change any issue.
+If you can't reach GitHub, say so and stop.
+```
+
+The agent needs its own access to GitHub, such as a signed-in `gh`.
+
+## Remember the last run
+
+Normally each run starts fresh. Set **Each run** to **Continues the last run** to keep one conversation, so the agent remembers what it found and what you told it.
+
+## Start from another service
+
+Choose **When called** as the schedule. You get a web address, and each request to it starts a run. This works with GitHub, Sentry, Linear and anything else that can send a webhook.
+
+1. Turn on **Remote access** in **Settings → Mobile**. Cloud projects don't need this.
+2. Create the automation and copy its address.
+3. Paste the address into the other service's webhook settings.
+
+Use values from the request in your prompt:
+
+```text title="Prompt"
+Triage {{body.issue.title}}: {{body.issue.html_url}}
+```
+
+Set a **Secret** so that only that service can start runs. Filters, retries and response codes are in the [automation reference](/configuration/lifecycle-automation#run-when-called).
+
+## From a terminal
+
+```bash
+ao automation create --project my-app --name "Daily checks" \
+  --prompt "Run the checks and summarize failures" \
+  --cron "0 9 * * *" --timezone Europe/Berlin
+ao automation list
+ao automation runs <automation-id>
+```
+
+Pause one with `ao automation update <automation-id> --enabled=false`.

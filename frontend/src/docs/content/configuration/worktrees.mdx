@@ -1,0 +1,49 @@
+---
+title: Branches and worktrees
+description: Where an agent's files are, how to use them yourself, and when they are removed.
+---
+
+Each session works in a Git worktree: a second checkout of your repository, on its own branch, in its own folder. It shares history with your repository, so its branches show up in yours.
+
+## Where the files are
+
+```text
+~/.ao/data/worktrees/<project>/<session>/
+```
+
+You can open that folder in your editor, run tests there, or look around in a terminal. Press Cmd+T (Ctrl+T) in a session to open a shell in it.
+
+Git lets a branch be checked out in only one place. To try an agent's branch in your own checkout while its session is open, merge it or check out its commit:
+
+```bash
+git switch --detach orchestrator/fix-login/root
+```
+
+## Which branch it starts from
+
+It starts from the default branch on your remote, freshly fetched. If the remote can't be reached, it uses the last version your computer knows about. [Change the base branch](/configuration/projects#branches) in Project settings.
+
+## When files are removed
+
+- Archiving a session removes its folder, unless there are uncommitted changes.
+- Sessions archive themselves after their pull requests merge, once nothing is still running and you've stopped using them.
+- Branches and pull requests are always kept.
+
+Restoring a session after its work has merged gives it a new branch from the latest default branch.
+
+To free up space from finished sessions:
+
+```bash
+ao session cleanup --dry-run
+ao session cleanup
+```
+
+It tells you why it skipped a folder, such as uncommitted changes or a lock from `git worktree lock`.
+
+## Undo
+
+Orchestrator saves the files before each chat turn, so **Roll back** can restore them. The copies are ordinary Git commits under `refs/ao/snapshots`, which is why `git log --all` shows commits named `ao file snapshot`. They're removed with the session.
+
+## Delete for good
+
+**Delete permanently** on an archived session, or `ao session delete <session-id>`, removes its conversation. Your branches stay, and so do its artifacts unless you say otherwise.

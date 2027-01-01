@@ -1,72 +1,60 @@
 ---
-title: Handle CI and review feedback
-description: Practical guidance for Orchestrator's built-in CI, review, conflict, and notification behavior.
+title: Fix CI and review feedback
+description: Let agents fix failing checks, review comments and merge conflicts on their own pull requests.
 ---
 
-Orchestrator routes CI failures, review feedback, and merge conflicts with built-in rules. These rules are not configured through a project `reactions:` field. See [Migration](/migration) before reusing old configuration examples.
+When something goes wrong on a pull request, Orchestrator tells the agent that owns it. The agent fixes it and pushes again. This is on by default.
 
-<span id="let-ao-route-repository-feedback" />
-## Let Orchestrator route repository feedback
+| What happens | What the agent gets |
+| --- | --- |
+| A check fails | The check's name and link, and the last 20 lines of its log. |
+| Someone asks for changes or comments | The open comments, with links. |
+| The branch has a conflict | A request to rebase and resolve it. |
 
-Claim the pull request to the worker that should respond:
+Each problem is sent once, and again only if it changes. Comments from bots, and ones that are only a command such as `/retest`, are skipped.
+
+## Turn it on or off
+
+Each session has two switches in its side panel:
+
+- **Automatically fix CI failures** also covers merge conflicts.
+- **Automatically fix review comments** covers what people write on the pull request.
+
+Turn them off when you want to handle a pull request yourself.
+
+## Make sure the pull request is linked
+
+Pull requests an agent opens are linked for you. If one isn't, connect it:
 
 ```bash
-ao session claim-pr <pr-number-or-url>
-# From outside the worker, target it explicitly:
 ao session claim-pr <session-id> <pr-number-or-url>
 ```
 
-The one-argument form uses `AO_SESSION_ID` and is preferred inside a worker session.
+To have an agent review someone else's pull request without trying to fix it, add `--review`.
 
-Orchestrator then routes failing checks, requested changes, unresolved comments, and eligible merge conflicts to that session. Delivery is mode-aware, so the same workflow works for structured Chat and Terminal UI.
+## When the agent doesn't react
 
-Each session has two switches in its inspector: **Automatically fix CI failures**, which also covers merge conflicts, and **Automatically fix review comments**. To review someone else's PR without being sent its feedback, claim it as a review. That turns both switches off, along with native auto-review, before the claim:
+<Accordions expandAll>
+<Accordion title="Check the switches and the link">
 
-```bash
-ao session claim-pr <pr-number-or-url> --no-takeover --review
-```
+Both switches above should be on, and the pull request should appear in the session's **Summary**.
 
-To take the PR over later, claim it again with `--review=false`, which turns both switches back on. Review comments posted while they were off are not sent, so read them on the PR. A review claim never takes the PR from another active session. If it is refused for that reason, the switches are left as they were.
+</Accordion>
+<Accordion title="The same check failed again">
 
-## Avoid duplicate nudges
+Re-running a check that fails in the same way on the same commit may not send a new message. Tell the agent to look again.
 
-Orchestrator remembers the feedback it has already sent. It sends another message when the content changes, not on every poll. This prevents the same CI failure or review comment from being repeated to a long-running session.
+</Accordion>
+<Accordion title="The agent is waiting for you">
 
-## Know what requires a human
+Orchestrator won't interrupt an agent that has asked for permission. Open the session and answer it.
 
-The notification bell at the top right of the board and session views keeps a durable read/unread history of events that need a person, including:
+</Accordion>
+<Accordion title="A comment was sent but not fixed">
 
-- an agent that needs your input or approval;
-- a pull request an agent opened;
-- a review that finished or asked for changes;
-- a pull request ready to merge;
-- a merged pull request;
-- a pull request closed without merging.
+A comment goes to the agent at most three times. After that, tell it in chat what you want instead.
 
-Click a notification to open its session or PR context. Desktop alerts supplement the durable history while the app is running. Choose which kinds notify you in **Settings → Notifications → Manage notifications**.
+</Accordion>
+</Accordions>
 
-## Intervene manually
-
-Send a focused instruction to a session from its Chat composer or Terminal UI. The CLI equivalent is:
-
-```bash
-ao send --session <session-id> --message "Rerun the failing test and fix it"
-```
-
-Add `--steer` to change an active Chat turn, or `--wait` to block until the session finishes its next turn or asks you a question. On a session in the middle of a turn, `--wait` alone refuses and sends nothing: run `ao session wait <session-id>` first, or combine it with `--steer`. Run `ao send --help` for every flag. For an independent code review, use `ao review trigger <worker-session-id>`.
-
-Merge is always an explicit action:
-
-```bash
-ao pr merge <pr-number> --url <pr-url> --expected-head-sha <sha>
-```
-
-For work on a schedule, use **Automations** rather than lifecycle reaction keys. See [Automation reference](/configuration/lifecycle-automation) for scheduling and local-daemon limits.
-
-## Switch interfaces when useful
-
-For compatible Claude Code and Codex sessions, choose **Switch to chat UI** or **Switch to terminal UI** from the session tab's **⋮** menu. Orchestrator keeps the session and worktree, then finishes or interrupts active work as directed before replacing the controller.
-
-<Callout type="info">
-	The [Dashboard guide](/dashboard#switch-interfaces) explains what happens to conversation history when you switch interfaces.
-</Callout>
+Resolve comments on GitHub once they're dealt with, so that the agent only hears about what's left.

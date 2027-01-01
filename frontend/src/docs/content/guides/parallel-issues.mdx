@@ -1,56 +1,59 @@
 ---
-title: Parallel work
-description: Run isolated worker sessions across issues without mixing branches, terminals, or conversations.
+title: Run tasks in parallel
+description: Give each task its own agent, branch and folder, so they never collide.
 ---
 
-Start each task as its own worker session. Git projects receive separate worktrees and branches; Scratch receives separate Orchestrator-managed directories. Chat conversations and Terminal UI runtimes are session-scoped.
+Start one session per task. Each gets its own branch and its own copy of the files, so agents can work side by side.
 
-## Start sessions from desktop
+## Start several tasks
 
-Choose a project, open **New task** (Cmd+N, or Ctrl+Shift+N on Windows and Linux), pick the worker agent in the composer's agent and model menu, and send its brief. Repeat for each independent task. The sidebar and sessions board update from the daemon's event stream without a reload.
+Press Cmd+N (Ctrl+Shift+N), choose the project and agent, and send the task. Repeat for the next one. The board shows them all.
 
-## Start sessions from the CLI
+From a terminal:
 
 ```bash
-ao spawn --project web --name issue-42 --issue 42 --mode chat
-ao spawn --project web --name issue-43 --issue 43 --mode tui
-ao spawn --project api --name auth-fix --prompt "Fix token refresh" --harness codex
+ao spawn --project web --name "Fix header" --prompt "Fix the header overlap on mobile"
+ao spawn --project web --name "Issue 42" --issue 42
 ```
 
-`ao spawn` accepts flags rather than positional issue identifiers. There is no current `ao batch-spawn`; invoke `ao spawn` once per task or let an orchestrator create workers.
+`--issue` gives the agent the GitHub or GitLab issue to work from.
 
-## What is isolated
+## Pick tasks that don't overlap
 
-| Resource | Isolation |
+Two agents can edit the same file, but you'll still have to merge both results. It goes more smoothly when:
+
+- each task touches a different part of the code;
+- shared groundwork, such as a schema change, is merged first;
+- each pull request makes sense on its own.
+
+If you don't want to split a job yourself, give it to the project's orchestrator. See [when the job is bigger](/guides/good-tasks#when-the-job-is-bigger).
+
+## What is separate and what is shared
+
+| Separate for each session | Shared |
 | --- | --- |
-| Files | A worktree or Scratch directory per session |
-| Branch | A generated `orchestrator/<session-id>/root` branch unless overridden |
-| Agent controller | One committed Chat or Terminal UI controller per session |
-| Chat history | Durable, session-scoped conversation projection |
-| Terminal | Session runtime or session-scoped worktree shell |
-| Browser preview | Dedicated target; temporary profile by default, or deliberately shared named profile |
+| Files and branch | The repository's history |
+| Conversation | Pull requests, CI and comments on GitHub or GitLab |
+| Terminals | Your computer's ports, databases and other services |
+| Browser tab | Browser logins, when sessions use the same profile |
 
-Orchestrator-managed worktrees live under `~/.ao/data/worktrees`, not `~/.worktrees`. Changes outside a worktree, such as pushes, pull requests, CI runs, and review comments, are shared on the repository host.
+If your app needs a port or a database, give each session its own. [`autoPort`](/browser-preview#start-the-server-with-one-command) handles ports for previews, and [setup steps](/configuration/projects#setup-and-cleanup) can create a database for each session.
 
-Standalone workers use a plain directory without a project. Start one with `--standalone --agent <agent>`; do not combine it with project or Git options.
+## Keep an eye on them
 
-For issue association, choose `--tracker-provider github|gitlab` when needed. Automatic issue intake is off by default: start the daemon with `AO_TRACKER_INTAKE=on`, then turn on **Enable issue intake** in the project's settings (or run `ao project set-config <id> --tracker-intake`). The project control is hidden while the daemon gate is off.
-
-## Inspect and clean up
+The board and the bell tell you which session needs you. In a terminal:
 
 ```bash
 ao session ls
-ao session ls --project web --json
-ao session get <session-id>
-ao session kill <session-id>
+```
+
+## Clean up
+
+Sessions archive themselves after their pull requests merge. To clear out finished ones yourself, check first, then run it:
+
+```bash
 ao session cleanup --dry-run
 ao session cleanup
 ```
 
-Cleanup reclaims eligible workspaces for terminated sessions. Dirty registered worktrees are preserved and skipped.
-
-To check daemon health, use [`ao status`](/cli#ao-status). It does not list sessions. The [command reference](/cli/commands) lists every flag.
-
-## Follow the work
-
-Open a session to see its Chat timeline or live terminal, pull-request summary, review runs, changed files, and browser preview. Lifecycle updates keep CI, reviews, mergeability, activity, and notifications attached to the owning session.
+Folders with uncommitted changes are skipped.

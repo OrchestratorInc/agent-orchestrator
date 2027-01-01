@@ -1,0 +1,78 @@
+---
+title: Uninstall
+description: Remove Orchestrator, with or without your data.
+---
+
+## 1. Turn off what you set up
+
+Skip anything you never used.
+
+- **Chrome mode:** choose **Remove** in **Settings → Browser → Chrome mode**, then remove the extension in Chrome.
+- **Background service:** run `ao service uninstall`.
+- **The `ao` command:** choose **Remove** beside **ao command** in **Settings → General**.
+- **Skills and MCP:** delete `~/.agents/skills/using-ao` and `~/.claude/skills/using-ao`, and run `claude mcp remove orchestrator` or `codex mcp remove orchestrator`.
+
+## 2. Remove the app
+
+Choose **Quit Orchestrator Completely** first. Then:
+
+| Install | Remove it with |
+| --- | --- |
+| macOS | Move **Agent Orchestrator** from Applications to the Trash |
+| Homebrew | `brew uninstall --cask agent-orchestrator` |
+| Windows | **Settings → Apps**, or `winget uninstall --id OrchestratorInc.AgentOrchestrator -e` |
+| Linux | Your package manager, or delete the AppImage |
+| CLI only | `ao stop`, then delete `~/.ao/host` and `~/.local/bin/ao` |
+
+## 3. Delete your data
+
+<Callout type="warn" title="This can't be undone">
+It deletes every conversation, setting and agent folder, including changes that were never committed. Push anything you want to keep first.
+</Callout>
+
+Delete the `~/.ao` folder. If you plan to come back, leave it. A new install picks up where you left off.
+
+## Leftovers
+
+<Accordions>
+<Accordion title="macOS: Stay Awake">
+
+If you ever allowed Low Power Mode changes, turn **Stay Awake** off before you remove the app. Then delete the rule it added:
+
+```bash
+sudo rm -f /etc/sudoers.d/ao-low-power-$(id -u)
+sudo visudo -c
+```
+
+If you used it with the lid closed, turn that off with the lid open, then run:
+
+```bash
+launchctl bootout gui/$(id -u)/com.aoagents.mobile-wake
+```
+
+</Accordion>
+<Accordion title="Linux: AppImage">
+
+Delete `~/.local/share/applications/agent-orchestrator-ao-app.desktop`. In `~/.config/mimeapps.list`, remove the two lines for `ao-app` and `ao`.
+
+</Accordion>
+<Accordion title="Your shell's PATH">
+
+If you used **Add to PATH**, remove the line it added to `~/.zshrc`, `~/.bashrc` or fish's `config.fish`.
+
+</Accordion>
+<Accordion title="A server set up with the setup script">
+
+```bash
+systemctl --user disable --now ao-self-hosted.service
+```
+
+On macOS, run `launchctl bootout gui/$(id -u)/dev.aoagents.self-hosted`. Then delete the service's file.
+
+</Accordion>
+<Accordion title="A second copy with its own data folder">
+
+Run `ao service uninstall` with the same `AO_DATA_DIR` and `AO_RUN_FILE` you installed it with, then delete that folder.
+
+</Accordion>
+</Accordions>

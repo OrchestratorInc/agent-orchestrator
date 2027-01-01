@@ -1,0 +1,70 @@
+---
+title: Privacy and security
+description: What Orchestrator stores, what it sends, and how to lock it down.
+---
+
+## What stays on your computer
+
+Your projects, sessions and conversations are stored in `~/.ao`. Agents work in folders on your computer. Orchestrator doesn't upload your code.
+
+Your coding agents do send code and prompts to their own providers, as they do outside Orchestrator. Check each provider's policy.
+
+[Orchestrator Cloud](/guides/cloud) is different: its sessions run on hosted machines, so your project's code is there too.
+
+## What Orchestrator sends
+
+Release builds send usage data to PostHog and error reports to Sentry. Neither includes source code or conversations. Usage data can include:
+
+- an ID for your installation and how you use features;
+- your GitHub username, and the owner names of repositories you add;
+- your email and user ID, if you sign in to Orchestrator Cloud.
+
+A release may also turn on screen recordings for a sample of users, with the content masked. They're off otherwise.
+
+**To turn it off,** open **Settings → General → Privacy** and switch off **Share usage analytics** and **Share error events**. This covers a paired phone too. On a server, set `DO_NOT_TRACK=1`.
+
+The [telemetry reference](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/telemetry.md) has the full list.
+
+## Local only
+
+For the strictest setup, turn on **Settings → General → Privacy → Local only**. Orchestrator then connects only to your AI providers, your Git host, and your own devices over Tailscale.
+
+| Stops | Keeps working |
+| --- | --- |
+| Analytics and error reports | Your agents and their providers |
+| Orchestrator Cloud and sign-in | Pull requests, checks and issues |
+| The tunnel and local network access | Your devices, over Tailscale |
+| Automatic update checks | **Check for updates**, when you choose it |
+| Phone notifications, the webhook and link previews | Things you start yourself |
+
+Turning it on also signs this computer out of your account. On a server, use `ao serve --local-only`.
+
+It limits Orchestrator, not your agents. Agents, their tools and pages you open still connect wherever they want. Use their own settings or a firewall for that.
+
+## Who can reach your sessions
+
+- **From your own computer:** any program you run. The local address, `127.0.0.1:3001`, has no password, so never expose it to a network.
+- **From other devices:** nobody, until you turn on phone or remote access. That uses a separate connection, and each device needs its own pairing code or your account.
+
+To see who has access, open **Settings → Mobile → Connected devices**. Remove one device there, or choose **Revoke all devices**.
+
+Connections over your local network aren't encrypted, so use them only on networks you trust. Away from home, traffic goes through a Cloudflare tunnel, and Cloudflare can read it. With [Tailscale](/guides/remote-machines#use-tailscale) it can't.
+
+## What agents can do
+
+An agent runs commands as you. [Permission modes](/guides/per-role-agents#decide-how-much-they-can-do-alone) decide when it has to ask, but they aren't a sandbox. For work you don't trust, use a separate machine.
+
+To limit an agent or script that controls Orchestrator from outside, give it a [token](/cli#agent-tokens-and-limits).
+
+<span id="where-data-lives" />
+
+## Where files are
+
+| What | Where |
+| --- | --- |
+| Database, settings and sessions | `~/.ao/data` |
+| Agents' working folders | `~/.ao/data/worktrees` |
+| The app's browser data | `~/.ao/electron` |
+| A CLI-only install | `~/.ao/host` |
+
+Don't move `~/.ao/data` by hand. Git remembers where each working folder is, so they stop working. To run a second, separate copy of Orchestrator, see [Environment variables](/configuration/environment#run-a-second-copy).

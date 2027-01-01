@@ -1,0 +1,97 @@
+---
+title: Run on a server
+description: Keep agents running on a VM or any machine without a screen, and use them from your computer and phone.
+---
+
+Put Orchestrator on a server so agents keep working while your laptop is closed.
+
+## Set up a new VM
+
+On Ubuntu 24.04 or Amazon Linux 2023, sign in over SSH as a normal user with `sudo`, and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash
+```
+
+It installs Orchestrator, keeps it running after you log out, and prints a sign-in link. Open the link on any device and sign in. The server then appears in your desktop app and on your phone.
+
+If the link expires, run `ao remote on` for a new one.
+
+## Set up any other machine
+
+This works on macOS and Linux.
+
+1. Install the `ao` command:
+
+   ```bash
+   curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+   ```
+
+2. Keep it running after restarts:
+
+   ```bash
+   ao service install
+   ```
+
+   On Linux, also run `loginctl enable-linger $USER` once, or it stops when you log out.
+
+3. Connect it to your account:
+
+   ```bash
+   ao remote on
+   ```
+
+## Give it an agent and a repository
+
+On the server, install a coding agent and sign in to it and to GitHub. Then:
+
+```bash
+git clone https://github.com/acme/my-app && cd my-app
+ao setup
+```
+
+`ao setup` tells you if anything is missing. From here you can work from your desktop: the project shows up under that machine.
+
+## Look after it
+
+| To | Run |
+| --- | --- |
+| Check it | `ao status` and `ao doctor` |
+| Update | `ao update`, then `ao stop` and `ao service install` |
+| Stop it | `ao stop` |
+| Remove the service | `ao service uninstall` |
+| Take it off your account | `ao remote off` and `ao logout` |
+
+A server set up with the first script can also be updated from **Settings → Remote hosts** in your desktop app. There, `ao update` restarts it for you.
+
+<Callout type="warn" title="Don't put port 3001 on the internet">
+Orchestrator's local port has no password, because only your own computer can reach it. Never expose it with a proxy or a firewall rule. Use `ao remote on`, which has its own secure connection.
+</Callout>
+
+<Accordions>
+<Accordion title="Install options">
+
+Add options after `sh -s --`:
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh -s -- --nightly
+```
+
+| Option | What it does |
+| --- | --- |
+| `--nightly` | Installs the newest nightly build. |
+| `--version X.Y.Z` | Installs that version. |
+| `--bundle FILE` | Installs a package you already downloaded. Works offline. |
+| `--sha256 HEX` | Checks the `--bundle` file before installing it. |
+
+Packages are on the [releases page](https://github.com/OrchestratorInc/agent-orchestrator/releases), named `ao-host-<os>-<arch>.tar.gz`. Set `AO_INSTALL_BIN_DIR` to put `ao` somewhere other than `~/.local/bin`.
+
+</Accordion>
+<Accordion title="What it needs">
+
+About 110 MB to download, plus Git, `tar` and `gzip`. On Linux it needs glibc, so Alpine doesn't work. Both x64 and arm64 are fine.
+
+</Accordion>
+</Accordions>
+
+More ways to install are in [Self-hosted remote hosts](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/self-hosted-remote.md).

@@ -20,14 +20,6 @@ msgstr "Agenci"
 msgid "Back to the docs home"
 msgstr "Wróć do strony głównej dokumentacji"
 
-msgctxt "sidebar section"
-msgid "Built-in capabilities"
-msgstr "Wbudowane funkcje"
-
-msgctxt "header tab"
-msgid "Capabilities"
-msgstr "Możliwości"
-
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "Wybierz język"
@@ -45,8 +37,8 @@ msgid "Collapse sidebar"
 msgstr "Zwiń panel boczny"
 
 msgctxt "sidebar section"
-msgid "Configuration"
-msgstr "Konfiguracja"
+msgid "Conversations and files"
+msgstr "Rozmowy i pliki"
 
 msgctxt "code block"
 msgid "Copied"
@@ -99,6 +91,14 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Ukryj panel boczny"
 
+msgctxt "header tab"
+msgid "Integrations"
+msgstr "Integracje"
+
+msgctxt "sidebar section"
+msgid "Integrations"
+msgstr "Integracje"
+
 msgctxt "article footer"
 msgid "Last updated {date}"
 msgstr "Ostatnia aktualizacja: {date}"
@@ -134,10 +134,6 @@ msgctxt "search dialog"
 msgid "No results found"
 msgstr "Nie znaleziono wyników"
 
-msgctxt "sidebar section"
-msgid "Notifications"
-msgstr "Powiadomienia"
-
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "Na tej stronie"
@@ -160,6 +156,10 @@ msgstr "Przegląd"
 msgid "Page not found"
 msgstr "Nie znaleziono strony"
 
+msgctxt "sidebar section"
+msgid "Phone, servers and Cloud"
+msgstr "Telefon, serwery i Cloud"
+
 msgctxt "article footer"
 msgid "Previous"
 msgstr "Wstecz"
@@ -180,8 +180,8 @@ msgid "Reference"
 msgstr "Dokumentacja techniczna"
 
 msgctxt "sidebar section"
-msgid "Runtimes"
-msgstr "Środowiska uruchomieniowe"
+msgid "Review and CI"
+msgstr "Przegląd kodu i CI"
 
 msgctxt "search"
 msgid "Search"
@@ -195,6 +195,10 @@ msgctxt "header"
 msgid "Sections"
 msgstr "Sekcje"
 
+msgctxt "sidebar section"
+msgid "Settings"
+msgstr "Ustawienia"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Pokaż panel boczny"
@@ -203,13 +207,13 @@ msgctxt "header"
 msgid "Switch theme"
 msgstr "Przełącz motyw"
 
+msgctxt "sidebar section"
+msgid "Switch to Orchestrator"
+msgstr "Przejście na Orchestrator"
+
 msgctxt "table of contents"
 msgid "Table of contents"
 msgstr "Spis treści"
-
-msgctxt "sidebar section"
-msgid "Terminals"
-msgstr "Terminale"
 
 msgid "The page you are looking for might have been removed, had its name changed, or is temporarily unavailable."
 msgstr "Strona, której szukasz, mogła zostać usunięta, zmienić nazwę lub być tymczasowo niedostępna."
@@ -220,10 +224,6 @@ msgstr "Ta strona nie została jeszcze przetłumaczona, dlatego jest wyświetlan
 msgctxt "mobile menu"
 msgid "Toggle menu"
 msgstr "Przełącz menu"
-
-msgctxt "sidebar section"
-msgid "Trackers"
-msgstr "Systemy śledzenia zgłoszeń"
 
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
@@ -237,5 +237,5 @@ msgid "View on GitHub"
 msgstr "Zobacz w GitHub"
 
 msgctxt "sidebar section"
-msgid "Workspaces"
-msgstr "Obszary robocze"
+msgid "Work with agents"
+msgstr "Praca z agentami"

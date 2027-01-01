@@ -20,14 +20,6 @@ msgstr "Agenti"
 msgid "Back to the docs home"
 msgstr "Zpět na úvod dokumentace"
 
-msgctxt "sidebar section"
-msgid "Built-in capabilities"
-msgstr "Vestavěné funkce"
-
-msgctxt "header tab"
-msgid "Capabilities"
-msgstr "Funkce"
-
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "Vyberte jazyk"
@@ -45,8 +37,8 @@ msgid "Collapse sidebar"
 msgstr "Sbalit postranní panel"
 
 msgctxt "sidebar section"
-msgid "Configuration"
-msgstr "Konfigurace"
+msgid "Conversations and files"
+msgstr "Konverzace a soubory"
 
 msgctxt "code block"
 msgid "Copied"
@@ -99,6 +91,14 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Skrýt postranní panel"
 
+msgctxt "header tab"
+msgid "Integrations"
+msgstr "Integrace"
+
+msgctxt "sidebar section"
+msgid "Integrations"
+msgstr "Integrace"
+
 msgctxt "article footer"
 msgid "Last updated {date}"
 msgstr "Naposledy aktualizováno {date}"
@@ -134,10 +134,6 @@ msgctxt "search dialog"
 msgid "No results found"
 msgstr "Nic nenalezeno"
 
-msgctxt "sidebar section"
-msgid "Notifications"
-msgstr "Oznámení"
-
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "Na této stránce"
@@ -160,6 +156,10 @@ msgstr "Přehled"
 msgid "Page not found"
 msgstr "Stránka nenalezena"
 
+msgctxt "sidebar section"
+msgid "Phone, servers and Cloud"
+msgstr "Telefon, servery a Cloud"
+
 msgctxt "article footer"
 msgid "Previous"
 msgstr "Předchozí"
@@ -180,8 +180,8 @@ msgid "Reference"
 msgstr "Reference"
 
 msgctxt "sidebar section"
-msgid "Runtimes"
-msgstr "Běhová prostředí"
+msgid "Review and CI"
+msgstr "Revize a CI"
 
 msgctxt "search"
 msgid "Search"
@@ -195,6 +195,10 @@ msgctxt "header"
 msgid "Sections"
 msgstr "Sekce"
 
+msgctxt "sidebar section"
+msgid "Settings"
+msgstr "Nastavení"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Zobrazit postranní panel"
@@ -203,13 +207,13 @@ msgctxt "header"
 msgid "Switch theme"
 msgstr "Přepnout motiv"
 
+msgctxt "sidebar section"
+msgid "Switch to Orchestrator"
+msgstr "Přechod na Orchestrator"
+
 msgctxt "table of contents"
 msgid "Table of contents"
 msgstr "Obsah"
-
-msgctxt "sidebar section"
-msgid "Terminals"
-msgstr "Terminály"
 
 msgid "The page you are looking for might have been removed, had its name changed, or is temporarily unavailable."
 msgstr "Hledaná stránka mohla být odstraněna, přejmenována nebo je dočasně nedostupná."
@@ -220,10 +224,6 @@ msgstr "Tato stránka zatím není přeložená, proto se zobrazuje v angličtin
 msgctxt "mobile menu"
 msgid "Toggle menu"
 msgstr "Přepnout nabídku"
-
-msgctxt "sidebar section"
-msgid "Trackers"
-msgstr "Sledování úkolů"
 
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
@@ -237,5 +237,5 @@ msgid "View on GitHub"
 msgstr "Zobrazit na GitHubu"
 
 msgctxt "sidebar section"
-msgid "Workspaces"
-msgstr "Pracovní prostory"
+msgid "Work with agents"
+msgstr "Práce s agenty"

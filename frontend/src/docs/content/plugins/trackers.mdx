@@ -1,0 +1,43 @@
+---
+title: Issue intake
+description: Start an agent automatically when a GitHub or GitLab issue is assigned.
+---
+
+With intake on, each matching issue starts a worker that has the issue as its task. Orchestrator only reads issues. It never comments on them, closes them or changes them.
+
+To give an agent one issue yourself, you don't need this. Use `ao spawn --project my-app --name "Issue 42" --issue 42`.
+
+## Turn it on
+
+Two switches, both off by default, so that issues can't start agents by accident.
+
+1. **Allow it on your computer.** Add this to your shell's startup file, such as `~/.zshrc`, then quit Orchestrator completely and open it again:
+
+   ```bash
+   export AO_TRACKER_INTAKE=on
+   ```
+
+2. **Turn it on for a project**, and say whose issues count:
+
+   ```bash
+   ao project set-config my-app --tracker-intake --tracker-assignee alice
+   ```
+
+   You can also use **Enable issue intake** in **Project settings → General**.
+
+## Choose which issues
+
+| To take | Use |
+| --- | --- |
+| One person's issues | `--tracker-assignee alice` |
+| Only issues with a label as well | `--tracker-label agent-ready` |
+| Anyone's assigned issues with that label | `--tracker-assignee '*' --tracker-label agent-ready` |
+| Issues from another repository | `--tracker-repo owner/repo` |
+
+Every match starts an agent, which costs money. Start with a label that you add by hand.
+
+<Callout type="warn" title="Issues are instructions">
+Anyone who can write a matching issue can tell your agent what to do. On a public repository, always require a label that only your team can add.
+</Callout>
+
+GitHub and GitLab are detected from the project's remote. Linear isn't supported, but it can start an [automation when called](/guides/automations#start-from-another-service).

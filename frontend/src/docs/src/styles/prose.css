@@ -330,6 +330,28 @@ figure.shiki button[aria-label]:hover {
   margin-block: 6px;
 }
 
+.docs-callout-body :is(ul, ol) {
+  margin-block: 10px;
+  padding-inline-start: 1.5em;
+}
+
+.docs-callout-body ul {
+  list-style: disc;
+}
+
+.docs-callout-body ol {
+  list-style: decimal;
+}
+
+.docs-callout-body li {
+  margin-block: 4px;
+  padding-inline-start: 0.25em;
+}
+
+.docs-callout-body li::marker {
+  color: var(--muted-foreground);
+}
+
 .docs-callout-body a {
   color: var(--link);
   text-decoration: underline;

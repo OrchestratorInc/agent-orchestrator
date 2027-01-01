@@ -1,5 +1,28 @@
 {
 	"title": "Guides",
 	"defaultOpen": false,
-	"pages": ["agent-setup", "per-role-agents", "import-sessions", "parallel-issues", "ci-recovery", "review-loop", "session-forks", "artifacts", "side-chats", "reactions", "multi-project", "cloud", "byo-compute", "migrate-from-conductor"]
+	"pages": [
+		"---Work with agents---",
+		"good-tasks",
+		"parallel-issues",
+		"per-role-agents",
+		"multi-project",
+		"automations",
+		"---Review and CI---",
+		"reactions",
+		"review-loop",
+		"---Conversations and files---",
+		"side-chats",
+		"session-forks",
+		"artifacts",
+		"---Phone, servers and Cloud---",
+		"../configuration/remote-access",
+		"remote-machines",
+		"server",
+		"cloud",
+		"byo-compute",
+		"---Switch to Orchestrator---",
+		"import-sessions",
+		"migrate-from-conductor"
+	]
 }

@@ -20,14 +20,6 @@ msgstr "エージェント"
 msgid "Back to the docs home"
 msgstr "ドキュメントのトップへ戻る"
 
-msgctxt "sidebar section"
-msgid "Built-in capabilities"
-msgstr "組み込み機能"
-
-msgctxt "header tab"
-msgid "Capabilities"
-msgstr "機能"
-
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "言語を選択"
@@ -45,8 +37,8 @@ msgid "Collapse sidebar"
 msgstr "サイドバーを折りたたむ"
 
 msgctxt "sidebar section"
-msgid "Configuration"
-msgstr "設定"
+msgid "Conversations and files"
+msgstr "会話とファイル"
 
 msgctxt "code block"
 msgid "Copied"
@@ -99,6 +91,14 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "サイドバーを隠す"
 
+msgctxt "header tab"
+msgid "Integrations"
+msgstr "連携"
+
+msgctxt "sidebar section"
+msgid "Integrations"
+msgstr "連携"
+
 msgctxt "article footer"
 msgid "Last updated {date}"
 msgstr "最終更新日: {date}"
@@ -134,10 +134,6 @@ msgctxt "search dialog"
 msgid "No results found"
 msgstr "結果が見つかりません"
 
-msgctxt "sidebar section"
-msgid "Notifications"
-msgstr "通知"
-
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "このページの内容"
@@ -160,6 +156,10 @@ msgstr "概要"
 msgid "Page not found"
 msgstr "ページが見つかりません"
 
+msgctxt "sidebar section"
+msgid "Phone, servers and Cloud"
+msgstr "スマートフォン、サーバー、Cloud"
+
 msgctxt "article footer"
 msgid "Previous"
 msgstr "前へ"
@@ -180,8 +180,8 @@ msgid "Reference"
 msgstr "リファレンス"
 
 msgctxt "sidebar section"
-msgid "Runtimes"
-msgstr "ランタイム"
+msgid "Review and CI"
+msgstr "レビューと CI"
 
 msgctxt "search"
 msgid "Search"
@@ -195,6 +195,10 @@ msgctxt "header"
 msgid "Sections"
 msgstr "セクション"
 
+msgctxt "sidebar section"
+msgid "Settings"
+msgstr "設定"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "サイドバーを表示"
@@ -203,13 +207,13 @@ msgctxt "header"
 msgid "Switch theme"
 msgstr "テーマを切り替え"
 
+msgctxt "sidebar section"
+msgid "Switch to Orchestrator"
+msgstr "Orchestrator に移行する"
+
 msgctxt "table of contents"
 msgid "Table of contents"
 msgstr "目次"
-
-msgctxt "sidebar section"
-msgid "Terminals"
-msgstr "ターミナル"
 
 msgid "The page you are looking for might have been removed, had its name changed, or is temporarily unavailable."
 msgstr "お探しのページは削除されたか、名前が変更されたか、一時的に利用できない可能性があります。"
@@ -220,10 +224,6 @@ msgstr "このページはまだ翻訳されていないため、英語で表示
 msgctxt "mobile menu"
 msgid "Toggle menu"
 msgstr "メニューを切り替え"
-
-msgctxt "sidebar section"
-msgid "Trackers"
-msgstr "トラッカー"
 
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
@@ -237,5 +237,5 @@ msgid "View on GitHub"
 msgstr "GitHub で見る"
 
 msgctxt "sidebar section"
-msgid "Workspaces"
-msgstr "ワークスペース"
+msgid "Work with agents"
+msgstr "エージェントと作業する"

@@ -1,30 +1,35 @@
 ---
 title: OpenCode
-description: Built-in Terminal UI and native ACP Chat support for the user's OpenCode installation.
+description: Use OpenCode 1 or 2 in chat or in its own terminal.
 ---
 
-Orchestrator resolves your local `opencode` executable and reuses its authentication. The app lists one **OpenCode** agent, which runs the version you have installed. If both versions are installed, new sessions run OpenCode 2, also when a saved choice names OpenCode 1, and existing OpenCode 1 sessions stay on OpenCode 1. If neither is installed, **Install** gives you OpenCode 2.
+## Set up
 
-In the CLI, `opencode` is OpenCode 1 and `opencode-v2` is OpenCode 2. If you start a session or a review with a version that is not installed, Orchestrator uses the installed one. Each version keeps its own history. If only OpenCode 2 is installed when you open an OpenCode 1 session, Orchestrator copies its history over and the session continues on OpenCode 2 from then on. Your OpenCode 1 data is not changed.
+Open **Settings → Agents → OpenCode**, then choose **Install** and **Login**. Your OpenCode configuration and providers work as usual.
+
+## Start a session
+
+Choose OpenCode in **New task**, or:
 
 ```bash
-ao agent ls --refresh
-ao spawn --project my-app --name opencode-task --agent opencode --mode chat
+ao spawn --project my-app --name "Fix login" --agent opencode
 ```
 
-Use OpenCode in its Terminal UI or in structured Chat through OpenCode's Agent Client Protocol (ACP) interface. Orchestrator keeps Chat history and the provider conversation ID so a session can continue across restarts.
+It can also review pull requests.
 
-Orchestrator's permission choices map to OpenCode's rules:
+## OpenCode 1 and 2
 
-| Orchestrator mode | What it allows | Explicit denies |
+The app shows one OpenCode and uses the version you have. With both installed, new sessions use version 2 and older sessions stay on version 1.
+
+If only version 2 is left when you open an older session, its history is copied over and it continues on version 2. Your version 1 data isn't changed.
+
+In the CLI, `opencode` is version 1 and `opencode-v2` is version 2.
+
+## Permissions
+
+| Mode | What happens | Your `deny` rules |
 | --- | --- | --- |
-| Default approvals | Adds no rules. OpenCode uses your configuration. | Remain in force. |
-| Accept edits | Allows file edits; other actions follow your OpenCode configuration. | Remain in force. |
-| Auto-approve | Approves tool actions that are not explicitly denied, including out-of-worktree actions and repeat-loop checks. | Remain in force. |
-| Bypass permissions | Uses OpenCode's full-access `permission: "allow"` setting. | Do not block actions in this mode, including OpenCode's default `.env` deny. |
-
-Orchestrator leaves your rules in place for Default, Accept edits, and Auto-approve. In Terminal UI, Auto uses OpenCode's `--auto` flag. In Chat, Orchestrator answers permission requests as that flag would. A denied tool does not raise a request, so Auto leaves it denied whether the rule is in your global config, repository, `.opencode` directory, or organization-managed settings.
-
-The Chat picker switches between Orchestrator's agents, so a change applies immediately in either direction, including back to a stricter mode.
-
-OpenCode is also a shipped reviewer harness. Reviewer configuration is independent from the worker harness; inspect project settings and `ao review --help` for the current review workflow.
+| **Use agent permissions** | OpenCode follows your configuration. | Apply |
+| **Accept edits** | File edits are allowed. The rest follows your configuration. | Apply |
+| **Auto** | Everything you haven't denied is allowed, even outside the session's folder. | Apply |
+| **Bypass permissions** | Everything is allowed, including reading `.env` files. | Ignored |

@@ -1,0 +1,52 @@
+---
+title: GitHub and GitLab
+description: Connect your Git host so agents can open pull requests and react to checks and reviews.
+---
+
+Orchestrator uses the sign-in you already have on your computer. You don't need to set up webhooks or an app.
+
+## GitHub
+
+```bash
+gh auth login
+```
+
+Use an account that can push to the repository and open pull requests. Check it with `gh auth status`.
+
+## GitLab
+
+Either sign in with the GitLab CLI, `glab auth login`, or set `AO_GITLAB_TOKEN` [in Orchestrator's environment](/configuration/environment). Merge requests, pipelines and reviews then work like they do for GitHub, though some review details differ.
+
+### Self-managed GitLab
+
+Set these two variables, then quit Orchestrator completely and open it again:
+
+```bash
+export AO_GITLAB_ALLOWED_HOSTS="gitlab.example.com"
+export AO_GITLAB_HOST_TOKENS="gitlab.example.com=YOUR_TOKEN"
+```
+
+Include the port if your server uses one, and leave out `https://`. You can skip the second line if one token works for all your hosts.
+
+## Working from a fork
+
+Pull requests usually live on the original repository, not on your fork. Tell Orchestrator which one that is:
+
+```bash
+ao project set-config my-app --canonical-repo-url https://github.com/acme/my-app
+```
+
+This changes where pull request numbers point. Agents still push to your fork.
+
+## How fresh is it?
+
+Orchestrator checks for changes every so often, so a new check or comment can take a moment to appear. If nothing shows up, run `gh auth status`, and make sure the pull request is [linked to the session](/pull-requests#connect-an-existing-pull-request).
+
+## Merge and resolve from a terminal
+
+```bash
+ao pr merge 42 --url https://github.com/acme/my-app/pull/42 --expected-head-sha <sha>
+ao pr resolve-comments 42
+```
+
+The merge goes through only if the pull request is still at the commit you name, so you can't merge something you haven't seen.

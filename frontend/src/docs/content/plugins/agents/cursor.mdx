@@ -1,15 +1,28 @@
 ---
 title: Cursor
-description: Built-in Terminal UI and native ACP Chat support for the Cursor Agent CLI.
+description: Use the Cursor Agent CLI in chat or in its own terminal.
 ---
 
-Orchestrator's Cursor adapter resolves the Cursor Agent CLI from your machine and checks its local readiness through the agent catalog.
+Orchestrator runs Cursor's command-line agent, not the Cursor editor.
+
+## Set up
+
+Open **Settings → Agents → Cursor**, then choose **Install** and **Login**.
+
+## Start a session
+
+Choose Cursor in **New task**, or:
 
 ```bash
-ao agent ls --refresh
-ao spawn --project my-app --name cursor-task --agent cursor --mode tui
+ao spawn --project my-app --name "Fix login" --agent cursor --prompt "Fix the login redirect"
 ```
 
-Cursor supports Terminal UI and Chat through `cursor-agent acp`. Use `--mode chat` to request Chat explicitly. In Chat (Unreleased), every permission mode launches `cursor-agent acp`: **Auto** and **Bypass permissions** approve each ACP permission request once, **Accept edits** approves only edit, delete, and move tool calls, and all four modes can be switched mid-chat without restarting. In Terminal UI, **Auto** and **Bypass permissions** use `--force` and `--yolo`. Chat availability alone does not imply that a running terminal session can hand off its history; follow the switch capability shown by the UI.
+It works in chat and terminal. You can't switch a session from one to the other, so choose before you start.
 
-Orchestrator records activity through the adapter's supported hooks and terminal signals. There is no Cursor npm plugin or `agent-orchestrator.yaml` block to install.
+## Permissions
+
+| Mode | In chat | In the terminal |
+| --- | --- | --- |
+| **Accept edits** | Approves file edits, deletes and moves. Asks for the rest. | Cursor's own prompts |
+| **Auto** | Approves every request. | Runs with `--force` |
+| **Bypass permissions** | Approves every request. | Runs with `--yolo` |

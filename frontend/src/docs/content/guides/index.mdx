@@ -1,38 +1,40 @@
 ---
 title: Guides
-description: Start in the desktop app with a repository or a saved terminal session.
+description: Short, practical walkthroughs. Pick the one that matches what you want to do.
 ---
 
 <div className="docs-guide-directory not-prose">
 
-<Cards>
-	<Card icon="bot" title="Set up your first project" description="Ask your agent to register a repository and start its orchestrator." href="/guides/agent-setup" />
-	<Card icon="terminal" title="Import a session" description="Continue a Claude Code or Codex chat with its saved history." href="/guides/import-sessions" />
-</Cards>
+## Work with agents
 
-## Projects and agents
+<Card title="Write good tasks" description="What to put in a prompt, with examples." href="/guides/good-tasks" />
+<Card title="Run tasks in parallel" description="Several agents, no conflicts." href="/guides/parallel-issues" />
+<Card title="Choose agents by role" description="One agent to plan, another to build." href="/guides/per-role-agents" />
+<Card title="Work across repositories" description="Several projects, or one task that spans repos." href="/guides/multi-project" />
+<Card title="Schedule recurring work" description="Daily checks, triage, and runs started by a webhook." href="/guides/automations" />
 
-<Card title="Move from Conductor" description="Bring over repositories, settings, and chats." href="/guides/migrate-from-conductor" />
-<Card title="Manage multiple projects" description="Group related repositories in a workspace." href="/guides/multi-project" />
-<Card title="Choose agents by role" description="Set defaults for workers and orchestrators." href="/guides/per-role-agents" />
+## Review and CI
 
-## Sessions and files
+<Card title="Fix CI and review feedback" description="Send failures and comments back to the agent." href="/guides/reactions" />
+<Card title="Review with a second agent" description="Catch problems before a person looks." href="/guides/review-loop" />
 
-<Card title="Run tasks in parallel" description="Give each issue its own worker and branch." href="/guides/parallel-issues" />
-<Card title="Fork a session" description="Try another approach from an earlier turn." href="/guides/session-forks" />
-<Card title="Open a side chat" description="Ask a question without interrupting the worker." href="/guides/side-chats" />
-<Card title="Find artifacts" description="Open, restore, or share files from a session." href="/guides/artifacts" />
+## Conversations and files
 
-## CI and code review
+<Card title="Ask a side question" description="Without interrupting the agent." href="/guides/side-chats" />
+<Card title="Fork a session" description="Try another direction from an earlier turn." href="/guides/session-forks" />
+<Card title="Create and share artifacts" description="Reports, pages and other files." href="/guides/artifacts" />
 
-<Card title="Trace a failed CI check" description="See which logs reach the worker on your PR." href="/guides/ci-recovery" />
-<Card title="Request a code review" description="Run a reviewer agent on a worker’s PR." href="/guides/review-loop" />
-<Card title="Control automatic fixes" description="Enable CI and review fixes separately." href="/guides/reactions" />
+## Phone, servers and Cloud
 
-## Cloud and mobile
+<Card title="Connect your phone" description="Check on agents from anywhere." href="/configuration/remote-access" />
+<Card title="Use your other computers" description="Open one machine's sessions from another." href="/guides/remote-machines" />
+<Card title="Run on a server" description="Keep agents going on a VM." href="/guides/server" />
+<Card title="Orchestrator Cloud" description="Run agents in hosted workspaces." href="/guides/cloud" />
+<Card title="Bring your own compute" description="Cloud sessions in your provider account." href="/guides/byo-compute" />
 
-<Card title="Start a Cloud session" description="Run a remote worker if you have Cloud access." href="/guides/cloud" />
-<Card title="Bring your own compute" description="Use your provider account for Cloud sessions." href="/guides/byo-compute" />
-<Card title="Connect Mobile" description="Reach your desktop sessions from your phone." href="/configuration/remote-access" />
+## Switch to Orchestrator
+
+<Card title="Import your chats" description="Continue sessions you started in a terminal." href="/guides/import-sessions" />
+<Card title="Move from Conductor" description="Bring repositories, settings and chats." href="/guides/migrate-from-conductor" />
 
 </div>

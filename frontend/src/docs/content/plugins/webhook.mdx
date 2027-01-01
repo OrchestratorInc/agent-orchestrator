@@ -1,0 +1,67 @@
+---
+title: Webhook
+description: Send Orchestrator's events to another service.
+---
+
+Orchestrator can send each notification to a web address you choose. Use it to post to Slack, Discord or your own tools.
+
+## Set it up
+
+There's no screen for this yet. Run it in a terminal on the computer where Orchestrator runs:
+
+```bash
+curl -X PUT http://127.0.0.1:3001/api/v1/webhook \
+  -H 'Content-Type: application/json' \
+  -d '{"url": "https://example.com/hooks/orchestrator", "key": "optional-secret"}'
+```
+
+Send a test event:
+
+```bash
+curl -X POST http://127.0.0.1:3001/api/v1/webhook/test
+```
+
+Remove it:
+
+```bash
+curl -X DELETE http://127.0.0.1:3001/api/v1/webhook
+```
+
+If you changed the port, `ao status` shows it. The address has to use `https://`, unless it's on the same computer.
+
+## What you receive
+
+One JSON object for each event. Empty fields are left out.
+
+```json
+{
+  "id": "…",
+  "type": "ready_to_merge",
+  "title": "…",
+  "body": "…",
+  "sessionId": "my-app-12",
+  "projectId": "my-app",
+  "prUrl": "https://github.com/acme/my-app/pull/42",
+  "hostId": "…",
+  "createdAt": "…"
+}
+```
+
+If you set a `key`, it arrives as `Authorization: Bearer <key>`.
+
+| `type` | When |
+| --- | --- |
+| `needs_input` | An agent needs you. |
+| `ready_to_merge`, `pr_merged`, `pr_closed_unmerged` | A pull request changed. |
+| `review_completed`, `review_changes_requested` | A review finished. |
+| `turn_finished` | An agent finished a turn. |
+| `agent_finished`, `agent_failed`, `agent_stopped` | An agent ended. |
+| `orchestrator_message` | An Orchestrator V2 orchestrator wrote to you. |
+
+Slack and Discord expect their own format, so send events through a small service that converts them.
+
+## If delivery fails
+
+Orchestrator tries again after 2, 10 and 30 seconds when your server is unreachable, busy (429) or has an error (5xx). After that, the event is dropped. Don't rely on it as a complete record.
+
+Nothing is sent while [Local only](/configuration/privacy#local-only) is on.

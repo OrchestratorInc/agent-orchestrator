@@ -1,0 +1,59 @@
+---
+title: How it works
+description: Projects, sessions, workers and orchestrators in plain words.
+---
+
+Orchestrator runs coding agents for you. It gives each one its own space, keeps track of its pull request, and tells you when it needs you. The agents themselves are the ones you already use, such as Claude Code or Codex.
+
+<Diagram label="A task becomes a session with its own branch, then a pull request that you merge" caption="Failed checks and review comments go back to the same agent.">
+	<DiagramColumn title="You">
+		<DiagramNode icon="chat" title="Describe a task" />
+	</DiagramColumn>
+	<DiagramColumn title="Session">
+		<DiagramNode icon="bot" title="Your agent" detail="Own branch and folder" primary />
+	</DiagramColumn>
+	<DiagramColumn title="GitHub or GitLab">
+		<DiagramNode icon="pull-request" title="Pull request" parts={["Checks", "Reviews"]} />
+	</DiagramColumn>
+</Diagram>
+
+## Projects
+
+A project is usually one Git repository. It holds your settings, such as which agent to use and how to install dependencies. You can also [group several repositories](/guides/multi-project) or work without a repository at all.
+
+## Sessions
+
+A session is one agent working on one thing. It keeps the conversation, the files and the pull request together. Close the window and come back later; the session is still there.
+
+## Who does what
+
+| Role | What it does |
+| --- | --- |
+| **Worker** | Does one task. **New task** starts one. |
+| **Orchestrator** | Plans bigger jobs, starts workers, and keeps them on track. Each project can have one. |
+| **Reviewer** | Reads a worker's pull request and comments on it. |
+
+Start with workers. Use the project's orchestrator when a job is too big for one pull request, or when you don't want to split it up yourself. You can [pick a different agent for each role](/guides/per-role-agents).
+
+## Separate branches and folders
+
+Each worker gets its own branch and its own copy of the files, called a [worktree](/configuration/worktrees). Ten agents can edit the same file at once without getting in each other's way, and your own checkout stays untouched.
+
+Archiving a session removes its copy, unless it has uncommitted changes. The branch and pull request stay.
+
+## Chat or terminal
+
+You can see an agent's work as a **Chat** or in its own **terminal**. It's the same session either way, and many agents can [switch between the two](/chat-and-terminal#switch-interfaces).
+
+## Where it runs
+
+Everything runs on your computer and is stored in `~/.ao`. Your agents talk to their own providers as they always do. If you want agents to run somewhere else, use [a server](/guides/server) or [Orchestrator Cloud](/guides/cloud).
+
+## Other words you may see
+
+| Word | Meaning |
+| --- | --- |
+| Harness | A coding agent, such as Codex. Used in the CLI and settings files. |
+| Daemon | The background program that runs your sessions. The app starts it for you. |
+| TUI | The terminal view of an agent. |
+| Claim | Connect an existing pull request to a session, so its feedback goes to that agent. |

@@ -1,239 +1,127 @@
 ---
 title: インストール
-description: Orchestrator のデスクトップアプリをダウンロードし、使っているコーディングツールと接続します。
-translatedFrom: 282b3a04bf68
+description: デスクトップアプリ、またはサーバー用の ao コマンドだけをインストールします。
+translatedFrom: 61776d0ce4e4
 ---
 
-最新の安定版デスクトップビルドは、[Orchestrator の公式ダウンロードページ](https://orchestrator.inc/download/)から入手してください。ナイトリービルドとモバイルアプリもこのページにあります。デスクトップのパッケージを直接入手したい場合は、以下から選んでください。
+ほとんどの方にはデスクトップアプリをおすすめします。必要なものがすべて含まれ、自動で更新されます。
+
+<span id="install-the-desktop-app" />
+
+## デスクトップアプリをインストールする
 
 <InstallDownloads />
 
-スマートフォンには、[iPhone・iPad 用の Orchestrator Mobile](https://apps.apple.com/app/ao-mobile/id6792552173) または [Android 用の Orchestrator Mobile](https://play.google.com/store/apps/details?id=aoagents.dev) をインストールします。その後、デスクトップアプリの [Connect Mobile](/configuration/remote-access) でペアリングします。
+パッケージマネージャーも使えます。
 
-正式なインストール方法はデスクトップアプリです。デスクトップアプリはローカルのデーモンを管理し、グローバルな `ao` コマンドを必要とせず、起動後と実行中に更新を確認します。
+```bash title="macOS（Homebrew）"
+brew install --cask agent-orchestrator
+```
+
+```powershell title="Windows（winget）"
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+ナイトリービルドは[ダウンロードページ](https://orchestrator.inc/download/)にあります。
+
+<span id="what-you-also-need" />
+
+## ほかに必要なもの
+
+| | 理由 |
+| --- | --- |
+| **Git** 2.25 以降 | タスクごとに専用のブランチとフォルダーを作ります。 |
+| **コーディングエージェント** | 実際の作業をします。**Settings → Agents** からインストールしてサインインします。[すべてのエージェント](/plugins/agents)を参照してください。 |
+| **GitHub CLI**（`gh`） | プルリクエストの作成と CI の確認に使います。`gh auth login` を一度実行します。GitLab の場合は [GitHub と GitLab](/plugins/scm) を参照してください。 |
+
+準備ができたら、[クイックスタート](/quickstart)に進みます。
 
 <span id="install-the-cli-only" />
+
 ## CLI だけをインストールする
 
-コーディングエージェントやサーバー向けに、macOS、Linux、Windows（arm64 / x64）では、デスクトップアプリなしで `ao` とそのデーモンだけをインストールできます。インストーラーは最新リリースのホストパッケージ（macOS と Linux は約 110 MB）をダウンロードし、SHA-256 を確認して `~/.ao/host` に置き、`ao` のランチャー（macOS と Linux は `~/.local/bin/ao`、Windows は `%USERPROFILE%\.local\bin\ao.cmd`）を書き込みます。`sudo` も管理者権限も不要です。
-
-macOS と Linux では:
+サーバーなど、アプリを入れたくない場所で使います。macOS と、glibc を使う Linux（Ubuntu 22.04、Debian 12 以降）で動きます。
 
 ```bash
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
 
-Windows では、PowerShell で:
-
-```powershell
-irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex
-```
-
-Windows のインストーラーは `ao.cmd` を置いたフォルダーをユーザーの `PATH` に追加し、新しいターミナルを開くよう案内します。追加しない場合は `-NoPath` を指定します。
-
-続けてリポジトリで `ao setup` を実行します。`ao update` で更新できます。デーモンが実行中の場合は、更新後に `ao stop`、続けて `ao serve` を実行して再起動してください。サービスをインストールしている場合は、`ao serve` の代わりに `ao service install` を実行します。オプションは[英語版](https://docs.orchestrator.inc/installation#install-the-cli-only)を参照してください。
-
-デスクトップアプリは後から追加できます。同じ `~/.ao` を使うので、プロジェクトとセッションは引き継がれます。ターミナルでは、ここでインストールした CLI が引き続き動きます。この CLI はアプリと一緒には更新されず、新しいアプリがアップグレードしたデータを古い `ao` で開くことはできません。アプリのインストールや更新の後に `ao update` を実行するか、設定の **一般** に別の `ao` が動いていると表示されたら **このアプリの ao を使う** を選びます。
-
-<span id="optional-macos-install-with-homebrew" />
-<span id="install-with-a-package-manager" />
-## パッケージマネージャーでインストールする
-
-推奨するインストール方法は、上のデスクトップ版のダウンロードです。同じデスクトップアプリを、パッケージマネージャーでインストールすることもできます。
-
-macOS では、公式の Homebrew cask を使います。アプリをインストールし、`ao` コマンドを Homebrew の `bin` フォルダーにリンクするので、`ao` が `PATH` から使えるようになります。
+`sudo` は不要です。インストーラーが `PATH` に追加する行を表示した場合は追加し、リポジトリで次を実行します。
 
 ```bash
-brew install --cask agent-orchestrator
+ao setup
 ```
 
-Windows では winget を使います。
-
-```powershell
-winget install --id OrchestratorInc.AgentOrchestrator -e
-```
-
-デスクトップアプリは通常、自動で更新されます。パッケージマネージャーで管理しているインストールを更新するには、同じ方法でアップグレードします。
-
-```bash
-brew upgrade --cask agent-orchestrator
-```
-
-```powershell
-winget upgrade --id OrchestratorInc.AgentOrchestrator -e
-```
-
-以前の `agentwrapper/tap` からインストールした場合は、`ao` をリンクする公式の cask に切り替えてください。
-
-```bash
-brew uninstall --cask agentwrapper/tap/agent-orchestrator
-brew install --cask agent-orchestrator
-```
+サーバーで動かし続け、ほかのデバイスから使う方法は[サーバーで動かす](/guides/server)を参照してください。Windows では、`ao` を含むデスクトップアプリを使ってください。
 
 <span id="where-ao-is" />
 <span id="where-the-ao-command-is" />
-## `ao` コマンドの場所
+<span id="use-ao-from-your-terminal" />
 
-デスクトップアプリには `ao` CLI が同梱されています。通常のデスクトップでの利用には必要ありませんが、スクリプトやコーディングエージェントが Orchestrator を操作するときに使います。
+## ターミナルから `ao` を使う
 
-| インストール方法 | `ao` の場所 |
-| --- | --- |
-| Homebrew cask（macOS） | アプリバンドルからリンクされ、`ao` として `PATH` から使えます |
-| ディスクイメージまたは zip（macOS） | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` |
-| Windows のインストーラーまたは winget | アプリのインストールフォルダー内の `resources\daemon\ao.exe` |
-| Linux の `.deb` または `.rpm` | アプリのインストールフォルダー内の `resources/daemon/ao` |
-| CLI インストーラー（macOS、Linux） | `~/.local/bin/ao`（または `$AO_INSTALL_BIN_DIR/ao`）。`~/.ao/host/current/resources/daemon/ao` を実行します。その場所に別のプログラムの `ao` がある場合は変更されないため、インストーラーが表示するフルパスを使ってください |
+デスクトップアプリには `ao` コマンドが含まれています。必要になるのは、スクリプトやターミナルで作業するときだけです。
 
-cask を使わない場合は、`ao` をフルパスで実行するか、シェルのプロファイルにエイリアスを追加します。エイリアスは対話シェルでのみ有効で、スクリプトからは見えません。スクリプトではフルパスか、リンクした `ao` を使ってください。
+- **Homebrew：** `ao` をすぐに使えます。
+- **そのほかの macOS と、Linux の `.deb`・`.rpm`：** **Settings → General** を開き、**ao command** の横の **Install** を選びます。新規インストールでは、多くの場合自動で設定されます。
+- **Windows と AppImage：** 下のフルパスで `ao` を実行します。
 
-```bash
-alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
-```
-
-cask を使わずに、macOS または `.deb`・`.rpm` でインストールした Linux で短い `ao` の名前を使うには、**Settings → General** を開き、**ao command** の横の **Install** を選びます。新規インストールでは、`PATH` に `ao` がまだなく、`/usr/local/bin`、`/opt/homebrew/bin`（macOS）、`~/.local/bin`、`~/bin` のいずれかが `PATH` にあってパスワードなしで書き込める場合、初回起動時にこのリンクが自動で作成されます。これらのフォルダがどれも使えない場合、**Install** はリンクを `~/.local/bin` に置き、**Add to PATH** を表示します。これはシェルの起動ファイル（`.zshrc`、fish の `config.fish`、Linux では `.bashrc`）に 1 行追加します。[CLI を実行する](/cli#run-the-cli)を参照してください。AppImage のインストールではこの行は表示されません。
-
-`ao status` を実行して、動作することを確認します。プロジェクトやセッションを操作するコマンドには、実行中のデーモンが必要です。デスクトップアプリは開いている間デーモンを実行し、アプリがない場合は `ao serve` で起動します。コーディングエージェントから Orchestrator を操作するには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
-
-<span id="set-up-from-a-terminal-or-a-coding-agent" />
-## ターミナルやコーディングエージェントからセットアップする
-
-`ao` が動くようになったら、1 つのコマンドでリポジトリの準備が整い、もう 1 つのコマンドでタスクを渡せます。
-
-```bash
-ao setup --json
-ao task start "<brief>" --wait
-```
-
-`ao setup` はデーモンを起動（または再利用）し、コーディングエージェントと GitHub へのアクセスを確認して、現在のディレクトリを含むリポジトリを登録します。GitHub へのサインインなど、先に人が対応する必要がある場合は終了コード `10` で終わり、実行すべきコマンドを `next_actions` に一覧します。`ao task start --wait` は概要をプロジェクトのオーケストレーターに送り、タスクが実際に始まった時点で戻ります。進み具合は `ao task status <task-id>` または `ao task wait <task-id>` で確認します。[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
-
-<span id="prerequisites" />
-## 前提条件
-
-| ツール | 必要になる場面 | 理由 |
-| --- | --- | --- |
-| Git | リポジトリのプロジェクト | 分離されたワークツリーとブランチを作成・管理します。 |
-| GitHub CLI `gh` | GitHub のプロジェクト | 既存の認証を使って、リポジトリとプルリクエストを操作します。 |
-| 外部のコーディングエージェント（Orchestrator ではハーネスと呼びます） | インストール済みの CLI を使うエージェントセッション | Claude Code、Codex、Cursor、Aider、OpenCode など、対応しているツールをインストールします。最新の一覧とインターフェースの対応状況は[エージェント一覧](/plugins/agents)を参照してください。Unreal Agent は、macOS と Linux の Chat 用に Orchestrator に組み込まれています。 |
-
-Orchestrator は、コンピューターにすでにインストールされ、サインイン済みのコーディングエージェントを使います。**Settings → Agents** には、対応エージェントごとの準備状況が表示され、対応しているエージェントでは **Install** と **Login** を使えます。Unreal Agent は例外で、Chat 専用の組み込みエージェントです。対応プラットフォームと権限には独自の制限があります。[エージェント一覧](/plugins/agents)を参照してください。
-
-<span id="set-up-ao" />
-<span id="set-up-orchestrator" />
-## Orchestrator をセットアップする
-
-<Steps>
-<Step>
-
-<span id="install-and-open-the-desktop-app" />
-### デスクトップアプリをインストールして開く
-
-上からお使いのプラットフォーム用のダウンロードを選んでインストールし、**Orchestrator** を開きます。アプリはローカルの Go デーモンを自動で起動し、監視します。
-
-</Step>
-<Step>
-
-<span id="authenticate-github" />
-### GitHub で認証する
-
-GitHub のリポジトリを使う場合は、必要に応じて [GitHub CLI をインストール](https://cli.github.com/)し、サインインします。
-
-```bash
-gh auth login
-gh auth status
-```
-
-リポジトリを読み取れ、エージェントに任せるつもりのブランチ操作とプルリクエスト操作ができるアカウントを使ってください。
-
-GitLab の場合は、GitLab のトークンまたは `glab` でサインインします。[ソース管理のセットアップ](/plugins/scm)を参照してください。
-
-</Step>
-<Step>
-
-<span id="install-and-sign-in-to-an-agent" />
-
-<span id="install-and-sign-in-to-an-external-agent" />
-### 外部エージェントをインストールしてサインインする
-
-**Settings → Agents** を開き、使いたいエージェントを選びます。インストールされていない場合は **Install**（または **Open installation guide**）を選びます。サインインしていない場合は **Login** を選び、開いたサインインを完了してください。Settings にインストール済みかつサインイン済みと表示されれば準備完了です。すでに使っていてサインイン済みのエージェントは自動で検出されます。
-
-ターミナルを使う場合は、エージェント自身のコマンドでサインインします。たとえば `codex login` を実行するか、`claude` を起動して `/login` を使います。その後 `ao agent ls --refresh` を実行して、Orchestrator にもう一度確認させます。
-
-組み込みの Unreal Agent を使う場合は、この手順を飛ばし、対応する macOS または Linux で Chat セッションを作るときに選んでください。
-
-Chat に対応しているかどうかは、ハーネスとそのインストール済みバージョンによって異なります。[エージェントの機能一覧](/plugins/agents#chat-versus-terminal-ui)を参照してください。
-
-</Step>
-<Step>
-
-<span id="add-a-project" />
-### プロジェクトを追加する
-
-デスクトップアプリで **Add project** を選び、既存のローカル Git リポジトリを選択します。Orchestrator は、元のチェックアウトを移動せずにリポジトリを登録します。ワーカーセッションごとに、分離されたワークツリーが作られます。
-
-</Step>
-</Steps>
-
-リポジトリが不要な作業には、プロジェクトに属さないスタンドアロンのタスクを始めることもできます。任意の CLI では `ao spawn --standalone --agent codex --name notes --prompt "Draft release notes"` のように実行します。スタンドアロンのワーカーは PR を担当できず、Git やプロジェクトのフラグも使えません。
-
-<span id="legacy-npm-cli" />
-## 旧来の npm CLI
-
-<details className="ao-legacy-cli-details">
-<summary>
-	<span className="ao-legacy-cli-summary-copy">
-		<span className="ao-legacy-cli-summary-title">npm の CLI をすでにお使いですか？</span>
-		<span className="ao-legacy-cli-summary-note"><code>@aoagents/ao</code> は <code>0.10.3</code> で更新を終了しており、現在は推奨していません。</span>
-	</span>
-	<span className="ao-legacy-cli-summary-icon" aria-hidden="true" />
-</summary>
-
-<div className="ao-legacy-cli-details__content">
-
-`0.10.3` が npm の最後のリリースです。このパッケージは既存ユーザー向けの移行用として残っており、新しい機能は追加されません。このインストールから `ao start` を実行すると、デスクトップビルドを取得して開きます。このとき `PATH` に残る `ao` は `0.10.3` のままで、現在のアプリと一致しないため、[同梱の `ao`](#where-ao-is) を使ってください。
-
-すでにインストール済みの場合は、`ao start` を実行するとデスクトップビルドを取得して開きます。新しく使い始める場合は、デスクトップアプリを直接インストールしてください。
-
-</div>
-</details>
-
-<span id="where-ao-stores-data" />
-<span id="where-orchestrator-stores-data" />
-## Orchestrator のデータの保存場所
-
-Orchestrator のアプリケーションの状態は、既定ですべて `~/.ao` に保存されます。デーモンのデータベース、実行ファイル（run file）、管理対象のワークツリー、Electron のブラウザデータ、モバイルのペアリング設定も含まれます。高度な構成では、`AO_DATA_DIR` と `AO_RUN_FILE` でデーモンのパスを変更できます。
-
-<span id="common-installation-problems" />
-## インストール時によくある問題
+`ao status` で確認できます。
 
 <Accordions>
-	<Accordion title="使えるエージェントがない">
-		**Settings → Agents** を開き、エージェントを選んで **Install** または **Login** を使ってください。ターミナルからは、エージェント自身のログインコマンドでサインインしてから `ao agent ls --refresh` を実行します。新しくインストールしたエージェントがまだ表示されない場合は、Orchestrator を終了して開き直し、デーモンに更新後のシェルの `PATH` を読み込ませてください。Unreal Agent は、対応する macOS と Linux の Chat 用に Orchestrator に組み込まれています。CLI をインストールせずに、そのまま選んでください。
-	</Accordion>
-	<Accordion title="GitHub のデータが表示されない">
-		`gh auth status` を実行してください。有効なアカウントが、リポジトリとそのプルリクエストにアクセスできることを確認します。
-	</Accordion>
-	<Accordion title="macOS や Linux で Terminal UI が起動しない">
-		Orchestrator は各セッションを独自のネイティブターミナルホストで実行するため、追加のターミナルツールは不要です。セッションに表示されたエラーを確認し、`ao doctor` を実行して、エージェントが通常のターミナルで起動することを確かめてください。[ランタイム](/plugins/runtimes)を参照してください。
-	</Accordion>
-	<Accordion title="`ao` コマンドが見つからない">
-		デスクトップアプリにこのコマンドは必要ありません。アプリには `ao` が同梱されており、可能な場合は初回起動時に `PATH` にリンクされます。[`ao` コマンドの場所](#where-ao-is)を参照してください。公式の Homebrew cask を使うと必ずリンクされます。旧来の npm パッケージの古い `ao` が `PATH` で先に見つかる場合は、`ao doctor` が見つかった `ao` を報告します。
-	</Accordion>
-	<Accordion title="macOS で「開発元を検証できません」と表示される">
-		Finder で Orchestrator を右クリックして「開く」を選び、確認ダイアログでもう一度「開く」を選びます。それでも macOS がアプリをブロックする場合は、次の診断コマンドを実行し、Issue を作成するときに出力を添えてください。
-		```bash
-		sw_vers
-		codesign -dvvv "/Applications/Agent Orchestrator.app"
-		spctl -a -t exec -vvv --ignore-cache --no-cache "/Applications/Agent Orchestrator.app"
-		log show --last 10m --predicate 'subsystem == "com.apple.syspolicy"'
-		```
-	</Accordion>
+<Accordion title="ao のフルパス">
+
+| インストール方法 | パス |
+| --- | --- |
+| macOS アプリ | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` |
+| Windows アプリ | アプリのフォルダー内の `resources\daemon\ao.exe`（通常は `%LOCALAPPDATA%\Programs` の下） |
+| Linux アプリ | アプリのフォルダー内の `resources/daemon/ao` |
+| CLI のみ | `~/.local/bin/ao` |
+
+</Accordion>
+<Accordion title="古いバージョンの ao が動く">
+
+別の `ao` が `PATH` で先に見つかっています。多くは古い npm パッケージです。`npm uninstall -g @aoagents/ao` で削除するか、**Settings → General** で **Use this app's ao** を選びます。どの `ao` が使われているかは `ao doctor` で確認できます。
+
+</Accordion>
 </Accordions>
 
-<span id="next" />
-## 次のステップ
+<span id="update" />
 
-<Cards>
-	<Card title="クイックスタート" description="プロジェクトを作成し、最初のワーカーを実行します。" href="/quickstart" />
-	<Card title="プラットフォーム" description="プラットフォームごとのダウンロードとターミナルの動作を確認します。" href="/platforms" />
-	<Card title="トラブルシューティング" description="デスクトップ、デーモン、エージェントの問題を診断します。" href="/troubleshooting" />
-</Cards>
+## 更新する
+
+アプリは自動で更新されます。この動作を変えたり、リリース候補やナイトリービルドに切り替えたりするには、**Settings → Updates** を開きます。
+
+CLI だけをインストールした場合は、`ao update` を実行し、`ao stop` と `ao serve` で再起動します。
+
+<span id="problems-installing" />
+
+## インストールで困ったら
+
+<Accordions>
+<Accordion title="macOS で開発元を検証できないと表示される">
+
+macOS 15 以降では、**システム設定 → プライバシーとセキュリティ** を開き、**このまま開く** を選びます。それより前のバージョンでは、Finder でアプリを右クリックして **開く** を選び、もう一度 **開く** を選びます。
+
+それでも開けない場合は、次の出力を添えて [Issue を作成](https://github.com/OrchestratorInc/agent-orchestrator/issues)してください。
+
+```bash
+sw_vers
+codesign -dvvv "/Applications/Agent Orchestrator.app"
+spctl -a -t exec -vvv --ignore-cache --no-cache "/Applications/Agent Orchestrator.app"
+```
+
+</Accordion>
+<Accordion title="エージェントが準備完了にならない">
+
+**Settings → Agents** でエージェントを選び、**Install** または **Login** を使います。ターミナルでインストールしたばかりの場合は、Orchestrator を完全に終了して開き直してください。
+
+</Accordion>
+<Accordion title="プルリクエストやチェックが表示されない">
+
+`gh auth status` を実行し、サインイン中のアカウントでリポジトリを見られるか確認します。
+
+</Accordion>
+</Accordions>
+
+そのほかの対処法は[トラブルシューティング](/troubleshooting)にあります。削除する場合は[アンインストール](/uninstall)を参照してください。

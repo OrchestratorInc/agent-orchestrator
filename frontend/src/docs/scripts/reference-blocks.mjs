@@ -12,14 +12,15 @@ class DocsReferenceError extends Error {
   name = "DocsReferenceError";
 }
 
-/** @typedef {{ id: string, terminal: boolean, chat: boolean, reviewer: boolean }} HarnessRow */
+/** @typedef {{ id: string, name: string, terminal: boolean, chat: boolean, reviewer: boolean }} HarnessRow */
 
 /** @param {HarnessRow[]} rows */
 function validateRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) throw new DocsReferenceError("Docs references: no harness rows");
   for (const [i, row] of rows.entries()) {
-    if (!row || Object.keys(row).sort().join(",") !== "chat,id,reviewer,terminal" ||
+    if (!row || Object.keys(row).sort().join(",") !== "chat,id,name,reviewer,terminal" ||
         typeof row.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) ||
+        typeof row.name !== "string" || !/^[\p{L}\p{N}][\p{L}\p{N} .()-]*$/u.test(row.name) ||
         [row.terminal, row.chat, row.reviewer].some((value) => typeof value !== "boolean") ||
         (i > 0 && rows[i - 1].id >= row.id)) {
       throw new DocsReferenceError(`Docs references: invalid, duplicate or unsorted harness row ${i + 1}`);
@@ -63,7 +64,7 @@ export function remarkReferenceBlocks({ rows }) {
       table.children.push(...rows.map((row) => ({
         type: /** @type {const} */ ("tableRow"),
         children: [
-          { type: /** @type {const} */ ("tableCell"), children: [{ type: /** @type {const} */ ("inlineCode"), value: row.id }] },
+          { type: /** @type {const} */ ("tableCell"), children: [{ type: /** @type {const} */ ("text"), value: `${row.name} ` }, { type: /** @type {const} */ ("inlineCode"), value: row.id }] },
           ...[row.terminal, row.chat, row.reviewer].map((value) => ({
             type: /** @type {const} */ ("tableCell"),
             children: [{ type: /** @type {const} */ ("text"), value: value ? "Yes" : "No" }],
