@@ -114,7 +114,7 @@ function commentLines(target: FileAnnotationTarget, feedback: string): string[] 
 		target.lineKind ? `- Diff line type: ${target.lineKind}` : null,
 		target.lineText != null ? `- Code: ${compactText(target.lineText, MAX_LINE_TEXT_LENGTH) || "(blank line)"}` : null,
 		target.quote != null ? `- Selected text: ${compactText(target.quote, MAX_QUOTE_LENGTH)}` : null,
-		target.scope && (target.side === "old" || !WORKING_TREE_SCOPES.has(target.scope)) ? `- Comparison scope: ${compactText(target.scope, 40)}` : null,
+		target.scope && (target.side === "old" || (target.oldLine != null && target.newLine == null) || !WORKING_TREE_SCOPES.has(target.scope)) ? `- Comparison scope: ${compactText(target.scope, 40)}` : null,
 	].filter((line): line is string => line !== null);
 }
 
