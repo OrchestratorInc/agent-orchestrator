@@ -8150,6 +8150,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListSessionsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "500":
           content:
             application/json:
@@ -8349,6 +8351,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListProjectsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "500":
           content:
             application/json:
@@ -27339,6 +27343,8 @@ components:
           items:
             type: string
           type: array
+        customEndpoint:
+          type: boolean
         customModelEntry:
           enum:
           - none
@@ -34745,6 +34751,45 @@ components:
         enabled:
           type: boolean
       type: object
+    DomainObjectiveReview:
+      properties:
+        at:
+          format: date-time
+          type: string
+        from:
+          type: string
+        sentAt:
+          format: date-time
+          type: string
+        sentFrom:
+          type: string
+        told:
+          type: boolean
+      required:
+      - at
+      type: object
+    DomainObjectiveSetup:
+      properties:
+        objective:
+          type: string
+        prWatch:
+          type: boolean
+        routines:
+          items:
+            $ref: '#/components/schemas/OrchestratorRoutine'
+          type: array
+        routinesEnded:
+          type: boolean
+        rules:
+          type: string
+        template:
+          type: string
+        watchesEndedAt:
+          format: date-time
+          type: string
+      required:
+      - objective
+      type: object
     DomainRetentionConfig:
       properties:
         reportsDays:
@@ -37445,7 +37490,11 @@ components:
           type: string
         objective:
           type: string
+        objectiveReview:
+          $ref: '#/components/schemas/DomainObjectiveReview'
         objectiveRules:
+          type: string
+        objectiveRulesFor:
           type: string
         objectiveTemplate:
           type: string
@@ -37453,6 +37502,8 @@ components:
           type: boolean
         prWatchLimit:
           type: integer
+        previousSetup:
+          $ref: '#/components/schemas/DomainObjectiveSetup'
         setUp:
           type: boolean
         stoppedWork:
@@ -37474,6 +37525,8 @@ components:
           type: string
         objectiveRules:
           type: string
+        objectiveRulesStale:
+          type: boolean
         objectiveTemplate:
           type: string
         orchestratorId:
@@ -37481,6 +37534,8 @@ components:
         prWatch:
           type: boolean
         prWatchLimit:
+          deprecated: true
+          description: Deprecated and never set. Any number of PRs can be watched.
           type: integer
         setUp:
           type: boolean
@@ -41955,6 +42010,8 @@ components:
           - "null"
           - boolean
         prWatchLimit:
+          deprecated: true
+          description: Deprecated and ignored. Any number of PRs can be watched.
           type:
           - "null"
           - integer
