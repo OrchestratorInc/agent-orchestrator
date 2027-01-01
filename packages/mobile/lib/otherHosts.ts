@@ -169,6 +169,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 	// Settles once the refresh in flight has its board in; null when there is none to wait for.
 	let board: Promise<void> | null = null;
 	let settleBoard = () => {};
+	let lastUnreadRead = 0;
 	let tracker = previous?.linkTracker ?? EMPTY_LINK_TRACKER;
 	// When this machine stopped answering, or 0 while it answers. Tries are paced
 	// by how long it has been out (see recoveryDelayMs), so one that comes back
@@ -348,9 +349,10 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 			connected = true;
 			settleBoard();
 			if (stopped || runner.config !== c) return;
+			const unreadRead = ++lastUnreadRead;
 			try {
 				const page = await getNotifications(c, { status: "unread", limit: 1 });
-				if (!stopped && runner.config === c) update({ notificationsUnread: page.unreadCount });
+				if (!stopped && runner.config === c && unreadRead === lastUnreadRead) update({ notificationsUnread: page.unreadCount });
 			} catch {
 				// Older daemons may not serve notifications; the board remains usable.
 			}

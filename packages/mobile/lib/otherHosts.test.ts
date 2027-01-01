@@ -54,9 +54,10 @@ describe("another paired host's live runner", () => {
 		const board = { projects: [], sessions: [], orchestrators: [], orchestratorId: null, stats: {} };
 		const unread = { notifications: [], unreadCount: 0, nextCursor: undefined };
 		let answerUnread = (_page: typeof unread) => {};
+		const counts: number[] = [];
 		vi.mocked(getSessions).mockResolvedValue(board);
 		vi.mocked(getNotifications).mockResolvedValue(unread).mockReturnValueOnce(new Promise((resolve) => { answerUnread = resolve; }));
-		const runner = startVerifiedOtherHost(host, { ...emptyHostSnapshot(host), config, connection: "open" }, () => {})!;
+		const runner = startVerifiedOtherHost(host, { ...emptyHostSnapshot(host), config, connection: "open" }, (patch) => { if (patch.notificationsUnread !== undefined) counts.push(patch.notificationsUnread); })!;
 		try {
 			void runner.refresh();
 			await vi.advanceTimersByTimeAsync(0);
@@ -64,7 +65,9 @@ describe("another paired host's live runner", () => {
 			await runner.pull();
 			expect(getSessions).toHaveBeenCalledTimes(2);
 			await vi.advanceTimersByTimeAsync(0);
-			answerUnread(unread);
+			answerUnread({ ...unread, unreadCount: 7 });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(counts).toEqual([0]);
 			await vi.advanceTimersByTimeAsync(8_000);
 			expect(getSessions).toHaveBeenCalledTimes(3);
 			await vi.advanceTimersByTimeAsync(8_000);

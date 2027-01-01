@@ -114,6 +114,7 @@ function NotificationsContent() {
 	const hostsRef = useRef(hostStates);
 	hostsRef.current = hostStates;
 	const loadGeneration = useRef(0);
+	const pullTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const loadingMoreRef = useRef(false);
 	const loadedOnceRef = useRef(false);
 	const [loading, setLoading] = useState(true);
@@ -188,7 +189,8 @@ function NotificationsContent() {
 				setReloading(mode === "reload");
 			}
 			if (mode === "refresh") {
-				setTimeout(() => { if (generation === loadGeneration.current) setRefreshing(false); }, PULL_HOLD_MS);
+				clearTimeout(pullTimer.current);
+				pullTimer.current = setTimeout(() => setRefreshing(false), PULL_HOLD_MS);
 			}
 			if (mode === "more") {
 				loadingMoreRef.current = true;
