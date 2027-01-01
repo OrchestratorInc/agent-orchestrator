@@ -3523,6 +3523,7 @@ export function CloudSessionChatSurface({
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
 			historyPending={historyPending}
+			historyUnknown={eventsQuery.data === undefined}
 			hasOlder={history?.hasOlder && !sinceMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}

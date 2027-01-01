@@ -63,6 +63,8 @@ export const SERVICE_KEYS_FEATURE = "service-keys";
 /** The control plane keeps write-only secrets for Cloud sessions (AO_CLOUD_SECRETS). */
 export const SECRETS_FEATURE = "secrets";
 export const SECRET_FILES_FEATURE = "secret-files";
+/** Offering feature of a control plane where people connect Slack and give their Cloud orchestrators Slack bots. */
+export const SLACK_FEATURE = "slack";
 export const COMMAND_RUNS_FEATURE = "session.commandRuns";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
