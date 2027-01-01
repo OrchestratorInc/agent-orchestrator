@@ -1,8 +1,9 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview, type SessionTitleOf } from "../lib/bot-message-preview";
 import { botLastMessageQueryKey, botRowsFollowEvents, heldBotChat, heldCloudBotChat } from "../lib/bot-last-message-live";
+import { botRowWork } from "../lib/bot-row-work";
 import { CLOUD_CHAT_NEWEST, cloudChatHistoryPartial } from "../lib/cloud-chat-history";
-import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, missesPrompts } from "../lib/cloud-message-preview";
+import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, cloudPreviewPage, missesPrompts } from "../lib/cloud-message-preview";
 import type { CloudCpOrganization, CloudCpSession } from "../lib/cloud-cp/types";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { WorkspaceSummary } from "../types/workspace";
@@ -50,7 +51,8 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 	const titleOf = sessionTitleOf(queryClient, hostId);
 	let messages = shownChatMessages(page, hideWakes);
 	let preview = latestBotMessagePreview(messages, titleOf);
-	if (!preview && held?.hasMoreBefore && kept?.text) return kept;
+	const work = botRowWork(page, hideWakes);
+	if (!preview && held?.hasMoreBefore && kept?.text) return { ...kept, work };
 	if (!preview && hideWakes && page.hasMoreBefore) {
 		// Hidden wakes filled the tail: the last reply the chat shows is further back.
 		const older = await conversationPage(homeSessionId, hostId, { limit: HIDDEN_WAKE_LOOKBACK, beforeSequence: page.oldestSequence }, signal);
@@ -65,7 +67,7 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 	}
 	const times = assistantMessageTimes(messages);
 	// In V2, no reply on a page with older history says nothing: the session's own unread mark stands.
-	return { ...preview, ...(times.length > 0 || !page.hasMoreBefore || !hideWakes ? { assistantMessageTimes: times } : {}), truncated: page.hasMoreBefore };
+	return { ...preview, ...(times.length > 0 || !page.hasMoreBefore || !hideWakes ? { assistantMessageTimes: times } : {}), truncated: page.hasMoreBefore, work };
 }
 
 /**
@@ -109,7 +111,7 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 					if (!cloudV2 || !truncated || !missesPrompts(events)) {
 						const messages = cloudPreviewMessages(events, cloudV2);
 						const preview = latestBotMessagePreview(messages, titleOf);
-						if (preview) return { ...preview, assistantMessageTimes: assistantMessageTimes(messages), truncated };
+						if (preview) return { ...preview, assistantMessageTimes: assistantMessageTimes(messages), truncated, work: botRowWork(cloudPreviewPage(events, cloudV2), cloudV2) };
 					}
 				}
 				const tail = await cloud.listChatEvents(cloudOrgId, homeSessionId as string, { before: CLOUD_CHAT_NEWEST, limit: CLOUD_LAST_MESSAGE_TAIL, types: CLOUD_PREVIEW_EVENT_TYPES }, { signal });
@@ -125,7 +127,7 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 					}
 					const messages = cloudPreviewMessages(events, cloudV2);
 					const preview = latestBotMessagePreview(messages, titleOf);
-					if (preview) return { ...preview, assistantMessageTimes: assistantMessageTimes(messages), truncated: tail.hasOlder };
+					if (preview) return { ...preview, assistantMessageTimes: assistantMessageTimes(messages), truncated: tail.hasOlder, work: botRowWork(cloudPreviewPage(events, cloudV2), cloudV2) };
 				}
 				// Nothing to show there: whether someone wrote to it at all, which is
 				// what its page asks (a new orchestrator opens on its setup). An older
