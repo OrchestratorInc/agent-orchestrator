@@ -106,8 +106,9 @@ type Coordinator struct {
 
 // DueEvent is a scheduled wake, such as a follow-up timer, that is due and goes out with the next message.
 type DueEvent struct {
-	Key  string
-	Text string
+	Fallback string
+	Key      string
+	Text     string
 	// Why says in one line why this event woke the orchestrator.
 	Why string
 	// Commit runs once the event's message is accepted into turnID.

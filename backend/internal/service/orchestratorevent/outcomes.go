@@ -435,6 +435,9 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 	}
 	for _, e := range in.Events {
 		wake.EventIDs = append(wake.EventIDs, e.Key)
+		if e.Fallback != "" && !slices.Contains(wake.Facts, e.Fallback) {
+			wake.Facts = append(wake.Facts, e.Fallback)
+		}
 	}
 	if wake.TriggerRef == "" && len(wake.ReportIDs) > 0 {
 		wake.TriggerRef = wake.ReportIDs[0]
@@ -1311,9 +1314,11 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 		began := w.TurnID
 		reason := "final reply"
 		if !answered {
-			// The orchestrator never got to decide, so a worker that needs the user is told as plain facts.
 			reply, reason = strings.Join(w.Facts, " "), "turn gave no answer"
-			w.NeedsUser = true
+			if reply == "" && len(w.RoutineResults) > 0 {
+				reply = "…"
+			}
+			w.NeedsUser = len(w.Facts) > 0
 		} else if err := o.readUser(ctx, &w); err != nil {
 			o.reopen(taken)
 			errs = append(errs, err)

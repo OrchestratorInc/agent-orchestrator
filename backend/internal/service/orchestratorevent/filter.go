@@ -98,6 +98,7 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		_ = json.Unmarshal(event.Payload, &p)
 		names := make([]string, len(p.Routines))
 		for i, r := range p.Routines {
+			t.Facts = append(t.Facts, "Routine "+r.Name+" is due: "+r.Instruction)
 			names[i] = "'" + r.Name + "'"
 			t.Routines = append(t.Routines, r.Name)
 		}
@@ -112,10 +113,17 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		} else {
 			t.Why = "Routine run " + p.Name + " is waiting for an approval or an answer."
 		}
+		t.Facts = append(t.Facts, t.Why)
 	case domain.OrchestratorEventUnpaused:
 		var p domain.UnpausedPayload
 		_ = json.Unmarshal(event.Payload, &p)
 		t.Kind, t.Why = domain.WakeTriggerUnpause, "You were unpaused; this is what was held."
+		for _, fu := range p.FollowUps {
+			t.Facts = append(t.Facts, "Reminder: "+fu.Instruction)
+		}
+		for _, r := range p.Routines {
+			t.Facts = append(t.Facts, "Routine "+r.Name+" is due: "+r.Instruction)
+		}
 		for _, r := range p.Reports {
 			switch r.State {
 			case domain.ReportNeedsInput:
@@ -185,7 +193,7 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
 		}
 		id, stays := fu.ID, fu.ForPR() && !fu.EndsPRWatch()
-		out = append(out, reportsvc.DueEvent{Key: fu.FiringKey(), Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+		out = append(out, reportsvc.DueEvent{Key: fu.FiringKey(), Text: text, Why: why, Fallback: "Reminder: " + fu.Instruction, Commit: func(ctx context.Context, turnID string) error {
 			firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 			var err error
 			if stays {
@@ -232,7 +240,7 @@ func (f *Filter) userDueEvent(fu domain.OrchestratorFollowUp, at time.Time) repo
 	}
 	id, rearm := fu.ID, fu.FireMode == domain.FollowUpUnlessEventBy
 	interval := UserFollowUpInterval(fu)
-	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, Fallback: "Reminder: " + fu.Instruction, Commit: func(ctx context.Context, turnID string) error {
 		now := f.now().UTC()
 		firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 		var err error
