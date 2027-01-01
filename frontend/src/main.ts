@@ -1926,15 +1926,14 @@ async function createWindowInternal(): Promise<void> {
 		artifactZoomEngaged = false;
 		artifactEscapeArmed = false;
 	});
-	shellWebContents.on("did-start-loading", () => {
+	// Main frame only: did-start-loading also fires when an artifact's iframe
+	// loads, which would empty the tray menu and disarm Escape and the shortcuts.
+	shellWebContents.on("did-navigate", () => {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
-		trayLifecycle.clear();
-	});
-	// Main frame only: did-start-loading also fires when an artifact's iframe
-	// loads, which would disarm Escape while its viewer or preview is open.
-	shellWebContents.on("did-navigate", () => {
+		// Not trayLifecycle.clear(): a tray click waiting for this page must survive.
+		trayController?.clear();
 		artifactEscapeArmed = false;
 		chatDraftFlushGate.abort();
 	});

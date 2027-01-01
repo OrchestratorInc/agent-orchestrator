@@ -1103,7 +1103,7 @@ function Composer({
 	// even on a model with no levels.
 	const effortToggles = effortGaugeToggles(effortFast, effortUltracode);
 	// Fast mode is the effort slider's bolt wherever offered, so the wheels leave it out.
-	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, fastOnEffort: Boolean(effortFast) });
+	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, expanded, fastOnEffort: Boolean(effortFast) });
 	const modelSlider = modelWheel.slider;
 	useEffect(() => {
 		if (!chatFocused) modelSlider.setOpen(false);
