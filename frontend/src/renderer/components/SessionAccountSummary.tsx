@@ -363,6 +363,19 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 	</section>;
 }
 
+// React Query shares an unchanged binding object but replaces it on A-B-A, even without boundAt.
+const bindingRevisions = new WeakMap<object, number>();
+let nextBindingRevision = 0;
+
+function bindingRevision(binding: object) {
+	let revision = bindingRevisions.get(binding);
+	if (revision === undefined) {
+		revision = ++nextBindingRevision;
+		bindingRevisions.set(binding, revision);
+	}
+	return revision;
+}
+
 /** useSessionAccountSwitch for a Cloud session: its creator's Cloud accounts for
  * its agent, and the move to another through the control plane. It answers in
  * the same shape, so the composer's account chip and the inspector's row show
@@ -439,7 +452,8 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const agentMismatch = readBinding && current.isSuccess && current.data.agent !== session.provider;
 	const boundAt = bindingId ? current.data?.boundAt : undefined;
 	const accountsPending = readBinding && (accounts.isPending || accounts.fetchStatus !== "idle");
-	return { shown, loading, ownerLoading, bindingPending, bindingId, bound, boundAt, accountsPending, agentMismatch, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
+	const bindingVersion = bindingId && current.data ? boundAt || bindingRevision(current.data) : undefined;
+	return { shown, loading, ownerLoading, bindingPending, bindingId, bound, boundAt, bindingVersion, accountsPending, agentMismatch, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {
