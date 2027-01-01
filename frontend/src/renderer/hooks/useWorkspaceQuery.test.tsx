@@ -1120,6 +1120,18 @@ describe("useWorkspaceScope parent orchestrator", () => {
 		await waitFor(() => expect(result.current.data?.parent?.project).toMatchObject({ id: "cloud-1", identity: { name: "Nova" } }));
 	});
 
+	it("finds the parent of the viewed Cloud worker, not of a local one with the same ID", async () => {
+		cloudState.ready = true;
+		cloudState.org = { id: "org-1" };
+		respondWith({ projects: { data: { projects: daemonLists.projects } }, sessions: { data: { sessions: daemonLists.sessions } } });
+		listProjectsMock.mockResolvedValue({ items: [cloudProject] });
+		listSessionsMock.mockResolvedValue({ items: [{ ...cloudWorker, id: "worker" }, cloudHome] });
+		const viewed = { id: "worker", workspaceId: "cloud-1", kind: "worker", parentSessionId: "cloud-home", cloud: { orgId: "org-1" } } as WorkspaceSession;
+		const { result } = renderHook(() => ({ cloud: useWorkspaceScope(undefined, "worker", undefined, viewed).data, local: useWorkspaceScope(undefined, "worker").data }), { wrapper });
+		await waitFor(() => expect(result.current.cloud?.parent?.project.id).toBe("cloud-1"));
+		expect(result.current.local?.parent?.project.id).toBe("home");
+	});
+
 	it("finds the parent of a worker in a Cloud project shared with this person", async () => {
 		cloudState.ready = true;
 		cloudState.org = { id: "org-1" };
