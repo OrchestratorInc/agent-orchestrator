@@ -38,7 +38,7 @@ function Line({ reminder, text, children }: { reminder: boolean; text: string; c
 	);
 }
 
-/** A reminder can be undone here; a watch is managed in the orchestrator's details. */
+/** A reminder can be undone here; a watch is managed in the orchestrator's details. Neither where it can't be changed. */
 function OpenFollowUp({ followUp }: { followUp: FollowUp }) {
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
@@ -56,7 +56,7 @@ function OpenFollowUp({ followUp }: { followUp: FollowUp }) {
 			Alert.alert("Couldn't undo it", cause.message);
 		});
 	});
-	const act = reminder ? undo : followUps?.onManage;
+	const act = reminder ? undo : remove && followUps.onManage;
 	const action = reminder ? "Undo" : "Manage";
 	return (
 		<Line reminder={reminder} text={text}>
