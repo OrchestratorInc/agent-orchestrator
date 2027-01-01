@@ -269,3 +269,48 @@ func TestResolveAgentConfigRetriesOldRefusalsWithoutAnAccountCatalog(t *testing.
 		})
 	}
 }
+
+func TestCodexRestoreUsesTheSessionsAccount(t *testing.T) {
+	codexagent.ConfigureUnavailableModels("")
+	t.Cleanup(func() { codexagent.ConfigureUnavailableModels("") })
+	work, personal := t.TempDir(), t.TempDir()
+	for home, model := range map[string]string{work: "personal-only", personal: "work-only"} {
+		if err := codexagent.DefaultUnavailableModels().Record(home, model, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		t.Run(string(mode), func(t *testing.T) {
+			launcher, agent := &recordingLauncher{}, &recordingAgent{}
+			m, st, _ := newChatManager(t, launcher)
+			m.agents = singleAgent{agent: agent}
+			m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+				{ID: "work-only", Efforts: []string{"low"}},
+			}}})
+			seedTerminal(st, "mer-1", domain.SessionMetadata{WorkspacePath: t.TempDir(), Branch: "branch", AgentSessionID: "thread", ProviderConversationID: "thread"})
+			rec := st.sessions["mer-1"]
+			rec.Harness, rec.Kind, rec.Mode = domain.HarnessCodex, domain.KindWorker, mode
+			st.sessions[rec.ID] = rec
+			accounts := newTransitionAccounts(new([]string))
+			accounts.bound[rec.ID], accounts.homeKey, accounts.homes["work"] = "work", "CODEX_HOME", work
+			m.agentAccounts = codexAccountsFake{AgentAccountLaunchEnv: accounts, homes: map[string]string{"": personal, "work": work}}
+			if _, err := m.RestoreWithSettings(t.Context(), rec.ID, RestoreSettings{Model: "personal-only"}); !errors.Is(err, ErrUnsupportedModel) {
+				t.Fatalf("model refused by the bound account: %v, want ErrUnsupportedModel", err)
+			}
+			if !st.sessions[rec.ID].IsTerminated || len(launcher.started) != 0 || agent.restoreCalls != 0 {
+				t.Fatal("refusal changed the session")
+			}
+			if _, err := m.RestoreWithSettings(t.Context(), rec.ID, RestoreSettings{Model: "work-only", Effort: "high"}); err != nil {
+				t.Fatal(err)
+			}
+			model, effort, env := agent.lastRestore.Config.Model, agent.lastRestore.Config.Effort, agent.lastRestore.Env
+			if mode == domain.SessionModeChat {
+				start := launcher.started[0]
+				model, effort, env = start.Model, start.Effort, start.Env
+			}
+			if model != "work-only" || effort != "high" || env["CODEX_HOME"] != work {
+				t.Fatalf("restored %q/%q on %q, want work-only/high on %q", model, effort, env["CODEX_HOME"], work)
+			}
+		})
+	}
+}

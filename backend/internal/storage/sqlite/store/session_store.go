@@ -381,6 +381,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		SessionMode:         domain.NormalizeSessionMode(rec.Mode),
 		Model:               rec.Metadata.Model,
 		Effort:              rec.Metadata.Effort,
+		MoveEffortOverride:  rec.MoveEffortOverride,
 		SessionPermissions:  string(rec.Metadata.Permissions),
 		RequestedOutput:     string(rec.RequestedOutput),
 		ArtifactDir:         rec.Metadata.ArtifactDir,
@@ -609,11 +610,11 @@ func (s *Store) UpdateSessionModel(ctx context.Context, id domain.SessionID, mod
 
 // UpdateSessionEffort changes only the selected effort, leaving concurrent
 // lifecycle and controller ownership updates intact.
-func (s *Store) UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string) (bool, error) {
+func (s *Store) UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string, explicit bool) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.UpdateSessionEffort(ctx, gen.UpdateSessionEffortParams{
-		ID: id, Effort: effort,
+		ID: id, Effort: effort, MoveEffortOverride: new(explicit),
 	})
 	if err != nil {
 		return false, errors.Errorf("update session effort for %s: %w", id, err)
@@ -1587,6 +1588,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		HibernatedAt:           nullTimeToTimePtr(row.HibernatedAt),
 		MovedTo:                sessionMoveFromJSON(row.MovedTo),
 		MoveConversationPlaced: row.MoveConversationPlaced != 0,
+		MoveEffortOverride:     row.MoveEffortOverride,
 		MoveStarted:            row.MoveStarted,
 		StaleBinary:            staleBinaryFromRow(row),
 		IsPinned:               row.IsPinned,
@@ -1711,6 +1713,7 @@ func listAllSessionsRowToRecord(row gen.ListAllSessionsRow) domain.SessionRecord
 func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams {
 	activity := normalActivity(rec.Activity, rec.CreatedAt)
 	return gen.InsertSessionParams{
+		MoveEffortOverride:               rec.MoveEffortOverride,
 		ImportSource:                     marshalImportSource(rec.Metadata.ImportSource),
 		ID:                               rec.ID,
 		ProjectID:                        optionalProjectID(rec.ProjectID),
@@ -1837,6 +1840,8 @@ func recordToUpdate(rec domain.SessionRecord) gen.UpdateSessionParams {
 		ControllerGeneration:             rec.Metadata.ControllerGeneration,
 		Model:                            rec.Metadata.Model,
 		Effort:                           rec.Metadata.Effort,
+		MoveEffortOverride:               rec.MoveEffortOverride,
+		Harness_2:                        rec.Harness,
 		UpdatedAt:                        rec.UpdatedAt,
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 	}

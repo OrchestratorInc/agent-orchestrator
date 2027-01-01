@@ -163,3 +163,47 @@ func TestEndSessionMoveStartedForComparesTheMove(t *testing.T) {
 		t.Fatalf("abandon a moved session = %v, %v; want refused", ok, err)
 	}
 }
+
+func TestSessionMoveEffortAfterLocalChanges(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "mov")
+	for _, viaChat := range []bool{false, true} {
+		rec := sampleRecord("mov")
+		rec.Metadata.Effort = "high"
+		rec.MoveEffortOverride = new(false)
+		created, err := s.CreateSession(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		created.Metadata.Effort = ""
+		if err := s.UpdateSession(ctx, created); err != nil {
+			t.Fatal(err)
+		}
+		inherited, ok, err := s.GetSession(ctx, created.ID)
+		if err != nil || !ok || inherited.MoveEffortOverride == nil || *inherited.MoveEffortOverride || inherited.Metadata.Effort != "" {
+			t.Fatalf("provider fallback changed inheritance, ok=%v err=%v", ok, err)
+		}
+		if viaChat {
+			if ok, err := s.UpdateSessionEffort(ctx, created.ID, "", true); err != nil || !ok {
+				t.Fatalf("reset in chat: ok=%v err=%v", ok, err)
+			}
+		} else {
+			created.MoveEffortOverride = new(true)
+			if err := s.UpdateSession(ctx, created); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, ok, err := s.GetSession(ctx, created.ID)
+		if err != nil || !ok || got.MoveEffortOverride == nil || !*got.MoveEffortOverride || got.Metadata.Effort != "" {
+			t.Fatalf("local reset lost, viaChat=%v ok=%v err=%v", viaChat, ok, err)
+		}
+		got.Harness = domain.HarnessCodex
+		if err := s.UpdateSession(ctx, got); err != nil {
+			t.Fatal(err)
+		}
+		if switched, ok, err := s.GetSession(ctx, created.ID); err != nil || !ok || switched.MoveEffortOverride != nil {
+			t.Fatalf("harness switch kept the old selection, ok=%v err=%v", ok, err)
+		}
+	}
+}

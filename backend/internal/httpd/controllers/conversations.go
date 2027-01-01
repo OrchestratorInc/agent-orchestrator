@@ -64,7 +64,7 @@ type ConversationService interface {
 	ConfigOptions(ctx context.Context, session domain.SessionID) ([]ports.ChatConfigOption, error)
 	SetConfigOption(ctx context.Context, session domain.SessionID, configID string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error)
 	Skills(ctx context.Context, session domain.SessionID) ([]ports.ChatSkill, error)
-	SetTurnSettings(ctx context.Context, session domain.SessionID, settings domain.ConversationSettings) (domain.ConversationSettings, error)
+	SetSessionTurnSettings(ctx context.Context, session domain.SessionID, settings domain.ConversationSettings, effortOverride *bool) (domain.ConversationSettings, error)
 	Compact(ctx context.Context, session domain.SessionID) (ports.ChatCompactionResult, error)
 	Rollback(ctx context.Context, session domain.SessionID, turnID, filePlanID string) (int, error)
 	RollbackPreview(ctx context.Context, session domain.SessionID, turnID string) (chatsvc.RollbackPreview, error)
@@ -1004,7 +1004,7 @@ func (c *ConversationsController) setSettings(w http.ResponseWriter, r *http.Req
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}/conversation/settings")
 		return
 	}
-	var req ConversationTurnSettingsPayload
+	var req SessionTurnSettingsRequest
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
@@ -1019,7 +1019,7 @@ func (c *ConversationsController) setSettings(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	settings, err := c.Svc.SetTurnSettings(r.Context(),
+	settings, err := c.Svc.SetSessionTurnSettings(r.Context(),
 		domain.SessionID(chi.URLParam(r, "sessionId")), domain.ConversationSettings{
 			Model:           req.Model,
 			ReasoningEffort: req.ReasoningEffort,
@@ -1028,7 +1028,7 @@ func (c *ConversationsController) setSettings(w http.ResponseWriter, r *http.Req
 			FastMode:          req.FastMode,
 			PlanMode:          req.PlanMode,
 			AutoCompactWindow: req.AutoCompactWindow,
-		})
+		}, req.EffortOverride)
 	if err != nil {
 		writeConversationError(w, r, err)
 		return

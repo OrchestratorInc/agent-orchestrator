@@ -698,11 +698,16 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		// ChatUI can change the saved model independently of effort, and provider
 		// capabilities can change between attempts. Validate the actual pair
 		// without merging today's project defaults back into the saved choices.
+		cfg.AgentAccountID, err = m.codexSessionAccountID(ctx, rec)
+		if err != nil {
+			return RestoreResult{}, false, err
+		}
+		scope := domain.ProjectConfig{Env: project.Config.Env}
 		cfg.EffortOverride = true
-		resolved, err := m.resolveAgentConfig(ctx, cfg, domain.ProjectConfig{})
+		resolved, err := m.resolveAgentConfig(ctx, cfg, scope)
 		if errors.Is(err, ports.ErrUnsupportedEffort) {
 			cfg.AgentConfig.Effort = "" // use this model's provider default
-			resolved, err = m.resolveAgentConfig(ctx, cfg, domain.ProjectConfig{})
+			resolved, err = m.resolveAgentConfig(ctx, cfg, scope)
 		}
 		if err != nil {
 			return RestoreResult{}, false, err

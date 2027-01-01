@@ -707,11 +707,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 					"sessionID", sessionID, "model", model, "error", err)
 			}
 		},
-		OnEffortChanged: func(sessionID domain.SessionID, effort string) {
+		OnEffortChanged: func(sessionID domain.SessionID, effort string, explicit bool) {
 			if sessMgr == nil {
 				return
 			}
-			if err := sessMgr.PersistChatEffort(ctx, sessionID, effort); err != nil {
+			if err := sessMgr.PersistSessionEffort(ctx, sessionID, effort, explicit); err != nil {
 				log.Warn("persist ChatUI effort on session failed; session selection may be stale",
 					"sessionID", sessionID, "effort", effort, "error", err)
 			}

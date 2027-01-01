@@ -2247,6 +2247,14 @@ describe("effort default when the provider reports none", () => {
 		expect(onChange).toHaveBeenCalledWith({ model: "m1", reasoningEffort: "medium" });
 	});
 
+	it("marks the automatic level as model-derived for a running local session", () => {
+		const onChange = vi.fn();
+		render(<TurnSettingsBar harness="codex" onChange={onChange} settings={{ model: "m1" }} autoSelectEffortOnOpen
+			agentSwitch={{ projectId: "p", trackEffortPicks: true, onPendingChange: vi.fn() }}
+			models={[{ id: "m1", displayName: "Model", default: true, efforts: ["low", "medium", "high"] }]} />);
+		expect(onChange).toHaveBeenCalledExactlyOnceWith({ model: "m1", reasoningEffort: "medium" }, "model");
+	});
+
 	it("keeps the native provider default when it is one of the levels", () => {
 		const onChange = vi.fn();
 		render(<TurnSettingsBar harness="claude-code" onChange={onChange} settings={{ model: "m1" }} autoSelectEffortOnOpen

@@ -39,7 +39,9 @@ func (s *Store) UpdateSessionWithLaunchOptions(ctx context.Context, rec domain.S
 		if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
 			return err
 		}
-		return q.SetSessionLaunchOptions(ctx, gen.SetSessionLaunchOptionsParams{LaunchOptions: encodeLaunchOptions(options), ID: rec.ID})
+		return q.SetSwitchedSessionLaunchOptions(ctx, gen.SetSwitchedSessionLaunchOptionsParams{
+			ID: rec.ID, LaunchOptions: encodeLaunchOptions(options), MoveEffortOverride: rec.MoveEffortOverride,
+		})
 	})
 }
 

@@ -8,9 +8,9 @@
 -- name: InsertConversation :exec
 INSERT INTO conversations (
     id, scope, project_id, session_id, current_session_id, latest_sequence,
-    active_branch_id, created_at, updated_at
+    active_branch_id, created_at, updated_at, model, reasoning_effort
 )
-VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?);
 
 -- name: InsertReviewConversation :exec
 INSERT INTO conversations (id, scope, project_id, review_id, current_review_id, latest_sequence, active_branch_id, created_at, updated_at)

@@ -3230,6 +3230,7 @@ type harness struct {
 	// turns asking to read the session's account again.
 	accountChanges  atomic.Int32
 	accountRechecks atomic.Int32
+	effortPicked    atomic.Bool
 	renders         *attachmentstore.Store
 	rendersDir      string
 	// skillSharingOff switches the skill sharing setting off; it is on.
@@ -3372,6 +3373,11 @@ func newHarnessInWorkspace(
 		Log:      slog.New(slog.DiscardHandler),
 		OnAccountChanged: func(domain.SessionID, string, domain.AgentHarness) {
 			h.accountChanges.Add(1)
+		},
+		OnEffortChanged: func(_ domain.SessionID, _ string, explicit bool) {
+			if explicit {
+				h.effortPicked.Store(true)
+			}
 		},
 		RecheckAccount: func(domain.SessionID, domain.AgentHarness) {
 			h.accountRechecks.Add(1)
@@ -4695,8 +4701,11 @@ func TestSetTurnSettingsPersistsEffortBeforeRouting(t *testing.T) {
 		Drivers: fakeRegistry{driver: fakeDriver{conv: newFakeConversation()}},
 		Log:     slog.New(slog.DiscardHandler),
 		NewID:   func() string { return "persist-effort-id" },
-		OnEffortChanged: func(id domain.SessionID, effort string) {
-			persisted = append(persisted, string(id)+":"+effort)
+		OnEffortChanged: func(id domain.SessionID, effort string, explicit bool) {
+			if id != testSession {
+				t.Fatalf("persisted to %s", id)
+			}
+			persisted = append(persisted, fmt.Sprintf("%s:%t", effort, explicit))
 		},
 	})
 	t.Cleanup(func() { _ = svc.Stop(ctx, testSession) })
@@ -4706,12 +4715,20 @@ func TestSetTurnSettingsPersistsEffortBeforeRouting(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, effort := range []string{"high", "high", ""} {
-		if _, err := svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ReasoningEffort: effort}); err != nil {
+	for _, tc := range []struct {
+		model, effort string
+		override      *bool
+	}{
+		{"old", "high", nil}, {"old", "high", nil},
+		{"next", "", nil}, {"next", "high", new(false)},
+		{"next", "high", new(true)}, {"next", "", new(true)},
+		{"next", "low", nil}, {"next", "", nil},
+	} {
+		if _, err := svc.SetSessionTurnSettings(ctx, testSession, domain.ConversationSettings{Model: tc.model, ReasoningEffort: tc.effort}, tc.override); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := []string{string(testSession) + ":high", string(testSession) + ":"}
+	want := []string{"high:true", ":false", "high:false", "high:true", ":true", "low:true", ":true"}
 	if !reflect.DeepEqual(persisted, want) {
 		t.Fatalf("persisted effort changes = %v, want %v", persisted, want)
 	}

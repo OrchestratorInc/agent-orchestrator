@@ -3053,6 +3053,30 @@ func TestProviderSwitchRefusesAnUnknownAgentOrSessionAndTheRemovedSandbox(t *tes
 	}
 }
 
+func TestSwitchToRunningAgentPicksInheritedEffort(t *testing.T) {
+	h := newHarnessForHarness(t, domain.HarnessCodex)
+	ctx := t.Context()
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.MoveEffortOverride = new(false)
+	rec.Metadata.Effort = "high"
+	if err := h.st.UpdateSessionWithLaunchOptions(ctx, rec, domain.AgentLaunchOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.SetSessionTurnSettings(ctx, testSession, domain.ConversationSettings{ReasoningEffort: "high"}, new(false)); err != nil {
+		t.Fatal(err)
+	}
+	if h.effortPicked.Load() {
+		t.Fatal("inherited effort treated as explicit")
+	}
+	result, err := h.svc.SwitchProviderReport(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: rec.Harness, Effort: "high"})
+	if err != nil || !result.SettingsUpdated || !h.effortPicked.Load() {
+		t.Fatalf("same-level effort pick = %+v, explicit = %t, err = %v", result, h.effortPicked.Load(), err)
+	}
+}
+
 func TestSwitchToTheRunningAgentAppliesNewSettingsInPlace(t *testing.T) {
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()

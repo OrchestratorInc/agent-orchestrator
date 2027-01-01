@@ -7355,6 +7355,7 @@
 	"moveHere.consequenceClean": "{{branch}} GitHub'a gönderilir. Ardından Cloud oturumu, .env gibi yok sayılan dosyalar dahil silinir.",
 	"moveHere.looseFiles_one": "{{count}} dosya veya klasör hiçbir depoda olmadığı için taşınmaz. Cloud oturumuyla birlikte silinir.",
 	"moveHere.looseFiles_other": "{{count}} dosya veya klasör hiçbir depoda olmadığı için taşınmaz. Cloud oturumuyla birlikte silinir.",
+	"moveHere.effortResetRequired": "Bu bilgisayarda sağlayıcının varsayılan ayarı yerine belirli bir akıl yürütme düzeyi uygulandı. Cloud kopyası hâlâ kullanılabilir ve aracı durdurulmuş durumda.",
 	"moveHere.looseFilesChanged": "Cloud oturumuyla birlikte silinecek dosyalar değişti. Listeyi kontrol edip yeniden deneyin.",
 	"moveHere.noRepository": "Bu Cloud oturumunun taşınacak bir GitHub deposu yok.",
 	"moveHere.agentNotSetUp": "{{agent}} bu bilgisayarda kurulu değil. Ayarlar'dan kurun, ardından taşıyın.",

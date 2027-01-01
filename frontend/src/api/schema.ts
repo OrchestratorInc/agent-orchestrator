@@ -14664,6 +14664,17 @@ export interface components {
             /** @description A move that was prepared but not finished. Resume is refused until it is finished or cancelled. */
             pending?: components["schemas"]["SessionMovedTo"];
         };
+        SessionTurnSettingsRequest: {
+            /** @enum {string} */
+            approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            /** @enum {string} */
+            autoCompactWindow?: "200k" | "500k" | "1m" | "off";
+            effortOverride?: null | boolean;
+            fastMode?: boolean;
+            model?: string;
+            planMode?: boolean;
+            reasoningEffort?: string;
+        };
         SessionWait: {
             /** @enum {string} */
             reason: "working" | "command" | "approval" | "starting" | "reviewer" | "resume";
@@ -36188,7 +36199,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ConversationTurnSettingsPayload"];
+                "application/json": components["schemas"]["SessionTurnSettingsRequest"];
             };
         };
         responses: {

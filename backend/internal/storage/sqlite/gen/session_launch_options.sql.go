@@ -35,3 +35,18 @@ func (q *Queries) SetSessionLaunchOptions(ctx context.Context, arg SetSessionLau
 	_, err := q.db.ExecContext(ctx, setSessionLaunchOptions, arg.LaunchOptions, arg.ID)
 	return err
 }
+
+const setSwitchedSessionLaunchOptions = `-- name: SetSwitchedSessionLaunchOptions :exec
+UPDATE sessions SET launch_options = ?, move_effort_override = ? WHERE id = ?
+`
+
+type SetSwitchedSessionLaunchOptionsParams struct {
+	LaunchOptions      string
+	MoveEffortOverride *bool
+	ID                 domain.SessionID
+}
+
+func (q *Queries) SetSwitchedSessionLaunchOptions(ctx context.Context, arg SetSwitchedSessionLaunchOptionsParams) error {
+	_, err := q.db.ExecContext(ctx, setSwitchedSessionLaunchOptions, arg.LaunchOptions, arg.MoveEffortOverride, arg.ID)
+	return err
+}

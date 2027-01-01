@@ -18,7 +18,7 @@ import (
 
 // TerminalProviderSwitcher is late-bound during daemon construction.
 type TerminalProviderSwitcher interface {
-	SwitchTUIProvider(context.Context, domain.SessionID, domain.ProviderSwitchRequest) error
+	SwitchTUIProvider(context.Context, domain.SessionID, domain.ProviderSwitchRequest, *domain.ProviderSwitchResult) error
 }
 
 // SetTerminalProviderSwitcher gives the service the terminal side of a switch.
@@ -551,10 +551,22 @@ func (s *Service) commitPicks(ctx context.Context, controller *Controller, id do
 	}
 	defer controller.settingsGate.unlock()
 	picked, err := pickedSettings(ctx, controller, request)
-	if err != nil || picked == controller.Settings() {
-		return err == nil, err
+	if err != nil {
+		return false, err
 	}
-	if _, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
+	explicitEffort := request.Effort != ""
+	if picked == controller.Settings() {
+		if !explicitEffort {
+			return true, nil
+		}
+		rec, found, err := s.sessions.GetSession(ctx, id)
+		if err != nil || !found || rec.MoveEffortOverride == nil || *rec.MoveEffortOverride {
+			return true, err
+		}
+		s.persistPickedSelection(id, picked, picked, true)
+		return false, nil
+	}
+	if _, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked, &explicitEffort); err != nil {
 		return false, picksRefused(request, err)
 	}
 	return false, nil
@@ -728,13 +740,8 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 			}
 		}
 		noteReady := time.Since(started)
-		if err := s.terminalSwitcher.SwitchTUIProvider(ctx, id, request); err != nil {
+		if err := s.terminalSwitcher.SwitchTUIProvider(ctx, id, request, result); err != nil {
 			return err
-		}
-		result.SettingsUpdated = sameAgent
-		if request.Force {
-			result.StoppedTurn = stored.Activity.State == domain.ActivityActive
-			result.FailedApprovals = stored.Activity.State == domain.ActivityWaitingInput || stored.Activity.State == domain.ActivityBlocked
 		}
 		s.log.Info("provider switch timing", "session", id, "mode", "terminal",
 			"source", stored.Harness, "target", request.TargetHarness,

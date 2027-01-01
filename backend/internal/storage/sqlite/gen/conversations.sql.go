@@ -1313,9 +1313,9 @@ const insertConversation = `-- name: InsertConversation :exec
 
 INSERT INTO conversations (
     id, scope, project_id, session_id, current_session_id, latest_sequence,
-    active_branch_id, created_at, updated_at
+    active_branch_id, created_at, updated_at, model, reasoning_effort
 )
-VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
 `
 
 type InsertConversationParams struct {
@@ -1327,6 +1327,8 @@ type InsertConversationParams struct {
 	ActiveBranchID   string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	Model            sql.NullString
+	ReasoningEffort  sql.NullString
 }
 
 // Chat conversation storage.
@@ -1345,6 +1347,8 @@ func (q *Queries) InsertConversation(ctx context.Context, arg InsertConversation
 		arg.ActiveBranchID,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.Model,
+		arg.ReasoningEffort,
 	)
 	return err
 }

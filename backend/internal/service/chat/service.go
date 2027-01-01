@@ -87,7 +87,7 @@ type Service struct {
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
 	onModelChanged    func(domain.SessionID, string)
-	onEffortChanged   func(domain.SessionID, string)
+	onEffortChanged   func(domain.SessionID, string, bool)
 	stopProviderHost  func(context.Context, domain.SessionID) error
 	reports           *reportsvc.Coordinator
 	userMessage       OrchestratorUserMessage
@@ -369,7 +369,7 @@ type Options struct {
 	// the next prompt routes. Nil leaves session metadata unchanged.
 	OnModelChanged func(domain.SessionID, string)
 	// OnEffortChanged syncs ChatUI's effort choice to durable session metadata.
-	OnEffortChanged func(domain.SessionID, string)
+	OnEffortChanged func(id domain.SessionID, effort string, explicit bool)
 	// StopProviderHost destroys current ownership on explicit teardown or failed hibernation,
 	// even if its daemon attachment already failed. Never used by StopAll.
 	StopProviderHost func(context.Context, domain.SessionID) error
@@ -3609,11 +3609,13 @@ func (s *Service) setConfigOptionLocked(
 		if err := controller.SetSettings(ctx, settings); err != nil {
 			return nil, err
 		}
-		// The config-options route is how provider-owned pickers (e.g. Claude
-		// Code's model menu) change the model; it must persist the pick the same
-		// way the turn-settings route does.
-		s.persistPickedSelection(id, previous, settings)
 	}
+	// A model pick can also change the provider's effort. Only a direct
+	// effort pick, even of the current level, overrides inheritance.
+	explicitEffort := configID == "effort" || slices.ContainsFunc(options, func(option ports.ChatConfigOption) bool {
+		return option.ID == configID && option.Category == "thought_level"
+	})
+	s.persistPickedSelection(id, previous, settings, explicitEffort)
 	// A mode with no AO setting (Claude's Don't Ask) moves no column the settings trigger watches.
 	if !storedSettingsChanged(previous, settings) {
 		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
@@ -3841,6 +3843,11 @@ func (s *Service) SetTurnSettings(
 	id domain.SessionID,
 	settings domain.ConversationSettings,
 ) (domain.ConversationSettings, error) {
+	return s.SetSessionTurnSettings(ctx, id, settings, nil)
+}
+
+// SetSessionTurnSettings accepts the effort pick separately from a full settings snapshot.
+func (s *Service) SetSessionTurnSettings(ctx context.Context, id domain.SessionID, settings domain.ConversationSettings, effortOverride *bool) (domain.ConversationSettings, error) {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return domain.ConversationSettings{}, err
 	}
@@ -3850,7 +3857,7 @@ func (s *Service) SetTurnSettings(
 	}
 	defer release()
 	defer controller.settingsGate.unlock()
-	return s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), settings)
+	return s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), settings, effortOverride)
 }
 
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
@@ -4048,12 +4055,28 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 		return domain.ConversationSettings{}, err
 	}
 	defer controller.settingsGate.unlock()
-	return s.setTurnSettingsLocked(ctx, controller, owner, settings)
+	return s.setTurnSettingsLocked(ctx, controller, owner, settings, nil)
 }
 
-func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
-	// The turn-settings endpoint does not own provider session mode choices.
+func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, effortOverride *bool) (domain.ConversationSettings, error) {
 	previous := controller.Settings()
+	updated, err := s.applyTurnSettingsLocked(ctx, controller, owner, previous, settings)
+	if err != nil {
+		return domain.ConversationSettings{}, err
+	}
+	if owner.Kind == domain.ConversationOwnerSession {
+		// Older pickers clear the effort when they switch models.
+		explicit := updated.ReasoningEffort != previous.ReasoningEffort && (updated.Model == previous.Model || updated.ReasoningEffort != "")
+		if effortOverride != nil {
+			explicit = *effortOverride
+		}
+		s.persistPickedSelection(domain.SessionID(owner.ID), previous, updated, explicit)
+	}
+	return updated, nil
+}
+
+func (s *Service) applyTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, previous, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	// The turn-settings endpoint does not own provider session mode choices.
 	if settings.ApprovalMode == "" {
 		settings.ApprovalMode = previous.ApprovalMode
 	}
@@ -4102,9 +4125,6 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	if settings.FastMode != previous.FastMode || settings.PlanMode != previous.PlanMode {
 		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
 	}
-	if owner.Kind == domain.ConversationOwnerSession {
-		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings)
-	}
 	return controller.Settings(), nil
 }
 
@@ -4115,14 +4135,14 @@ func storedSettingsChanged(previous, next domain.ConversationSettings) bool {
 
 // persistPickedSelection keeps session metadata in sync with Chat settings,
 // including cleared overrides before a later TUI rebuild.
-func (s *Service) persistPickedSelection(id domain.SessionID, previous, next domain.ConversationSettings) {
+func (s *Service) persistPickedSelection(id domain.SessionID, previous, next domain.ConversationSettings, explicitEffort bool) {
 	model := strings.TrimSpace(next.Model)
 	if model != strings.TrimSpace(previous.Model) && s.onModelChanged != nil {
 		s.onModelChanged(id, model)
 	}
 	effort := strings.TrimSpace(next.ReasoningEffort)
-	if effort != strings.TrimSpace(previous.ReasoningEffort) && s.onEffortChanged != nil {
-		s.onEffortChanged(id, effort)
+	if s.onEffortChanged != nil && (explicitEffort || effort != strings.TrimSpace(previous.ReasoningEffort)) {
+		s.onEffortChanged(id, effort, explicitEffort)
 	}
 }
 

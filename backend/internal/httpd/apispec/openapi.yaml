@@ -15761,7 +15761,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ConversationTurnSettingsPayload'
+              $ref: '#/components/schemas/SessionTurnSettingsRequest'
         required: true
       responses:
         "200":
@@ -41785,6 +41785,35 @@ components:
           $ref: '#/components/schemas/SessionMovedTo'
           description: A move that was prepared but not finished. Resume is refused
             until it is finished or cancelled.
+      type: object
+    SessionTurnSettingsRequest:
+      properties:
+        approvalMode:
+          enum:
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type: string
+        autoCompactWindow:
+          enum:
+          - 200k
+          - 500k
+          - 1m
+          - "off"
+          type: string
+        effortOverride:
+          type:
+          - "null"
+          - boolean
+        fastMode:
+          type: boolean
+        model:
+          type: string
+        planMode:
+          type: boolean
+        reasoningEffort:
+          type: string
       type: object
     SessionWait:
       properties:

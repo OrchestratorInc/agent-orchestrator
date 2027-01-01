@@ -1,7 +1,6 @@
 package sessionmanager
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -16,7 +15,7 @@ import (
 // SwitchTUIProvider replaces one terminal provider with another in the same AO
 // session and terminal. The target starts a fresh native thread seeded with the
 // handoff note: native histories cannot be merged across harnesses.
-func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) error {
+func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, result *domain.ProviderSwitchResult) error {
 	target := request.TargetHarness
 	if err := m.beginAgentOperation(ctx, id, agentOperationProviderSwitch); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -43,7 +42,15 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: err.Error(), Cause: err}
 	}
 	sameAgent := rec.Harness == target
+	explicitEffort := request.Effort != ""
 	if sameAgent && !tuiSettingsChange(rec.Metadata, request) {
+		if explicitEffort && rec.MoveEffortOverride != nil && !*rec.MoveEffortOverride {
+			if err := m.PersistSessionEffort(ctx, id, rec.Metadata.Effort, true); err != nil {
+				return err
+			}
+			result.SettingsUpdated = true
+			return nil
+		}
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 	}
 	if sameAgent && rec.Metadata.AgentSessionID == "" {
@@ -73,6 +80,13 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
+	}
+	if sameAgent {
+		picks := RestoreSettings{Model: request.Model, Effort: request.Effort}
+		request.Model, request.Effort, err = m.resolveRelaunchSettings(ctx, rec, picks, project.Config)
+		if err != nil {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: err.Error(), Cause: err}
+		}
 	}
 	ws, err := m.workspaceFor(ctx, rec)
 	if err != nil {
@@ -169,13 +183,17 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 
 	targetRecord := source
 	md := &targetRecord.Metadata
+	md.Model, md.Effort = request.Model, request.Effort
 	if sameAgent {
-		md.Model, md.Effort = cmp.Or(request.Model, md.Model), cmp.Or(request.Effort, md.Effort)
 		targetLaunch = sourceLaunch
+		if source.MoveEffortOverride != nil && explicitEffort {
+			targetRecord.MoveEffortOverride = new(true)
+		}
 	} else {
+		targetRecord.MoveEffortOverride = nil
 		targetRecord.Harness = target
 		md.AgentSessionID, md.NativeTranscriptPath, md.NativeIdentityObservedAt = "", "", time.Time{}
-		md.Model, md.Effort, md.LatestUserPrompt, md.LatestAssistantUpdate = request.Model, request.Effort, "", ""
+		md.LatestUserPrompt, md.LatestAssistantUpdate = "", ""
 		md.ConversationCheckpointState, md.ConversationCheckpointGeneration = domain.ConversationCheckpointEmpty, ""
 		md.ConversationCheckpointNativeID, md.ConversationCheckpointTurnID, md.ConversationCheckpointUnsettled = "", "", false
 		// The note stays saved with the target's choices until it has started, so a
@@ -217,13 +235,16 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		m.destroySpawnRuntimeAfterFailure(ctx, runtimeHandle(started.Session.Metadata))
 		return restoreSource(err, "target provider did not stay running")
 	}
-	adopt := request
-	adopt.Model, adopt.Effort = md.Model, md.Effort
 	if sameAgent {
-		adopt.AutoCompactWindow = sourceLaunch.AutoCompactWindow
+		request.AutoCompactWindow = sourceLaunch.AutoCompactWindow
 	}
-	m.adoptTUISwitchSettings(ctx, id, adopt)
+	m.adoptTUISwitchSettings(ctx, id, request)
 	m.clearHandoffNote(ctx, id)
+	result.SettingsUpdated = sameAgent
+	if request.Force {
+		result.StoppedTurn = rec.Activity.State == domain.ActivityActive
+		result.FailedApprovals = rec.Activity.State == domain.ActivityWaitingInput || rec.Activity.State == domain.ActivityBlocked
+	}
 	return nil
 }
 

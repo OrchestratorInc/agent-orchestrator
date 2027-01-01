@@ -166,7 +166,7 @@ func TestPrepareTransferReservesTheSessionBeforeItStops(t *testing.T) {
 		t.Fatalf("expired preparation: %q, %v", again.TransferID, err)
 	}
 	before := store.sessions["mer-1"]
-	if err := m.SwitchTUIProvider(ctx, "mer-1", domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex}); !errors.Is(err, ErrTransferPending) {
+	if err := m.SwitchTUIProvider(ctx, "mer-1", domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex}, new(domain.ProviderSwitchResult)); !errors.Is(err, ErrTransferPending) {
 		t.Fatalf("switch agent = %v, want ErrTransferPending", err)
 	}
 	if !reflect.DeepEqual(store.sessions["mer-1"], before) {

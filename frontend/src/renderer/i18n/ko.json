@@ -7472,6 +7472,7 @@
 	"moveHere.consequenceClean": "{{branch}}이(가) GitHub에 푸시됩니다. 그런 다음 .env 같은 무시된 파일을 포함해 Cloud 세션이 삭제됩니다.",
 	"moveHere.looseFiles_one": "파일 또는 폴더 {{count}}개는 어떤 저장소에도 없어 이동되지 않으며, Cloud 세션과 함께 삭제됩니다.",
 	"moveHere.looseFiles_other": "파일 또는 폴더 {{count}}개는 어떤 저장소에도 없어 이동되지 않으며, Cloud 세션과 함께 삭제됩니다.",
+	"moveHere.effortResetRequired": "이 컴퓨터에서는 제공업체 기본값 대신 특정 추론 강도가 적용되었습니다. Cloud 복사본은 에이전트가 중지된 상태로 남아 있습니다.",
 	"moveHere.looseFilesChanged": "Cloud 세션과 함께 삭제될 파일이 변경되었습니다. 목록을 확인한 다음 다시 시도하세요.",
 	"moveHere.noRepository": "이 Cloud 세션에는 이동할 GitHub 저장소가 없습니다.",
 	"moveHere.agentNotSetUp": "이 컴퓨터에 {{agent}}이(가) 설정되어 있지 않습니다. 설정에서 설정한 후 이동하세요.",

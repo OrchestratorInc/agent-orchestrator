@@ -55,7 +55,7 @@ func TestFailedTerminalSwitchRollbackMovesOwnerAndOptionsTogether(t *testing.T) 
 				t.Fatalf("stopped with %v, want the rollback's single write", got)
 			}
 		}()
-		_ = manager.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, HandoffNote: "TARGET HANDOFF", FastMode: true})
+		_ = manager.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, HandoffNote: "TARGET HANDOFF", FastMode: true}, new(domain.ProviderSwitchResult))
 	}()
 	got, _, err := raw.GetSession(ctx, rec.ID)
 	if err != nil {

@@ -193,6 +193,7 @@ const CLOUD_EFFORTS = new Set(["default", "none", "minimal", "low", "medium", "h
 
 /** The Cloud reasoning effort for a local one, or undefined to leave Cloud's default. */
 export function cloudReasoningEffort(local: string | undefined): string | undefined {
+	if (local === "") return "default";
 	const effort = local?.trim().toLowerCase();
 	if (!effort) return undefined;
 	if (effort === "off") return "none";
@@ -760,6 +761,7 @@ export interface MoveHereResult {
 	warnings: string[];
 	/** Set when the session runs here but Orchestrator Cloud did not delete its copy. */
 	deleteError?: string;
+	effortResetRequired?: true;
 	/** The Cloud session is kept: it holds the only full copy of a conversation that did not all move here. */
 	keptInCloud?: true;
 	/** Artifact files that did not arrive here; the Cloud session, which has them, is kept. */
@@ -1009,6 +1011,7 @@ export async function moveSessionHere(
 		sessionId: imported.data.session.id,
 		conversation: exported.transcript ? "transcript" : "note",
 		warnings: imported.data.warnings ?? [],
+		...(m.effort === "" && imported.data.session.effort ? { effortResetRequired: true } : {}),
 		...(exported.moveId ? { exportMoveId: exported.moveId } : {}),
 		...(artifactsLeft.files > 0 ? { artifactsLeft } : {}),
 		...(artifactsUnconfirmed ? { artifactsUnconfirmed } : {}),
@@ -1019,7 +1022,7 @@ export async function moveSessionHere(
 	const conversationMissing = Boolean(input.expectTranscript && !exported.transcript);
 	if (imported.data.conversationIncomplete || conversationMissing) return { ...moved, keptInCloud: true };
 	// The caller says why: these files are, or may be, only in Cloud.
-	if (artifactsLeft.files > 0 || artifactsUnconfirmed || artifactsUnlisted) return moved;
+	if (moved.effortResetRequired || artifactsLeft.files > 0 || artifactsUnconfirmed || artifactsUnlisted) return moved;
 
 	deps.onStep?.("complete");
 	let deleteError: string | undefined;

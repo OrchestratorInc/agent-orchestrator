@@ -230,3 +230,43 @@ func TestClaudeStartIgnoresConfigCatalogFailureOnResumeAndLiveReconnect(t *testi
 		})
 	}
 }
+
+func TestClaudeModelFallbackAndExplicitResetHaveDifferentMoveIntent(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	rec, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		Metadata: domain.SessionMetadata{Model: "opus-4.7", Effort: "high"}, MoveEffortOverride: new(false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := &claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "opus-4.7", effort: "high"}
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Log:     slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+		OnEffortChanged: func(id domain.SessionID, effort string, explicit bool) {
+			if ok, err := st.UpdateSessionEffort(ctx, id, effort, explicit); err != nil || !ok {
+				t.Fatalf("update effort: ok=%v err=%v", ok, err)
+			}
+		},
+	})
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: rec.ID, ProjectID: testProject, Harness: rec.Harness,
+		WorkspacePath: t.TempDir(), Model: rec.Metadata.Model, Effort: rec.Metadata.Effort,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), rec.ID) })
+	for _, pick := range []string{"model", "effort"} {
+		if _, err := svc.SetConfigOption(ctx, rec.ID, pick, ports.ChatConfigOptionValue{Select: "default"}); err != nil {
+			t.Fatal(err)
+		}
+		got, ok, err := st.GetSession(ctx, rec.ID)
+		if err != nil || !ok || got.Metadata.Effort != "" || got.MoveEffortOverride == nil || *got.MoveEffortOverride != (pick == "effort") {
+			t.Fatalf("after %s pick: effort=%q override=%v err=%v", pick, got.Metadata.Effort, got.MoveEffortOverride, err)
+		}
+	}
+}

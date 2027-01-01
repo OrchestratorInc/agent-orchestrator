@@ -592,7 +592,7 @@ func (s *Service) applySameAgentSwitchSettings(
 	next domain.ConversationSettings,
 ) (domain.ConversationSettings, []ports.ChatConfigOption, error) {
 	owner := domain.SessionConversationOwner(record.ID)
-	updated, err := s.setTurnSettingsLocked(ctx, controller, owner, next)
+	updated, err := s.setTurnSettingsLocked(ctx, controller, owner, next, new(req.ReasoningEffort != ""))
 	if err != nil {
 		return domain.ConversationSettings{}, nil, err
 	}
@@ -710,7 +710,7 @@ func (s *Service) applySameAgentSwitchSettings(
 				current := controller.Settings()
 				if current.ApprovalMode != req.PermissionMode {
 					current.ApprovalMode = req.PermissionMode
-					restored, restoreErr := s.setTurnSettingsLocked(ctx, controller, owner, current)
+					restored, restoreErr := s.setTurnSettingsLocked(ctx, controller, owner, current, nil)
 					if restoreErr != nil {
 						return domain.ConversationSettings{}, nil, restoreErr
 					}

@@ -117,6 +117,8 @@ export interface ActiveTurnModelInfo {
 /** What the chat surface passes down to turn the model control into this one. */
 export interface AgentSwitchProps {
 	projectId: string;
+	/** Choosing the inherited level pins it for a later move from local Chat. */
+	trackEffortPicks?: boolean;
 	/**
 	 * A Cloud task's organization: the agents' models are Cloud's for the
 	 * account (the ones its sessions run), not this computer's.
@@ -635,6 +637,11 @@ export function AgentModelPicker({
 		markModelPick();
 		toggle(next);
 	});
+	const pickEffort = (value: string) => {
+		markModelPick();
+		if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, value);
+		if (value !== source.effort || (!pending && agentSwitch.trackEffortPicks)) source.onPickEffort?.(value);
+	};
 	const pickAccount = (id: string) => {
 		markModelPick();
 		agentSwitch.account?.onPick(id);
@@ -666,12 +673,7 @@ export function AgentModelPicker({
 							unverified
 							agentId={shownHarness}
 							compact
-							onChange={(value) => {
-								markModelPick();
-								// Remembered in every chat, so a switch to this agent starts at it next time.
-								if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, value);
-								if (value !== source.effort) source.onPickEffort?.(value);
-							}}
+							onChange={pickEffort}
 						/>
 					) : (
 						<>
@@ -681,12 +683,7 @@ export function AgentModelPicker({
 									active={choice.value === source.effort}
 									radio
 									disabled={!source.onPickEffort}
-									onSelect={() => {
-										markModelPick();
-										// Remembered in every chat, so a switch to this agent starts at it next time.
-										if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, choice.value);
-										if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
-									}}
+									onSelect={() => pickEffort(choice.value)}
 									className="text-xs text-foreground"
 								>
 									{/* On its own span: the row's highlight would otherwise be clipped to the text. */}

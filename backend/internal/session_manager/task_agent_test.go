@@ -969,3 +969,77 @@ func TestEarlyAgentInvalidatesWhenCustomEndpointChanges(t *testing.T) {
 		}
 	})
 }
+
+func TestPreparedAgentFollowsSavedDefaultsThroughSend(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		m, st, launcher, token := newTaskAgentManager(t)
+		saved := map[domain.AgentHarness]domain.HarnessDefault{
+			domain.HarnessCodex: {DefaultModel: "custom", DefaultEffort: "high"},
+		}
+		m.defaults = savedDefaultsFake{harness: saved}
+		m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+		if len(launcher.started) != 1 || launcher.started[0].Model != "custom" || launcher.started[0].Effort != "high" {
+			t.Fatal("prepared agent missed the saved model or effort")
+		}
+		starts, effort := 1, "high"
+		if changed {
+			saved[domain.HarnessCodex] = domain.HarnessDefault{DefaultModel: "custom", DefaultEffort: "low"}
+			starts, effort = 2, "low"
+		}
+		send := asyncChatSpawnConfig("continue")
+		send.TaskPreparation = token
+		rec, _, _, err := m.Spawn(t.Context(), send)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(launcher.started) != starts || launcher.started[starts-1].Effort != effort || st.sessions[rec.ID].Metadata.Effort != effort {
+			t.Fatalf("changed=%t: starts %d, saved effort %q", changed, len(launcher.started), st.sessions[rec.ID].Metadata.Effort)
+		}
+	}
+}
+
+func TestPreparedAgentNeverSubstitutesAnUnavailableAccount(t *testing.T) {
+	m, _, launcher, token := newTaskAgentManager(t)
+	cfg := asyncChatSpawnConfig("")
+	cfg.AgentAccountID = "work"
+	m.StartTaskAgent(token, cfg)
+	if len(launcher.started) != 0 {
+		t.Fatal("started the default agent without an account resolver")
+	}
+	accounts := newTransitionAccounts(new([]string))
+	accounts.homeKey = "CODEX_HOME"
+	m.agentAccounts = accounts
+	cfg.AgentAccountID = "acct-b"
+	m.StartTaskAgent(token, cfg)
+	if len(launcher.started) != 1 || launcher.started[0].Env["CODEX_HOME"] != "/accounts/b" {
+		t.Fatal("prepared agent did not recover on the selected account")
+	}
+}
+
+func TestExplicitLaunchResetSurvivesPromotion(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		for _, reset := range []bool{false, true} {
+			m, st, _, token := newTaskAgentManager(t)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Worker = domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Effort: "high"}}
+			st.projects[string(chatTestProject)] = project
+			cfg := asyncChatSpawnConfig("continue")
+			cfg.EffortOverride = reset
+			if prepared {
+				cfg.TaskPreparation = token
+			}
+			rec, _, _, err := m.Spawn(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := st.sessions[rec.ID]
+			if reset {
+				if got.Metadata.Effort != "" || got.MoveEffortOverride == nil || !*got.MoveEffortOverride {
+					t.Fatalf("prepared=%v lost explicit reset: effort=%q override=%v", prepared, got.Metadata.Effort, got.MoveEffortOverride)
+				}
+			} else if got.Metadata.Effort != "high" || got.MoveEffortOverride != nil {
+				t.Fatalf("prepared=%v changed role default: effort=%q override=%v", prepared, got.Metadata.Effort, got.MoveEffortOverride)
+			}
+		}
+	}
+}

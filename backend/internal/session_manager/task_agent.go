@@ -191,6 +191,7 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	spawn.ProjectID = domain.ProjectID(prep.project.ID)
 	spawn.Harness = effectiveHarness(spawn.Harness, spawn.Kind, prep.project.Config)
 	spawn.RequestedMode = domain.SessionModeChat
+	spawn = m.withSavedModelDefault(ctx, spawn, prep.project.Config)
 	if spawn.AgentConfig.Permissions == "" {
 		spawn.AgentConfig.Permissions = m.defaultPermissions(ctx, spawn.Harness, spawn.Kind, prep.project.Config)
 	}
@@ -204,10 +205,8 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	if boundDefault {
 		defaultRev = m.agentDefaultRevision(spawn.Harness)
 	}
-	if m.agentAccounts != nil {
-		if err := m.agentAccounts.BindSession(ctx, id, spawn.Harness, spawn.AgentAccountID); err != nil {
-			return errors.Join(err, m.stopTaskAgent(ctx, prep))
-		}
+	if err := m.bindSpawnAccount(ctx, id, spawn); err != nil {
+		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
 	m.reserveArtifactDir(id)
 	_, systemPrompt, _, err := m.spawnTexts(ctx, spawn, id)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type moveStore struct {
@@ -480,15 +482,97 @@ func pushedBranch(t *testing.T) (string, string) {
 		return strings.TrimSpace(string(out))
 	}
 	origin, src := root+"/origin.git", root+"/src"
-	git(root, "init", "-q", "--bare", "-b", "main", origin)
 	git(root, "init", "-q", "-b", "main", src)
 	git(src, "commit", "-q", "--allow-empty", "-m", "seed")
-	git(src, "push", "-q", origin, "main")
 	git(src, "switch", "-q", "-c", "feat/move")
 	git(src, "commit", "-q", "--allow-empty", "-m", "work")
-	git(src, "push", "-q", origin, "feat/move")
+	git(root, "clone", "-q", "--bare", "-b", "main", src, origin)
 	git(root, "clone", "-q", origin, root+"/repo")
 	return root + "/repo", git(src, "rev-parse", "HEAD")
+}
+
+func TestLocalChatEffortClearExportsProviderReset(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moveManifest(rec, "local", nil).Effort != nil {
+		t.Fatal("untouched effort must be omitted")
+	}
+	manager := sessionmanager.New(sessionmanager.Deps{Store: st, DataDir: t.TempDir()})
+	for _, effort := range []string{"high", ""} {
+		if err := manager.PersistSessionEffort(ctx, rec.ID, effort, true); err != nil {
+			t.Fatal(err)
+		}
+		stored, ok, err := st.GetSession(ctx, rec.ID)
+		if err != nil || !ok {
+			t.Fatalf("get session: ok=%v err=%v", ok, err)
+		}
+		if got := moveManifest(stored, "local", nil).Effort; got == nil || *got != effort {
+			t.Fatalf("local Chat selection %q lost on export", effort)
+		}
+	}
+}
+
+func TestMoveEffortRoundTrip(t *testing.T) {
+	repo, tip := pushedBranch(t)
+	project := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Model: "opus", Effort: "high"}}}
+	for _, tc := range []struct {
+		name         string
+		exported     string
+		reset        bool
+		wantOverride bool
+		wantEffort   string
+	}{
+		{"legacy omission", "", false, false, "high"},
+		{"explicit level", "low", false, true, "low"},
+		{"reset in Cloud", "low", true, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := domain.SessionRecord{Harness: domain.HarnessClaudeCode, Metadata: domain.SessionMetadata{Model: "opus", Effort: tc.exported}}
+			manifest := moveManifest(rec, "local", nil)
+			manifest.RepoKey, manifest.Branch, manifest.Tip = "github.com/acme/app", "feat/move", tip
+			if tc.reset {
+				manifest.Effort = new("")
+			}
+			data, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var returned MoveManifest
+			if err := json.Unmarshal(data, &returned); err != nil {
+				t.Fatal(err)
+			}
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: project, Path: repo, RepoOriginURL: "https://github.com/acme/app"}
+			fc := &fakeCommander{}
+			_, err = NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}}).ImportMove(t.Context(), MoveImportInput{
+				ProjectID: "mer", MoveID: "m-back", Manifest: returned,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := sessionmanager.EffectiveSpawnAgentConfig(fc.spawnedCfg, project)
+			if fc.spawnedCfg.EffortOverride != tc.wantOverride || got.Effort != tc.wantEffort || got.Model != "opus" {
+				t.Fatalf("model %q, effort %q (override %v), want opus, %q (override %v)", got.Model, got.Effort, fc.spawnedCfg.EffortOverride, tc.wantEffort, tc.wantOverride)
+			}
+			rec.Metadata.Effort = got.Effort
+			rec.MoveEffortOverride = new(fc.spawnedCfg.EffortOverride)
+			back := moveManifest(rec, "local", nil)
+			if (back.Effort != nil) != tc.wantOverride || (back.Effort != nil && *back.Effort != tc.wantEffort) {
+				t.Fatalf("return export lost effort selection for %s", tc.name)
+			}
+		})
+	}
 }
 
 // Orchestrator Cloud's opencode is OpenCode 2: the session here runs as

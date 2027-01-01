@@ -12296,6 +12296,12 @@ components:
               description: The tip is the commit of the uncommitted work.
             harness: { type: string }
             model: { type: string }
+            effort:
+              type: string
+              description: >-
+                The session's reasoning effort. An empty string selects the
+                provider default. An older export may omit the field, leaving
+                effort unspecified.
             displayName: { type: string }
             permissions:
               type: string

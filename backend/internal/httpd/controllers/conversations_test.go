@@ -40,6 +40,7 @@ func conversationTestServer(t *testing.T, service *fakeConversationService) *htt
 // JSON a client actually parses is what is checked.
 
 type fakeConversationService struct {
+	effortPicks       chan *bool
 	switchRequest     domain.ProviderSwitchRequest
 	switchErr         error
 	switchResult      domain.ProviderSwitchResult
@@ -233,8 +234,11 @@ func (f *fakeConversationService) SetConfigOption(_ context.Context, _ domain.Se
 	return f.configOptions, f.configErr
 }
 
-func (f *fakeConversationService) SetTurnSettings(context.Context, domain.SessionID, domain.ConversationSettings) (domain.ConversationSettings, error) {
-	return domain.ConversationSettings{}, nil
+func (f *fakeConversationService) SetSessionTurnSettings(_ context.Context, _ domain.SessionID, settings domain.ConversationSettings, pick *bool) (domain.ConversationSettings, error) {
+	if f.effortPicks != nil {
+		f.effortPicks <- pick
+	}
+	return settings, nil
 }
 
 func (f *fakeConversationService) Compact(context.Context, domain.SessionID) (ports.ChatCompactionResult, error) {
@@ -1149,5 +1153,38 @@ func TestSnapshotLeavesOutSettledRowsTheClientHolds(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("settledThrough=0 status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestSessionTurnSettingsEffortIntent(t *testing.T) {
+	svc := &fakeConversationService{effortPicks: make(chan *bool, 1)}
+	server := conversationTestServer(t, svc)
+	for _, tc := range []struct {
+		body string
+		want *bool
+	}{
+		{`{"model":"next"}`, nil},
+		{`{"model":"next","effortOverride":false}`, new(false)},
+		{`{"model":"next","reasoningEffort":"high","effortOverride":true}`, new(true)},
+		{`{"model":"next","effortOverride":true}`, new(true)},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, server.URL+"/api/v1/sessions/mer-1/conversation/settings", strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		res, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusOK || bytes.Contains(body, []byte("effortOverride")) {
+			t.Fatalf("PATCH %s: %d %s err=%v", tc.body, res.StatusCode, body, err)
+		}
+		got := <-svc.effortPicks
+		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Fatalf("lost effort selection for %s", tc.body)
+		}
 	}
 }

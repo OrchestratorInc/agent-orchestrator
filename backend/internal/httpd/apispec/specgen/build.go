@@ -341,6 +341,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSetConversationConfigOptionRequest":        "SetConversationConfigOptionRequest",
 	"ControllersConversationSkillsResponse":                "ConversationSkillsResponse",
 	"ControllersConversationSkillResponse":                 "ConversationSkillResponse",
+	"ControllersSessionTurnSettingsRequest":                "SessionTurnSettingsRequest",
 	"ControllersConversationTurnSettingsPayload":           "ConversationTurnSettingsPayload",
 	"ControllersConversationUsagePayload":                  "ConversationUsagePayload",
 	"ControllersConversationRateLimitsPayload":             "ConversationRateLimitsPayload",
@@ -3202,7 +3203,7 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/sessions/{sessionId}/conversation/settings", id: "setSessionConversationTurnSettings", tag: "conversations",
 			summary:    "Choose the model, reasoning effort and approval mode for the next turn",
 			pathParams: []any{controllers.SessionIDParam{}},
-			reqBody:    controllers.ConversationTurnSettingsPayload{},
+			reqBody:    controllers.SessionTurnSettingsRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ConversationTurnSettingsPayload{}},
 				{http.StatusBadRequest, envelope.APIError{}},

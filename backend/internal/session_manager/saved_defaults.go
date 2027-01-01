@@ -30,8 +30,8 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 	reader, ok := m.defaults.(SavedModelDefaults)
 	// A spawn that names no agent runs the project role's.
 	harness := effectiveHarness(cfg.Harness, cfg.Kind, project)
-	if !ok || harness == "" || cfg.AgentConfigResolved || cfg.Fork != nil || cfg.Transfer != nil ||
-		strings.TrimSpace(cfg.AgentConfig.Model) != "" || strings.TrimSpace(cfg.AgentConfig.Mode) != "" {
+	if !ok || harness == "" || cfg.AgentConfigResolved || carriesAgentSelection(&cfg) ||
+		cfg.AgentConfig.DefaultModel || strings.TrimSpace(cfg.AgentConfig.Model) != "" || strings.TrimSpace(cfg.AgentConfig.Mode) != "" {
 		return cfg
 	}
 	base := effectiveAgentConfig(harness, cfg.Kind, project)
@@ -48,7 +48,7 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 	if model != "" {
 		probe := cfg
 		probe.Harness = harness
-		if !m.savedDefaultModelAvailable(ctx, probe, model) {
+		if !m.savedDefaultModelAvailable(ctx, probe, project, model) {
 			m.logger.Warn("spawn: default model from Settings is unavailable; using the agent's default",
 				"harness", harness, "model", model)
 			return cfg
@@ -68,12 +68,18 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 // one a fresh saved catalog leaves out (even one that takes custom IDs), or one
 // it marks unavailable. Without a usable catalog the agent CLI decides, as for
 // any other model.
-func (m *Manager) savedDefaultModelAvailable(ctx context.Context, cfg ports.SpawnConfig, model string) bool {
+func (m *Manager) savedDefaultModelAvailable(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig, model string) bool {
 	if validateSpawnModel(cfg.Harness, model) != nil {
 		return false
 	}
 	if m.modelCatalog == nil {
 		return true
+	}
+	if cfg.Harness == domain.HarnessCodex {
+		home, known := m.codexAccountHome(ctx, cfg, project)
+		if !known || strings.TrimSpace(home) != "" {
+			return true
+		}
 	}
 	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
 	// A catalog that takes custom IDs still proves a saved default gone when it

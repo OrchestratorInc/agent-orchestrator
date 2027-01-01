@@ -1603,6 +1603,19 @@ describe("moving a Cloud session to this computer", () => {
 		);
 	});
 
+	it("finishes a mismatched effort import locally without retrying it against another Cloud export", async () => {
+		const exported = await cloud.exportSessionMove();
+		cloud.exportSessionMove.mockResolvedValue({ ...exported, manifest: { ...exported.manifest, interface: "terminal", effort: "" } });
+		daemon.posts = { "/api/v1/sessions/move/import": { data: { session: { id: "local-9", effort: "high" } } } };
+		renderHere();
+		await userEvent.setup().click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+		expect(useUiStore.getState().globalToast?.body).toContain("This computer could not apply the provider’s default reasoning effort. The Cloud copy is still available with its agent stopped.");
+		expect(useUnsettledMoveHereStore.getState().moves).toEqual({});
+		expect(cloud.deleteSession).not.toHaveBeenCalled();
+		expect(cloud.restartSessionAgent).not.toHaveBeenCalled();
+	});
+
 	it("keeps deleting the Cloud copy when that last step fails", async () => {
 		useUnfinishedMoveStore.setState({ moves: [] });
 		cloud.deleteSession.mockRejectedValue(new CloudCpError("busy", { status: 503 }));

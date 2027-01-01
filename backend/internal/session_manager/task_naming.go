@@ -75,10 +75,7 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 	cancel := func() { cancelNaming(); settled() }
 	done := make(chan generatedTaskName, 1)
 	slots := m.taskNamingSlots
-	config := cfg.AgentConfig
-	if !cfg.AgentConfigResolved {
-		config = applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), config)
-	}
+	config := EffectiveSpawnAgentConfig(cfg, projectConfig)
 	// Chat has already resolved model/effort; TUI callers carry their resolved
 	// config below. This temporary call never owns the worker's conversation.
 	rec.Metadata.Model, rec.Metadata.Effort = config.Model, config.Effort

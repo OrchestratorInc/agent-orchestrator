@@ -381,13 +381,17 @@ export function TurnSettingsBar({
 		},
 		{ disabled: optionDisabled || !onChangeConfigOption || effortCleared, applyOnMount: autoSelectEffortOnOpen },
 	);
+	const changeTuning = (next: TurnSettings, picked: "model" | "reasoningEffort") => {
+		if (agentSwitch?.trackEffortPicks) onChange?.(next, picked);
+		else onChange?.(next);
+	};
 	const nativeEffortUnset = !settings.reasoningEffort || settings.reasoningEffort === "default";
 	useApplyEffortDefault(
 		`${harness}:${settings.model ?? fallback?.id}`,
 		// Only for a model this agent lists: just after a switch the settings can still be
 		// the previous agent's, and saving an effort would carry its model onto the new one.
 		nativeModelMenu && nativeEffortUnset && !unverifiedEfforts && (selected ?? fallback) ? fallbackEffort(efforts, (selected ?? fallback)?.defaultEffort) : undefined,
-		(value) => onChange?.({ ...settings, reasoningEffort: value }),
+		(value) => changeTuning({ ...settings, reasoningEffort: value }, "model"),
 		{ disabled: optionDisabled || !onChange || effortCleared, applyOnMount: autoSelectEffortOnOpen },
 	);
 	const modeOption = grouped.mode;
@@ -519,17 +523,17 @@ export function TurnSettingsBar({
 			// Fast mode is kept only where the newly picked model offers it.
 			onPickModel: (id) => {
 				if (nativeUnavailable(id)) return;
-				onChange({
+				changeTuning({
 					...settings,
 					model: id,
 					reasoningEffort: undefined,
 					fastMode: displayModels.find((model) => model.id === id)?.supportsFast ? settings.fastMode : undefined,
-				});
+				}, "model");
 			},
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
 			effort: effortLabel,
 			unverifiedEfforts,
-			onPickEffort: (value) => onChange({ ...settings, reasoningEffort: value }),
+			onPickEffort: (value) => changeTuning({ ...settings, reasoningEffort: value }, "reasoningEffort"),
 			onClearEffort: clearEffort,
 			...ultracodeControls,
 			...nativeFastControls,
