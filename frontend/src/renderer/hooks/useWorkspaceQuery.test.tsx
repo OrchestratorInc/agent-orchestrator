@@ -230,7 +230,7 @@ describe("cloud sessions shared with this person", () => {
 		expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBeUndefined();
 	});
 
-	it("recovers project A's shared artifacts even while unrelated project B's session listing fails in the same org", async () => {
+	async function setupSharedArtifactRetryWithTwoProjects() {
 		const projectB = { ...sharedProject, id: "proj-b", orgId: "org-owner", name: "Project B" };
 		listSharedProjectsMock.mockResolvedValue({
 			shared: [
@@ -245,6 +245,12 @@ describe("cloud sessions shared with this person", () => {
 		const { result } = renderHook(() => ({ ...useSharedCloudWorkspacesQuery(), client: useQueryClient() }), { wrapper });
 		await waitFor(() => expect(result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFilesError).toBe(true));
 
+		listSessionArtifactsMock.mockClear();
+		return result;
+	}
+
+	it("recovers project A's shared artifacts even while unrelated project B's session listing fails in the same org", async () => {
+		const result = await setupSharedArtifactRetryWithTwoProjects();
 		let resolveA: (value: { artifacts: ReturnType<typeof artifact>[] }) => void = () => undefined;
 		listSharedProjectSessionsMock.mockImplementation(async (_orgId: string, projectId: string) => {
 			if (projectId === "proj-b") throw new CloudCpError("Project B down", { status: 503, code: "unavailable" });
@@ -254,8 +260,8 @@ describe("cloud sessions shared with this person", () => {
 		act(() => {
 			void retryCloudArtifactFiles(result.current.client, "https://cp.example.com", "org-owner", "with-files", true, "guest-user");
 		});
-		await waitFor(() => expect(listSharedProjectSessionsMock).toHaveBeenCalledWith("org-owner", "proj-b"));
-		await waitFor(() => expect(listSessionArtifactsMock).toHaveBeenCalled());
+		await waitFor(() => expect(result.current.isError).toBe(true));
+		expect(listSessionArtifactsMock).toHaveBeenCalledTimes(1);
 		const pendingA = result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0];
 		expect(pendingA?.artifactFilesPending).toBe(true);
 		expect(pendingA?.artifactFilesError).toBeUndefined();
@@ -283,8 +289,7 @@ describe("cloud sessions shared with this person", () => {
 	});
 
 	it.each(["projects", "sessions"])("restores the shared artifact error when discovery exhausts retries for %s", async (listing) => {
-		const sessions = { sessions: [sharedSession("with-files", 1)] };
-		listSharedProjectSessionsMock.mockResolvedValue(sessions);
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("with-files", 1)] });
 		listSessionArtifactsMock.mockRejectedValue(new CloudCpError("Unavailable", { status: 503, code: "unavailable" }));
 		const { result } = renderHook(() => ({ ...useSharedCloudWorkspacesQuery(), client: useQueryClient() }), { wrapper });
 		await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBe(true));
@@ -300,17 +305,6 @@ describe("cloud sessions shared with this person", () => {
 		expect(listSessionArtifactsMock).not.toHaveBeenCalled();
 		expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBe(true);
 		expect(result.current.data?.[0]?.sessions[0]?.artifactFilesPending).toBeUndefined();
-
-		list.mockResolvedValue(listing === "projects" ? sharedProjects : sessions);
-		listSessionArtifactsMock.mockResolvedValue({ artifacts: [artifact("recovered.md")] });
-		await act(async () => {
-			await retryCloudArtifactFiles(result.current.client, "https://cp.example.com", "org-owner", "with-files", true, "guest-user");
-		});
-		await waitFor(() => expect(result.current.data?.[0]?.sessions[0]?.artifactFiles?.[0]?.path).toBe("recovered.md"));
-		expect(result.current.data?.[0]?.sessions[0]?.artifactFilesError).toBeUndefined();
-		expect(result.current.data?.[0]?.sessions[0]?.artifactFilesPending).toBeUndefined();
-		expect(list).toHaveBeenCalledTimes(3);
-		expect(listSessionArtifactsMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("omits deleted shared artifacts when remounting with artifactCount 0 in the same QueryClient", async () => {
@@ -330,20 +324,7 @@ describe("cloud sessions shared with this person", () => {
 	});
 
 	it("shows empty for A when A reports zero artifacts while B's session listing fails", async () => {
-		const projectB = { ...sharedProject, id: "proj-b", orgId: "org-owner", name: "Project B" };
-		listSharedProjectsMock.mockResolvedValue({
-			shared: [
-				{ grant: { role: "viewer" }, project: sharedProject, sharedByName: "Owner A" },
-				{ grant: { role: "viewer" }, project: projectB, sharedByName: "Owner B" },
-			],
-		});
-		listSharedProjectSessionsMock.mockImplementation(async (_orgId: string, projectId: string) => ({
-			sessions: [projectId === "p-shared" ? sharedSession("with-files", 1) : { ...sharedSession("b-session", 0), projectId: "proj-b" }],
-		}));
-		listSessionArtifactsMock.mockRejectedValue(new CloudCpError("Unavailable", { status: 503, code: "unavailable" }));
-		const { result } = renderHook(() => ({ ...useSharedCloudWorkspacesQuery(), client: useQueryClient() }), { wrapper });
-		await waitFor(() => expect(result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFilesError).toBe(true));
-
+		const result = await setupSharedArtifactRetryWithTwoProjects();
 		listSharedProjectSessionsMock.mockImplementation(async (_orgId: string, projectId: string) => {
 			if (projectId === "proj-b") throw new CloudCpError("Project B down", { status: 503, code: "unavailable" });
 			return { sessions: [sharedSession("with-files", 0)] };
@@ -351,9 +332,40 @@ describe("cloud sessions shared with this person", () => {
 		act(() => {
 			void retryCloudArtifactFiles(result.current.client, "https://cp.example.com", "org-owner", "with-files", true, "guest-user");
 		});
-		await waitFor(() => expect(result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFiles).toEqual([]), { timeout: 5_000 });
+		await waitFor(() => expect(result.current.isError).toBe(true));
+		expect(listSessionArtifactsMock).not.toHaveBeenCalled();
+		expect(result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFiles).toEqual([]);
 		expect(result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFilesPending).toBeUndefined();
 		expect(result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFilesError).toBeUndefined();
+	});
+
+	it("ignores an older zero count after another project's failure triggers a successful retry", async () => {
+		const result = await setupSharedArtifactRetryWithTwoProjects();
+		let releaseZero: () => void = () => undefined;
+		const olderListing = new Promise<void>((resolve) => { releaseZero = resolve; });
+		const listA = vi.fn()
+			.mockReturnValueOnce(olderListing.then(() => ({ sessions: [sharedSession("with-files", 0)] })))
+			.mockResolvedValue({ sessions: [sharedSession("with-files", 1)] });
+		const listB = vi.fn()
+			.mockRejectedValueOnce(new CloudCpError("Project B down", { status: 503, code: "unavailable" }))
+			.mockResolvedValue({ sessions: [] });
+		listSharedProjectSessionsMock.mockImplementation((_orgId: string, projectId: string) => projectId === "proj-b" ? listB() : listA());
+		listSessionArtifactsMock.mockResolvedValue({ artifacts: [artifact("recovered.md")] });
+		await act(async () => {
+			await retryCloudArtifactFiles(result.current.client, "https://cp.example.com", "org-owner", "with-files", true, "guest-user");
+		});
+		const sessionA = () => result.current.data?.find((ws) => ws.id === "p-shared")?.sessions[0];
+		await waitFor(() => expect(sessionA()?.artifactFiles?.[0]?.path).toBe("recovered.md"));
+
+		expect(listA).toHaveBeenCalledTimes(2);
+		expect(listB).toHaveBeenCalledTimes(2);
+		await act(async () => { releaseZero(); });
+		const cached = result.current.client.getQueryData<WorkspaceSummary[]>([...sharedCloudWorkspacesQueryKey, "https://cp.example.com", "guest-user"]);
+		expect(cached?.find((ws) => ws.id === "p-shared")?.sessions[0]?.artifactFiles?.[0]?.path).toBe("recovered.md");
+		expect(sessionA()?.artifactFiles?.[0]?.path).toBe("recovered.md");
+		expect(sessionA()?.artifactFilesPending).toBeUndefined();
+		expect(sessionA()?.artifactFilesError).toBeUndefined();
+		expect(listSessionArtifactsMock).toHaveBeenCalledTimes(1);
 	});
 
 	it.each(["projects", "sessions"])("keeps shared artifacts pending while automatic discovery retries %s", async (listing) => {
