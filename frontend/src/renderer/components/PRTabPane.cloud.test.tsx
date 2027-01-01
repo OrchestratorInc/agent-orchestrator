@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../lib/cloud-cp";
@@ -9,7 +9,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { TooltipProvider } from "./ui/tooltip";
 import { PRTabPane } from "./PRTabPane";
 
-const cloudCp = vi.hoisted(() => ({ getPullRequestDetails: vi.fn() }));
+const cloudCp = vi.hoisted(() => ({ getPullRequestDetails: vi.fn(), getGitHubUser: vi.fn(async () => ({ login: "me" })) }));
 const summary = vi.hoisted(() => ({ prs: [] as unknown[] }));
 const offering = vi.hoisted(() => ({ features: ["pull-request-actions"] as string[] }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test", userId: "u-1" }) }));
@@ -35,12 +35,14 @@ const session = (cloud: WorkspaceSession["cloud"]) => ({
 }) as unknown as WorkspaceSession;
 
 function renderTab(cloud: WorkspaceSession["cloud"], onViewInDiff?: (target: { line?: number; path: string }) => void) {
-	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const ui = () => (
+		<QueryClientProvider client={client}>
 			<TooltipProvider><PRTabPane onViewInDiff={onViewInDiff} session={session(cloud)} url={url} /></TooltipProvider>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
-	return within(screen.getByTestId("pr-tab-pane"));
+	const view = render(ui());
+	return { ...within(screen.getByTestId("pr-tab-pane")), refresh: () => view.rerender(ui()) };
 }
 
 describe("PRTabPane for an AO Cloud PR", () => {
@@ -53,10 +55,53 @@ describe("PRTabPane for an AO Cloud PR", () => {
 		});
 	});
 
+	const threadDetails = {
+		description: "Clamps the menu.", descriptionTruncated: false, labels: [], requestedReviewers: [], commits: [], commitCount: 1, conversation: [], checks: [],
+		threads: [{ id: "t-1", path: "src/menu.tsx", line: 12, resolved: false, outdated: false, comments: [{ id: "c-1", author: "grace", body: "Clamp on resize?", createdAt: "2026-12-01T00:00:00Z", url: `${url}#discussion_r1` }] }],
+		detailsObservedAt: "2026-12-01T00:00:01Z",
+	};
+
+	it.each(["summary", "comments"])("keeps the %s mounted during a same-head check refresh", async (tab) => {
+		const next = Promise.withResolvers<unknown>();
+		cloudCp.getPullRequestDetails.mockResolvedValueOnce(threadDetails).mockReturnValueOnce(next.promise);
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
+		await pane.findByText("Clamps the menu.");
+		if (tab === "comments") {
+			await userEvent.click(pane.getByRole("tab", { name: /Comments/ }));
+			const thread = within(await pane.findByRole("article", { name: "src/menu.tsx:12" }));
+			await userEvent.click(thread.getByRole("button", { name: /Reply/ }));
+			await userEvent.type(thread.getByRole("textbox"), "Keep this draft");
+		}
+		const at = "2026-12-01T00:00:10Z";
+		summary.prs = [cloudPR({ updatedAt: at, observedAt: at, ciObservedAt: at, reviewObservedAt: at })];
+		pane.refresh();
+		await waitFor(() => expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(2));
+		if (tab === "summary") {
+			expect.soft(pane.queryByText("Clamps the menu.")).toBeInTheDocument();
+			expect(pane.queryByText("No checks reported")).toBeNull();
+			expect.soft(pane.queryByRole("button", { name: /Squash and merge/ })).toBeInTheDocument();
+		}
+		await act(async () => next.resolve({ ...threadDetails, description: "Updated body", detailsObservedAt: "2026-12-01T00:00:11Z" }));
+		if (tab === "comments") {
+			const back = within(await pane.findByRole("article", { name: "src/menu.tsx:12" }));
+			expect(back.queryByRole("textbox")).toHaveValue("Keep this draft");
+		} else {
+			expect(await pane.findByText("Updated body")).toBeVisible();
+		}
+	});
+
+	it("recovers from one 502 without manual Retry", async () => {
+		cloudCp.getPullRequestDetails.mockRejectedValueOnce(new CloudCpError("bad gateway", { status: 502 }));
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
+		expect(await pane.findByText("Clamps the menu.")).toBeVisible();
+		expect(pane.getByRole("button", { name: /Squash and merge/ })).toBeInTheDocument();
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(2);
+	});
+
 	it("reads the PR's details from the control plane and offers local's writes", async () => {
 		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
 		expect(await pane.findByText("Clamps the menu.")).toBeInTheDocument();
-		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledWith("org-1", "s-1", 7, url);
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledWith("org-1", "s-1", 7, url, expect.objectContaining({ allowPartial: true }));
 		expect(pane.getByRole("button", { name: /Squash and merge/ })).toBeInTheDocument();
 		// The state pill opens local's state menu.
 		expect(pane.getByTestId("pr-state").tagName).toBe("BUTTON");
@@ -215,11 +260,7 @@ describe("PRTabPane for an AO Cloud PR", () => {
 
 	// A clean Cloud worktree has no diff of its own: a thread opens on the PR's.
 	it("opens a thread's file on the PR's diff", async () => {
-		cloudCp.getPullRequestDetails.mockResolvedValue({
-			description: "Clamps the menu.", descriptionTruncated: false, labels: [], requestedReviewers: [], commits: [], commitCount: 1, conversation: [], checks: [],
-			threads: [{ id: "t-1", path: "src/menu.tsx", line: 12, resolved: false, outdated: false, comments: [{ id: "c-1", author: "grace", body: "Clamp on resize?", createdAt: "2026-12-01T00:00:00Z", url: `${url}#discussion_r1` }] }],
-			detailsObservedAt: "2026-12-01T00:00:01Z",
-		});
+		cloudCp.getPullRequestDetails.mockResolvedValue(threadDetails);
 		const onViewInDiff = vi.fn();
 		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"], onViewInDiff);
 		await userEvent.click(pane.getByRole("tab", { name: /Comments/ }));

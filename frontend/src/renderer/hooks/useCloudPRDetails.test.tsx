@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { CloudCpError, type CloudCpPullRequestDetails, type CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import { prCanMerge, prMergeRoute } from "../lib/pr-display";
@@ -37,7 +37,11 @@ const details: CloudCpPullRequestDetails = {
 };
 
 const cloudSession = { id: "s-1", cloud: { orgId: "org-1" } } as unknown as WorkspaceSession;
-const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+
+const wrapper = function Wrapper({ children }: { children: ReactNode }) {
+	const [client] = useState(() => new QueryClient());
+	return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+};
 
 async function retryDetails(result: { current: ReturnType<typeof useCloudPRDetails> }, response: CloudCpPullRequestDetails | CloudCpError) {
 	const pending = Promise.withResolvers<CloudCpPullRequestDetails>();
@@ -50,6 +54,78 @@ async function retryDetails(result: { current: ReturnType<typeof useCloudPRDetai
 }
 
 describe("useCloudPRDetails", () => {
+	it("shares at most three transient attempts and deduplicates a later manual Retry", async () => {
+		const next = Promise.withResolvers<CloudCpPullRequestDetails>();
+		cloudCp.getPullRequestDetails.mockReset()
+			.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+			.mockRejectedValueOnce(new CloudCpError("unavailable", { status: 503 }))
+			.mockRejectedValueOnce(new Error("fetch failed"))
+			.mockReturnValueOnce(next.promise);
+		const { result } = renderHook(() => [useCloudPRDetails(pr, cloudSession), useCloudPRDetails(pr, cloudSession)], { wrapper });
+		await waitFor(() => expect(result.current[0].failed).toBe(true));
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(3);
+		expect(prCanMerge(result.current[0].pr!)).toBe(false);
+		act(() => {
+			result.current[0].retry();
+			result.current[1].retry();
+		});
+		next.resolve(details);
+		await waitFor(() => expect(result.current[1].pr?.description).toBe(details.description));
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(4);
+	});
+
+	it.each([
+		{ status: 401 }, { status: 403 }, { status: 429 }, { status: 502, code: "github_rate_limited" },
+		{ status: 503, code: "quota_exhausted" }, { status: 503, retryAfterMs: 30_000 },
+	])("stops immediately on a refusal or cooldown %j", async (failure) => {
+		cloudCp.getPullRequestDetails.mockReset().mockRejectedValue(new CloudCpError("unavailable", failure));
+		const { result } = renderHook(() => useCloudPRDetails(pr, cloudSession), { wrapper });
+		await waitFor(() => expect(result.current.failed).toBe(true));
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
+		expect(result.current.githubLimited).toBe(false);
+	});
+
+	it("retains a same-head restriction on refresh and clears the content on access denial", async () => {
+		const refresh = Promise.withResolvers<CloudCpPullRequestDetails>();
+		const denied = { permission: "read", via: "none" } as const;
+		const grant = { permission: "write", via: "ao" } as const;
+		cloudCp.getPullRequestDetails.mockReset()
+			.mockResolvedValueOnce({ ...details, summary: { ...live, mergeAccess: denied } })
+			.mockReturnValueOnce(refresh.promise)
+			.mockRejectedValueOnce(new CloudCpError("forbidden", { status: 403 }));
+		const { result, rerender } = renderHook((updatedAt) => useCloudPRDetails({ ...pr, updatedAt, mergeAccess: grant }, cloudSession), { wrapper, initialProps: observed });
+		await waitFor(() => expect(result.current.pr?.mergeAccess).toEqual(denied));
+		rerender("2026-12-01T00:00:02Z");
+		expect(result.current.pr?.description).toBe(details.description);
+		expect(result.current.pr?.mergeAccess).toEqual(denied);
+		refresh.resolve({ ...details, description: "New details", detailsObservedAt: "2026-12-01T00:00:03Z" });
+		await waitFor(() => expect(result.current.pr?.description).toBe("New details"));
+		expect(result.current.pr?.mergeAccess).toEqual(denied);
+		rerender("2026-12-01T00:00:04Z");
+		await waitFor(() => expect(result.current.failed).toBe(true));
+		expect(result.current.pr?.description).toBeUndefined();
+		expect(prCanMerge(result.current.pr!)).toBe(false);
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(3);
+	});
+
+	it("uses the current list for readiness while refreshing and never carries an unlisted live head", async () => {
+		const changed = Promise.withResolvers<CloudCpPullRequestDetails>();
+		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce(details).mockReturnValueOnce(changed.promise).mockReturnValue(new Promise(() => {}));
+		const { result, rerender } = renderHook((selected) => useCloudPRDetails(selected, cloudSession), { wrapper, initialProps: pr });
+		await waitFor(() => expect(result.current.pr?.description).toBe(details.description));
+		const denied = { permission: "read", via: "none" } as const;
+		rerender({ ...pr, updatedAt: "2026-12-01T00:00:02Z", mergeAccess: denied, ci: { ...pr.ci, state: "failing" } });
+		expect(result.current.pr?.ci.checks).toEqual([]);
+		expect(result.current.pr?.mergeAccess).toEqual(denied);
+		expect(prCanMerge(result.current.pr!)).toBe(false);
+		const at = "2026-12-01T00:00:03Z";
+		changed.resolve({ ...details, detailsObservedAt: at, summary: { ...live, headSha: "def", updatedAt: at, observedAt: at, ciObservedAt: at, reviewObservedAt: at } });
+		await waitFor(() => expect(result.current.pr?.headSha).toBe("def"));
+		rerender({ ...pr, updatedAt: "2026-12-01T00:00:04Z" });
+		expect(result.current.pr?.description).toBeUndefined();
+		expect(prCanMerge(result.current.pr!)).toBe(false);
+	});
+
 	it.each(["merged", "closed"] as const)("does not reopen a %s PR when Retry omits the summary", async (state) => {
 		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce({
 			...details, summary: { ...live, state }, unavailableSections: ["threads"],
@@ -112,7 +188,7 @@ describe("useCloudPRDetails", () => {
 		cloudCp.getPullRequestDetails.mockResolvedValue(details);
 		const { result } = renderHook(() => useCloudPRDetails(pr, cloudSession), { wrapper });
 		await waitFor(() => expect(result.current.pr?.detailsObservedAt).toBe(details.detailsObservedAt));
-		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledWith("org-1", "s-1", 7, pr.url);
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledWith("org-1", "s-1", 7, pr.url, expect.objectContaining({ allowPartial: true }));
 		expect(result.current.pr).toMatchObject({
 			description: details.description, requestedReviewers: details.requestedReviewers, commitCount: 1, threads: details.threads,
 			conversation: details.conversation, ci: { state: "passing", checks: details.checks },
@@ -142,10 +218,15 @@ describe("useCloudPRDetails", () => {
 		], { wrapper, initialProps: { selected: pr, session: cloudSession } });
 		await waitFor(() => expect(result.current[1].pr?.description).toBe(details.description));
 		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
-		rerender({ selected: { ...pr, headSha: "def" }, session: cloudSession });
+		const tick = { ...pr, updatedAt: "2026-12-01T00:00:02Z" };
+		rerender({ selected: tick, session: { ...cloudSession, cloud: { ...cloudSession.cloud!, shared: true } } });
+		expect(result.current[0].pr?.description).toBeUndefined();
+		rerender({ selected: { ...tick, url: "https://github.com/o/else/pull/7", repo: "o/else" }, session: cloudSession });
+		expect(result.current[0].pr?.description).toBeUndefined();
+		rerender({ selected: { ...tick, headSha: "def" }, session: cloudSession });
 		expect(result.current[0].pr?.ci.checks).toEqual([]);
 		expect(result.current[0].pr?.description).toBeUndefined();
-		rerender({ selected: pr, session: { ...cloudSession, id: "s-2" } });
+		rerender({ selected: tick, session: { ...cloudSession, id: "s-2" } });
 		expect(result.current[0].pr?.description).toBeUndefined();
 		offering.features = [];
 		try {
