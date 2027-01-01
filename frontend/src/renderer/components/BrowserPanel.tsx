@@ -1535,7 +1535,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								: t("browser.annotate"))
 					}
 				>
-					<span className="inline-flex">
+					<span className="inline-flex" onFocus={(event) => { if (!event.target.matches(":focus-visible")) event.preventDefault(); }}>
 							<Button
 								aria-label={
 									canRetryAnnotation
