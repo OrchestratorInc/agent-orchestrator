@@ -168,7 +168,7 @@ export function AutosaveTextField({ id, draftKey, label, hint, placeholder, valu
 	useEffect(() => () => report(id), [id, report]);
 
 	const unsaved = useRef<string>(undefined);
-	unsaved.current = dirty ? text : undefined;
+	unsaved.current = dirty || phase === "saving" ? text : undefined;
 	useEffect(() => {
 		keptDrafts.delete(draftKey);
 		return () => { if (unsaved.current !== undefined) keptDrafts.set(draftKey, unsaved.current); };

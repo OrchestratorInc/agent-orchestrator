@@ -592,6 +592,59 @@ describe("Cloud project settings", () => {
 		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
 	});
 
+	it("forgets a page switch when the save it waited for fails on instructions that became read-only", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		const offering = { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] };
+		const signedInAs = (role: string) => ({ user: { id: "user", displayName: "Sam", email: "sam@example.com" }, organizations: [{ id: "org", displayName: "Org", role, offering }], offering });
+		mocks.me.mockResolvedValue(signedInAs("owner"));
+		let fail = () => {};
+		mocks.patch.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new CloudCpError("forbidden", { status: 403 })); }));
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const instructions = await screen.findByRole("textbox", { name: "Your instructions" });
+		await userEvent.type(instructions, "Be brief.");
+		await userEvent.click(screen.getByRole("button", { name: "Agents" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
+		mocks.me.mockResolvedValue(signedInAs("member"));
+		await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-org"] }); });
+		await waitFor(() => expect(instructions).toBeDisabled());
+		await act(async () => fail());
+		await screen.findByText("forbidden");
+		await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await waitFor(() => expect(project.identity!.objective).toBe("Keep CI green.!"));
+		await screen.findByText(/^Saved/);
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+	});
+
+	it("keeps text put back during a save when settings are left without waiting", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		let finish = () => {};
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			await new Promise<void>((resolve) => { finish = resolve; });
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		const view = mount("general", vi.fn(), true);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(objective, "!");
+		await userEvent.click(document.body);
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
+		await userEvent.type(objective, "{Backspace}");
+		view.unmount();
+		await act(async () => finish());
+		expect(project.identity!.objective).toBe("Keep CI green.!");
+		mount("general", vi.fn(), true);
+		expect(await screen.findByRole("textbox", { name: "Objective" })).toHaveValue("Keep CI green.");
+		await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+	});
+
 	it("keeps settings open when closing would clear the objective, until that is answered", async () => {
 		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
 		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
