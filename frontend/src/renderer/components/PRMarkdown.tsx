@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Image } from "@/components/app-icons";
+import { canonicalLanguage } from "../lib/code-highlight";
 import { commentPlugins, isDecorativeIcon, isGitHubImage, isReviewAsset } from "../lib/github-html";
 import { useMainViewVisible } from "../lib/main-view-visibility";
 import { fenceOf } from "../lib/markdown-fence";
@@ -10,6 +11,9 @@ import { mayLoadOutsideContent } from "../lib/mermaid-diagram";
 import { cn } from "../lib/utils";
 import { useResolvedTheme } from "../stores/ui-store";
 import { AppBrowserLinkContext, AppLink } from "./AppLink";
+import { CHAT_BOX_CLASS, ChatBoxHeader } from "./chat/ChatBox";
+import { CopyButton } from "./chat/CopyButton";
+import { HighlightedCode } from "./chat/HighlightedCode";
 import { MermaidBlock } from "./chat/MermaidBlock";
 import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
 import { linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
@@ -122,15 +126,40 @@ function GitHubVideo({ src, children }: { src: string; children?: ReactNode }) {
 	);
 }
 
-// The body's own code styles would outrank the block's on its source view.
-const mermaidClass = cn(
+// The body's own code styles would outrank a box's.
+const boxClass = cn(
 	"my-3 [&>*]:my-0",
 	"[&_pre]:my-0! [&_pre]:rounded-none! [&_pre]:border-0! [&_pre]:bg-transparent! [&_pre]:px-3! [&_pre]:pt-1! [&_pre]:pb-3! [&_pre_code]:text-xs!",
 );
 
 function MermaidFence({ code }: { code: string }) {
 	const openBrowser = useContext(AppBrowserLinkContext);
-	return <div className={mermaidClass}><MermaidBlock code={code} onLinkOpen={openBrowser} /></div>;
+	return <div className={boxClass}><MermaidBlock code={code} onLinkOpen={openBrowser} /></div>;
+}
+
+function CodeFence({ code, language }: { code: string; language?: string }) {
+	const { t } = useTranslation();
+	if (language === "suggestion") {
+		return (
+			<div className={boxClass}>
+				<div className={CHAT_BOX_CLASS}>
+					<ChatBoxHeader copyLabel={t("files.copyCode")} copyText={code} label={t("pr.comments.suggestedChange")} />
+					<pre><code>{code}</code></pre>
+				</div>
+			</div>
+		);
+	}
+	return (
+		<div className="group/md-code relative my-3 [&>pre]:my-0!">
+			<pre className="markdown-code"><code><HighlightedCode code={code} language={canonicalLanguage(language)} /></code></pre>
+			<CopyButton
+				compact
+				className="absolute top-1.5 right-1.5 bg-background opacity-0 transition-opacity focus-visible:opacity-100 group-hover/md-code:opacity-100"
+				label={t("files.copyCode")}
+				text={code}
+			/>
+		</div>
+	);
 }
 
 /**
@@ -160,11 +189,14 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 				return <PRDescriptionImage alt={alt} src={typeof src === "string" ? src : undefined} />;
 			},
 			details: ({ node: _node, ...props }) => <details {...props} onToggle={({ currentTarget }) => { if (!currentTarget.open) pauseVideos(currentTarget); }} />,
-			pre: ({ node: _node, children, ...props }) => {
+			pre: ({ node, children, ...props }) => {
 				const fence = fenceOf(children);
+				const [only] = node?.children ?? [];
+				if (!fence || only?.type !== "element" || only.tagName !== "code" || only.children.some((child) => child.type !== "text")) return <pre {...props}>{children}</pre>;
+				const language = fence.language?.toLowerCase();
 				// Anyone can write a PR: a diagram that could load from another host stays source.
-				const drawn = fence?.language?.toLowerCase() === "mermaid" && !mayLoadOutsideContent(fence.code);
-				return drawn ? <MermaidFence code={fence.code} /> : <pre {...props}>{children}</pre>;
+				if (language === "mermaid" && !mayLoadOutsideContent(fence.code)) return <MermaidFence code={fence.code} />;
+				return <CodeFence code={fence.code} language={language} />;
 			},
 			video: ({ src, children }) => typeof src === "string" ? <GitHubVideo key={src} src={src}>{children}</GitHubVideo> : null,
 		};
