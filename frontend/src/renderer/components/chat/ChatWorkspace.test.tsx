@@ -8720,6 +8720,7 @@ describe("automation reports", () => {
 				...queued.map((_, index) => ({ id: `queued-review-${index}`, state: "queued" as const, requestedAt: `2026-09-28T12:00:0${index}Z` })),
 				{ id: "queued-own", state: "queued", requestedAt: "2026-09-28T12:00:05Z" },
 				{ id: "queued-agent", state: "queued", requestedAt: "2026-09-28T12:00:06Z" },
+				{ id: "queued-run", state: "queued", requestedAt: "2026-09-28T12:00:07Z" },
 			],
 			items: [
 				...chatFixture.items,
@@ -8728,6 +8729,11 @@ describe("automation reports", () => {
 					kind: "message", id: "queued-agent-message", turnId: "queued-agent", sequence: 21, revision: 0, role: "user", origin: "automation",
 					senderSessionId: "orch-1", senderDisplayName: "Planner", streaming: false, createdAt: "2026-09-28T12:00:06Z",
 					text: 'Hold the release until the tabs land.\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/attachment-b.txt (name "launch.txt")',
+				},
+				{
+					kind: "message", id: "queued-run-message", turnId: "queued-run", sequence: 22, revision: 0, role: "user", origin: "automation",
+					clientMessageId: "automation-run-3", senderLabel: "Conflict check", streaming: false, createdAt: "2026-09-28T12:00:07Z",
+					text: "There are merge conflicts on PR #42.\nOnly report the conflict; do not change files.",
 				},
 				...queued.map((text, index): ConversationMessage => ({
 					kind: "message",
@@ -8748,11 +8754,11 @@ describe("automation reports", () => {
 		const { unmount } = render(<ChatWorkspace snapshot={snapshot} onLinkOpen={onLinkOpen} />);
 		const dock = screen.getByTestId("queued-message-dock");
 		const rows = within(dock).getAllByTestId(/^queued-relay-/);
-		expect(rows).toHaveLength(2);
+		expect(rows).toHaveLength(3);
 		expect(rows[0]).toHaveTextContent("3 comments from coderabbitai on #9120");
 		expect(rows[1]).toHaveTextContent("PlannerHold the release until the tabs land.");
 		expect(within(dock).getByTestId("queued-message-queued-own")).toHaveTextContent("Then update the changelog.");
-		expect(dock).toHaveTextContent("3 waiting");
+		expect(dock).toHaveTextContent("4 waiting");
 		// Nothing that waits is drawn in the conversation.
 		const log = screen.getByRole("log", { name: "Conversation" });
 		expect(within(log).queryByTestId("pull-request-feedback")).toBeNull();
@@ -8764,6 +8770,10 @@ describe("automation reports", () => {
 		// What an agent attached waits with its message, as files.
 		fireEvent.click(within(rows[1]!).getByRole("button", { name: /Planner/ }));
 		expect(within(screen.getByTestId("queued-relay-details-queued-agent")).getByTitle("launch.txt")).toBeInTheDocument();
+		// An automation's prompt that reads like PR feedback stays the automation's, in full.
+		expect(rows[2]).toHaveTextContent("Conflict check");
+		fireEvent.click(within(rows[2]!).getByRole("button", { name: /Conflict check/ }));
+		expect(screen.getByTestId("queued-relay-details-queued-run")).toHaveTextContent("Only report the conflict; do not change files.");
 		// A shared session keeps everything that waits in the chat.
 		unmount();
 		render(<ChatWorkspace snapshot={snapshot} queuedInChat />);

@@ -539,7 +539,7 @@ function useQueuedRelays(snapshot: ConversationSnapshot, enabled: boolean, exclu
 		for (const item of snapshot.items) {
 			const held = item.turnId ? messages.get(item.turnId) : undefined;
 			if (!held) continue;
-			if (item.kind === "message" && item.role === "user" && !item.continuation && !isUserQueuePrompt(item) && !isUserAction(item) && !isOrchestratorGreetingNote(item)) held.push(item);
+			if (item.kind === "message" && item.role === "user" && !item.continuation && !isUserQueuePrompt(item) && (!isUserAction(item) || relayedVia(item)) && !isOrchestratorGreetingNote(item)) held.push(item);
 			else drawnElsewhere.add(item.turnId!);
 		}
 		return queued.flatMap((turn) => {

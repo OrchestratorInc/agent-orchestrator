@@ -422,8 +422,11 @@ function QueuedMessageRowContent({
 	);
 }
 
+/** The PR a relayed message reports on. What an automation or an outside tool sent is theirs, whatever its text says, as in the conversation. */
+const relayedFeedbackOf = (message: ConversationMessage) => (relayedVia(message) ? undefined : pullRequestFeedbackOf(message));
+
 /** The glyph that says what kind of row a relayed message is. */
-const relayGlyph = (lead: ConversationMessage) => (pullRequestFeedbackOf(lead) ? GitPullRequest : lead.senderSessionId ? Bot : CircleAlert);
+const relayGlyph = (lead: ConversationMessage) => (relayedFeedbackOf(lead) ? GitPullRequest : lead.senderSessionId ? Bot : CircleAlert);
 
 /** Who sent a relayed message, and what it says and attaches, without the sender prefix its text may carry. `typed` marks an automation's prompt, which a person wrote. */
 function relayParts(message: ConversationMessage): { name?: string; said: Parameters<typeof AgentFiles>[0]["files"]; typed?: boolean } {
@@ -508,7 +511,7 @@ function QueuedRelayRow({ relay, lead, burst, hiddenFromView, portalContainer, d
 	dock: RefObject<HTMLDivElement | null>;
 }) {
 	const { t } = useTranslation();
-	if (pullRequestFeedbackOf(lead)) {
+	if (relayedFeedbackOf(lead)) {
 		return (
 			<AutomationMessage
 				message={lead}
@@ -549,7 +552,7 @@ function QueuedRelayRow({ relay, lead, burst, hiddenFromView, portalContainer, d
 			details={
 				<div className="flex min-w-0 flex-col gap-3 p-3">
 					{relay.messages.map((message) => {
-						if (automationOf(message)) return <AutomationMessage key={message.id} message={message} queued fallback={null} />;
+						if (!relayedVia(message) && automationOf(message)) return <AutomationMessage key={message.id} message={message} queued fallback={null} />;
 						const { said, typed } = relayParts(message);
 						return (
 							<div key={message.id} className="min-w-0">
@@ -745,7 +748,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	const { t, i18n } = useTranslation();
 	// Back-to-back feedback for one PR is one row, as it is one line in the chat.
 	const relayRows = useMemo(() => {
-		const bursts = pullRequestBursts(relays.flatMap((relay) => relay.messages));
+		const bursts = pullRequestBursts(relays.flatMap((relay) => relay.messages.map((message) => (relayedVia(message) ? undefined : message))));
 		return relays.flatMap((relay) => {
 			const lead = relay.messages.find((message) => bursts.get(message.id) !== null);
 			return lead ? [{ relay, lead, burst: bursts.get(lead.id) ?? undefined }] : [];
@@ -756,7 +759,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	const digest = useMemo(() => {
 		const subjects: { pr?: PullRequestRef; name: string; rows: number; glyph: typeof Bot }[] = [];
 		for (const { lead } of relayRows) {
-			const pr = pullRequestFeedbackOf(lead);
+			const pr = relayedFeedbackOf(lead);
 			const name = pr ? `#${pr.number}` : relayParts(lead).name || t("composerMenu.automation");
 			const known = subjects.find((subject) => (pr && subject.pr ? samePullRequest(pr, subject.pr) : !pr && !subject.pr && subject.name === name));
 			if (known) known.rows += 1;
