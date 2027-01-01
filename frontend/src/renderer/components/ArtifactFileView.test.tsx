@@ -220,6 +220,30 @@ describe("ArtifactFileView", () => {
 		expect(replacement.currentTime).toBe(0);
 	});
 
+	it("takes one fresh link for a cloud video that cannot play, then shows the failure", async () => {
+		const onAccessRefused = vi.fn();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const view = (token: string) => (
+			<QueryClientProvider client={client}>
+				<TooltipProvider>
+					<ArtifactFileView artifactName="demo.mp4" cloud onAccessRefused={onAccessRefused} path="demo.mp4" rawUrl={`https://cp.test/api/cloud/v1/artifact-files/${token}/demo.mp4?v=1`} readOnly sessionId="cloud-1" />
+				</TooltipProvider>
+			</QueryClientProvider>
+		);
+		const { container, rerender } = render(view("first"));
+		const video = (token: string) => waitFor(() => {
+			const element = container.querySelector(`video[src*="/${token}/"]`);
+			if (!element) throw new Error("expected the video");
+			return element;
+		});
+		fireEvent.error(await video("first"));
+		expect(onAccessRefused).toHaveBeenCalledTimes(1);
+		rerender(view("second"));
+		fireEvent.error(await video("second"));
+		expect(await screen.findByText("Unable to load this file.")).toBeInTheDocument();
+		expect(onAccessRefused).toHaveBeenCalledTimes(1);
+	});
+
 	it("previews SVGs as images while keeping their text source editable", async () => {
 		const content = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
 		fetchMock.mockResolvedValue(new Response(content));

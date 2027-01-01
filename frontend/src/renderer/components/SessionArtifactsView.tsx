@@ -1315,7 +1315,7 @@ export function SessionArtifactsView({
 						cloudAccess.isError ? (
 							<PanelMessage action={<RetryButton onClick={() => void cloudAccess.refetch()} />}>{t("artifacts.accessError")}</PanelMessage>
 						) : (
-							<PanelMessage>{t("files.loading")}</PanelMessage>
+							<PanelMessage>{t("common.loading")}</PanelMessage>
 						)
 					) : cloud && selected.kind === "html" && !showingHtmlSource && previewVersion === null ? (
 						<ArtifactZoomContext.Provider value={zoomController}>

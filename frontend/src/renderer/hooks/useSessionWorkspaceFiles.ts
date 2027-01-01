@@ -15,7 +15,7 @@ import { CHECKED_OUT_BRANCH, buildReviewTarget, defaultChanges, followsDefaultSe
 import { clientForSessionHost } from "../lib/host-clients";
 import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
 import { manifestFailedPolls, manifestPollInterval, manifestPollingStopped } from "../lib/workspace-manifest-poll";
-import { fileMediaKind } from "../lib/file-media";
+import { fileMediaKind, type FileMediaKind } from "../lib/file-media";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { officeKind } from "../lib/office-files";
 import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE } from "../lib/workspace-review";
@@ -399,22 +399,24 @@ export class CloudArtifactAccessError extends Error {
 // instead, explicitly selecting the artifact root. Remote proxy and cloud URLs
 // already identify their content endpoint and must keep their original routing.
 // A cloud file is read through the cloud bridge, which carries the whole body
-// as text; media and other non-text files are asked for with HEAD only, and a
-// small one is then read as bytes and kept as text when it is UTF-8.
+// as text; media is not asked for here, as its player or viewer loads it and
+// handles a refused link. Other non-text files are asked for with HEAD only,
+// and a small one is then read as bytes and kept as text when it is UTF-8.
 async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string, cloud = false): Promise<WorkspaceFileDetail> {
 	if (!rawUrl) throw new Error(errorMessage);
 	const contentUrl = cloud ? rawUrl : artifactContentUrl(sessionId, path, rawUrl);
 	if (!contentUrl) throw new Error(errorMessage);
 	const media = fileMediaKind(path);
-	const headOnly = cloud && (media !== undefined || !CLOUD_TEXT_ARTIFACT.test(path));
+	if (cloud && media) return cloudMediaDetail(sessionId, path, contentUrl, media);
+	const headOnly = cloud && !CLOUD_TEXT_ARTIFACT.test(path);
 	const response = cloud
-		? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" })
+		? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" }).catch((cause: unknown) => { throw new Error(errorMessage, { cause }); })
 		: media ? await probeLocalMedia(contentUrl) : await fetch(contentUrl);
 	if (cloud && (response.status === 401 || response.status === 403)) throw new CloudArtifactAccessError(appI18n.t("artifacts.accessError"));
 	if (cloud && response.status === 404) throw new Error(appI18n.t("artifacts.unavailable"));
 	if (!response.ok) throw new Error(errorMessage);
 	const headSize = Number(response.headers.get("content-length")) || 0;
-	const sniffed = headOnly && !media ? await cloudArtifactText(contentUrl, headSize) : undefined;
+	const sniffed = headOnly ? await cloudArtifactText(contentUrl, headSize) : undefined;
 	const { binary, bytes, content, size, truncated } = sniffed
 		?? (media || headOnly
 			? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
@@ -437,6 +439,29 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		path,
 		sessionId,
 		size,
+		status: "unmodified",
+		workspaceVersion: "",
+	};
+}
+
+/** The version is the one in the URL, so it changes with the file and not with the access link. */
+function cloudMediaDetail(sessionId: string, path: string, url: string, media: FileMediaKind): WorkspaceFileDetail {
+	return {
+		additions: 0,
+		binary: true,
+		content: "",
+		contentTruncated: false,
+		deleted: false,
+		deletions: 0,
+		diff: "",
+		diffTruncated: false,
+		editable: false,
+		fileFingerprint: "",
+		imageMediaType: media === "image" ? "image" : undefined,
+		mediaVersion: new URL(url).searchParams.get("v") ?? undefined,
+		path,
+		sessionId,
+		size: 0,
 		status: "unmodified",
 		workspaceVersion: "",
 	};
@@ -549,6 +574,7 @@ function decodeArtifactText(bytes: Uint8Array, truncated: boolean): { binary: bo
 }
 
 export function sessionArtifactFileQueryOptions(sessionId: string, path: string, rawUrl: string | undefined, errorMessage = "Unable to load artifact", cloud = false): UseQueryOptions<WorkspaceFileDetail> {
+	const media = fileMediaKind(path);
 	return {
 		queryKey: ["session-artifact-file", rawUrl ?? "", sessionId, path],
 		queryFn: () => fetchSessionArtifactFile(sessionId, path, rawUrl, errorMessage, cloud),
@@ -556,6 +582,8 @@ export function sessionArtifactFileQueryOptions(sessionId: string, path: string,
 		// cloud file's URL changes with the file, so a read never goes stale
 		// (and window focus does not carry the file over IPC again).
 		...(cloud ? { retry: false, staleTime: Infinity } : {}),
+		// Known at once, so a fresh link keeps the viewer mounted and it asks for only one.
+		...(cloud && media && rawUrl ? { initialData: cloudMediaDetail(sessionId, path, rawUrl, media) } : {}),
 	};
 }
 
