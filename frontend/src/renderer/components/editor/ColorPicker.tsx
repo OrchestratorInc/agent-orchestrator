@@ -10,8 +10,8 @@ import { Pressable } from "../ui/pressable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { EditorTool } from "./EditorTool";
 
-/** A colour to offer: its CSS, its name, and the CSS variable it is when it is one of the document's tokens. */
-export type ColorSwatch = { value: string; name: string; token?: string };
+/** A colour to offer: its CSS, the colour that is, its name, and the CSS variable it is when it is one of the document's tokens. */
+export type ColorSwatch = { value: string; color: string; name: string; token?: string };
 /** A preview while a slider is held or a key is down; a commit when it is let go, a swatch is chosen or a field is entered. */
 export type ColorChange = { commit: boolean };
 /** A colour, none (`null`, the property unset) or several different ones (`"mixed"`). */
@@ -34,7 +34,7 @@ export function useColorSwatches(source: string | null): ColorSwatch[] {
 			const base = t(`editControls.color.names.${colorName(color)}`);
 			const count = (seen.get(base) ?? 0) + 1;
 			seen.set(base, count);
-			return { value, token, name: count === 1 ? base : t("editControls.color.numbered", { name: base, number: count }) };
+			return { value, color: cssOf(color), token, name: count === 1 ? base : t("editControls.color.numbered", { name: base, number: count }) };
 		});
 	}, [source, t]);
 }
@@ -74,7 +74,7 @@ export function ColorPicker({ clearable = false, onChange, swatches, value }: {
 	const { t } = useTranslation();
 	const current = value === "mixed" ? null : parseColor(value);
 	const [tab, setTab] = useState(swatches.length > 0 || clearable ? "colors" : "custom");
-	const chosen = swatches.find((swatch) => value === swatch.value || sameColor(parseColor(swatch.value), current));
+	const chosen = swatches.find((swatch) => value === swatch.value || sameColor(parseColor(swatch.color), current));
 	return (
 		// oxlint-disable-next-line shadcn/no-restyle -- the picker's tabs and their panel, 4px apart as in the editor toolbars
 		<Tabs className="flex w-60 flex-col gap-1" onValueChange={setTab} value={tab}>
@@ -93,7 +93,7 @@ export function ColorPicker({ clearable = false, onChange, swatches, value }: {
 						key={swatch.value}
 						name={swatch.name}
 						onPick={() => onChange(swatch.value, { commit: true })}
-						value={swatch.value}
+						value={swatch.color}
 					/>
 				))}
 			</TabsContent>

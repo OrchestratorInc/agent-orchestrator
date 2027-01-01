@@ -37,6 +37,7 @@ import type { ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { DESIGN_PROPS, readPickedElement, type DesignStyle, type PickedElement } from "../lib/canvas-comments";
 import { holdWindowChatDraftRisk } from "../lib/chat-draft-boundary";
 import { colorBehind } from "../lib/color";
+import { artifactContentUrl } from "../lib/artifact-content-url";
 import { removeSourceElement, setSourceAttributes, type SourceStyle } from "../lib/artifact-source-edits";
 import { type DesignEdit, mergeDesignEdits, pxNumber } from "../lib/canvas-design";
 import { documentFonts } from "../lib/local-fonts";
@@ -335,6 +336,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 	};
 	const [exporting, setExporting] = useState(false);
 	// Only the desktop app can print a page to a file.
+	const fileUrl = artifactContentUrl(sessionId, path, rawUrl);
 	const exportPdf = window.ao ? () => setExporting(true) : undefined;
 	const selected = useCallback(() => setSelecting(null), []);
 	const swatches = useColorSwatches(content);
@@ -412,7 +414,7 @@ export const SlideDeckView = memo(function SlideDeckView({ name, owner, page, pa
 			</div>
 			<SlideNotes edits={edits} index={index} onPick={setPicked} onSave={readOnly ? undefined : saveNotes} slides={slides} />
 			{toolbarHost ? createPortal(<DeckBar onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />, toolbarHost) : <DeckBar inline onAdd={add} onExport={exportPdf} onPresent={present} onPresentWithNotes={presentWithNotes} />}
-			{exporting ? <SlideExportDialog index={index} name={name} onClose={() => setExporting(false)} page={page} slides={slides} /> : null}
+			{exporting ? <SlideExportDialog file={fileUrl && content !== null ? { url: fileUrl, content } : null} index={index} name={name} onClose={() => setExporting(false)} page={page} slides={slides} /> : null}
 			{show ? <SlidePresenter index={index} onClose={endShow} onPick={setPicked} page={page} revision={stageRevision} second={show.second} slides={slides} title={name} /> : null}
 		</div>
 	);

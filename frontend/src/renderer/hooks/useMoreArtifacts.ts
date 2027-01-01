@@ -54,8 +54,15 @@ export function useMoreArtifactsFollowsDeveloperMode(): void {
 	const developerMode = useUiStore((state) => state.developerMode);
 	const { settings } = useSettings();
 	const queryClient = useQueryClient();
-	const leftOn = !developerMode && settings?.moreArtifacts === true;
-	useEffect(() => publishSetting(settings?.moreArtifacts === true), [settings?.moreArtifacts]);
+	const on = settings?.moreArtifacts === true;
+	// Kept when Developer mode is turned on again before the setting was turned off.
+	const [pending, setPending] = useState(false);
+	useEffect(() => {
+		if (!on) setPending(false);
+		else if (!developerMode) setPending(true);
+	}, [developerMode, on]);
+	const leftOn = on && (pending || !developerMode);
+	useEffect(() => publishSetting(on), [on]);
 	const [tries, setTries] = useState(0);
 	useEffect(() => {
 		if (!leftOn) return;
@@ -64,6 +71,7 @@ export function useMoreArtifactsFollowsDeveloperMode(): void {
 		void apiClient.PATCH("/api/v1/settings/more-artifacts", { body: { enabled: false } })
 			.then(({ error }) => {
 				if (error) throw error;
+				setPending(false);
 				return queryClient.invalidateQueries({ queryKey: settingsQueryKey });
 			})
 			.catch(() => {

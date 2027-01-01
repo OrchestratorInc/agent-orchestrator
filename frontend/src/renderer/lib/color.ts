@@ -142,16 +142,35 @@ export function colorName({ r, g, b }: Rgba): ColorName {
 const SOURCE_COLOR = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|rgba?\([^()]*\)/gi;
 const SOURCE_TOKEN = /--([a-z0-9_-]+)\s*:\s*(#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|rgba?\([^()]*\))/gi;
 
+const TOKEN_VALUE = /--([a-z0-9_-]+)\s*:\s*([^;}"'<]+)/gi;
+const PAGE_SELECTOR = /(?:^|[\s>;/])(?::root|html|body)\s*$/i;
+
+/** The page's variables that mean one value everywhere: set on the page itself, and nowhere to another value. */
+function pageTokens(source: string): Set<string> {
+	const values = new Map<string, Set<string>>();
+	for (const [, name, value] of source.matchAll(TOKEN_VALUE)) values.set(name!, (values.get(name!) ?? new Set<string>()).add(value!.trim().toLowerCase()));
+	const tokens = new Set<string>();
+	for (const rule of source.split("}")) {
+		const open = rule.lastIndexOf("{");
+		const selector = rule.slice(rule.lastIndexOf("{", open - 1) + 1, Math.max(0, open));
+		if (!selector.split(",").some((each) => PAGE_SELECTOR.test(each))) continue;
+		for (const [, name] of rule.slice(open).matchAll(TOKEN_VALUE)) if (values.get(name!)?.size === 1) tokens.add(name!);
+	}
+	return tokens;
+}
+
 export type DocumentColor = { value: string; color: Rgba; token?: string };
 
 /**
  * The colours a page's source uses, most used first: its CSS variables that
- * hold a colour as tokens, then each other colour once.
+ * hold one colour on the whole page as tokens, then each other colour once.
  */
 export function documentColors(source: string, limit = 12): DocumentColor[] {
 	const found = new Map<string, DocumentColor & { uses: number }>();
 	const keyOf = (color: Rgba) => `${hexOf(color)}/${Math.round(color.a * 100)}`;
+	const tokens = pageTokens(source);
 	for (const match of source.matchAll(SOURCE_TOKEN)) {
+		if (!tokens.has(match[1]!)) continue;
 		const color = parseColor(match[2]);
 		if (!color || color.a === 0) continue;
 		const key = keyOf(color);

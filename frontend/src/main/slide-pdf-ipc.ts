@@ -32,13 +32,26 @@ type SlidePdfDeps = {
 	prefersDark: () => boolean;
 };
 
+function isDaemonFile(url: string, port: number): boolean {
+	if (!URL.canParse(url)) return false;
+	const { hostname, pathname, port: at, protocol } = new URL(url);
+	return protocol === "http:" && (hostname === "127.0.0.1" || hostname === "localhost") && at === String(port) && pathname.startsWith("/api/v1/sessions/");
+}
+
+/** Whether the deck's file is still the one the slides and notes were picked from. */
+async function unchanged({ url, content }: SlidePdfRequest["file"]): Promise<boolean> {
+	const response = await fetch(url, { cache: "no-store" });
+	return response.ok && await response.text() === content;
+}
+
 function readRequest(input: unknown, port: number | undefined): SlidePdfRequest | undefined {
-	const { name, page, slides } = (input ?? {}) as Partial<SlidePdfRequest>;
+	const { file, name, page, slides } = (input ?? {}) as Partial<SlidePdfRequest>;
 	if (typeof name !== "string" || typeof page !== "string" || !isInlineArtifactUrl(page) || port === undefined || new URL(page).port !== String(port)) return undefined;
+	if (typeof file?.url !== "string" || typeof file.content !== "string" || !isDaemonFile(file.url, port)) return undefined;
 	if (!Array.isArray(slides) || slides.length === 0 || slides.length > MAX_SLIDES) return undefined;
 	const valid = slides.every((slide) => Number.isSafeInteger(slide?.index) && slide.index >= 0
 		&& (slide.notes === undefined || (typeof slide.notes?.title === "string" && typeof slide.notes.html === "string")));
-	return valid ? { name, page, slides } : undefined;
+	return valid ? { file, name, page, slides } : undefined;
 }
 
 const NOTES_CSS = `
@@ -100,12 +113,13 @@ function layoutScript(slides: SlidePdfRequest["slides"]): string {
 })()`;
 }
 
-async function printSlides(window: BrowserWindow, { page, slides }: SlidePdfRequest, dark: boolean): Promise<Buffer> {
+async function printSlides(window: BrowserWindow, { file, page, slides }: SlidePdfRequest, dark: boolean): Promise<Buffer> {
 	const contents = window.webContents;
 	contents.setWindowOpenHandler(() => ({ action: "deny" }));
 	contents.on("will-navigate", (event) => event.preventDefault());
 	contents.setAudioMuted(true);
 	await contents.loadURL(page);
+	if (!await unchanged(file)) throw new AoError("SLIDES_EXPORT_DECK_CHANGED", "The deck has changed since its slides were picked.");
 	// Paper is light and has rules of its own: the slides print as the screen shows them.
 	contents.debugger.attach("1.3");
 	await contents.debugger.sendCommand("Emulation.setEmulatedMedia", { media: "screen", features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });

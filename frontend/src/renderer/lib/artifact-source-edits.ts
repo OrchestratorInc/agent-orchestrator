@@ -64,7 +64,12 @@ export function attributesOf(source: string, tag: Tag): Attribute[] {
 	return attributes;
 }
 
-const decode = (value: string) => value.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const OTHER_ENTITY = /&(?!(?:quot|#39|apos|lt|gt|amp);)[#a-z]/i;
+const decode = (value: string) => OTHER_ENTITY.test(value) ? decodeAny(value) : value.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+function decodeAny(value: string): string {
+	const page = new DOMParser().parseFromString(`<i title="${value.replace(/"/g, "&quot;")}"></i>`, "text/html");
+	return page.querySelector("i")?.getAttribute("title") ?? value;
+}
 export const encode = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
 /** Declarations split on semicolons outside quotes and brackets, such as a data: URL's. */
@@ -76,7 +81,8 @@ function declarations(style: string): [string, string][] {
 	const take = (end: number) => {
 		const text = style.slice(start, end);
 		const colon = text.indexOf(":");
-		if (colon > 0) out.push([text.slice(0, colon).trim().toLowerCase(), text.slice(colon + 1).trim()]);
+		const name = text.slice(0, colon).trim();
+		if (colon > 0) out.push([name.startsWith("--") ? name : name.toLowerCase(), text.slice(colon + 1).trim()]);
 		start = end + 1;
 	};
 	for (let i = 0; i < style.length; i += 1) {
@@ -93,13 +99,14 @@ function declarations(style: string): [string, string][] {
 }
 
 export function mergeStyle(current: string, change: SourceStyle): string {
-	const merged = new Map(declarations(current));
+	let merged = declarations(current);
 	for (const [prop, value] of Object.entries(change)) {
 		if (value === undefined) continue;
-		if (value) merged.set(prop, value);
-		else merged.delete(prop);
+		const last = merged.map(([name]) => name).lastIndexOf(prop);
+		if (value && last < 0) merged.push([prop, value]);
+		else merged = merged.flatMap((each, index): [string, string][] => (each[0] !== prop ? [each] : value && index === last ? [[prop, value]] : []));
 	}
-	return [...merged].map(([prop, value]) => `${prop}: ${value}`).join("; ");
+	return merged.map(([prop, value]) => `${prop}: ${value}`).join("; ");
 }
 
 /**

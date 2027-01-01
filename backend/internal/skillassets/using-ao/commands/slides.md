@@ -70,4 +70,5 @@ preview; otherwise the file shows as an ordinary page.
 - One idea per slide, a title that states it, and body text no smaller than
   28 px.
 - Make a PowerPoint or PDF file only when the user asks for that format.
-- Slides can't be published as a link yet. If the user asks for one, say so.
+- Slides can't be published as a link yet, except from a Cloud session. If the user
+  asks for one and `ao artifact share` refuses it, say so.

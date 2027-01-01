@@ -11,7 +11,7 @@ import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 type Which = "all" | "current" | "some";
 
 /** Which slides go into the deck's PDF, and whether their notes do. */
-export function SlideExportDialog({ index, name, onClose, page, slides }: { index: number; name: string; onClose: () => void; page: string; slides: readonly string[] }) {
+export function SlideExportDialog({ file, index, name, onClose, page, slides }: { file: { url: string; content: string } | null; index: number; name: string; onClose: () => void; page: string; slides: readonly string[] }) {
 	const { t } = useTranslation();
 	const id = useId();
 	const [which, setWhich] = useState<Which>("all");
@@ -23,11 +23,12 @@ export function SlideExportDialog({ index, name, onClose, page, slides }: { inde
 	const wanted = which === "all" ? slides.map((_, i) => i) : which === "current" ? [index] : readSlideRange(range, slides.length);
 
 	const save = async () => {
-		if (!wanted) return;
+		if (!wanted || !file) return;
 		setBusy(true);
 		setError(null);
 		try {
 			const saved = await aoBridge.slides.exportPdf({
+				file,
 				name,
 				page,
 				slides: wanted.map((at) => {
@@ -51,7 +52,7 @@ export function SlideExportDialog({ index, name, onClose, page, slides }: { inde
 		<ConfirmDialog
 			busy={busy}
 			busyLabel={t("artifacts.slides.pdf.busy")}
-			confirmDisabled={!wanted}
+			confirmDisabled={!wanted || !file}
 			confirmLabel={t("artifacts.slides.pdf.export")}
 			description={t("artifacts.slides.pdf.description")}
 			error={error}

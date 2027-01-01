@@ -47,7 +47,12 @@ export function NumberField({ className, label, max = Number.POSITIVE_INFINITY, 
 						className="w-full min-w-0 bg-transparent text-center tabular-nums outline-none"
 						data-field="inline"
 						inputMode="decimal"
-						onBlur={keep}
+						onBlur={() => {
+							const held = stepped.current;
+							stepped.current = null;
+							if (held === null) keep();
+							else onChange(held, { commit: true });
+						}}
 						onChange={(event) => setDraft(event.target.value)}
 						onFocus={(event) => event.currentTarget.select()}
 						onKeyDown={(event) => {

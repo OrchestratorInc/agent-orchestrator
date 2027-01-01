@@ -74,4 +74,5 @@ the file shows as an ordinary page with tables.
 - Put the most important columns first, one table per worksheet, with its headings in
   the first row.
 - Make an Excel or CSV file only when the user asks for that format.
-- Sheets can't be published as a link yet. If the user asks for one, say so.
+- Sheets can't be published as a link yet, except from a Cloud session. If the user
+  asks for one and `ao artifact share` refuses it, say so.
