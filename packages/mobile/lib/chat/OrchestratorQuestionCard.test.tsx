@@ -118,7 +118,7 @@ describe("a review question", () => {
 		expect(shown()).not.toContain("Offline");
 	});
 
-	it("reviews only the ticked pull requests, and answers as desktop does", async () => {
+	it("reviews only the ticked pull requests, and answers with the names on its row", async () => {
 		await draw();
 		expect(row("Review all 3").props.disabled).toBe(false);
 		await tick(2);
@@ -127,7 +127,7 @@ describe("a review question", () => {
 		expect(box(2).props.accessibilityState.checked).toBe(false);
 		await press("Review 2");
 		expect(start.mock.calls.map(([started, by]) => [started.number, by])).toEqual([[1, reviewer], [3, reviewer]]);
-		expect(resolve).toHaveBeenCalledWith("r11", "accept", { question_0: "Review started with Claude · claude-opus-5-6 · high for #1, #3", prs: ["u1", "u3"], offered: ["u1", "u2", "u3"], reviewer });
+		expect(resolve).toHaveBeenCalledWith("r11", "accept", { question_0: "Review started with Claude · Opus 5.6 · High for #1, #3", prs: ["u1", "u3"], offered: ["u1", "u2", "u3"], reviewer });
 	});
 
 	it("has nothing to start when none is ticked", async () => {

@@ -26,9 +26,21 @@ import { answerReviewOnce, forgetReviewDraft, forgetStartedReviews, keepReviewDr
 import type { ConversationActivity } from "./types";
 import { agentName } from "./useChatModelWheel";
 
-/** The reviewer as the answer names it, in the desktop's order. */
-function answeredBy({ harness, agentConfig: { model, mode, effort } }: OfferedReviewer): string {
-	return [agentName(harness), model ? agentModelDisplayLabel(harness, model) : mode, effort].filter(Boolean).join(" · ");
+/** The reviewer's agent, model and effort as its picker names them. */
+function useReviewerParts(projectId: string, reviewer: OfferedReviewer | undefined): string[] {
+	const actions = useContext(ReviewQuestionContext);
+	const harness = reviewer?.harness;
+	const { model, mode, effort } = reviewer?.agentConfig ?? {};
+	const [named, setNamed] = useState<{ harness: string; model: string; name: string }>();
+	useEffect(() => {
+		if (!harness || !model || !actions) return;
+		let current = true;
+		actions.modelName(projectId, harness, model).then((name) => { if (current) setNamed({ harness, model, name }); }, () => {});
+		return () => { current = false; };
+	}, [actions, harness, model, projectId]);
+	if (!harness) return [];
+	const modelName = model ? (named?.harness === harness && named.model === model ? named.name : agentModelDisplayLabel(harness, model)) : mode;
+	return [agentName(harness), modelName, effort && effortLabel(effort)].filter((part): part is string => Boolean(part));
 }
 
 /** Whether to review the pull requests that are ready: which of them, and on which reviewer. */
@@ -44,6 +56,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 	const [unread, setUnread] = useState(false);
 	const picked: PickedReviewer = draft.picked ?? { harness: offer.reviewerHarness ?? "", config: offer.reviewerConfig ?? {} };
 	const reviewer = started?.reviewer ?? (project ? resolveReviewer(picked, offer.harness, project) : undefined);
+	const reviewerParts = useReviewerParts(offer.projectId, reviewer);
 	const reading = !reviewer && !unread;
 	useEffect(() => {
 		if (!reading || !actions) return;
@@ -81,7 +94,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 		follow(answerReviewOnce(requestId, yes ? "yes" : "no", async () => {
 			try {
 				if (yes) await startOfferedReviews(requestId, offer, chosen, reviewer!, actions!, (cause) => userFacingError(cause, "The review could not be started."));
-				await onResolve(requestId, "accept", reviewAnswer(requestId, offer, reviewer ? answeredBy(reviewer) : ""));
+				await onResolve(requestId, "accept", reviewAnswer(requestId, offer, reviewerParts.join(" · ")));
 				forgetStartedReviews(requestId);
 				forgetReviewDraft(requestId);
 				haptics.success();
@@ -111,7 +124,7 @@ export function ReviewQuestionCard({ activity, offer, onResolve }: { activity: C
 						? <PullRequestChoice key={pr.url} pr={pr} picked={chosen.includes(pr)} disabled={Boolean(sending) || isStarted(pr)} onPress={() => toggle(pr)} />
 						: <PullRequestLine key={pr.url} pr={pr} />)}
 				</View>
-				<ReviewerButton projectId={offer.projectId} reviewer={reviewer} loading={reading && Boolean(actions)} disabled={Boolean(sending) || Boolean(started) || !reviewer || !actions} wheel={wheel} row={row} />
+				<ReviewerButton harness={reviewer?.harness} parts={reviewerParts} loading={reading && Boolean(actions)} disabled={Boolean(sending) || Boolean(started) || !reviewer || !actions} wheel={wheel} row={row} />
 				{error ? <Text accessibilityRole="alert" maxFontSizeMultiplier={fontScaleCap.body} style={styles.error}>{error}</Text> : null}
 				<View style={styles.footer}>
 					<CardAction label="No review" disabled={Boolean(sending)} sending={sending === "no"} onPress={() => answer(false)} />
@@ -138,23 +151,11 @@ export function AnsweredReview({ activity, offer, queued = false }: { activity: 
 	);
 }
 
-function ReviewerButton({ projectId, reviewer, loading, disabled, wheel, row }: { projectId: string; reviewer?: OfferedReviewer; loading: boolean; disabled: boolean; wheel: EffortSliderSwitch; row: RefObject<ViewInstance | null> }) {
+function ReviewerButton({ harness, parts, loading, disabled, wheel, row }: { harness?: string; parts: readonly string[]; loading: boolean; disabled: boolean; wheel: EffortSliderSwitch; row: RefObject<ViewInstance | null> }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
-	const actions = useContext(ReviewQuestionContext);
 	const open = useEffortSliderSwitchOpen(wheel);
-	const harness = reviewer?.harness;
-	const { model, mode, effort } = reviewer?.agentConfig ?? {};
-	const [named, setNamed] = useState<{ harness: string; model: string; name: string }>();
-	useEffect(() => {
-		if (!harness || !model || !actions) return;
-		let current = true;
-		actions.modelName(projectId, harness, model).then((name) => { if (current) setNamed({ harness, model, name }); }, () => {});
-		return () => { current = false; };
-	}, [actions, harness, model, projectId]);
-	const modelName = harness && model ? (named?.harness === harness && named.model === model ? named.name : agentModelDisplayLabel(harness, model)) : mode;
-	const parts = harness ? [agentName(harness), modelName, effort && effortLabel(effort)].filter(Boolean) : ["Reviewer"];
 	return (
 		<Pressable
 			ref={row}
@@ -168,7 +169,7 @@ function ReviewerButton({ projectId, reviewer, loading, disabled, wheel, row }: 
 			style={({ pressed }) => [styles.reviewer, pressed && feedback.pressed]}
 		>
 			{harness ? <AgentLogo harness={harness} size={iconSize.md} /> : null}
-			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.title, styles.grow, !harness && styles.dim]}>{parts.join(" · ")}</Text>
+			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.title, styles.grow, !harness && styles.dim]}>{harness ? parts.join(" · ") : "Reviewer"}</Text>
 			{loading ? <Spinner size={iconSize.sm} color={t.textSecondary} /> : disabled ? null : <AppSymbol name={open ? "chevronUp" : "chevronUpDown"} size={iconSize.sm} color={t.textTertiary} />}
 		</Pressable>
 	);
