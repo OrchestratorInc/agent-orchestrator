@@ -1938,4 +1938,10 @@ it("reads the encrypted page offline after losing memory and replaces it on refr
 	expect(chat.snapshot?.items).toEqual([]);
 	await settle();
 	expect(disk.size).toBe(0);
+	client.listChatEvents.mockResolvedValueOnce(page([{ ...event(5), type: "scm.updated", payload: {} }], { hasOlder: true, nextBefore: 5 }))
+		.mockRejectedValue(new CloudError("Offline", { status: 0 }));
+	await act(async () => { await chat.refresh(); });
+	await settle();
+	expect(chat.saved).toBe(false);
+	expect(chat.snapshot?.items).toEqual([]);
 });

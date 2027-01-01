@@ -83,6 +83,13 @@ export function useSavedCloudChat(key: string | undefined, sessionId: string, li
 	useEffect(() => {
 		if (!key || !live || blocked || typeof indexedDB === "undefined") return;
 		const previous = pending.get(key);
+		if (!live.hasMoreBefore && !live.items.length) {
+			setSaved(undefined);
+			if (previous) clearTimeout(previous.timer);
+			pending.delete(key);
+			void write(key, live).catch(() => {});
+			return;
+		}
 		if (previous) {
 			previous.page = live;
 			return;

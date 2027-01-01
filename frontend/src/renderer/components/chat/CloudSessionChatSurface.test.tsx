@@ -1077,6 +1077,16 @@ describe("CloudSessionChatSurface", () => {
 		expect(snapshot().turns[0].state).toBe("recovered");
 		await act(async () => answer({ ...page, events: [{ ...events[0]!, payload: { turnId: "turn-1", text: "Edited" } }] }));
 		await waitFor(() => expect(snapshot().items).toMatchObject([{ text: "Edited" }]));
+		const { cloudChatHistoryKey, cloudChatEventsKey } = await import("../../lib/cloud-chat-history");
+		const eventsKey = cloudChatEventsKey("org-1", session.id);
+		const historyKey = cloudChatHistoryKey("org-1", session.id);
+		await act(async () => { client.setQueryData(eventsKey, []); });
+		await waitFor(() => expect(disk.size).toBe(0), { timeout: 2500 });
+		await act(async () => { client.setQueryData(historyKey, { hasOlder: true, readBack: "done" }); });
+		await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+		expect(snapshot().items).toEqual([]);
+		await act(async () => { client.setQueryData(eventsKey, events); });
+		await waitFor(() => expect(disk.size).toBe(1), { timeout: 2500 });
 		const { switchChatAccount } = await import("../../lib/cloud-chat-cache");
 		await act(async () => switchChatAccount("other"));
 		await waitFor(() => expect(disk.size).toBe(0));
