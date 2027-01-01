@@ -18,6 +18,18 @@ function collide(a: Hunk, b: Hunk): boolean {
 	return Math.max(a.from, b.from) < Math.min(a.to, b.to);
 }
 
+function counted(keys: readonly string[]): Map<string, number> {
+	const counts = new Map<string, number>();
+	for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+	return counts;
+}
+
+function take(counts: Map<string, number>, key: string): boolean {
+	const left = counts.get(key) ?? 0;
+	if (left) counts.set(key, left - 1);
+	return left > 0;
+}
+
 /**
  * Puts what changed from `base` to `theirs` into `mine`, whose first child is
  * at `start`. Where both changed the same child, the change goes inside it when
@@ -29,6 +41,7 @@ function mergeChildren(base: readonly Node[], mine: readonly Node[], start: numb
 	const mineKeys = mine.map(nodeKey);
 	const theirKeys = theirs.map(nodeKey);
 	const mineHunks = diffLists(baseKeys, mineKeys);
+	const unmatched = new Map(mineHunks.map((hunk) => [hunk, counted(mineKeys.slice(hunk.start, hunk.end))]));
 	const positions = [start];
 	for (const node of mine) positions.push(positions.at(-1)! + node.nodeSize);
 	const mineIndex = (at: number) => mineHunks.reduce((index, hunk) => (hunk.to <= at ? index + hunk.end - hunk.start - (hunk.to - hunk.from) : index), at);
@@ -57,11 +70,11 @@ function mergeChildren(base: readonly Node[], mine: readonly Node[], start: numb
 			continue;
 		}
 		// Each one known stands for one of theirs: a second that reads the same is new.
-		const known = [baseKeys.slice(hunk.from, hunk.to), rivals.flatMap((each) => mineKeys.slice(each.start, each.end))];
+		const inBase = counted(baseKeys.slice(hunk.from, hunk.to));
 		const added = theirs.slice(hunk.start, hunk.end).filter((_node, i) => {
-			const places = known.map((keys) => keys.indexOf(theirKeys[hunk.start + i]!));
-			places.forEach((place, side) => { if (place >= 0) known[side]!.splice(place, 1); });
-			return places.every((place) => place < 0);
+			const key = theirKeys[hunk.start + i]!;
+			const old = take(inBase, key);
+			return !rivals.some((each) => take(unmatched.get(each)!, key)) && !old;
 		});
 		for (let at = hunk.from; at < hunk.to; at += 1) {
 			if (rivals.some((each) => at >= each.from && at < each.to)) continue;

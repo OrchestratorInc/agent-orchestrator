@@ -221,8 +221,8 @@ describe("the box for a part's source", () => {
 });
 
 describe("mergeDoc", () => {
-	const merge = (mine: (tr: Transaction) => Transaction, theirSource: string) => {
-		const { file, state } = open(page);
+	const merge = (mine: (tr: Transaction) => Transaction, theirSource: string, source = page) => {
+		const { file, state } = open(source);
 		const typed = state.apply(mine(state.tr));
 		const theirs = readDoc(theirSource)!;
 		const merged = mergeDoc(() => typed.tr, file.nodes, theirs.nodes)!;
@@ -246,6 +246,8 @@ describe("mergeDoc", () => {
 	it("keeps a second paragraph of the agent's that reads as the person's", () => {
 		const { next } = merge((tr) => replaceText(tr, "End", "New"), page.replace("End\n", "New\n\nNew\n"));
 		expect(childrenOf(next.doc).slice(-2).map((node) => node.textContent)).toEqual(["New", "New"]);
+		const pair = merge((tr) => tr.replaceWith(0, tr.doc.content.size, docSchema.nodes.paragraph!.create(null, docSchema.text("New"))), "New\n\nNew\n", "A\n\nB\n");
+		expect(childrenOf(pair.next.doc).map((node) => node.textContent)).toEqual(["New", "New"]);
 	});
 
 	it("undoes the person's change and not the agent's", () => {
