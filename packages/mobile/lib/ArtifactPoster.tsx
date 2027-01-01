@@ -66,18 +66,18 @@ export function ArtifactPoster(props: Props) {
 		<Feather name={visual.icon} size={iconSize} color={visual.color} />
 		<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.extension, { color: visual.color }]}>{artifactExtensionLabel(artifact.path)}</Text>
 	</>;
-	return (
-		<View style={[styles.poster, { backgroundColor: visual.tint }, style]}>
-			{backend && gallery ? <ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority={gallery} onLoad={props.onPhotoLoad} retries={props.retries} fallback={fallback} /> : fallback}
-			{backend && key && (hasContentThumbnail(artifact) || artifactViewKind(artifact) === "image") ?
-				<Preview key={key} {...props} backend={backend} appearance={appearance} cacheKey={key} previousKey={versions.previous} /> : null}
-		</View>
-	);
+	let poster = fallback;
+	if (backend && gallery) {
+		poster = <ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority={gallery} onLoad={props.onPhotoLoad} retries={props.retries} fallback={fallback} />;
+	} else if (backend && key && (hasContentThumbnail(artifact) || artifactViewKind(artifact) === "image")) {
+		poster = <Preview key={key} {...props} backend={backend} appearance={appearance} cacheKey={key} previousKey={versions.previous} fallback={fallback} />;
+	}
+	return <View style={[styles.poster, { backgroundColor: visual.tint }, style]}>{poster}</View>;
 }
 
 type PreviewProps = Props & { backend: ArtifactsBackend; cacheKey: string; appearance?: string; previousKey?: string };
 
-function Preview(props: PreviewProps) {
+function Preview({ fallback, ...props }: PreviewProps & { fallback: ReactNode }) {
 	const { backend, sessionId, artifact, visible, retries, cacheKey, previousKey } = props;
 	const allowed = useVerifiedOnMount(backend);
 	const [layers, setLayers] = useState<{ attempt?: Attempt; previous?: Attempt; front: number }>({ front: 0 });
@@ -109,8 +109,8 @@ function Preview(props: PreviewProps) {
 		if (changed && retries) retryFrame(cacheKey, setAttempt);
 	}, [retries, cacheKey, setAttempt]);
 
-	if (!allowed) return null;
 	const { attempt, previous } = layers;
+	if (!allowed || (!image && (!verified || (!attempt && !previous)))) return fallback;
 	return <>
 		<Layer key={layers.front} {...props} attempt={verified ? attempt : undefined} image={image} />
 		{verified && previous ? <Layer key={1 - layers.front} {...props} attempt={previous} /> : null}
