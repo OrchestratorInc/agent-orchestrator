@@ -254,7 +254,7 @@ export function commitsSomething(tool: string, args: Record<string, unknown>, el
 	if (TEXT_TOOLS.has(tool)) {
 		const text = typeof args.text === "string" ? args.text : typeof args.value === "string" ? args.value : "";
 		// A line break or tab leaves the field, and a space presses a button.
-		return /\p{Cc}/u.test(text) || (!!element && isPressable(element) && /\s/.test(text));
+		return /[\p{Cc}\p{Zl}\p{Zp}]/u.test(text) || (!!element && isPressable(element) && /\s/.test(text));
 	}
 	// Steps are read as the tool they run as: {"tool": "return"} presses Return.
 	if (tool === "run_steps") return batchSteps(args).some((step) => commitsSomething(step.tool, step.args));

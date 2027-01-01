@@ -273,8 +273,9 @@ describe("registerRemotesIpc", () => {
 		try {
 			const start = vi.fn(async (_entry: unknown, _onHeard: () => void) => ({ base: "http://127.0.0.1:5000/token", previewUrl: (_sessionId: string, sourceUrl: string) => sourceUrl, resolvePreviewUrl: (_sessionId: string, viewedUrl: string) => viewedUrl, agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, externalUrl: (url: string) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false, close: async () => {} }));
 			let health: "online" | "offline" | "unauthorized" = "online";
+			let code: string | undefined;
 			const ipc = fakeIpc();
-			registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, identity: async () => "h_workbox", probe: async () => health });
+			registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, identity: async () => "h_workbox", probe: async () => ({ health, code }) });
 			const check = () => ipc.invoke("remotes:connect", "http://192.0.2.1:1");
 			await check();
 			now += 60_000;
@@ -291,6 +292,8 @@ describe("registerRemotesIpc", () => {
 			await expect(check()).resolves.not.toHaveProperty("missedCheck");
 			health = "unauthorized";
 			await expect(check()).rejects.toThrow(/ is unauthorized$/);
+			code = "ACCOUNT_UNLINKED";
+			await expect(check()).rejects.toThrow(/ is unlinked$/);
 		} finally { clock.mockRestore(); }
 	});
 

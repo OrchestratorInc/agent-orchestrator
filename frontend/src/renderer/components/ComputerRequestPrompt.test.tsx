@@ -1,14 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ComputerRequest } from "../../../../packages/shared/cloud/computer-requests";
+import { COMPUTER_REQUESTS_FALLBACK_POLL_MS, type ComputerRequest } from "../../../../packages/shared/cloud/computer-requests";
 
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), requests: [] as unknown[], one: {} as object, link: {} as object, answer: { status: 200, body: { told: true } as object } }));
+const mocks = vi.hoisted(() => ({ fetch: vi.fn(), requests: [] as unknown[], one: {} as object, link: {} as object, user: "u1", answer: { status: 200, body: { told: true } as object } }));
 vi.mock("../lib/cloud-cp/renderer-client", async (original) => ({ ...(await original<object>()), cloudCpFetch: mocks.fetch }));
-vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, baseUrl: "https://cloud.test", userId: "u1" }) }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, baseUrl: "https://cloud.test", userId: mocks.user }) }));
 
 import { aoBridge } from "../lib/bridge";
+import { computerRequestsStream } from "../lib/computer-request-events";
 import { useUiStore } from "../stores/ui-store";
 import { ComputerRequestPrompt } from "./ComputerRequestPrompt";
 
@@ -29,6 +30,7 @@ afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.requests = [task];
+	mocks.user = "u1";
 	mocks.answer = { status: 200, body: { told: true } };
 	mocks.fetch.mockImplementation(async (url: string, init: RequestInit) => {
 		if (init.method === "GET") return Response.json(url.endsWith("/computer-requests") ? { requests: mocks.requests } : mocks.one);
@@ -123,6 +125,69 @@ it("shows nothing where AO Cloud has no such route", async () => {
 	open();
 	await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
 	expect(screen.queryByRole("status")).toBeNull();
+
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	try {
+		await act(() => vi.advanceTimersByTimeAsync(2 * COMPUTER_REQUESTS_FALLBACK_POLL_MS));
+		expect(mocks.fetch).toHaveBeenCalledTimes(1);
+	} finally { vi.useRealTimers(); }
+});
+
+it("lists the tasks again when its stream says so, and on a timer only without one", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const prompt = <QueryClientProvider client={client}><ComputerRequestPrompt /></QueryClientProvider>;
+	const stream = computerRequestsStream(client, "https://cloud.test/", "u1");
+	const lists = (account = "u1") => mocks.fetch.mock.calls.filter(([url, , as]) => url.endsWith("/computer-requests") && as === account).length;
+	const wait = () => act(() => vi.advanceTimersByTimeAsync(COMPUTER_REQUESTS_FALLBACK_POLL_MS + 1_000));
+	try {
+		mocks.requests = [];
+		const view = render(prompt);
+		await waitFor(() => expect(lists()).toBe(1));
+		await wait();
+		expect(lists()).toBe(2);
+
+		await act(async () => stream.changed());
+		await waitFor(() => expect(lists()).toBe(3));
+		await wait();
+		expect(lists()).toBe(3);
+
+		mocks.requests = [task];
+		await act(async () => stream.changed());
+		expect(await screen.findByText("Run the slow tests")).toBeVisible();
+		const later = screen.getByRole("button", { name: "Later" });
+		await waitFor(() => expect(later).toBeEnabled());
+		fireEvent.click(later);
+		await act(async () => stream.changed());
+		await waitFor(() => expect(lists()).toBe(5));
+		expect(screen.queryByText("Run the slow tests")).toBeNull();
+		expect(screen.getByRole("button", { name: "Tasks waiting for your answer: 1" })).toBeVisible();
+
+		const next = computerRequestsStream(client, "https://cloud.test", "u1");
+		await act(async () => next.changed());
+		await act(async () => stream.ended());
+		await wait();
+		expect(lists()).toBe(6);
+		mocks.fetch.mockRejectedValueOnce(new Error("offline"));
+		await act(async () => next.changed());
+		await wait();
+		expect(lists()).toBe(8);
+
+		await act(async () => next.ended());
+		await wait();
+		expect(lists()).toBe(9);
+
+		mocks.user = "";
+		view.rerender(<QueryClientProvider client={client}><ComputerRequestPrompt /></QueryClientProvider>);
+		expect(screen.queryByRole("button", { name: "Tasks waiting for your answer: 1" })).toBeNull();
+		await wait();
+		expect(lists()).toBe(9);
+		mocks.user = "u2";
+		mocks.requests = [];
+		view.rerender(<QueryClientProvider client={client}><ComputerRequestPrompt /></QueryClientProvider>);
+		await waitFor(() => expect(lists("u2")).toBe(1));
+		expect(lists()).toBe(9);
+	} finally { vi.useRealTimers(); }
 });
 
 it("shows hidden characters in the task and in its notification", async () => {

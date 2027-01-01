@@ -121,6 +121,12 @@ it("shows password rejected when a connected host rejects its saved credential",
 	await waitFor(() => expect(savedRemoteHosts()).toEqual([
 		{ hostId: "box-a", label: "Box A", status: "offline", failureReason: "unauthorized" },
 	]));
+	remotes.connect.mockRejectedValueOnce(new Error("host http://box-a:3001 is unlinked"));
+	await act(async () => result.current.refresh());
+	expect(result.current.hosts[0]).toMatchObject({ status: "offline", failureReason: "unauthorized", unlinked: true });
+	remotes.connect.mockRejectedValueOnce(new Error("host http://box-a:3001 is unauthorized"));
+	await act(async () => result.current.refresh());
+	expect(result.current.hosts[0]).not.toHaveProperty("unlinked");
 });
 
 // The account sync re-checks every saved machine each 30 s. A machine already

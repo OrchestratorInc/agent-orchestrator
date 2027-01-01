@@ -59,6 +59,7 @@ it.each<[string, Partial<RemoteHost>, string, string | undefined]>([
 	["a dropped connection still being retried", { unreachable: true, wasConnected: true }, "Reconnecting to Old Mac…", undefined],
 	["checks that kept failing", { unreachable: true, wasConnected: true, cantReach: true }, "Can't reach Old Mac", "It may be asleep or off the network. Orchestrator is still trying."],
 	["a rejected credential", { failureReason: "unauthorized" }, "Access rejected", "Pair again with a new pairing code from the host."],
+	["a computer signed out of the account", { failureReason: "unauthorized", unlinked: true }, "Signed out", "Sign in to the Orchestrator app on it, or run `ao remote on` there."],
 	["an incompatible version", { failureReason: "incompatible" }, "Update Orchestrator", "Orchestrator versions are incompatible."],
 	["a failed request to a host that still counts as connected", { status: "connected" }, "Not connected", undefined],
 	["a local daemon that is not ready", { localNotReady: true }, "Waiting for Orchestrator on this computer…", undefined],
@@ -69,7 +70,7 @@ it.each<[string, Partial<RemoteHost>, string, string | undefined]>([
 	if (reason) expect(screen.getByTestId("host-offline-reason")).toHaveTextContent(reason);
 	else expect(screen.queryByTestId("host-offline-reason")).toBeNull();
 	if (change.failureReason !== "unauthorized") expect(status).not.toHaveTextContent(/password/i);
-	expect(screen.getByRole("button", { name: change.failureReason === "unauthorized" ? "Pair again" : "Retry Old Mac" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: change.failureReason === "unauthorized" && !change.unlinked ? "Pair again" : "Retry Old Mac" })).toBeEnabled();
 });
 
 it("reads as reconnecting, not offline, while a connected host misses its checks", () => {

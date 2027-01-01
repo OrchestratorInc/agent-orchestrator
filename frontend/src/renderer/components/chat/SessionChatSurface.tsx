@@ -1725,7 +1725,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 /** The first wait before reading an accepted switch again, doubling up to the cap. */
 const SWITCH_READ_RETRY_MS = 1_000;
 const SWITCH_READ_RETRY_MAX_MS = 30_000;
-const HOST_REFUSALS = new Set(["BAD_PASSWORD", "HOST_API_INCOMPATIBLE", "DEVICE_REVOKED", "DEVICE_CREDENTIAL_REQUIRED"]);
+const HOST_REFUSALS = new Set(["BAD_PASSWORD", "ACCOUNT_UNLINKED", "HOST_API_INCOMPATIBLE", "DEVICE_REVOKED", "DEVICE_CREDENTIAL_REQUIRED"]);
 
 function whenSessionRecovered(queryClient: QueryClient, held: WorkspaceSession, hostId?: string): Promise<void> {
 	const workspacesKey = workspaceQueryKeyForHost(hostId);

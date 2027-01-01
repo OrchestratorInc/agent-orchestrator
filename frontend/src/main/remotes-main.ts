@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { IncompatibleRemoteVersionError, checkHostUpdate, checkRemote, pairDevice, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteFailureCode, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteCheck, type RemoteHealth, type SavedElsewhere } from "./remote-request";
+import { ACCOUNT_UNLINKED, IncompatibleRemoteVersionError, checkHostUpdate, checkRemote, pairDevice, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteFailureCode, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteCheck, type RemoteHealth, type SavedElsewhere } from "./remote-request";
 import { RemoteCheckLog } from "./remote-check-log";
 import { IDENTITY_CHANGED_MESSAGE, LOCAL_NOT_READY_MESSAGE } from "../shared/remote-host-health";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote, type LendState } from "./remotes-ipc";
@@ -525,7 +525,7 @@ export function registerRemotesIpc(
 					health = "online";
 				}
 			}
-			if (health !== "online") throw new RemoteCheckError(check.code ?? health, `host ${url} is ${health}`, health === "offline");
+			if (health !== "online") throw new RemoteCheckError(check.code ?? health, `host ${url} is ${check.code === ACCOUNT_UNLINKED ? "unlinked" : health}`, health === "offline");
 			// Swap a pairing password for this device's own token, but never under a
 			// live connection: the new credential restarts the host's proxy.
 			if (holdsPairingPassword(current) && !registry.connected(current) && Date.now() >= (askAgainAt.get(current.hostId ?? "") ?? 0)) {

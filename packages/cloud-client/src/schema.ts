@@ -24330,6 +24330,8 @@ export interface operations {
         parameters: {
             query?: {
                 after?: number;
+                /** @description 1 has a live stream also send a computer_requests.changed event, without an id, when what listComputerRequests answers the caller may have changed, in any organization, and once when it connects. Its data names only the event. A control plane that doesn't offer computer requests, and a JSON answer, ignore it. */
+                computerRequests?: "1";
             };
             header?: never;
             path: {
@@ -24433,6 +24435,8 @@ export interface operations {
         parameters: {
             query?: {
                 after?: number;
+                /** @description 1 has a live stream also send a computer_requests.changed event, without an id, when what listComputerRequests answers the caller may have changed, in any organization, and once when it connects. Its data names only the event. A control plane that doesn't offer computer requests, and a JSON answer, ignore it. */
+                computerRequests?: "1";
             };
             header?: never;
             path?: never;

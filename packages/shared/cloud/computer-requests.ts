@@ -30,8 +30,8 @@ export type ComputerSignInLink = { url: string; code: string; expiresAt: string 
 
 export const COMPUTER_REQUESTS_PATH = "/api/cloud/v1/me/computer-requests";
 export const COMPUTER_REQUESTS_POLL_MS = 5_000;
-/** How often an app the person isn't using asks. */
-export const COMPUTER_REQUESTS_AWAY_POLL_MS = 30_000;
+/** How often the desktop app asks while no stream tells it of changes. */
+export const COMPUTER_REQUESTS_FALLBACK_POLL_MS = 30_000;
 /** How often to ask an AO Cloud that has no such route whether it does now. */
 export const COMPUTER_REQUESTS_ABSENT_POLL_MS = 10 * 60_000;
 

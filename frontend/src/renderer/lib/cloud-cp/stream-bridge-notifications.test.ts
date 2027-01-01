@@ -46,6 +46,20 @@ describe("the caller's notification stream", () => {
 		expect(received).toEqual([event]);
 	});
 
+	it("asks for the waiting computer tasks only when they're wanted, and keeps them out of the events", async () => {
+		const bridge = fakeBridge();
+		const received: CloudCpNotificationEvent[] = [];
+		const onComputerRequests = vi.fn();
+		const done = subscribeMyNotificationEventsBridged({ baseUrl: "https://cp.test", after: 41, bridge, onComputerRequests, onEvent: (next) => received.push(next) });
+		await vi.waitFor(() => expect(bridge.onStreamEvent).toHaveBeenCalled());
+		expect(bridge.openStream).toHaveBeenCalledWith(expect.objectContaining({ path: "/api/cloud/v1/me/notification-events?after=41&computerRequests=1" }));
+		bridge.emit({ type: "chunk", data: `event: computer_requests.changed\ndata: {"type":"computer_requests.changed"}\n\ndata: ${JSON.stringify(event)}\n\n` });
+		bridge.emit({ type: "end" });
+		await done;
+		expect(onComputerRequests).toHaveBeenCalledTimes(1);
+		expect(received).toEqual([event]);
+	});
+
 	it("delivers nothing after an event aborts the subscription, even later in the same chunk", async () => {
 		const bridge = fakeBridge();
 		const controller = new AbortController();

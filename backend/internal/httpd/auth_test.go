@@ -261,6 +261,37 @@ func TestRotatedPasswordCanRecoverFromStaleClientLockout(t *testing.T) {
 	}
 }
 
+func TestUnlinkedAccountCredentialSaysSoWithoutLockingOut(t *testing.T) {
+	state := &authState{}
+	state.setHash(mobilebridge.HashPassword("password"))
+	state.setAccountHash(mobilebridge.HashPassword("linked"))
+	h := authMiddleware(state, newLockout(time.Now), nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	check := func(token string, status int, code string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req("Bearer "+token))
+		if w.Code != status || !strings.Contains(w.Body.String(), code) {
+			t.Fatalf("%s: got %d %s, want %d %s", token, w.Code, w.Body, status, code)
+		}
+	}
+	check("linked", http.StatusOK, "")
+	state.setAccountHash("")
+	state.setAccountHash("")
+	state.setHash(mobilebridge.HashPassword("rotated"))
+	for range 6 {
+		check("linked", http.StatusUnauthorized, "ACCOUNT_UNLINKED")
+	}
+	check("rotated", http.StatusOK, "")
+	state.setAccountHash(mobilebridge.HashPassword("relinked"))
+	check("relinked", http.StatusOK, "")
+	for range 5 {
+		check("linked", http.StatusUnauthorized, "BAD_PASSWORD")
+	}
+	check("relinked", http.StatusTooManyRequests, "")
+}
+
 func TestRetiredPasswordDoesNotResetLockout(t *testing.T) {
 	state := &authState{}
 	state.setHash(mobilebridge.HashPassword("oldpass1"))

@@ -103,7 +103,10 @@ export async function probeRemote(entry: RemoteEntry, fetchImpl: FetchImpl = fet
 	return (await checkRemote(entry, fetchImpl, timeoutMs)).health;
 }
 
-/** `code` is remoteFailureCode's reason, for the log. */
+/** The host refused an account credential that worked until it was signed out or unlinked. */
+export const ACCOUNT_UNLINKED = "ACCOUNT_UNLINKED";
+
+/** `code` is ACCOUNT_UNLINKED, or remoteFailureCode's reason, for the log. */
 export type RemoteCheck = { health: RemoteHealth; code?: string };
 
 export async function checkRemote(
@@ -122,7 +125,10 @@ export async function checkRemote(
 			},
 			signal: AbortSignal.timeout(timeoutMs),
 		});
-		if (response.status === 401 || response.status === 403) return { health: "unauthorized" };
+		if (response.status === 401 || response.status === 403) {
+			const answer = await response.json().catch(() => undefined) as { code?: unknown } | undefined;
+			return { health: "unauthorized", ...(answer?.code === ACCOUNT_UNLINKED ? { code: ACCOUNT_UNLINKED } : {}) };
+		}
 		if (!response.ok) return { health: "offline", code: httpFailureCode(response.status) };
 		// A status code proves something replied, not that it is a daemon. An SPA
 		// catch-all (an Expo dev server on a mistyped port, say) answers every path

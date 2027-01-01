@@ -24,6 +24,8 @@ export interface SubscribeNotificationEventsBridgedOptions {
 	orgId: string;
 	after?: number;
 	onEvent: (event: CloudCpNotificationEvent) => void;
+	/** The tasks waiting for the caller, in any organization, may have changed. Comes first once connected, where AO Cloud offers them. */
+	onComputerRequests?: () => void;
 	onError?: (error: CloudCpError) => void;
 	signal?: AbortSignal;
 	bridge?: CloudCpStreamBridge;
@@ -236,11 +238,15 @@ interface EventStreamOptions<T> extends Omit<SubscribeMyNotificationEventsBridge
 }
 
 async function subscribeEventStream<T>(basePath: string, options: EventStreamOptions<T>): Promise<void> {
-	const { baseUrl, after, onEvent, onOpen, onError, signal } = options;
+	const { baseUrl, after, onEvent, onComputerRequests, onOpen, onError, signal } = options;
 	const bridge = options.bridge ?? aoBridge.cloudCp;
 	if (isAborted(signal)) return;
 	const fail = (error: CloudCpError): void => { if (!isAborted(signal)) onError?.(error); };
-	const query = after === undefined ? "" : `?after=${encodeURIComponent(String(after))}`;
+	const params = [
+		...(after === undefined ? [] : [`after=${encodeURIComponent(String(after))}`]),
+		...(onComputerRequests ? ["computerRequests=1"] : []),
+	];
+	const query = params.length ? `?${params.join("&")}` : "";
 	let streamId: string;
 	try {
 		({ streamId } = await bridge.openStream({ baseUrl: baseUrl.replace(/\/+$/, ""), path: `${basePath}${query}`, method: "GET", headers: { Accept: "text/event-stream" } }));
@@ -252,15 +258,16 @@ async function subscribeEventStream<T>(basePath: string, options: EventStreamOpt
 		let unsubscribe: () => void = () => undefined;
 		const finish = () => { if (settled) return; settled = true; unsubscribe(); signal?.removeEventListener("abort", abort); resolve(); };
 		const abort = () => { bridge.closeStream(streamId); finish(); };
-		function deliver(data: string): void {
+		function deliver({ event, data }: CloudCpSseFrame): void {
 			// An event earlier in the same chunk may have aborted the subscription: nothing after it goes out.
 			if (settled) return;
+			if (event === "computer_requests.changed") { onComputerRequests?.(); return; }
 			try { onEvent(JSON.parse(data) as T); } catch { fail(new CloudCpError("The event stream sent a frame with malformed JSON.", { status: 200 })); }
 		}
 		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
 			if (settled) return;
-			if (event.type === "chunk") { for (const frame of parser.push(event.data)) deliver(frame.data); return; }
-			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame.data); finish(); return; }
+			if (event.type === "chunk") { for (const frame of parser.push(event.data)) deliver(frame); return; }
+			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame); finish(); return; }
 			fail(new CloudCpError(event.message, { status: 0 })); finish();
 		});
 		onOpen?.();

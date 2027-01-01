@@ -11179,6 +11179,15 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	animation-play-state: running, paused !important;
 }
 
+[data-sidebar-footer-expanded]:not([aria-hidden]),
+[data-sidebar-rail-footer]:not([aria-hidden]) {
+	anchor-name: --sidebar-footer;
+}
+
+.above-sidebar-footer {
+	bottom: calc(anchor(--sidebar-footer top, 0px) + var(--space-3));
+}
+
 /* The toast deck (ui/toast-stack.tsx). Opening and closing share one
  * ease-out, so every card fans out at once and settles back together. A card
  * behind the front one keeps only its edge: its contents fade only once the

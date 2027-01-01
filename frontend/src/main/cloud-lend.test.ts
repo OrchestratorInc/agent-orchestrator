@@ -436,6 +436,10 @@ describe("step classification", () => {
 		expect(commitsSomething("press_key", { key: "Return" })).toBe(true);
 		expect(commitsSomething("press_key", { key: "Tab" })).toBe(false);
 		expect(commitsSomething("type_text", { text: "hello\n" })).toBe(true);
+		for (const mark of ["\u2028", "\u2029"]) {
+			expect(commitsSomething("type_text", { text: `hello${mark}` })).toBe(true);
+			expect(commitsSomething("run_steps", { steps: [{ click: {} }, { type_text: { text: `hello${mark}` } }] })).toBe(true);
+		}
 		expect(commitsSomething("run_steps", { steps: [{ click: {} }, { press_key: { key: "enter" } }] })).toBe(true);
 		expect(commitsSomething("run_steps", { steps: [{ tool: "type_text", args: { text: "hi" } }] })).toBe(false);
 		// Steps are read as the tool they run as, and a chord with Return commits.

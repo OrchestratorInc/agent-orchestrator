@@ -128,6 +128,7 @@ it("ignores clicks while a Retry is still showing, and recovers when the retry i
 it.each([
 	["a connect error", { error: "Host does not belong to this account." }, "Host does not belong to this account."],
 	["a rejected password", { failureReason: "unauthorized" as const }, "The host rejected this device."],
+	["the computer was signed out", { failureReason: "unauthorized" as const, unlinked: true as const }, "This computer was signed out of your account"],
 	["an unknown failure", {}, "Can't reach this host. Check that it is on and that its address is right."],
 ])("says why the host is offline after %s", async (_name, change, reason) => {
 	vi.useFakeTimers();

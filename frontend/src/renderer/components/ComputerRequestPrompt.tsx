@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
-	COMPUTER_REQUESTS_ABSENT_POLL_MS, COMPUTER_REQUESTS_AWAY_POLL_MS, COMPUTER_REQUESTS_POLL_MS, computerRequestDetails, nextComputerRequest, signInLinkSite,
+	COMPUTER_REQUESTS_FALLBACK_POLL_MS, COMPUTER_REQUESTS_POLL_MS, computerRequestDetails, nextComputerRequest, signInLinkSite,
 	type ComputerRequest, type ComputerSignInLink,
 } from "../../../../packages/shared/cloud/computer-requests";
 import { visibleText } from "../../../../packages/shared/cloud/visible-text";
@@ -11,6 +12,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { aoBridge } from "../lib/bridge";
 import { answerComputerRequest, computerSignInLink, getComputerRequest, listComputerRequests } from "../lib/computer-requests";
+import { computerRequestsQueryKey, useComputerRequestsLive } from "../lib/computer-request-events";
 import { openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { useUiStore } from "../stores/ui-store";
 import { CloudMark } from "./CloudMark";
@@ -31,13 +33,13 @@ export function ComputerRequestPrompt() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const { ready, baseUrl, userId } = useCloudCp();
-	const listKey = ["computer-requests", baseUrl, userId];
+	const listKey = computerRequestsQueryKey(baseUrl, userId);
+	const live = useComputerRequestsLive(baseUrl, userId);
 	const requests = useQuery({
 		queryKey: listKey,
 		queryFn: () => listComputerRequests(baseUrl, userId),
 		enabled: ready && userId !== "",
-		refetchInterval: (query) => (query.state.data === null ? COMPUTER_REQUESTS_ABSENT_POLL_MS
-			: document.hasFocus() ? COMPUTER_REQUESTS_POLL_MS : COMPUTER_REQUESTS_AWAY_POLL_MS),
+		refetchInterval: ({ state }) => ((live ? state.status === "success" && state.data !== null : state.data === null) ? false : COMPUTER_REQUESTS_FALLBACK_POLL_MS),
 		refetchIntervalInBackground: true,
 	});
 	const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
@@ -63,11 +65,12 @@ export function ComputerRequestPrompt() {
 	const fresh = open.filter((request) => !aside.has(request.id));
 	const current = open.find((request) => request.id === chosen) ?? nextComputerRequest(fresh);
 	if (!current) {
-		return (
+		return createPortal(
 			// oxlint-disable-next-line shadcn/no-arbitrary-values -- the toasts' layer, above dialogs
-			<div data-browser-native-overlay="true" data-state="open" className="fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] rounded-panel border border-border-strong bg-settings-menu p-1 shadow-lg">
+			<div data-browser-native-overlay="true" data-state="open" className="above-sidebar-footer fixed left-3 z-[calc(var(--z-overlay)+1)] rounded-panel border border-border-strong bg-settings-menu p-1 shadow-lg">
 				<Button type="button" size="sm" variant="ghost" onClick={() => setAside(new Set())}>{t("computerRequest.waiting", { total: open.length })}</Button>
-			</div>
+			</div>,
+			document.body,
 		);
 	}
 	const index = open.indexOf(current);

@@ -11406,6 +11406,17 @@ paths:
             format: int64
             minimum: 0
             maximum: 9007199254740991
+        - name: computerRequests
+          in: query
+          description: >-
+            1 has a live stream also send a computer_requests.changed event,
+            without an id, when what listComputerRequests answers the caller
+            may have changed, in any organization, and once when it connects.
+            Its data names only the event. A control plane that doesn't offer
+            computer requests, and a JSON answer, ignore it.
+          schema:
+            type: string
+            enum: ["1"]
       responses:
         "200":
           description: Ordered durable cloud notification events.
@@ -11521,6 +11532,17 @@ paths:
             format: int64
             minimum: 0
             maximum: 9007199254740991
+        - name: computerRequests
+          in: query
+          description: >-
+            1 has a live stream also send a computer_requests.changed event,
+            without an id, when what listComputerRequests answers the caller
+            may have changed, in any organization, and once when it connects.
+            Its data names only the event. A control plane that doesn't offer
+            computer requests, and a JSON answer, ignore it.
+          schema:
+            type: string
+            enum: ["1"]
       responses:
         "200":
           description: Ordered durable notification events.

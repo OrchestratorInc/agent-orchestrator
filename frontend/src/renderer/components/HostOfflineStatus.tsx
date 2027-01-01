@@ -39,7 +39,7 @@ function HostOfflineAction({ host, hostId, label, retry, variant }: { host: Remo
 	const name = label || host?.hostId || hostId;
 	const { t } = useTranslation();
 	if (host?.status === "connecting" || retry.retrying) return <Button type="button" size="sm" variant={variant} aria-busy="true" disabled>{t("remote.connectingUnnamed")}</Button>;
-	if (host?.failureReason === "unauthorized") {
+	if (host?.failureReason === "unauthorized" && !host.unlinked) {
 		return <Button type="button" size="sm" variant={variant} onClick={() => useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true })}>{t("remote.pairAgain")}</Button>;
 	}
 	return (
@@ -56,7 +56,7 @@ export function HostOfflineStatus({ host, hostId, label, updatedAt }: { host: Re
 	const reason = offlineReason(host, t);
 	const state = hostConnectionState(host, useShellMaybe()?.remoteHostsSettled === true);
 	const pending = isHostPending(state);
-	const showReason = state === "unreachable" || state === "unauthorized" || state === "incompatible" || state === "failed" || (retry.retried && host?.status === "offline");
+	const showReason = state === "unreachable" || state === "unauthorized" || state === "unlinked" || state === "incompatible" || state === "failed" || (retry.retried && host?.status === "offline");
 	return (
 		<div className="flex min-w-0 items-center gap-2 text-xs" data-testid="host-offline" role="status" style={noDragStyle}>
 			<Tooltip>
