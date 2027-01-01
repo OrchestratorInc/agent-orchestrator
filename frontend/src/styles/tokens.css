@@ -196,6 +196,7 @@
 	   ═══════════════════════════════════════════════════════════════ */
 
 	--font-family-base: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
+	--font-family-document: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif; /* documents, on macOS too */
 	--font-family-mono:
 		"Geist Mono Variable", "Geist Mono", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font",
 		"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "MesloLGS NF", ui-monospace, SFMono-Regular, Menlo, Monaco,
@@ -354,7 +355,7 @@
 	/* Top offset for the Win/Linux browser and files pop-outs.
 	   Distinct from --size-toolbar (36px). */
 	--size-shell-topbar: 56px;
-	/* Windows custom title bar (.window-titlebar). */
+	/* Windows and Linux app row (.window-titlebar). */
 	--size-window-titlebar: 36px;
 	--size-inspector-tabs: var(--size-topbar-secondary);
 	--size-topbar-context-max: 32rem;
@@ -369,13 +370,6 @@
 	--size-sidebar-default: 240px;
 	--size-sidebar-mobile: 288px;
 	--size-titlebar-cluster-left: calc(84px / var(--ao-window-zoom, 1));
-	/* Linux has no traffic lights: with the sidebar open the cluster sits at the
-	 * sidebar's own left inset (TitlebarNav `left-titlebar-cluster-left-linux`). */
-	--size-titlebar-cluster-left-linux: 6px;
-	/* Sidebar off-canvas: the framed centre panel is flush-left, so the cluster
-	 * must clear its border (--size-center-panel-inline-inset) instead of
-	 * straddling it. */
-	--size-titlebar-cluster-left-linux-panel: calc(var(--size-center-panel-inline-inset) + 10px);
 	/* TitlebarNav cluster: 3 × --size-control-md buttons + 2 × 4px flex gaps. */
 	--size-titlebar-cluster-width: calc(3 * var(--size-control-md) + 2 * 4px);
 	/* Breathing room between the last arrow and the adjacent in-panel title. */
@@ -383,11 +377,6 @@
 	/* Clears fixed TitlebarNav (cluster-left + toggle/arrows) when the sidebar is off-canvas. */
 	--size-titlebar-content-offset: calc(
 		var(--size-titlebar-cluster-left) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap)
-	);
-	/* Same clearance measured from the off-canvas Linux cluster inset. */
-	--size-titlebar-content-offset-linux: calc(
-		var(--size-titlebar-cluster-left-linux-panel) + var(--size-titlebar-cluster-width) +
-			var(--size-titlebar-content-gap)
 	);
 
 	/* macOS traffic-light row: the route topbar plus the framed panel's top
@@ -556,6 +545,7 @@
 	--font-size-reading: 16px; /* markdown document body */
 	--font-size-composer-input: 16px; /* chat composer textarea */
 	--tracking-settings-title: -0.015em;
+	--tracking-document-title: -0.02em;
 	--tracking-settings-section: 0.06em;
 	--radius-settings-panel: var(--radius-lg);
 	--radius-settings-row: 16px;

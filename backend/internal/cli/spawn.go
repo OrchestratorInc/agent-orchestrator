@@ -126,6 +126,10 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.review && ctx.host != "" {
 				return usageError{fmt.Errorf("--host doesn't take --review")}
 			}
+			onCloud := ctx.onCloud() && !ctx.daemonHosted()
+			if onCloud && opts.claimPR != "" {
+				return usageError{fmt.Errorf("--claim-pr is not available on Orchestrator Cloud")}
+			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
 				return usageError{fmt.Errorf("--name is required")}
@@ -205,12 +209,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 
-			if !opts.skipAgentCheck && !ctx.dryRun && opts.harness != "" {
+			if !opts.skipAgentCheck && !ctx.dryRun && !onCloud && opts.harness != "" {
 				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
 					return err
 				}
 			}
-			if namedHarness == "" && domain.OtherOpenCode(domain.AgentHarness(opts.harness)) != "" {
+			if !onCloud && namedHarness == "" && domain.OtherOpenCode(domain.AgentHarness(opts.harness)) != "" {
 				opts.harness = ""
 			}
 			claimRef := ""

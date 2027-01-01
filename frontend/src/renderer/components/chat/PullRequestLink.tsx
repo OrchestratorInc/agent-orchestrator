@@ -7,7 +7,7 @@ import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspace
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { labelForHost } from "../../lib/host-clients";
 import { sessionUiKey } from "../../lib/hosts";
-import { isPullRequestLink } from "../../lib/link-preload";
+import { pullRequestUrl } from "../../lib/link-preload";
 import { useNavigateToSession } from "../../lib/navigate-to-session";
 import { focusShownSessionPane } from "../../lib/session-pane-target";
 import { getSessionRowIndicator } from "../../lib/session-presentation";
@@ -17,24 +17,25 @@ import { AgentAvatar } from "../AgentAvatar";
 import { CloudMark } from "../CloudMark";
 import { LinkPreviewCardLoading, LinkPreviewHoverCard } from "../LinkPreviewCard";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "../NavRowHighlight";
+import { PreviewCard, PreviewCardContent } from "../PreviewCard";
 import { prStateIcon } from "../PRPills";
 import { SessionStatusDot } from "../SessionRowStatus";
 import { Badge } from "../ui/badge";
-import { HoverCardContent } from "../ui/hover-card";
 import { Pressable } from "../ui/pressable";
 
-/** owner/name and number of a plain github.com pull request URL. */
-export function parsePullRequestLink(href: string): { repo: string; number: number } | undefined {
-	if (!isPullRequestLink(href)) return undefined;
-	const [owner, name, , number] = new URL(href).pathname.split("/").filter(Boolean);
-	return { repo: `${owner}/${name}`, number: Number(number) };
+/** The github.com pull request a link points into: its plain URL, owner/name and number. */
+export function parsePullRequestLink(href: string): { url: string; repo: string; number: number } | undefined {
+	const url = pullRequestUrl(href);
+	if (!url) return undefined;
+	const [owner, name, , number] = new URL(url).pathname.split("/").filter(Boolean);
+	return { url, repo: `${owner}/${name}`, number: Number(number) };
 }
 
 /**
  * What a pull request link's chip says, when its text only names the PR: the
- * URL itself, "#12", "PR #12" or "owner/name#12" for that same PR. A link the
- * writer put their own words on stays a text link. The repository shows only
- * when the text named it.
+ * URL itself, "#12", "PR #12" or "owner/name#12". A link the writer put their
+ * own words on has no such label. The repository shows only when the text named
+ * it, or named another PR than the one the link opens.
  */
 export function pullRequestChipLabel(href: string, text: string): { repo?: string; number: number } | undefined {
 	const link = parsePullRequestLink(href);
@@ -42,16 +43,15 @@ export function pullRequestChipLabel(href: string, text: string): { repo?: strin
 	const label = text.trim();
 	if (label.replace(/\/$/, "") === href.replace(/\/$/, "")) return { number: link.number };
 	const ref = /^(?:PR\s*)?#(\d+)$/i.exec(label);
-	if (ref) return Number(ref[1]) === link.number ? { number: link.number } : undefined;
+	if (ref) return Number(ref[1]) === link.number ? { number: link.number } : { repo: link.repo, number: link.number };
 	const repoRef = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(label);
-	if (repoRef && repoRef[1]!.toLowerCase() === link.repo.toLowerCase() && Number(repoRef[2]) === link.number) {
-		return { repo: repoRef[1], number: link.number };
-	}
-	return undefined;
+	if (!repoRef) return undefined;
+	const same = repoRef[1]!.toLowerCase() === link.repo.toLowerCase() && Number(repoRef[2]) === link.number;
+	return { repo: same ? repoRef[1] : link.repo, number: link.number };
 }
 
 /** GitHub's mark, in the text colour: the site's own icon for a PR whose state is not known yet. */
-function GitHubMark({ className }: { className?: string }) {
+export function GitHubMark({ className }: { className?: string }) {
 	return (
 		<svg viewBox="0 0 16 16" aria-hidden="true" className={className}>
 			<path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
@@ -120,8 +120,8 @@ function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: 
 	);
 	if (sessions.length === 0) return null;
 	return (
-		<div className="mt-1 flex min-w-0 flex-col border-t border-border pt-2" data-pr-preview-sessions="">
-			<span className="pb-1 text-caption leading-4 text-passive">{t("shell.sessions")}</span>
+		<div className="-mt-0.5 -mb-1.75 flex min-w-0 flex-col gap-1.25 border-t border-border pt-3" data-pr-preview-sessions="">
+			<span className="ink-trim text-caption text-passive">{t("shell.sessions")}</span>
 			<div className="-mx-1.5 flex max-h-52 min-w-0 flex-col overflow-y-auto px-1.5">
 				{sessions.map((session) => {
 					const cloud = Boolean(session.cloud);
@@ -169,55 +169,45 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 		if (onBrowserOpen && !event.ctrlKey && !event.metaKey && !event.altKey) onBrowserOpen(url);
 		else void openLinkInSystemBrowser(url);
 	};
+	const hasBranches = Boolean(preview.sourceBranch && preview.targetBranch);
 	const showDiff = preview.additions > 0 || preview.deletions > 0 || preview.changedFiles > 0;
 	return (
-		<div data-testid="pr-preview-card" className="flex flex-col gap-1.5 px-3 py-2.5">
-			<div className="flex items-center gap-1.5 text-caption leading-4 text-muted-foreground">
-				<GitHubMark className="size-icon-sm shrink-0 text-foreground" />
-				<a href={url} onClick={open} className="min-w-0 truncate hover:underline focus-visible:underline">{preview.repo}</a>
-			</div>
-			{preview.title ? (
-				<a href={url} onClick={open} className="line-clamp-2 text-sm font-medium leading-5 text-popover-foreground hover:underline focus-visible:underline">
-					{preview.title}
-				</a>
-			) : null}
-			<div className="flex min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground tabular-nums">
-				<StateIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", state.className)} />
-				<span className={state.className}>{t(`prLink.state.${preview.state}`)}</span>
-				<span aria-hidden="true">·</span>
-				<span>#{preview.number}</span>
-				{when ? (
-					<>
-						<span aria-hidden="true">·</span>
-						<span className="truncate">{when}</span>
-					</>
-				) : null}
-			</div>
-			{preview.sourceBranch && preview.targetBranch ? (
-				<div className="truncate font-mono text-caption leading-4 text-muted-foreground">
-					{preview.sourceBranch} → {preview.targetBranch}
-				</div>
-			) : null}
-			{checks || showDiff ? (
-				<div className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-2 text-caption leading-4 text-muted-foreground tabular-nums">
-					{checks && ChecksIcon ? (
-						<span className="flex min-w-0 items-center gap-1.5">
-							<ChecksIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", checks.className)} />
-							<span className="truncate">{t(checks.labelKey)}</span>
-						</span>
-					) : <span />}
-					{showDiff ? (
-						<span className="shrink-0">
-							<span className="text-success">+{preview.additions}</span>{" "}
-							<span className="text-error">−{preview.deletions}</span>
-							{" · "}
-							{t("prLink.files", { count: preview.changedFiles })}
-						</span>
+		<PreviewCard
+			data-testid="pr-preview-card"
+			icon={<StateIcon aria-hidden="true" className={state.className} />}
+			title={<a href={url} onClick={open} className="hover:underline focus-visible:underline">{preview.title || `#${preview.number}`}</a>}
+			meta={
+				<>
+					<span>{preview.repo}</span> #{preview.number} · <span>{t(`prLink.state.${preview.state}`)}</span>
+					{when ? <> · <span>{when}</span></> : null}
+				</>
+			}
+		>
+			{hasBranches || checks || showDiff ? (
+				<div className="flex min-w-0 flex-col gap-2.5 text-xs text-muted-foreground tabular-nums">
+					{hasBranches ? <p className="ink-trim truncate font-mono text-caption">{preview.sourceBranch} → {preview.targetBranch}</p> : null}
+					{checks || showDiff ? (
+						<div className="flex items-center justify-between gap-3">
+							{checks && ChecksIcon ? (
+								<span className="flex min-w-0 items-center gap-1.5">
+									<ChecksIcon aria-hidden="true" className={cn("-my-1 -ml-px size-icon-xs shrink-0", checks.className)} />
+									<span className="ink-trim truncate">{t(checks.labelKey)}</span>
+								</span>
+							) : <span />}
+							{showDiff ? (
+								<span className="ink-trim shrink-0">
+									<span className="text-success">+{preview.additions}</span>{" "}
+									<span className="text-error">−{preview.deletions}</span>
+									{" · "}
+									{t("prLink.files", { count: preview.changedFiles })}
+								</span>
+							) : null}
+						</div>
 					) : null}
 				</div>
 			) : null}
 			{owners ? <PullRequestClaimants url={url} claimantsOf={owners.claimantsOf} /> : null}
-		</div>
+		</PreviewCard>
 	);
 }
 
@@ -232,12 +222,12 @@ export function PullRequestHoverCard({ url, onBrowserOpen }: { url: string; onBr
 	const pageQuery = useLinkPreview(url, unreadable);
 	if (unreadable) return <LinkPreviewHoverCard url={url} query={pageQuery} onBrowserOpen={onBrowserOpen} />;
 	return (
-		<HoverCardContent collisionPadding={8} className="max-h-(--radix-hover-card-content-available-height) w-80 overflow-y-auto overscroll-contain">
+		<PreviewCardContent>
 			{query.data ? (
 				<PullRequestCard url={url} preview={query.data} onBrowserOpen={onBrowserOpen} />
 			) : (
 				<LinkPreviewCardLoading url={url} />
 			)}
-		</HoverCardContent>
+		</PreviewCardContent>
 	);
 }

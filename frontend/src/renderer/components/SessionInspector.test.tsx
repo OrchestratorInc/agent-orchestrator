@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { ActivityTimeline, PRSummaryCard, resetPRFocus, SessionInspector } from "./SessionInspector";
 import { subscribeChatComposerText } from "../lib/chat-context-bus";
+import { clearChatFlash } from "../lib/chat-flash";
 import { sessionUiKey } from "../lib/hosts";
 import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { resetPRMergeMethods } from "./PRActions";
@@ -2119,6 +2120,83 @@ describe("SessionInspector PR section", () => {
     expect(pane.getByRole("tab", { name: /^Comments/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  describe("a link to a comment", () => {
+    const issueComment = (id: number, body = "Later note.") => ({ id: `IC_${id}`, author: "grace", isBot: false, body, createdAt: "2026-06-15T09:40:00Z", url: `https://github.com/acme/repo/pull/7#issuecomment-${id}` });
+    const reply = { id: "PRRC_4", author: "ada", isBot: false, body: Array.from({ length: 9 }, (_, line) => `Line ${line}`).join("\n"), createdAt: "2026-06-14T11:00:00Z", url: "https://github.com/acme/repo/pull/7#discussion_r4" };
+    const linkedPR = (): SessionPRSummary => {
+      const summary = conversationPR();
+      return { ...summary, htmlUrl: "https://github.com/acme/repo/pull/7", threads: summary.threads!.map((thread) => thread.resolved ? { ...thread, comments: [...thread.comments, reply] } : thread) };
+    };
+    const flashed = () => document.querySelector("[data-chat-flash]");
+    const renderLink = (summary: SessionPRSummary, first: string) => {
+      let current = summary;
+      let client!: QueryClient;
+      let ask!: (comment: string) => void;
+      const respond = commonGetsResponder();
+      getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr" ? { data: { prs: [current], linkedPrs: [] } } : respond(path));
+      const tabSession = session([pr(7, "open", { url: summary.url })]);
+      function Linked() {
+        const [request, setRequest] = useState({ section: "comments" as const, key: 1, comment: first });
+        ask = (comment) => setRequest({ ...request, key: request.key + 1, comment });
+        return <PRTabPane request={request} session={tabSession} url={summary.url} variant="sidebar" />;
+      }
+      renderWithQuery(<Linked />, undefined, (seeded) => { client = seeded; seedPRSummaries(seeded, [summary]); });
+      return {
+        ask: (comment: string) => act(() => ask(comment)),
+        update: (next: SessionPRSummary) => act(() => { current = next; seedPRSummaries(client, [next]); }),
+      };
+    };
+
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(private callback: () => void) {}
+        observe() { queueMicrotask(() => act(() => this.callback())); }
+        unobserve() {}
+        disconnect() { this.callback = () => {}; }
+      });
+    });
+    afterEach(() => {
+      clearChatFlash();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it("opens the resolved thread and long reply it is in, once per click", async () => {
+      const summary = linkedPR();
+      const { ask, update } = renderLink(summary, "discussion_r4");
+      await waitFor(() => expect(flashed()).toHaveAttribute("data-pr-comment", "discussion_r4"));
+      expect(screen.getByRole("button", { name: "Resolved · 1" })).toHaveAttribute("aria-expanded", "true");
+      expect(within(flashed() as HTMLElement).getByRole("button", { name: "Show less" })).toBeInTheDocument();
+
+      clearChatFlash();
+      await update({ ...summary, conversation: [...summary.conversation!, issueComment(3)] });
+      await screen.findByText("Later note.");
+      expect(flashed()).toBeNull();
+
+      await ask("issuecomment-3");
+      await waitFor(() => expect(flashed()).toHaveAttribute("data-pr-comment", "issuecomment-3"));
+      clearChatFlash();
+      await ask("issuecomment-3");
+      await waitFor(() => expect(flashed()).toHaveAttribute("data-pr-comment", "issuecomment-3"));
+    });
+
+    it.each([false, true])("offers GitHub for a comment it lacks, and jumps when it arrives unless the reader moved on (%s)", async (moved) => {
+      const summary = linkedPR();
+      const { update } = renderLink(summary, "issuecomment-3");
+      const notice = await screen.findByTestId("pr-comment-missing");
+      expect(within(notice).getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", "https://github.com/acme/repo/pull/7#issuecomment-3");
+      expect(flashed()).toBeNull();
+      if (moved) fireEvent.wheel(screen.getByTestId("pr-tab-scroll"));
+      await update({ ...summary, conversation: [...summary.conversation!, issueComment(3)] });
+      await screen.findByText("Later note.");
+      expect(screen.queryByTestId("pr-comment-missing")).not.toBeInTheDocument();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      if (moved) expect(flashed()).toBeNull();
+      else expect(flashed()).toHaveAttribute("data-pr-comment", "issuecomment-3");
+    });
+  });
+
   describe("focus on an explicit open", () => {
     function Opening({ tabSession, url, variant }: { tabSession: WorkspaceSession; url: string; variant?: "sidebar" }) {
       const [key, setKey] = useState<number | undefined>(undefined);
@@ -2683,7 +2761,8 @@ describe("SessionInspector PR section", () => {
     expect(screen.queryByRole("button", { name: "Open worker" })).not.toBeInTheDocument();
 
     rerender(inspector([], false));
-    await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 
   it("adds a comment to the session's chat as a quote to build on", async () => {
@@ -4365,13 +4444,13 @@ describe("SessionInspector tabs", () => {
     mockCommonGets([], "", []);
     const onViewChange = vi.fn();
     const inspector = (subagentsView?: ReactNode) => (
-      <SessionInspector session={session([])} sideChatView={<div />} subagentsView={subagentsView} view="subagents" onViewChange={onViewChange} />
+      <SessionInspector session={session([], { mode: "chat" })} sideChatView={<div />} subagentsView={subagentsView} view="subagents" onViewChange={onViewChange} />
     );
     const { rerender, queryClient } = renderWithQuery(inspector());
 
-    // Back on the session, the chat has not listed its subagents yet: Summary shows
-    // through the gap, but the reader's choice is not overwritten.
-    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+    // Back on the session, the chat has not listed its subagents yet: the tab stays, loading.
+    expect(screen.getByRole("tab", { name: "Subagents" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("status", { name: "Loading…" })).toBeInTheDocument();
     expect(onViewChange).not.toHaveBeenCalled();
 
     rerender(
@@ -7660,7 +7739,7 @@ describe("SessionInspector summary reviews", () => {
     );
     expect(screen.queryByRole("tab", { name: "Reviews" })).not.toBeInTheDocument();
     expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
-    await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 });
 
@@ -9625,14 +9704,17 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", () => {
+  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", async () => {
     const key = sessionUiKey("sess-1");
     const row = pr(7, "open");
     function Host() {
       const state = useUiStore((ui) => ui.inspectorSessions[key]);
+      // Closed, the panel stays visible while it slides shut.
+      const [shown, setShown] = useState(false);
+      if (state?.isOpen && !shown) setShown(true);
       return (
         <SessionInspector
-          isInspectorVisible={state?.isOpen ?? false}
+          isInspectorVisible={shown}
           onViewChange={(view) => useUiStore.getState().setInspectorView(key, view)}
           session={session([row], { outputType: "pr" })}
           view={state?.view ?? "summary"}
@@ -9641,16 +9723,54 @@ describe("SessionInspector modular sidebar", () => {
     }
     const show = () => renderWithQuery(<Host />, undefined, (client) => client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" }));
     const openTabs = () => useUiStore.getState().inspectorSessions[key]?.openTabs ?? [];
+    let listed: SessionPRSummary[] = [];
+    let held = Promise.resolve();
+    const respond = commonGetsResponder();
+    getMock.mockImplementation((path: string) => {
+      const prs = listed;
+      if (path === "/api/v1/sessions/{sessionId}/pr") return held.then(() => ({ data: { prs, linkedPrs: [] } }));
+      return path === "/api/v1/settings" ? Promise.resolve({ data: { orchestratorMode: "v2" } }) : respond(path);
+    });
 
     const first = show();
     act(() => openPR(key, row.url));
     expect(openTabs()).toEqual([`pr:${row.url}`]);
+
+    // Closing that last tab leaves no Files tab for the next PR to join.
+    await userEvent.click(screen.getByRole("button", { name: /^Close Pull request #7,/ }));
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(false);
+    act(() => openPR(key, row.url));
+    expect(openTabs()).toEqual([`pr:${row.url}`]);
     first.unmount();
+
+    // A PR newer than the list this page last read, or is reading, is looked up, not swapped for Files.
+    useUiStore.setState({ inspectorSessions: {} });
+    const late = { ...prSummary(15, "open"), url: "https://github.com/acme/repo/pull/15" };
+    let queries: QueryClient | undefined;
+    const second = renderWithQuery(<Host />, undefined, (client) => {
+      queries = client;
+      client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" });
+      seedPRSummaries(client, []);
+    });
+    await act(async () => {});
+    let answer = () => {};
+    held = new Promise<void>((resolve) => { answer = resolve; });
+    await act(async () => { void queries?.invalidateQueries({ queryKey: sessionScmSummaryQueryKey("sess-1") }); });
+    listed = [late];
+    act(() => openPR(key, late.url));
+    expect(screen.getByRole("tab", { name: "Loading pull request…" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("pr-tab-pane")).toHaveTextContent("Loading pull request…");
+    answer();
+    expect(await screen.findByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
+    expect(openTabs()).toEqual([`pr:${late.url}`]);
+    second.unmount();
 
     useUiStore.setState({ inspectorSessions: {} });
     show();
     act(() => useUiStore.getState().setInspectorOpen(key, true));
-    expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("files");
+    expect(await screen.findByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("summary");
+    expect(openTabs()).not.toContain("files");
   });
 
   it("names an orchestrator's Summary after its bot, in the tab and the + menu, with the bot's details on top", async () => {
@@ -9831,15 +9951,15 @@ describe("SessionInspector modular sidebar", () => {
   it("keeps the + menu open when an unavailable view falls back to Summary", async () => {
     useUiStore.setState({ developerMode: true });
     const onViewChange = vi.fn();
-    const inspector = (view: "sideChat" | "summary", withSideChat: boolean) => (
+    const inspector = (withSideChat: boolean) => (
       <SessionInspector
         onViewChange={onViewChange}
         session={session([], { outputType: "pr" })}
         sideChatView={withSideChat ? <div>side chat</div> : undefined}
-        view={view}
+        view="sideChat"
       />
     );
-    const { queryClient, rerender } = renderWithQuery(inspector("sideChat", true));
+    const { queryClient, rerender } = renderWithQuery(inspector(true));
     const wrap = (node: ReactNode) => (
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>{node}</TooltipProvider>
@@ -9850,9 +9970,9 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
 
     // Side chat stops being available: the inspector falls back to Summary on its own.
-    rerender(wrap(inspector("sideChat", false)));
-    expect(onViewChange).toHaveBeenLastCalledWith("summary");
-    rerender(wrap(inspector("summary", false)));
+    rerender(wrap(inspector(false)));
+    expect(screen.getByRole("tab", { name: "Summary", hidden: true })).toHaveAttribute("aria-selected", "true");
+    expect(onViewChange).not.toHaveBeenCalled();
     expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
   });
 
@@ -10095,8 +10215,9 @@ describe("SessionInspector modular sidebar", () => {
     const onViewChange = vi.fn();
     renderWithQuery(<SessionInspector onViewChange={onViewChange} session={target} view="pr" />);
     expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
-    // With no PR listed yet, the view waits for the PR list before falling back.
-    await waitFor(() => expect(onViewChange).toHaveBeenLastCalledWith("summary"));
+    // With no PR listed yet, the view waits for the PR list before showing its neighbour.
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true"));
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 
   it("shows a Cloud session's PR in the sidebar's PR tab, read from its control plane", async () => {
@@ -10196,6 +10317,7 @@ describe("SessionInspector modular sidebar", () => {
       const [activity, setActivityState] = useState<BrowserViewProp["agentBrowserActivity"]>(null);
       setActivity = setActivityState;
       const view = useUiStore((state) => state.inspectorSessions[key]?.view ?? "summary");
+      const visible = useUiStore((state) => state.inspectorSessions[key]?.isOpen === true);
       const [browserTabs, setBrowserTabs] = useState(initialTabs);
       const [activeId, setActiveId] = useState("t1");
       selectTab.mockImplementation(async (tabId: string) => {
@@ -10222,7 +10344,7 @@ describe("SessionInspector modular sidebar", () => {
         <SessionInspector
           browserAnnotationQueue={annotationQueue}
           browserView={{ ...makeBrowserView(browserTabs, activeId), agentBrowserActivity: activity }}
-          isInspectorVisible
+          isInspectorVisible={visible}
           onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)}
           session={session([], { outputType: "pr" })}
           view={view}
@@ -10249,6 +10371,14 @@ describe("SessionInspector modular sidebar", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Sign in - Google" }));
     expect(selectTab).toHaveBeenCalledWith("t2");
     expect(screen.getByRole("tab", { name: "Sign in - Google" })).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    act(() => useUiStore.getState().setInspectorOpen(key, false));
+    act(() => useUiStore.getState().setInspectorOpen(key, true));
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+    expect(screen.getByRole("tab", { name: "Sign in - Google" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
     await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));

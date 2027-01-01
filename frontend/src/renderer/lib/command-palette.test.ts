@@ -1083,11 +1083,11 @@ describe("whole keyword matches", () => {
 
 	it("keep code to the rows that name it", () => {
 		const rows = buildSettingsCommands(appI18n.t, { developerMode: true, diagnostics: true, mac: true });
-		// Its title, Mobile's "qr code", the Harness page's "codex", Color theme's
+		// Add host's "code", Mobile's "qr code", the Harness page's "codex", Color theme's
 		// "VS Code" option, and last, loose letters of "Connected devices".
 		const ids = filterCommands(rows, "code").map((item) => item.id);
 		expect([...ids].sort()).toEqual(
-			["setting:color-theme", "setting:connection-password", "setting:harness", "setting:mobile", "setting:mobile-devices"],
+			["setting:add-host", "setting:color-theme", "setting:harness", "setting:mobile", "setting:mobile-devices"],
 		);
 		expect(ids.at(-1)).toBe("setting:mobile-devices");
 	});
@@ -1095,8 +1095,7 @@ describe("whole keyword matches", () => {
 	it("rank the code keyword above qr code, below a title that says code", () => {
 		const rows = [...buildShortcutCommands(appI18n.t, { session: "local" }), ...buildSettingsCommands(appI18n.t, { developerMode: false, diagnostics: false })];
 		const byId = (id: string) => rows.find((item) => item.id === id)!;
-		// "Pairing code or password" names it in its title, and a title beats a keyword.
-		expect(bestMatch(rows, "code")?.id).toBe("setting:connection-password");
+		expect(matchScore("code", byId("setting:add-host"))).toBeGreaterThan(matchScore("code", byId("setting:mobile")));
 		expect(matchScore("code", byId("shortcut:open-in-editor"))).toBeGreaterThan(matchScore("code", byId("setting:mobile")));
 		// Mobile's page words stay on the page row: "Connected devices" is found
 		// only by its title's loose letters, below the page's "qr code".
@@ -1195,6 +1194,16 @@ describe("the blank palette", () => {
 		const v1 = byId(buildCommands({ workspaces: workspaces() }));
 		expect(v1.get("global-go-to-project")?.title).toBe("Go to project");
 		expect(v1.get("global-new-project")?.title).toBe("New project");
+	});
+
+	it("draws a project's bot as the bot in Orchestrator V2, still found by the project's name", () => {
+		const bots = [{ ...workspaces()[0]!, identity: { name: "Bo", color: "blue.tuner", nameSet: true } }] as WorkspaceSummary[];
+		const row = byId(buildCommands({ workspaces: bots, orchestrators: true })).get("project:proj-1");
+		expect(row).toMatchObject({ title: "Bo", botLook: "blue.tuner" });
+		expect(filterCommands([row!], "app").map((item) => item.id)).toEqual(["project:proj-1"]);
+		const v1 = byId(buildCommands({ workspaces: bots })).get("project:proj-1");
+		expect(v1?.title).toBe("app");
+		expect(v1?.botLook).toBeUndefined();
 	});
 
 	it("lists every project and session from Go to project and Go to session", () => {

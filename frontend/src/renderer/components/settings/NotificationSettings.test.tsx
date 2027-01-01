@@ -23,6 +23,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateVersionRefresh: () => idle,
 	useUpdateSessionRetention: () => idle,
 	useUpdateCommitAttribution: () => idle,
+	useUpdateMoreArtifacts: () => idle,
 	useUpdateSkillSharing: () => idle,
 	useUpdateArchiveOnMerge: () => idle,
 }));

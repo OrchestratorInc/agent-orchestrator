@@ -119,6 +119,10 @@ describe("BrowserPanelView with the live browser hook", () => {
 					tabs: [{ id: "t1", url: "http://alpha.test/", title: "First", active: true }],
 				})),
 				setAnnotationMode: setAnnotationModeMock,
+				onBoundsApplied: vi.fn((listener) => {
+					listener({ viewId: "v:sess-1", revision: 1, rect: { x: 0, y: 0, width: 400, height: 600 }, visible: true });
+					return () => undefined;
+				}),
 				onNavState: vi.fn((listener: (state: BrowserNavState) => void) => {
 					navListeners.add(listener);
 					return () => {
@@ -299,7 +303,7 @@ describe("BrowserPanelView with the live browser hook", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Cancel annotation" })).toHaveAttribute("aria-pressed", "true"));
 
 		rerender(<Harness onTogglePopOut={() => undefined} sessionId="sess-1" unrelated={1} />);
-		emitAnnotation({ viewId: "v:sess-1", count: 2, screenshotCount: 0, hasDraft: false });
+		emitAnnotation({ viewId: "v:sess-1", enabled: true, count: 2, screenshotCount: 0, hasDraft: false });
 		expect(await screen.findByText("2 annotations")).toBeInTheDocument();
 	});
 });

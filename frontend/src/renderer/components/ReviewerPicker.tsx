@@ -5,13 +5,13 @@ import type { components } from "../../api/schema";
 import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { agentLabel } from "../lib/agent-options";
 import { composerAgentChoices, listedAgentId, unknownAgentReadiness, type AgentInfo } from "../lib/agent-select-options";
+import type { ReviewerModelConfig } from "../lib/reviewer-defaults";
 import { KNOWN_REVIEWER_HARNESS_IDS } from "../lib/reviewer-harnesses";
 import { switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./chat/AgentSwitchPicker";
 import { AgentModelField } from "./settings/ProjectAgentRoleControls";
 import { TaskModelSelection, type AgentChoice } from "./TaskModelControls";
 import { OptionMenuItem } from "./ui/option-menu";
 
-export type ReviewerModelConfig = { model?: string; mode?: string; effort?: string };
 type ReviewerChoice = { harness: string; model: string; mode: string; effort: string };
 
 const REVIEWER_IDS = [...KNOWN_REVIEWER_HARNESS_IDS];
@@ -37,6 +37,7 @@ export function ReviewerPicker({
 	hostId,
 	disabled = false,
 	ariaLabel,
+	menuAlign = "end",
 	cloudOrgId,
 	isSelectable,
 	agentOnly = false,
@@ -57,6 +58,7 @@ export function ReviewerPicker({
 	hostId?: string;
 	disabled?: boolean;
 	ariaLabel: string;
+	menuAlign?: AgentSwitchProps["menuAlign"];
 	/** A Cloud session's organization, whose models and agent settings the picker uses. */
 	cloudOrgId?: string;
 	/** Which agents can be picked, in place of the ones a new session can start. */
@@ -92,7 +94,7 @@ export function ReviewerPicker({
 
 	const choices = useMemo(() => {
 		const reviewers = agents?.filter((agent) => KNOWN_REVIEWER_HARNESS_IDS.has(agent.id));
-		const reasons = { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") };
+		const reasons = { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup"), cannotStart: t("agentSwitch.cannotStart") };
 		if (isSelectable && reviewers) {
 			return reviewers.map((agent) => ({ id: agent.id, label: agent.label, unavailable: isSelectable(agent) ? undefined : reasons.notSignedIn }));
 		}
@@ -123,7 +125,7 @@ export function ReviewerPicker({
 		harnessView: cloudOrgId ? "cloud" : undefined,
 		agents: choices,
 		disabled,
-		menuAlign: "end",
+		menuAlign,
 		label: `${ariaLabel}: ${agentLabel(harness)}`,
 		onPendingChange: pickAgent,
 		...(agentOnly ? { endpointCatalogs: Object.fromEntries(choices.map((agent) => [agent.id, { models: [] }])) } : {}),
