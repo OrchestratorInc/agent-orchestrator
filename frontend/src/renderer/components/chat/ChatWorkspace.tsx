@@ -11219,7 +11219,7 @@ function inDrawOrder(parts: TimelineGroup[], turns: readonly TimelineGroup[], by
 			if (answer.part.anchor < row.part.anchor && row.at < answer.at) row.at = answer.at;
 		}
 	}
-	return positioned.sort((a, b) => a.at - b.at).map(({ part }) => part);
+	return positioned.sort((a, b) => a.at - b.at || a.part.anchor - b.part.anchor).map(({ part }) => part);
 }
 
 type ConversationSubagents = {

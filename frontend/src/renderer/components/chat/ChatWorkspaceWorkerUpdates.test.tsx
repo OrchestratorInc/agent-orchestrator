@@ -686,6 +686,19 @@ describe("orchestrator worker updates", () => {
 		expect(follows(screen.getByText("Audit finished."), screen.getByText(/Both bugs are logged/))).toBe(true);
 	});
 
+	it("keeps batched reports on either side of a queued answer", () => {
+		const items = auditWithTwoReports();
+		items.splice(3, 0, { kind: "message", id: "answer", turnId: "next", sequence: 16, revision: 1, role: "user", origin: "human", streaming: false, createdAt: at(2), text: "Tests", clientMessageId: "input-answer:q" });
+		renderQueued(
+			[...items, { ...reply("next", 6, "Starting tests."), sequence: 30 }],
+			[turn("t1", at(1), at(4)), turn("next", at(5), at(6)), turn("t2", at(7), at(8))],
+			[{ turnId: "t3", deliveredWithTurnId: "t2" }],
+		);
+		const [before, after] = screen.getAllByRole("button", { name: /^1 Agent Report/ });
+		const rows = [before!, screen.getByText("Audit finished."), screen.getByText("Tests"), screen.getByText("Starting tests."), after!];
+		for (const [index, row] of rows.slice(1).entries()) expect(follows(rows[index]!, row)).toBe(true);
+	});
+
 	it("keeps how a turn that read queued reports failed, after the turn they arrived in", () => {
 		const [ask, ...rest] = auditWithTwoReports();
 		renderQueued(
