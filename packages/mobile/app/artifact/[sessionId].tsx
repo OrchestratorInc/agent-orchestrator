@@ -869,6 +869,10 @@ function ArtifactImage(props: ArtifactImageProps) {
 
 function GalleryPage({ backend, sessionId, artifact, source }: ArtifactImageProps) {
 	const styles = useThemedStyles(makeStyles);
+	const [zoomed, setZoomed] = useState(false);
+	const trackZoom = Platform.OS === "ios" ? ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+		setZoomed((nativeEvent.zoomScale ?? 1) > 1.02);
+	} : undefined;
 	const [failed, setFailed] = useState<string | null>(null);
 	const [retries, setRetries] = useState(0);
 	const request = sourceKey(source);
@@ -877,8 +881,18 @@ function GalleryPage({ backend, sessionId, artifact, source }: ArtifactImageProp
 		return <Unavailable title="This image didn't load" action={<Button title="Try again" onPress={() => { setFailed(null); setRetries((n) => n + 1); }} />} />;
 	}
 	return (
-		<ScrollView style={styles.screen} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.imageContent} maximumZoomScale={4} minimumZoomScale={1} centerContent>
-			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority="high" page retries={retries} onFailed={fail} />
+		<ScrollView
+			style={styles.screen}
+			contentInsetAdjustmentBehavior="automatic"
+			contentContainerStyle={styles.imageContent}
+			maximumZoomScale={4}
+			minimumZoomScale={1}
+			centerContent
+			scrollEventThrottle={80}
+			onScroll={trackZoom}
+			onScrollEndDrag={trackZoom}
+		>
+			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority="high" page zoomed={zoomed} retries={retries} onFailed={fail} />
 		</ScrollView>
 	);
 }

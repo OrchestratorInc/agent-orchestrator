@@ -1,3 +1,4 @@
+import { Image, type ImageRef } from "expo-image";
 import { createElement, Fragment, useLayoutEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,9 +8,12 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST
 vi.mock("./config", () => ({}));
 
 vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
-vi.mock("expo-image", () => ({ Image: "Image" }));
+vi.mock("expo-image", () => ({
+	Image: Object.assign((props: object) => createElement("Image", props), { getCachePathAsync: vi.fn(), loadAsync: vi.fn() }),
+}));
 vi.mock("react-native", () => ({
-	Text: "Text", View: "View",
+	Text: "Text", View: "View", ActivityIndicator: "ActivityIndicator",
+	Platform: { OS: "ios" },
 	StyleSheet: { flatten: (value: unknown) => value, create: (value: unknown) => value },
 	useWindowDimensions: () => ({ width: 390, height: 844 }),
 }));
@@ -199,6 +203,29 @@ describe("useVerifiedFor", () => {
 		await act(async () => { renderer!.update(view(1)); });
 		expect(images(renderer!)).toHaveLength(1);
 		expect(images(renderer!)[0]!.props.source.cacheKey).not.toBe(first.source.cacheKey);
+		await act(async () => { forgetFrames(); });
+	});
+
+	it("discards a late zoom decode after the original photo loses access", async () => {
+		const backend = daemon("paired");
+		const page = (path: string, zoomed: boolean) => createElement(ArtifactGalleryImage, {
+			backend, sessionId: "session", priority: "high", page: true, zoomed,
+			artifact: { path, name: path, updatedAt: "2", kind: "file", size: 450 },
+		});
+		let resolve!: (value: ImageRef) => void;
+		vi.mocked(Image.getCachePathAsync).mockResolvedValueOnce("/cache/local");
+		vi.mocked(Image.loadAsync).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+		await act(async () => { renderer = create(page("private.png", false)); });
+		await act(async () => { images(renderer!)[0]!.props.onLoad({ source: { width: 900, height: 600 } }); });
+		await act(async () => { renderer!.update(page("private.png", true)); });
+		expect(Image.loadAsync).toHaveBeenCalledWith(expect.objectContaining({ uri: "file:///cache/local" }), expect.anything());
+		await act(async () => { clearAccess(backend, "session", "private.png"); });
+		expect(images(renderer!)).toHaveLength(0);
+		await act(async () => { renderer!.update(page("other.png", false)); });
+		const release = vi.fn();
+		await act(async () => { resolve({ width: 1800, height: 1200, scale: 1, release } as unknown as ImageRef); });
+		expect(release).toHaveBeenCalledOnce();
+		expect(images(renderer!)[0]!.props.source.uri).toBe("http://paired/session/other.png");
 		await act(async () => { forgetFrames(); });
 	});
 

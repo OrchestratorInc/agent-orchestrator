@@ -1,10 +1,11 @@
-import { Image } from "expo-image";
+import { Image, type ImageRef } from "expo-image";
 import { type ComponentProps, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { StyleSheet } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 import { accessLost, clearAccess, galleryImage, galleryImageLoaded, galleryImageState, watchGalleryImage } from "./artifactFrames";
 import { artifactTitle, type SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { sourceKey, useVerifiedFor } from "./heldBackend";
+import { MAX_DECODED_IMAGE_BYTES } from "./imageDecode";
 import { LoadingState } from "./LoadingState";
 import { useTheme } from "./ThemeProvider";
 
@@ -24,10 +25,13 @@ type Props = {
 	priority: GalleryPriority;
 	retries?: number;
 	page?: boolean;
+	zoomed?: boolean;
 	onFailed?: () => void;
 };
 
-export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, retries = 0, page, onFailed }: Props) {
+type PageSize = { id: string; width: number; height: number };
+
+export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, retries = 0, page, zoomed, onFailed }: Props) {
 	const { path, updatedAt, size } = artifact;
 	const theme = useTheme();
 	const cacheable = size > 0 && size <= MAX_CACHED_IMAGE_BYTES;
@@ -36,6 +40,7 @@ export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, r
 	const request = sourceKey(wanted);
 	const [error, setError] = useState<string>();
 	const [retry, setRetry] = useState<string>();
+	const [pageSize, setPageSize] = useState<PageSize>();
 	const [view] = useState(() => Symbol());
 	const { image, attempt } = useMemo(() => {
 		const image = request && (cacheable || !cachedOnly) ? galleryImage(backend, sessionId, artifact, request, cachedOnly) : undefined;
@@ -86,25 +91,31 @@ export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, r
 	}, [attempt, backend, cachedOnly, failed, image, onFailed, path, priority, retried, sessionId, state, view]);
 	const loadingPage = page && state !== "loaded" ? <LoadingState label="Loading artifact" style={StyleSheet.absoluteFill} /> : null;
 	if (!picture || !image) return loadingPage;
-	const ratio = image.ratio;
+	const dimensions = page && pageSize?.id === image.id ? pageSize : undefined;
+	const ratio = dimensions ? dimensions.width / dimensions.height : image.ratio;
+	const cachePolicy = Platform.OS === "ios" ? "disk" : "memory-disk";
 	const preview = ratio && ratio < 0.8
 		? { position: "absolute" as const, top: 0, width: "100%" as const, aspectRatio: Math.max(ratio, 0.125) }
 		: StyleSheet.absoluteFill;
 	const content = (
 		<GalleryPicture
 			key={image.id}
+			zoom={zoomed && cacheable ? dimensions : undefined}
 			accessibilityIgnoresInvertColors
 			accessibilityLabel={page ? artifactTitle(artifact.name) : undefined}
 			source={{ ...picture, cacheKey: image.id }}
 			contentFit={page ? "contain" : "cover"}
 			contentPosition={page ? "center" : "top"}
-			cachePolicy={cacheable ? "memory-disk" : "none"}
+			cachePolicy={cacheable ? cachePolicy : "none"}
 			priority={priority === "high" ? "high" : "low"}
 			autoplay={!!page}
 			enforceEarlyResizing
 			recyclingKey={image.id}
 			onLoad={({ source }) => {
 				if (image.revoked || !image.views.has(view)) return;
+				if (page && (!zoomed || !dimensions) && source.width > (dimensions?.width ?? 0) && source.height > 0) {
+					setPageSize({ id: image.id, width: source.width, height: source.height });
+				}
 				galleryImageLoaded(image, source.width, source.height);
 			}}
 			onError={() => {
@@ -116,7 +127,37 @@ export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, r
 	return <>{loadingPage}{content}</>;
 }
 
-function GalleryPicture({ priority, ...props }: ComponentProps<typeof Image>) {
+function GalleryPicture({ priority, zoom, ...props }: ComponentProps<typeof Image> & { zoom?: PageSize }) {
 	const [initialPriority] = useState(priority);
-	return <Image {...props} priority={initialPriority} />;
+	const [detail, setDetail] = useState<ImageRef>();
+	useEffect(() => {
+		if (!zoom) return;
+		const { id, width, height } = zoom;
+		const factor = Math.sqrt(MAX_DECODED_IMAGE_BYTES / (width * height * 4));
+		const maxWidth = Math.min(4096, Math.floor(width * factor));
+		const maxHeight = Math.min(4096, Math.floor(height * factor));
+		if (maxWidth <= width || maxHeight <= height) return;
+		let active = true;
+		let loaded: ImageRef | undefined;
+		async function load() {
+			const file = await Image.getCachePathAsync(id);
+			if (!active || !file) return;
+			const result = await Image.loadAsync({ uri: `file://${file}`, cacheKey: id }, { maxWidth, maxHeight });
+			if (!active || result.width * result.scale <= width) {
+				result.release();
+				return;
+			}
+			loaded = result;
+			setDetail(result);
+		}
+		void load().catch(() => {});
+		return () => {
+			active = false;
+			if (loaded) {
+				setDetail(undefined);
+				void Promise.resolve().then(() => loaded?.release());
+			}
+		};
+	}, [zoom]);
+	return <Image {...props} priority={initialPriority} source={zoom && detail ? detail : props.source} />;
 }
