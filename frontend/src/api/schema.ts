@@ -11481,6 +11481,7 @@ export interface components {
             conversationId: string;
             harness?: string;
             hasMoreBefore: boolean;
+            keepsSlackChannelsApart?: boolean;
             /** Format: int64 */
             latestSequence: number;
             mcpServers?: components["schemas"]["ConversationMCPServerPayload"][];

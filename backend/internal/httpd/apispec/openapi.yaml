@@ -33656,6 +33656,8 @@ components:
           type: string
         hasMoreBefore:
           type: boolean
+        keepsSlackChannelsApart:
+          type: boolean
         latestSequence:
           format: int64
           type: integer

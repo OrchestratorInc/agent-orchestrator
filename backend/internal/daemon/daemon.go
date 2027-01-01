@@ -1186,7 +1186,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Post: func(ctx context.Context, projectID domain.ProjectID, message domain.SlackSent) (string, error) {
 			to, err := sendSlackMessage(ctx, slackSendClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, mobilebridge.Path(cfg.DataDir), projectID, message)
 			var refused *apierr.Error
-			if errors.As(err, &refused) && (refused.Code == "SLACK_UNAVAILABLE" || refused.Code == "SLACK_COMPUTER_NOT_LINKED") {
+			if errors.As(err, &refused) && refused.Code == "SLACK_UNAVAILABLE" {
 				if err := slack.note(false); err != nil {
 					log.Warn("remember that AO Cloud does not offer Slack", "err", err)
 				}

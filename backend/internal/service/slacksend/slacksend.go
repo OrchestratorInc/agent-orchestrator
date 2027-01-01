@@ -65,6 +65,7 @@ func (s *Service) Send(ctx context.Context, id domain.SessionID, to, text string
 	// An interrupted command must not leave a message in Slack that the chat does not show.
 	asking := ctx
 	ctx = context.WithoutCancel(ctx)
+	offered := s.deps.Offered()
 	message := domain.SlackSent{ID: uuid.NewString(), To: to, Text: text}
 	message.To, err = s.deps.Post(ctx, rec.ProjectID, message)
 	recording, cancel := context.WithTimeout(ctx, recordTimeout)
@@ -74,10 +75,10 @@ func (s *Service) Send(ctx context.Context, id domain.SessionID, to, text string
 			s.deps.Logger.Warn("a Slack message failed after its command was interrupted", "session", id, "message", message.ID, "error", err)
 		}
 		code := refusal(err)
-		if code == "SLACK_COMPUTER_NOT_LINKED" && !s.deps.Offered() {
+		if code == "SLACK_COMPUTER_NOT_LINKED" && !offered {
 			return "", apierr.Unavailable("SLACK_SEND_UNAVAILABLE", "Not sent: this computer is not linked to an AO account that has Slack.")
 		}
-		if (code == "SLACK_NO_BOT" || code == "SLACK_COMPUTER_NOT_LINKED") && s.deps.Offered() {
+		if (code == "SLACK_NO_BOT" || code == "SLACK_COMPUTER_NOT_LINKED") && offered {
 			if err := s.deps.Needed(recording, id); err != nil {
 				s.deps.Logger.Error("offer Slack in the chat", "session", id, "error", err)
 			}

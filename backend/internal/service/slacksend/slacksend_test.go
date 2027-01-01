@@ -20,7 +20,7 @@ func TestSend(t *testing.T) {
 	mode := domain.OrchestratorModeV2
 	var posted, recorded []domain.SlackSent
 	var postErr, recordErr error
-	needed, offered := 0, true
+	needed, offered, withdrawn := 0, true, false
 	svc := New(Deps{
 		Session: func(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 			rec, ok := sessions[id]
@@ -32,6 +32,9 @@ func TestSend(t *testing.T) {
 				t.Errorf("posted for %s: %+v", project, message)
 			}
 			posted = append(posted, message)
+			if withdrawn {
+				offered = false
+			}
 			return "#dev", postErr
 		},
 		Record: func(ctx context.Context, id domain.SessionID, message domain.SlackSent) error {
@@ -77,12 +80,16 @@ func TestSend(t *testing.T) {
 			t.Fatalf("%s: %v", code, err)
 		}
 	}
-	offered = false
+	// The offer may be withdrawn while AO Cloud refuses: the chat still offers to link the computer.
+	withdrawn = true
+	if err := send("orch", "dev", "hi"); !errors.Is(err, postErr) || offered {
+		t.Fatalf("not linked as the offer was withdrawn: %v", err)
+	}
 	var unavailable *apierr.Error
 	if err := send("orch", "dev", "hi"); !errors.As(err, &unavailable) || unavailable.Code != "SLACK_SEND_UNAVAILABLE" {
 		t.Fatalf("not linked while Slack is not offered: %v", err)
 	}
-	if needed != 2 || len(recorded) != 0 {
+	if needed != 3 || len(recorded) != 0 {
 		t.Fatalf("offered Slack %d times, recorded %+v", needed, recorded)
 	}
 	// The post outlives its caller, and once it is in Slack the chat says so, and a chat that cannot does not undo it.

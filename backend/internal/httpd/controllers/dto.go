@@ -5167,9 +5167,13 @@ type ConversationSnapshotResponse struct {
 	// SupportsExcerpts advertises daemon-owned source verification separately from
 	// provider capabilities. Older daemons silently ignore the excerpts input,
 	// so SupportsSteerExcerpts says a steer may carry them too.
-	SupportsExcerpts           bool   `json:"supportsExcerpts,omitempty"`
-	SupportsFileReferences     bool   `json:"supportsFileReferences,omitempty"`
-	SupportsSteerExcerpts      bool   `json:"supportsSteerExcerpts,omitempty"`
+	SupportsExcerpts       bool `json:"supportsExcerpts,omitempty"`
+	SupportsFileReferences bool `json:"supportsFileReferences,omitempty"`
+	SupportsSteerExcerpts  bool `json:"supportsSteerExcerpts,omitempty"`
+	// KeepsSlackChannelsApart says a message from a Slack channel is given nothing
+	// from elsewhere, and that the history tells what joined its turn. AO Cloud
+	// passes channel messages on to, and answers them from, such a daemon only.
+	KeepsSlackChannelsApart    bool   `json:"keepsSlackChannelsApart,omitempty"`
 	ConversationID             string `json:"conversationId"`
 	ActiveBranchID             string `json:"activeBranchId,omitempty"`
 	BranchedFromEarlierMessage bool   `json:"branchedFromEarlierMessage"`
