@@ -4354,6 +4354,14 @@ export interface paths {
          *     stores neither audio nor text. A client ignores message types it does
          *     not know.
          *
+         *     With a ticket that came with `direct`, the client streams audio to
+         *     the provider itself, and this connection only times and authorizes the
+         *     recording: the client opens both at once, sends no audio here, and
+         *     sends `stop` or `cancel` here as the recording ends. Time counts
+         *     from connecting until then. On `end` or `error` from here the client
+         *     ends the recording at the provider too. Their `text` is empty, because
+         *     the control plane never has it.
+         *
          */
         get: operations["connectDictation"];
         put?: never;
@@ -12496,6 +12504,8 @@ export interface components {
             consentVersion: string;
             /** @description The spoken language as a BCP 47 tag. Omitted, it is detected. */
             language?: string;
+            /** @description Asks to stream audio straight to the provider. The answer leaves direct out when that is not possible, and the ticket is then for a relayed recording. */
+            direct?: boolean;
         };
         DictationTicket: {
             ticket: string;
@@ -12503,6 +12513,13 @@ export interface components {
             expiresIn: number;
             /** @description The longest this recording may be, at most the time the plan has left. */
             maxDurationSeconds: number;
+            direct?: components["schemas"]["DictationDirect"];
+        };
+        DictationDirect: {
+            /** @description What the provider's connection speaks: elevenlabs is ElevenLabs' realtime speech to text. A client that does not know it asks for another ticket without direct. */
+            protocol: string;
+            /** @description The provider's WebSocket address, with a single-use token for one recording of at most maxDurationSeconds. A secret: never log it. */
+            url: string;
         };
         DictationClientMessage: {
             /** @enum {string} */
