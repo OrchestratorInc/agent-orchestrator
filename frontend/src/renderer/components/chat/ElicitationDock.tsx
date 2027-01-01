@@ -127,15 +127,15 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	// The line under the question is the answer, or how the question ended when
 	// there is no answer to show. An answer needs no "Answered" label above it.
 	const showsAnswers = answered && properties.length > 0;
-	const ending = showsAnswers ? null : <p className="text-muted-foreground">{outcome}</p>;
+	const ending = showsAnswers ? null : <p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">{outcome}</p>;
 
 	const offer = reviewOffer(activity);
 	if (offer) return <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
-	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
-	// answer as the user's, as if both had been said in the conversation.
-	if (bubbles && cardQuestions(activity, harness, "show")) {
+	if (cardQuestions(activity, harness, "show")) {
 		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} />;
 	}
+	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
+	// answer as the user's, as if both had been said in the conversation.
 	if (bubbles) {
 		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
 			? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
@@ -188,23 +188,25 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	}
 
 	return (
-		<section aria-label="Agent question history" className="min-w-0 space-y-3 border-l-2 border-border-strong pl-3 text-sm">
+		<section aria-label="Agent question history" className="chat-question-card flex min-w-0 flex-col gap-2 p-1.5 text-sm">
 			{form && groups ? groups.map((group, index) => {
 				const question = group[0];
 				if (!question) return null;
 				return (
-					<div key={question[0]} data-history-question="" className="space-y-0.5">
-						<AskedText asked={questionAsked(form, question, activity.detail?.message)} />
+					<div key={question[0]} data-history-question="" className="flex min-w-0 flex-col gap-1">
+						<div className="px-1.5 pt-1"><AskedText asked={questionAsked(form, question, activity.detail?.message)} /></div>
 						{showsAnswers ? <HistoryAnswers properties={group} content={content} blank={groups.length > 1 && content ? t("bots.question.skipped") : undefined} /> : index === groups.length - 1 ? ending : null}
 					</div>
 				);
 			}) : (
-				<div data-history-question="" className="space-y-0.5">
-					<AskedText asked={{ title: message }} />
-					{schema?.description ? <DockText text={schema.description} className="text-muted-foreground" /> : null}
-					{activity.detail?.inputMode === "url" && activity.detail.url ? (
-						<p className="break-all text-xs text-muted-foreground">{activity.detail.url}</p>
-					) : null}
+				<div data-history-question="" className="flex min-w-0 flex-col gap-1">
+					<div className="px-1.5 pt-1">
+						<AskedText asked={{ title: message }} />
+						{schema?.description ? <DockText text={schema.description} className="text-muted-foreground" /> : null}
+						{activity.detail?.inputMode === "url" && activity.detail.url ? (
+							<p className="break-all text-xs text-muted-foreground">{activity.detail.url}</p>
+						) : null}
+					</div>
 					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
 				</div>
 			)}
@@ -227,21 +229,23 @@ function HistoryAnswers({ properties, content, labelled = false, blank }: {
 }) {
 	const answers = givenAnswers(properties, content);
 	if (answers.length === 0) {
-		return <p className="text-muted-foreground">{blank ?? (content ? "No answer provided" : "Answer unavailable")}</p>;
+		return <p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">{blank ?? (content ? "No answer provided" : "Answer unavailable")}</p>;
 	}
 	if (!labelled) {
 		return (
 			<>
 				{answers.map(([name, property]) => (
-					<GivenAnswer key={name} text={answerText(property, content?.[name])} />
+					<div key={name} className={ANSWER_ROW} data-history-answer="" data-checked="">
+						<GivenAnswer text={answerText(property, content?.[name])} />
+					</div>
 				))}
 			</>
 		);
 	}
 	return (
-		<dl className="space-y-1.5">
+		<dl className="flex flex-col gap-1">
 			{answers.map(([name, property]) => (
-				<div key={name} className="min-w-0">
+				<div key={name} className={ANSWER_ROW} data-history-answer="" data-checked="">
 					<dt className="text-xs leading-relaxed text-muted-foreground">{propertyLabel([name, property])}</dt>
 					<dd><GivenAnswer text={answerText(property, content?.[name])} /></dd>
 				</div>
@@ -250,13 +254,12 @@ function HistoryAnswers({ properties, content, labelled = false, blank }: {
 	);
 }
 
-/** A pick or a short reply stands out by weight; a written paragraph reads better without it. */
-const BRIEF_ANSWER = 120;
+/** The person's answer reads as the pick on a bot's answered card (AnsweredRow): an option row in the accent wash. */
+const ANSWER_ROW = "chat-question-option min-w-0 rounded-md px-3 py-2";
 
 /** What the person answered: the text to find when scanning back, so it wears the chat's own size. */
 function GivenAnswer({ text }: { text: string }) {
-	const brief = text.length <= BRIEF_ANSWER && !text.includes("\n");
-	return <Folded watch={text}><DockText text={text} size={CHAT_TEXT_SIZE} className={cn("whitespace-normal text-sm text-foreground [&_p]:whitespace-pre-wrap", brief && "font-medium")} /></Folded>;
+	return <Folded watch={text}><DockText text={text} size={CHAT_TEXT_SIZE} className="whitespace-normal text-sm text-foreground [&_p]:whitespace-pre-wrap" /></Folded>;
 }
 
 /** A settled question: a quiet line above its answer, cut to two lines with the rest and any background one click away. */

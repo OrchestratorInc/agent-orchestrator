@@ -1331,6 +1331,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		sideByHostID: chatSvc.SideByHostID,
 		scriptsOn:    settingsSvc.BrowserScriptsEnabled,
 		backgroundCI: settingsSvc.BackgroundCIEnabled,
+		v2: func(ctx context.Context) bool {
+			return settingsSvc.OrchestratorMode(ctx).WithDefault() == domain.OrchestratorModeV2
+		},
 	})
 	sessMgr.SetAOMCP(func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
 		return aoMCPServerConfig(aoMCP.ForSessionWithComputerUse(sessionID, computerUseTarget))
@@ -1809,7 +1812,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
 		NeedsYou:           needsYou,
-		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
+		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, sessionmanager.MachineLocation(ctx)),
 		SessionFolders:     sessionfolder.New(store),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
@@ -2171,6 +2174,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				case <-ticker.C:
 				}
 			}
+		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			runProviderEventRetention(ctx, done, store, log)
 		}()
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone
@@ -2858,6 +2865,7 @@ type aoMCPDeps struct {
 	sideByHostID func(hostID string) (domain.SideConversation, bool)
 	scriptsOn    func(ctx context.Context) bool
 	backgroundCI func(ctx context.Context) bool
+	v2           func(ctx context.Context) bool
 }
 
 func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mcpserver.HTTPService {
@@ -2874,6 +2882,7 @@ func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mc
 			SideConversationID: sideConversationID,
 			BrowserScriptsOff:  deps.scriptsOn != nil && !deps.scriptsOn(lookupCtx),
 			BackgroundCI:       deps.backgroundCI != nil && deps.backgroundCI(lookupCtx),
+			QuickReplies:       rec.Kind == domain.KindOrchestrator && deps.v2 != nil && deps.v2(lookupCtx),
 			DataDir:            cfg.DataDir,
 			RunFile:            cfg.RunFilePath,
 			WorkspacePath:      rec.Metadata.WorkspacePath,
