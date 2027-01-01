@@ -127,6 +127,7 @@ export function createDesktopVoiceProvider(
 	function stopRun(run: Run) {
 		if (run.stopping) return;
 		run.stopping = true;
+		run.cb.onTranscribing?.();
 		run.timer = setTimeout(() => finishCapture(run), LAST_BUFFER_MS);
 	}
 
@@ -186,7 +187,8 @@ export function createDesktopVoiceProvider(
 			const socket = openDeviceInput(cfg, `${httpBase(cfg).replace(/^http/, "ws")}/api/v1/dictation/stream`);
 			run.socket = socket;
 			socket.onopen = () => {
-				if (active !== run) return;
+				// Android ignores close() until the socket opens, and an open one keeps the desktop's engine reserved.
+				if (active !== run) return socket.close();
 				run.opened = true;
 				clearTimeout(run.timer);
 				run.timer = setTimeout(() => awaitModel(run, cfg), MODEL_WAIT_MS);
@@ -240,7 +242,14 @@ export function createDesktopVoiceProvider(
 			};
 		},
 		language: () => device.language(),
-		requestPermission: () => (usableTarget() ? microphonePermission(true) : device.requestPermission()),
+		async requestPermission() {
+			if (!usableTarget()) return device.requestPermission();
+			if (await microphonePermission(false)) return true;
+			if (!(await microphonePermission(true))) return false;
+			// Asked now so iOS shows both dialogs on the first tap; the desktop works even if this one is refused.
+			if (device.available()) await device.requestPermission();
+			return true;
+		},
 		checkPermission: () => (usableTarget() ? microphonePermission(false) : device.checkPermission()),
 
 		async start(cb, opts) {

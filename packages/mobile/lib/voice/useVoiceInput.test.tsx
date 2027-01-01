@@ -360,6 +360,32 @@ it("releases the screen when the app leaves the foreground mid-dictation", async
 	expect(deactivateKeepAwake).toHaveBeenCalledExactlyOnceWith("dictation");
 });
 
+it("shows a stopped recording as transcribing until its text lands, and drops it on leaving the app", async () => {
+	const { provider, started } = fakeProvider();
+	const onTranscript = vi.fn();
+	const voice = mount(provider, onTranscript);
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[0].callbacks.onReady());
+	act(() => voice.current.toggleLatched());
+	act(() => started[0].callbacks.onTranscribing?.());
+	expect(voice.current.state).toBe("transcribing");
+	act(() => { voice.current.toggleLatched(); voice.current.pressIn(); voice.current.pressOut(); });
+	expect(voice.current.state).toBe("transcribing");
+	expect(started).toHaveLength(1);
+	expect(provider.abort).not.toHaveBeenCalled();
+	expect(deactivateKeepAwake).not.toHaveBeenCalled();
+	act(() => started[0].callbacks.onFinal("ship it"));
+	expect(onTranscript).toHaveBeenCalledExactlyOnceWith("ship it");
+	expect(voice.current.state).toBe("idle");
+
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[1].callbacks.onReady());
+	act(() => started[1].callbacks.onTranscribing?.());
+	act(() => { for (const listener of [...fixtures.appState]) listener("background"); });
+	expect(provider.abort).toHaveBeenCalledOnce();
+	expect(voice.current.state).toBe("idle");
+});
+
 it("releases the screen when the composer unmounts mid-dictation", async () => {
 	const { provider, started } = fakeProvider();
 	const voice = mount(provider);

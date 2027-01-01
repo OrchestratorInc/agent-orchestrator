@@ -61,7 +61,7 @@ function setup(target: ServerConfig | null = cfg) {
 		stop: vi.fn(),
 		abort: vi.fn(),
 	};
-	const cb = { onReady: vi.fn(), onPartial: vi.fn(), onFinal: vi.fn(), onError: vi.fn(), onDenied: vi.fn() };
+	const cb = { onReady: vi.fn(), onTranscribing: vi.fn(), onPartial: vi.fn(), onFinal: vi.fn(), onError: vi.fn(), onDenied: vi.fn() };
 	return { device, cb, provider: createDesktopVoiceProvider(device, () => target) };
 }
 
@@ -99,7 +99,9 @@ it("streams to a desktop whose model is loaded, sending the last words before st
 	microphone.streams[0].listener?.(first);
 	expect(socket.sent).toEqual([first.data]);
 
+	expect(test.cb.onTranscribing).not.toHaveBeenCalled();
 	test.provider.stop();
+	expect(test.cb.onTranscribing).toHaveBeenCalledOnce();
 	microphone.streams[0].listener?.(last);
 	expect(microphone.streams[0].running).toBe(false);
 	expect(socket.sent).toEqual([first.data, last.data, JSON.stringify({ type: "stop" })]);
@@ -184,6 +186,15 @@ it("needs only the microphone when the phone has no recognizer, and waits for th
 	await settle();
 	expect(test.cb.onError.mock.calls).toEqual([["dictation is busy"]]);
 	expect(test.device.start).not.toHaveBeenCalled();
+});
+
+it("asks for both permissions together, and uses the desktop even if speech recognition is refused", async () => {
+	const test = setup();
+	vi.mocked(test.device.requestPermission).mockResolvedValue(false);
+	expect(await test.provider.requestPermission()).toBe(true);
+	expect(test.device.requestPermission).toHaveBeenCalledOnce();
+	expect(await test.provider.requestPermission()).toBe(true);
+	expect(test.device.requestPermission).toHaveBeenCalledOnce();
 });
 
 it("reports a denied microphone, and a denied phone recognizer on fallback", async () => {
@@ -271,12 +282,14 @@ it("keeps the words heard when the desktop drops mid-recording", async () => {
 	expect(microphone.streams[0].running).toBe(false);
 });
 
-it("does not open the microphone after a cancelled connection", async () => {
+it("closes a socket that opens after the connection was cancelled, without opening the microphone", async () => {
 	const test = setup();
 	void test.provider.start(test.cb);
 	await settle();
 	test.provider.abort();
+	Socket.all[0].closed = false;
 	Socket.all[0].onopen?.();
+	expect(Socket.all[0].closed).toBe(true);
 	await vi.advanceTimersByTimeAsync(5000);
 	expect(microphone.streams).toEqual([]);
 	expect(test.device.start).not.toHaveBeenCalled();

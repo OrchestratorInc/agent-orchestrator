@@ -9,9 +9,8 @@ export type VoiceState =
 	| "idle"
 	| "starting"
 	| "recording"
-	// Audio captured, text not back yet. Unreachable for the on-device provider
-	// (which streams), but present from day one so a later batch/cloud provider —
-	// which does have a gap between release and text — needs no UI change.
+	// Audio captured, text not back yet. Only a desktop recording gets here;
+	// the phone recogniser streams and stays in `recording` until it settles.
 	| "transcribing"
 	| "denied"
 	| "unavailable";
@@ -42,6 +41,8 @@ export type VoiceCallbacks = {
 	onReady(): void;
 	/** Live, not-yet-final text. A batch provider simply never calls this. */
 	onPartial(text: string): void;
+	/** Recording has stopped and the finished transcript is still on its way. */
+	onTranscribing?(): void;
 	/** The finished transcript. Called at most once per `start`. */
 	onFinal(text: string): void;
 	/** Human-readable failure. The provider is back to idle once this fires. */

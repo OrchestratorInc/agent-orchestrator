@@ -67,7 +67,7 @@ export default function DictationSettingsScreen() {
 		return getResolvedLocaleInfo() ?? { locale: "en-US", source: "fallback" as const };
 	}, [preferred, supportedLocales]);
 
-	const usesDesktop = desktopEngineReady(remote);
+	const usesDesktop = desktopEngineReady(remote, preferred ?? deviceLocale());
 	const selectedDesktopModel = remote?.models.find((m) => m.id === remote.selected);
 	const options = useMemo<SettingsOption<string>[]>(() => {
 		const codes = new Set<string>(supportedLocales);
@@ -118,8 +118,8 @@ export default function DictationSettingsScreen() {
 			<SettingsForm testID="settings-dictation-form">
 				<SettingsSection
 					footer={usesDesktop
-						? "Your voice is sent to your computer and transcribed there. If it can't be reached, this phone listens instead."
-						: "This phone listens until your computer can be reached and has a dictation model downloaded."}
+						? "Your voice is sent to your computer and transcribed there. If it can't be reached, this phone's recognizer is used."
+						: "This phone's recognizer is used until your computer can be reached and has a downloaded model for your language."}
 				>
 					<SettingsValueRow icon="device" label="This phone" value={languageName(resolved.locale)} wraps testID="dictation-resolved-locale" />
 					<SettingsValueRow icon="desktop" label="Your computer" value={desktopSummary} wraps testID="dictation-desktop-engine" />

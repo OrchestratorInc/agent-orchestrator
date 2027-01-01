@@ -119,6 +119,10 @@ export function getSharedDictationLanguage(): string | null {
 	return sharedPreferredLang;
 }
 
+export function getDictationLanguage(): string {
+	return sharedPreferredLang ?? currentDeviceLocale();
+}
+
 export function getResolvedLocaleInfo(): LocaleResolution | null {
 	if (!resolvedLang) return null;
 	return { locale: resolvedLang, source: lastResolutionSource };

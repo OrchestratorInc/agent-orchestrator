@@ -27,6 +27,10 @@ const RESTART_DELAY_MS = 120;
 export const DENIED_NOTICE_MS = 5000;
 export const DENIED_MESSAGE = "Microphone access is off. Tap the mic to turn it on in Settings.";
 
+function inProgress(state: VoiceState): boolean {
+	return state === "starting" || state === "recording" || state === "transcribing";
+}
+
 export type UseVoiceInput = {
 	state: VoiceState;
 	/** Which gesture started the current recording. */
@@ -129,14 +133,14 @@ export function useVoiceInput({
 
 	// A paired desktop can come and go, so availability is re-read between recordings.
 	useEffect(() => {
-		if (state === "starting" || state === "recording") return;
+		if (inProgress(state)) return;
 		const update = () => {
 			if (!device.available()) setPhase("unavailable");
 			else if (stateRef.current === "unavailable") setPhase("idle");
 		};
 		update();
 		return device.onAvailabilityChange?.(() => {
-			if (stateRef.current === "starting" || stateRef.current === "recording") return;
+			if (inProgress(stateRef.current)) return;
 			update();
 			if (stateRef.current !== "denied") return;
 			void device.checkPermission().then((granted) => {
@@ -185,7 +189,7 @@ export function useVoiceInput({
 				return;
 			}
 			deniedRetryRef.current++;
-			if (stateRef.current !== "recording" && stateRef.current !== "starting") return;
+			if (!inProgress(stateRef.current)) return;
 			device.abort();
 			modeRef.current = "push";
 			setMode("push");
@@ -198,17 +202,17 @@ export function useVoiceInput({
 	// Talking is not touching: the OS idle timer only resets on touch, so without
 	// this a hands-free dictation dims and locks the screen at the auto-lock
 	// timeout, and the lock backgrounds the app, which aborts the recording above
-	// and drops the words. Held only while the mic is open, so the phone sleeps
+	// and drops the words. Held until the transcript lands, so the phone sleeps
 	// normally again the moment dictation ends. Keyed on `state`, which every
 	// exit path (stop, abort, error, backgrounding, unmount) settles through.
-	const micOpen = state === "starting" || state === "recording";
+	const dictating = inProgress(state);
 	useEffect(() => {
-		if (!micOpen) return;
+		if (!dictating) return;
 		activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
 		return () => {
 			deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
 		};
-	}, [micOpen]);
+	}, [dictating]);
 
 	const retryDenied = useCallback((start: () => void) => {
 		const retry = ++deniedRetryRef.current;
@@ -227,7 +231,7 @@ export function useVoiceInput({
 	const beginRecording = useCallback(
 		(mode: VoiceMode) => {
 		const current = stateRef.current;
-		if (current === "unavailable" || current === "starting" || current === "recording") return;
+		if (current === "unavailable" || inProgress(current)) return;
 
 		modeRef.current = mode;
 		setMode(mode);
@@ -285,6 +289,11 @@ export function useVoiceInput({
 				onLevel: (level) => {
 					if (mountedRef.current && stateRef.current === "recording") emitLevel(level);
 				},
+				onTranscribing: () => {
+					if (!mountedRef.current || stateRef.current !== "recording") return;
+					setPhase("transcribing");
+					emitLevel(0);
+				},
 				onFinal: (text) => {
 					modeRef.current = "push";
 					if (!mountedRef.current) return;
@@ -338,8 +347,8 @@ export function useVoiceInput({
 			return;
 		}
 		if (current !== "recording") return;
-		// Stays in `recording` until the provider settles, so the UI doesn't flash
-		// idle while the final result is still in flight.
+		// The provider moves it on from `recording`, so the UI doesn't flash idle
+		// while the final result is still in flight.
 		device.stop();
 	}, [device, setPhase]);
 
@@ -388,7 +397,7 @@ export function useVoiceInput({
 	const pressOut = useCallback(() => {
 		pressedRef.current = false;
 		// The press went to Settings; there is no recording to end.
-		if (stateRef.current === "denied") return;
+		if (stateRef.current === "denied" || stateRef.current === "transcribing") return;
 		// The press that armed latched mode; releasing it must not stop anything.
 		if (startedLatchedRef.current) return;
 		// Latched recording ignores the finger entirely.

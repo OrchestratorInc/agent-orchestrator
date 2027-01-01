@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
 import { request } from "../request";
-import { getSharedDictationLanguage, setSharedDictationLanguage } from "./deviceProvider";
+import { getDictationLanguage, getSharedDictationLanguage, setSharedDictationLanguage } from "./deviceProvider";
 
 const LANGUAGE_CACHE_KEY = "ao.dictation.language";
 let syncVersion = 0;
@@ -11,9 +11,10 @@ let pendingSave = 0;
 let desktop: { cfg: ServerConfig | null; status: RemoteDictationStatus | null } = { cfg: null, status: null };
 const desktopListeners = new Set<() => void>();
 
-export function desktopEngineReady(status: RemoteDictationStatus | null): boolean {
-	return status !== null && status.selected !== "native-macos"
-		&& status.models.some((model) => model.id === status.selected && model.installed);
+export function desktopEngineReady(status: RemoteDictationStatus | null, language = getDictationLanguage()): boolean {
+	const model = status?.models.find((m) => m.id === status.selected);
+	if (!model?.installed || model.id === "native-macos") return false;
+	return !model.languages?.length || model.languages.includes(language.toLowerCase().split(/[-_]/)[0]);
 }
 
 export function getDesktopDictationTarget(): ServerConfig | null {
@@ -121,13 +122,14 @@ export async function saveDictationLanguage(cfg: ServerConfig | null, language: 
 	try {
 		const local = normalizePreference(language);
 		setSharedDictationLanguage(local);
+		setDesktop(desktop.cfg, desktop.status);
 		await saveCachedDictationLanguage(local, host);
 		if (!cfg?.host || version !== syncVersion) return null;
 		const status = await postDictationLanguage(cfg, local ?? "");
 		if (version !== syncVersion) return null;
-		setDesktop(cfg, status);
 		const synced = typeof status.language === "string" ? normalizePreference(status.language) : local;
 		setSharedDictationLanguage(synced);
+		setDesktop(cfg, status);
 		await saveCachedDictationLanguage(synced, host);
 		return version === syncVersion ? status : null;
 	} finally {
@@ -173,15 +175,16 @@ export async function syncSharedDictationLanguage(cfg: ServerConfig | null, owne
 	const cached = await loadCachedDictationLanguage(host);
 	const status = await fetchDictationStatus(cfg);
 	if (version !== syncVersion) return { language: getSharedDictationLanguage(), status };
-	setDesktop(cfg, status);
 	if (status && typeof status.language === "string") {
 		const remote = normalizePreference(status.language);
 		if (remote !== null || status.languageConfigured) {
 			setSharedDictationLanguage(remote);
+			setDesktop(cfg, status);
 			await saveCachedDictationLanguage(remote, host);
 			return { language: getSharedDictationLanguage(), status };
 		}
 	}
 	setSharedDictationLanguage(cached);
+	setDesktop(cfg, status);
 	return { language: cached, status };
 }

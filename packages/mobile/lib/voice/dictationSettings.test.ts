@@ -87,6 +87,26 @@ describe("shared dictation language sync", () => {
 		unsubscribe();
 	});
 
+	it("streams only in a language the selected model supports", async () => {
+		const locale = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ locale: "en-IN" } as Intl.ResolvedDateTimeFormatOptions);
+		const a = host("a");
+		const models = [{ id: "phonon-2.5-en", installed: true, languages: ["en"] }];
+		const seen: boolean[] = [];
+		settings.subscribeDesktopDictation(() => seen.push(settings.getDesktopDictationTarget() !== null));
+		const sync = async (language: string) => {
+			reply({ selected: "phonon-2.5-en", language, languageConfigured: true, models });
+			await settings.syncSharedDictationLanguage(a);
+			expect(seen.at(-1)).toBe(settings.getDesktopDictationTarget() !== null);
+			return settings.getDesktopDictationTarget();
+		};
+		expect(await sync("en-GB")).toBe(a);
+		expect(await sync("hi-IN")).toBeNull();
+		expect(await sync("")).toBe(a);
+		locale.mockReturnValue({ locale: "hi-IN" } as Intl.ResolvedDateTimeFormatOptions);
+		expect(await sync("")).toBeNull();
+		locale.mockRestore();
+	});
+
 	it("uses the selected machine's cache when its status request fails", async () => {
 		reply({ selected: "whisper-small", language: "it", models: [] });
 		await settings.syncSharedDictationLanguage(host("a"));
