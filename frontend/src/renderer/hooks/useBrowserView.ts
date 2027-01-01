@@ -120,6 +120,8 @@ export type BrowserViewModel = {
 	findInPage: (query: string, forward: boolean, newSession: boolean) => Promise<void>;
 	stopFindInPage: (focusPage?: boolean) => Promise<void>;
 	tabs: BrowserTabState[];
+	/** False until the session's tabs have been read. */
+	tabsLoaded?: boolean;
 	activeTabId: string;
 	tabNotice: string;
 	selectTab: (tabId: string) => Promise<void>;
@@ -1395,7 +1397,7 @@ export function useBrowserView({
 				return;
 			}
 			const activeTab = tabs.find((tab) => tab.active);
-			if (activeTab && !activeTab.remote && isBlankTabUrl(activeTab.url) && !activeTab.pendingUrl && !activeTab.isLoading) {
+			if (activeTab && !activeTab.remote && !activeTab.blankPopup && isBlankTabUrl(activeTab.url) && !activeTab.pendingUrl && !activeTab.isLoading) {
 				const state = await window.ao!.browser.navigate({ viewId: id, url });
 				if (
 					viewIdRef.current === state.viewId &&
@@ -1731,6 +1733,7 @@ export function useBrowserView({
 	const modelFindState = stateBelongsToSession ? findState : EMPTY_FIND_STATE;
 	const modelFindOpenRequest = stateBelongsToSession ? findOpenRequest : 0;
 	const modelTabs = stateBelongsToSession ? tabs : (switchingTo?.tabsState.tabs ?? EMPTY_TABS);
+	const modelTabsLoaded = !hasNativeBrowser || (stateBelongsToSession ? tabsState : switchingTo?.tabsState)?.viewId === modelViewId && modelViewId !== "";
 	const modelActiveTabId = stateBelongsToSession ? tabsState.activeTabId : (switchingTo?.tabsState.activeTabId ?? "");
 	const modelTabNotice = stateBelongsToSession ? tabNotice : "";
 	const modelClosedTabs = stateBelongsToSession ? closedTabs : EMPTY_CLOSED_TABS;
@@ -1767,6 +1770,7 @@ export function useBrowserView({
 			findInPage,
 			stopFindInPage,
 			tabs: modelTabs,
+			tabsLoaded: modelTabsLoaded,
 			activeTabId: modelActiveTabId,
 			tabNotice: modelTabNotice,
 			selectTab,
@@ -1792,7 +1796,7 @@ export function useBrowserView({
 		}),
 		[
 			modelViewId, hasNativeBrowser, drawnViewId, modelNavState, slotRef, navigate, navigateFromAddress, cloudSession, goBack, goForward, reload, stop, modelFindState,
-			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelActiveTabId, modelTabNotice, selectTab,
+			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelTabsLoaded, modelActiveTabId, modelTabNotice, selectTab,
 			closeTab, muteTab, openTab, openLink, reorderTabs, modelClosedTabs, reopenClosedTab, modelDevtoolsState,
 			modelProfileState, openDevTools, closeDevTools, setDevToolsPlacement, modelAgentBrowserActive,
 			modelAgentBrowserActivity, destroy, annotationMode, annotationState, setAnnotationMode, annotationAction,

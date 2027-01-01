@@ -75,6 +75,7 @@ import type {
 type Query = Record<string, string | number | boolean | readonly string[] | undefined>;
 
 type SendOptions = {
+	priority?: "prefetch";
 	query?: Query;
 	body?: unknown;
 	idempotencyKey?: string;
@@ -262,6 +263,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		try {
 			return await request(url, {
 				method,
+				lanePriority: init.priority,
 				headers,
 				body: init.body === undefined ? undefined : JSON.stringify(init.body),
 				signal: init.signal,
@@ -593,8 +595,8 @@ export function createCloudClient(options: CloudClientOptions) {
 		 * the newest below it (see chatHistory.ts); `since` narrows a `before`
 		 * read to events created at or after a time.
 		 */
-		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal }) =>
-			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal }),
+		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal; priority?: "prefetch" }) =>
+			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal, priority: query.priority }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey(), quotesOthers = false) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { query: { quotesOthers: quotesOthers || undefined }, body: input, idempotencyKey, timeZone: deviceTimeZone() }),
 		/** Whom a message here can mention; the phone offers only the orchestrators. Read once per chat, so it asks for the most Cloud lists. */
@@ -627,8 +629,8 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Answers a question the agent asked in its turn; chat.input_resolved follows. */
 		resolveChatInput: (orgId: string, sessionId: string, requestId: string, answer: InputResponse) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/inputs/${seg(requestId)}/resolve`, { body: answer }),
-		listChatModels: (orgId: string, sessionId: string) =>
-			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
+		listChatModels: (orgId: string, sessionId: string, signal?: AbortSignal) =>
+			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS, signal }),
 		/** The models a new task can pick for an agent, before any session exists. */
 		listAgentModels: (orgId: string, agent: string) =>
 			json<CloudChatModels>("GET", `${org(orgId)}/providers/${seg(agent)}/models`, { timeoutMs: WORKER_TIMEOUT_MS }),

@@ -9,6 +9,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
+const maxHistoryErrorBytes = 64 << 10
+
+// CodexHistoryBusyMessage distinguishes host queue pressure from other -32000 errors.
+const CodexHistoryBusyMessage = "another large history response is still queued"
+
 type codexCall struct {
 	session *pooledSession
 	id      json.RawMessage
@@ -132,7 +137,27 @@ func (p *providerPool) dispatchCodex(data []byte) {
 		}
 		f.ID = call.id
 		msg, _ := json.Marshal(f)
-		call.session.send(append(msg, '\n'))
+		msg = append(msg, '\n')
+		switch call.method {
+		case "thread/resume", "thread/read", "thread/turns/list", "thread/items/list":
+			s := call.session
+			if s.historyBytes == 0 || s.historyBytes+len(msg) <= maxDetachedBytes {
+				s.enqueue(msg, &s.historyBytes)
+				return
+			}
+			remaining := maxHistoryErrorBytes - s.historyErrorBytes
+			if len(f.Error) == 0 || len(msg) > remaining {
+				msg, _ = json.Marshal(map[string]any{"id": call.id, "error": map[string]any{"code": -32000, "message": CodexHistoryBusyMessage}})
+				msg = append(msg, '\n')
+			}
+			if len(msg) > remaining {
+				s.closeForBacklog("history_errors", len(msg), maxHistoryErrorBytes)
+				return
+			}
+			s.enqueue(msg, &s.historyErrorBytes)
+			return
+		}
+		call.session.send(msg)
 		return
 	}
 	var params struct {

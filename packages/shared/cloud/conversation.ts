@@ -12,6 +12,8 @@ import type {
 	DiffFile,
 	FileChange,
 	PlanStep,
+	QuickReply,
+	TurnQuickReplies,
 	CloudSession,
 	CloudClientEvent,
 	CloudAttachment,
@@ -215,6 +217,16 @@ export function cloudPlan(detail: Record<string, unknown>): ConversationPlan | u
 		...(typeof plan.explanation === "string" && plan.explanation.trim() !== "" ? { explanation: plan.explanation } : {}),
 		...(plan.spansTurns === true ? { spansTurns: true } : {}),
 	};
+}
+/** The replies an orchestrator offered with its message, or undefined when there are not enough to pick from. */
+function cloudQuickReplies(detail: Record<string, unknown>, sequence: number): TurnQuickReplies | undefined {
+	if (!Array.isArray(detail.replies)) return undefined;
+	const replies = detail.replies.flatMap((value): QuickReply[] => {
+		const { label, text, recommended } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+		if (typeof label !== "string" || !label || typeof text !== "string" || !text) return [];
+		return [{ label, text, ...(recommended === true ? { recommended: true } : {}) }];
+	});
+	return replies.length < 2 ? undefined : { replies: replies.slice(0, 4), sequence };
 }
 /** What a V2 orchestrator told the user, or their "While you were away" summary, as the control plane recorded it. */
 function cloudOrchestratorMessage(raw: unknown): OrchestratorMessageDetail | undefined {
@@ -1126,6 +1138,10 @@ export function cloudConversationSnapshot(
 			if (typeof value.id !== "string" || typeof value.kind !== "string") continue;
 			const rawDetail = value.detail && typeof value.detail === "object" ? (value.detail as Record<string, unknown>) : {};
 			const detail: ActivityDetail = value.kind === "turn_plan" || value.kind === "usage" || value.kind === "turn_diff" ? rawDetail : safeDetail(rawDetail);
+			if (value.kind === "quick_replies") {
+				currentTurn!.quickReplies = cloudQuickReplies(rawDetail, event.sequence);
+				continue;
+			}
 			// The worker re-sends the whole plan as it changes; the turn keeps the newest.
 			if (value.kind === "turn_plan") {
 				const plan = cloudPlan(detail);

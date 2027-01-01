@@ -1015,6 +1015,8 @@ export function createBrowserViewHost(
       options.openSessionLink?.(url);
     };
     view.webContents.on("did-navigate", () => {
+      // Opening it already reports about:blank once.
+      if (view.webContents.getURL() !== "about:blank") entry.blankPopup = undefined;
       lastUserInputAt = -Infinity;
       if (isCurrentEntry()) {
         reconcileTabZoom(session, entry);
@@ -1093,6 +1095,7 @@ export function createBrowserViewHost(
           popupPending,
         );
         popup.isPopup = true;
+        if (!details.url || details.url === "about:blank") popup.blankPopup = true;
         // Capture this before setImmediate: the opener can finish in between.
         const background = entry.openedByAgent === true &&
           session.agentTargetTabId !== entry.tabId && session.activeTabId !== entry.tabId;
@@ -3255,7 +3258,7 @@ export function createBrowserViewHost(
     // A destroyed WebContents (page called window.close()) leaves the view's
     // `webContents` undefined until the "destroyed" handler drops the tab.
     const currentURL = entry.view.webContents?.getURL();
-    if (!currentURL || currentURL === "about:blank") {
+    if (!currentURL || (currentURL === "about:blank" && !entry.blankPopup)) {
       reconcileTabZoom(session, entry);
       hideEmptyPage(session, entry);
       applyBrowserViewBounds(entry.view, session.bounds);
@@ -3543,6 +3546,7 @@ export function createBrowserViewHost(
           : previewTab(session);
       if (!entry) return pushNavState(options, active);
       session.previewTabId = undefined;
+      entry.blankPopup = undefined;
       cancelAnnotation(options, entry, "navigation");
       if (entry === active) {
         if (session.devtools) destroyDevTools(session);

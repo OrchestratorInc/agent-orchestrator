@@ -1,46 +1,50 @@
-import { useEffect, useState } from "react";
-import { AccessibilityInfo } from "react-native";
+import { useSyncExternalStore } from "react";
+import { AccessibilityInfo, type NativeEventSubscription } from "react-native";
 
+const listeners = new Set<() => void>();
 let lastReducedMotion = false;
+let subscription: NativeEventSubscription | undefined;
+let readState: "needed" | "pending" | "current" = "needed";
 
-/**
- * Whether the user has asked the OS to reduce motion.
- *
- * Lifted verbatim from the two sidebar shells, which each carried an identical
- * copy of this effect and were the only things in the app that honoured the
- * setting at all. Everything else — most visibly `Dot`, which loops forever —
- * animated regardless.
- *
- * Live, not read-once: the subscription matters because a user who turns the
- * setting on while the app is foregrounded expects it to take effect without
- * relaunching.
- *
- * The pure decisions that consume this live in motion.ts, so the rules stay
- * unit-testable without a React Native runtime — the same split as pushStatus.ts
- * against the screens that read it.
- */
-export function useReducedMotion(): boolean {
-	const [reduceMotion, setReduceMotion] = useState(lastReducedMotion);
+function update(enabled: boolean) {
+	readState = "current";
+	if (lastReducedMotion === enabled) return;
+	lastReducedMotion = enabled;
+	for (const listener of listeners) listener();
+}
 
-	useEffect(() => {
-		let acceptRead = true;
+function subscribe(listener: () => void) {
+	listeners.add(listener);
+	if (!subscription) {
+		const current = AccessibilityInfo.addEventListener("reduceMotionChanged", (enabled) => {
+			if (subscription === current) update(enabled);
+		});
+		subscription = current;
+	}
+	if (readState === "needed") {
+		const current = subscription;
+		readState = "pending";
 		void AccessibilityInfo.isReduceMotionEnabled()
 			.then((enabled) => {
-				if (!acceptRead) return;
-				lastReducedMotion = enabled;
-				setReduceMotion(enabled);
+				if (subscription === current && readState === "pending") update(enabled);
 			})
-			.catch(() => {});
-		const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (enabled) => {
-			acceptRead = false;
-			lastReducedMotion = enabled;
-			setReduceMotion(enabled);
-		});
-		return () => {
-			acceptRead = false;
-			subscription.remove();
-		};
-	}, []);
+			.catch(() => {
+				if (subscription === current && readState === "pending") readState = "needed";
+			});
+	}
+	return () => {
+		listeners.delete(listener);
+		if (listeners.size > 0) return;
+		subscription?.remove();
+		subscription = undefined;
+		readState = "needed";
+	};
+}
 
-	return reduceMotion;
+function snapshot() {
+	return lastReducedMotion;
+}
+
+export function useReducedMotion(): boolean {
+	return useSyncExternalStore(subscribe, snapshot);
 }
