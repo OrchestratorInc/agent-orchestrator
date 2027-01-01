@@ -21,9 +21,14 @@ export function useChatModelChoices(
 	const providerModelOption = options?.find(
 		(option) => option.type === "select" && (option.category === "model" || option.id === "model"),
 	);
+	const selectedControllerModel = currentModel
+		? controllerModels.find((model) => model.id === currentModel)
+		: controllerModels.find((model) => model.default);
+	const needCatalogSource = allowDeviceCatalog && !providerModelOption && selectedControllerModel !== undefined && selectedControllerModel.efforts === undefined;
 	const showSavedCatalog = allowDeviceCatalog && (isClaude || (!liveModelsLoaded && !providerModelOption));
-	const saved = useQuery(agentModelsQueryOptions(showSavedCatalog ? harness ?? "" : "", "", hostId));
+	const saved = useQuery(agentModelsQueryOptions(showSavedCatalog || needCatalogSource ? harness ?? "" : "", "", hostId));
 	const savedCatalog = showSavedCatalog ? saved.data : undefined;
+	const sourceCatalog = allowDeviceCatalog ? saved.data : undefined;
 	const catalogModels = useMemo(() => {
 		// A catalog response may omit models (an older daemon or a mock); treat that
 		// like an empty catalog rather than reading through it.
@@ -82,5 +87,10 @@ export function useChatModelChoices(
 			? { ...option, choices: option.choices.filter((choice) => offered.has(choice.value)).map(markUnavailable) }
 			: option);
 	}, [options, offeredProviderModels, providerModelOption, unavailableReasons]);
-	return { models, configOptions };
+	return {
+		models,
+		configOptions,
+		catalogSource: sourceCatalog?.source,
+		customEndpointCatalog: Boolean(sourceCatalog?.customEndpoint || sourceCatalog?.source === "configured"),
+	};
 }

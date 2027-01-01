@@ -28,9 +28,11 @@ export function TaskEffortPicker({
 	value,
 	defaultEffort,
 	availability,
+	unverified,
+	agentId,
 	footer,
 	persistentHint,
-}: TaskComposerEffortControl & { defaultEffort?: string; availability: EffortAvailability; footer?: ReactNode; /** What Persistent costs, where it is on a Cloud plan. */ persistentHint?: string }) {
+}: TaskComposerEffortControl & { defaultEffort?: string; availability: EffortAvailability; unverified?: boolean; agentId?: string; footer?: ReactNode; /** What Persistent costs, where it is on a Cloud plan. */ persistentHint?: string }) {
 	return (
 		<EffortPicker
 			label={label}
@@ -39,6 +41,8 @@ export function TaskEffortPicker({
 			choices={options.map((option) => ({ value: option, hint: option === PERSISTENT_EFFORT ? persistentHint : undefined }))}
 			defaultEffort={defaultEffort}
 			availability={availability}
+			unverified={unverified}
+			agentId={agentId}
 			onChange={onChange}
 			triggerClassName="composer-chip composer-toolbar-option w-fit"
 			menuClassName={COMPOSER_MENU_WIDTH}
@@ -132,6 +136,9 @@ export function TaskModelPicker({
 			aria-label={t("newTask.model")}
 			value={value}
 			models={displayModels}
+			catalogLoaded={catalog !== undefined}
+			catalogSource={catalog?.source}
+			catalogCustomEndpoint={catalog?.customEndpoint}
 			namesModel={namesModel}
 			allowCustom={allowNativeSelection ? catalog?.allowCustom : directEntry}
 			customModelEntry={allowNativeSelection ? catalog?.customModelEntry : directEntry ? "direct" : catalog?.customModelEntry === "configured" ? "configured" : "none"}
@@ -189,7 +196,17 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const { agentId, catalog, value, mode, effort, onEffortChange, onValidityChange } = props;
 	const models = catalog?.models;
 	const selectedModel = value || models?.find((item) => item.isDefault)?.id || "";
-	const { selected, invalidEffort } = useModelTuning({ models, model: selectedModel, effort, onEffortChange, onEffortReset: props.onEffortReset });
+	const { selected, invalidEffort, effortChoices, unverifiedEfforts } = useModelTuning({
+		models,
+		model: selectedModel,
+		effort,
+		onEffortChange,
+		onEffortReset: props.onEffortReset,
+		catalogLoaded: catalog !== undefined,
+		catalogSource: catalog?.source,
+		catalogCustomEndpoint: catalog?.customEndpoint,
+		agentId,
+	});
 	const problemId = useId();
 	const problem = props.warning ?? (invalidEffort ? t("settings.models.unsupportedTuning", { role: "" }) : undefined);
 	// Only an agent with no models to pick, or a level its model no longer offers, cannot be saved;
@@ -197,7 +214,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const blocking = invalidEffort || (Boolean(props.warning) && !models?.length);
 	useEffect(() => onValidityChange(!blocking), [onValidityChange, blocking]);
 	const reported = selected?.efforts?.filter((level) => level && level.toLowerCase() !== "default");
-	const options = reported ?? (effort ? [effort] : []);
+	const options = effortChoices.length > 0 ? effortChoices : (reported ?? (effort ? [effort] : []));
 	// An agent that picks its own model for each mode lists its modes as the models.
 	const modes = catalog?.selectionMode === "mode";
 	const defaultMode = modes ? models?.find((item) => item.isDefault && isConcreteModelID(item.id))?.id : undefined;
@@ -234,7 +251,8 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 			},
 		efforts: modes || variants ? [] : options.map((level) => ({ value: level, label: formatEffortLabel(level, t) })),
 		// Unset follows the model's own default, which the picker names.
-		effort: effort || fallbackEffort(options, selected?.defaultEffort) || selected?.defaultEffort || undefined,
+		effort: effort || (unverifiedEfforts ? undefined : fallbackEffort(options, selected?.defaultEffort) || selected?.defaultEffort || undefined),
+		unverifiedEfforts: !modes && !variants && unverifiedEfforts,
 		onPickEffort: (next) => {
 			// An effort edit must stay attached to the model whose levels were offered.
 			if (!props.onChoice) {
