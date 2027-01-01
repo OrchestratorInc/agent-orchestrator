@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func TestPublishRemoteHostAddressUsesScopedDigestWithoutRedirects(t *testing.T) 
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	if err := publishRemoteHostAddress(context.Background(), srv.Client(), srv.URL, "h_test", "https://new.example.com:443", hash, filepath.Join(t.TempDir(), "mobile", "config.json")); err != nil {
+	if _, err := publishRemoteHostAddress(context.Background(), srv.Client(), srv.URL, "h_test", "https://new.example.com:443", hash, filepath.Join(t.TempDir(), "mobile", "config.json")); err != nil {
 		t.Fatal(err)
 	}
 	if !called {
@@ -110,9 +111,12 @@ func TestAddressPublisherReportsARefusedLinkUntilALinkNudgesIt(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":"unauthorized"}`))
 			return
 		}
+		w.Header().Set("X-AO-Slack", "1")
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
+	var changes atomic.Int32
+	slack := slackOffer{path: filepath.Join(t.TempDir(), "slack-offered"), controlPlaneURL: srv.URL, changed: func() { changes.Add(1) }}
 	none := func() []string { return nil }
 	bridge := &controllers.BridgeService{
 		LAN: &fakeLAN{started: true, port: 3011}, ConfigPath: path, HostID: "h_test",
@@ -120,7 +124,7 @@ func TestAddressPublisherReportsARefusedLinkUntilALinkNudgesIt(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go runRemoteHostAddressPublisher(ctx, bridge, srv.URL, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	go runRemoteHostAddressPublisher(ctx, bridge, slack, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	waitFor := func(want bool) {
 		t.Helper()
@@ -133,6 +137,9 @@ func TestAddressPublisherReportsARefusedLinkUntilALinkNudgesIt(t *testing.T) {
 		}
 	}
 	waitFor(true)
+	if slack.offered() {
+		t.Fatal("Slack is offered before AO Cloud said so")
+	}
 	mu.Lock()
 	listed = true
 	mu.Unlock()
@@ -140,6 +147,37 @@ func TestAddressPublisherReportsARefusedLinkUntilALinkNudgesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(false)
+	for deadline := time.Now().Add(5 * time.Second); !slack.offered(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("Slack is not offered")
+		}
+	}
+	if (slackOffer{path: slack.path, controlPlaneURL: "https://other.example"}).offered() {
+		t.Fatal("another control plane's offer counts")
+	}
+	// One refusal can pass, so it says nothing about Slack.
+	mu.Lock()
+	listed = false
+	mu.Unlock()
+	if _, err := bridge.StartRemoteAccess(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(true)
+	if !slack.offered() || changes.Load() != 1 {
+		t.Fatalf("a refused address withdrew Slack, or prompts were told %d times", changes.Load())
+	}
+	// An unlinked computer has no Slack bots, whatever AO Cloud last said.
+	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "secret12"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.StartRemoteAccess(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); slack.offered() || changes.Load() != 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("offered = %v after unlinking, told %d times", slack.offered(), changes.Load())
+		}
+	}
 }
 
 func TestAccountListingAddressIsTheTailnetWhileUseTailscaleIsOn(t *testing.T) {

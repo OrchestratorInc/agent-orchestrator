@@ -1,6 +1,8 @@
 package orchestratorv2
 
 import (
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -23,6 +25,25 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 	for _, prompt := range []string{local, cloud} {
 		if strings.Contains(prompt, "{{") || strings.Contains(prompt, "\n\n\n") || !strings.Contains(prompt, "You are Ada,") {
 			t.Errorf("prompt renders badly:\n%s", prompt)
+		}
+		if strings.Contains(prompt, "ao slack") {
+			t.Error("prompt names Slack where AO Cloud does not offer it")
+		}
+	}
+	in.Slack = true
+	if !strings.Contains(SystemPrompt(in), "Send in Slack only when the user asked for that message to go there") {
+		t.Error("prompt lost the Slack rule")
+	}
+}
+
+func TestCloudAppsSendTheSameReactionNote(t *testing.T) {
+	shared, err := os.ReadFile("../../../packages/shared/chat/reaction.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{strconv.Quote(ReactionNote), strconv.Quote(ReactionIDPrefix)} {
+		if !strings.Contains(string(shared), want) {
+			t.Errorf("packages/shared/chat/reaction.ts lacks %s", want)
 		}
 	}
 }
