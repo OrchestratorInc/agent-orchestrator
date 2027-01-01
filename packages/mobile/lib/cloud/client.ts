@@ -76,6 +76,7 @@ type Query = Record<string, string | number | boolean | readonly string[] | unde
 
 type SendOptions = {
 	priority?: "prefetch";
+	ifNoneMatch?: string;
 	query?: Query;
 	body?: unknown;
 	idempotencyKey?: string;
@@ -230,6 +231,7 @@ export function createCloudClient(options: CloudClientOptions) {
 	const baseUrl = options.baseUrl.replace(/\/+$/, "");
 	// Unset, lib/request.ts sends with the global fetch.
 	const doFetch: typeof fetch | undefined = options.fetch;
+	const sessionTags = new WeakMap<CloudPage<CloudSession>, { url: string; etag: string }>();
 
 	// Checked once: the address is fixed for the client's life.
 	const addressSafe = cloudAddressIsSafe(baseUrl);
@@ -255,6 +257,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		const headers: Record<string, string> = { ...clientHeaders, Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
+		if (init.ifNoneMatch) headers["If-None-Match"] = init.ifNoneMatch;
 		if (init.timeZone) headers["X-AO-Timezone"] = init.timeZone;
 		const startedAt = Date.now();
 		let answered = false;
@@ -273,7 +276,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				answered = true;
 				answer = response;
 				noteRequestAnswered(startedAt);
-				if (!response.ok) throw await refusal(response, url, init.resourceForbidden);
+				if (!response.ok && !(init.ifNoneMatch && response.status === 304)) throw await refusal(response, url, init.resourceForbidden);
 				return read ? read(response) : response as unknown as T;
 			});
 		} catch (cause) {
@@ -373,8 +376,21 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudPage<CloudGitHubRepository>>("GET", `${org(orgId)}/github/repositories`, { query: { cursor: list.cursor, limit: list.limit ?? 100 }, signal: list.signal }),
 
 		// ---- Sessions
-		listSessions: (orgId: string, list: ListOptions & { projectId?: string } = {}) =>
-			json<CloudPage<CloudSession>>("GET", `${org(orgId)}/sessions`, { query: { projectId: list.projectId, cursor: list.cursor, limit: list.limit ?? 100 }, signal: list.signal }),
+		listSessions: (orgId: string, list: ListOptions & { projectId?: string; previous?: CloudPage<CloudSession> } = {}) => {
+			const path = `${org(orgId)}/sessions`;
+			const query = { projectId: list.projectId, cursor: list.cursor, limit: list.limit ?? 100 };
+			const url = buildUrl(baseUrl, path, query);
+			const previous = list.previous;
+			const tag = previous && sessionTags.get(previous);
+			const ifNoneMatch = tag?.url === url ? tag.etag : undefined;
+			return send("GET", path, { query, signal: list.signal, ifNoneMatch }, async (response) => {
+				if (response.status === 304 && previous) return previous;
+				const page = await response.json() as CloudPage<CloudSession>;
+				const etag = response.headers.get("etag");
+				if (etag) sessionTags.set(page, { url, etag });
+				return page;
+			});
+		},
 		getSession: (orgId: string, sessionId: string, signal?: AbortSignal) =>
 			json<{ session: CloudSession }>("GET", session(orgId, sessionId), { signal }),
 
@@ -629,8 +645,8 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Answers a question the agent asked in its turn; chat.input_resolved follows. */
 		resolveChatInput: (orgId: string, sessionId: string, requestId: string, answer: InputResponse) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/inputs/${seg(requestId)}/resolve`, { body: answer }),
-		listChatModels: (orgId: string, sessionId: string) =>
-			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
+		listChatModels: (orgId: string, sessionId: string, signal?: AbortSignal) =>
+			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS, signal }),
 		/** The models a new task can pick for an agent, before any session exists. */
 		listAgentModels: (orgId: string, agent: string) =>
 			json<CloudChatModels>("GET", `${org(orgId)}/providers/${seg(agent)}/models`, { timeoutMs: WORKER_TIMEOUT_MS }),
