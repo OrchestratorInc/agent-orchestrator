@@ -1408,6 +1408,8 @@
 	"sessionAccess.ask": "所有者に名前と {{email}} が表示されます。承認できるのは所有者のみです。",
 	"sessionAccess.pending": "申請中",
 	"sessionAccess.wait": "送信しました。この画面を開いたままにするか、後でリンクを再度開いてください。",
+	"sessionAccess.waitOffline": "送信しました。現在ライブ更新を利用できません。ここで再確認するか、後でリンクを再度開いてください。",
+	"sessionAccess.check": "再確認",
 	"sessionAccess.rejected": "申請が拒否されました。24 時間後に再申請できます。",
 	"sessionAccess.ended": "このセッションは終了しました",
 	"sessionAccess.endedHelp": "アクセスはもうリクエストできません。必要な情報がある場合は、セッションの所有者に問い合わせてください。",

@@ -1440,6 +1440,8 @@
 	"sessionAccess.ask": "The session owner will see your name and {{email}}. Only the owner can approve your request.",
 	"sessionAccess.pending": "Request pending",
 	"sessionAccess.wait": "The owner has your request. Keep this window open to enter automatically, or reopen the link later.",
+	"sessionAccess.waitOffline": "The owner has your request. Live updates aren’t available right now, so check again here or reopen the link later.",
+	"sessionAccess.check": "Check again",
 	"sessionAccess.rejected": "The owner declined your request. You can ask again after 24 hours.",
 	"sessionAccess.ended": "This session has ended",
 	"sessionAccess.endedHelp": "Access can’t be requested any more. Ask the session owner if you still need something from it.",

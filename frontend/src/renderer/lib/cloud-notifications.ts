@@ -236,9 +236,39 @@ export function cloudAlertKey(row: Pick<CloudCpNotification, "id" | "eventId" | 
 
 /** Someone asks the session's owner for access. */
 export const SESSION_ACCESS_REQUESTED = "session_access_requested";
-/** The owner's answers to the person who asked. A refusal opens nothing: they still can't see the session. */
+/** What the person who asked is told: they can open the session by now, or the owner refused. */
 export const SESSION_ACCESS_GRANTED = "session_access_granted";
 export const SESSION_ACCESS_DECLINED = "session_access_declined";
+/** Nobody can answer the request any more: the session ended, or its project takes no requests. */
+export const SESSION_ACCESS_CLOSED = "session_access_closed";
+
+/** Whether the caller's /me stream delivers events now: "down" once it failed, until it opens again. */
+export type CloudInboxStreamState = "connecting" | "live" | "down";
+let inboxStreamState: CloudInboxStreamState = "connecting";
+const inboxStreamListeners = new Set<() => void>();
+
+export const cloudInboxStreamState = (): CloudInboxStreamState => inboxStreamState;
+
+export function recordCloudInboxStreamState(state: CloudInboxStreamState): void {
+	if (inboxStreamState === state) return;
+	inboxStreamState = state;
+	for (const listener of inboxStreamListeners) listener();
+}
+
+export function subscribeCloudInboxStreamState(listener: () => void): () => void {
+	inboxStreamListeners.add(listener);
+	return () => { inboxStreamListeners.delete(listener); };
+}
+
+/** Runs each time the /me stream opens again, when events may have been missed. */
+export function subscribeCloudInboxStreamLive(listener: () => void): () => void {
+	let was = inboxStreamState;
+	return subscribeCloudInboxStreamState(() => {
+		const opened = inboxStreamState === "live" && was !== "live";
+		was = inboxStreamState;
+		if (opened) listener();
+	});
+}
 
 type LiveEventListener = (event: CloudCpNotificationEvent) => void;
 const liveEventListeners = new Set<LiveEventListener>();

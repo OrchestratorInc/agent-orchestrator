@@ -1437,6 +1437,8 @@
 	"sessionAccess.ask": "Seul le propriétaire peut accepter. Il verra votre nom et {{email}}.",
 	"sessionAccess.pending": "Demande en attente",
 	"sessionAccess.wait": "Demande envoyée. Laissez cette fenêtre ouverte ou rouvrez le lien plus tard.",
+	"sessionAccess.waitOffline": "Demande envoyée. Les mises à jour en direct sont indisponibles pour le moment. Vérifiez à nouveau ici ou rouvrez le lien plus tard.",
+	"sessionAccess.check": "Vérifier à nouveau",
 	"sessionAccess.rejected": "Demande refusée. Réessayez après 24 heures.",
 	"sessionAccess.ended": "Cette session est terminée",
 	"sessionAccess.endedHelp": "Il n’est plus possible de demander l’accès. Contactez le propriétaire de la session si vous en avez encore besoin.",

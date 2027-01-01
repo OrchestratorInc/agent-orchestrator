@@ -1408,6 +1408,8 @@
 	"sessionAccess.ask": "소유자에게 이름과 {{email}} 주소가 표시됩니다. 소유자만 승인할 수 있습니다.",
 	"sessionAccess.pending": "요청 대기 중",
 	"sessionAccess.wait": "요청을 보냈습니다. 창을 열어 두거나 나중에 링크를 다시 여세요.",
+	"sessionAccess.waitOffline": "요청을 보냈습니다. 지금은 실시간 업데이트를 사용할 수 없습니다. 여기서 다시 확인하거나 나중에 링크를 다시 여세요.",
+	"sessionAccess.check": "다시 확인",
 	"sessionAccess.rejected": "요청이 거부되었습니다. 24시간 후 다시 시도하세요.",
 	"sessionAccess.ended": "이 세션은 종료되었습니다",
 	"sessionAccess.endedHelp": "더 이상 액세스를 요청할 수 없습니다. 필요한 내용이 있으면 세션 소유자에게 문의하세요.",

@@ -3562,7 +3562,7 @@ export interface paths {
         /** @description Read only your access state. This never requests access. */
         get: operations["getSessionAccessRequest"];
         put?: never;
-        /** @description Ask the session owner once. Requires a verified account. The answer arrives as a session_access_granted or session_access_declined notification. */
+        /** @description Ask the session owner once. Requires a verified account. The answer arrives as a session_access_granted or session_access_declined notification, in the caller's own inbox and event stream (listMyCloudNotifications, listMyCloudNotificationEvents). A request nobody can answer any more arrives as session_access_closed. */
         post: operations["requestSessionAccess"];
         delete?: never;
         options?: never;
@@ -5742,7 +5742,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The caller's notifications from every organization, newest first, every kind included. A guest mentioned in a session of a workspace they are not a member of gets that notification here, which the organization's own list (it needs membership) cannot give them. Only notifications whose session the caller can still open are listed; one without a session is always listed. unreadCount counts the same set, and latestSequence is the newest event of the caller's notification-events stream. */
+        /** @description The caller's notifications from every organization, newest first, every kind included. A guest mentioned in a session of a workspace they are not a member of gets that notification here, which the organization's own list (it needs membership) cannot give them. Only notifications whose session the caller can still open are listed, and the answers to their own requests for access to one (session_access_declined, session_access_closed), which name no session title; one without a session is always listed. The list does not depend on mentions: where offering.features lacks `mentions`, it leaves out only mentions and comment thread replies. unreadCount counts the same set, and latestSequence is the newest event of the caller's notification-events stream. */
         get: operations["listMyCloudNotifications"];
         put?: never;
         post?: never;
@@ -23715,7 +23715,7 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationPage"];
                 };
             };
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -23741,7 +23741,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -23772,7 +23772,7 @@ export interface operations {
             };
             /** @description `validation_error`: the body names no target, or more than one (ids, all, or orgId with sessionId). */
             422: components["responses"]["ValidationError"];
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -23795,7 +23795,7 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationPreferences"];
                 };
             };
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -23822,7 +23822,7 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationPreferences"];
                 };
             };
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };

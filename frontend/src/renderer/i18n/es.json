@@ -1437,6 +1437,8 @@
 	"sessionAccess.ask": "Solo el propietario puede aprobarlo. Verá tu nombre y {{email}}.",
 	"sessionAccess.pending": "Solicitud pendiente",
 	"sessionAccess.wait": "Solicitud enviada. Deja esta ventana abierta o vuelve a abrir el enlace más tarde.",
+	"sessionAccess.waitOffline": "Solicitud enviada. Las actualizaciones en vivo no están disponibles ahora. Vuelve a comprobarlo aquí o abre el enlace más tarde.",
+	"sessionAccess.check": "Comprobar de nuevo",
 	"sessionAccess.rejected": "Solicitud rechazada. Puedes volver a solicitar acceso tras 24 horas.",
 	"sessionAccess.ended": "Esta sesión ha terminado",
 	"sessionAccess.endedHelp": "Ya no se puede solicitar acceso. Pregunta a quien creó la sesión si aún necesitas algo de ella.",

@@ -98,7 +98,7 @@ import { useCloudOrg } from "../hooks/useCloudOrg";
 import { clearRemoteNotification, clearRemoteNotifications, connectRemoteNotificationStreams, fetchRemoteNotificationsPage, markRemoteNotificationsRead, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
 import type { CloudCpNotification, CloudCpSession } from "../lib/cloud-cp/types";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { ASIDE_REPLY, MENTIONED, SESSION_ACCESS_DECLINED, SESSION_ACCESS_GRANTED, SESSION_ACCESS_REQUESTED, sessionRowMetadata } from "../lib/cloud-notifications";
+import { ASIDE_REPLY, MENTIONED, SESSION_ACCESS_CLOSED, SESSION_ACCESS_DECLINED, SESSION_ACCESS_GRANTED, SESSION_ACCESS_REQUESTED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
 import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
@@ -214,9 +214,9 @@ function oldestNotificationBoundary(notifications: NotificationDTO[]): Notificat
 	return oldest;
 }
 
-/** Someone refused access to a session still can't see it, so its notification has nothing to open. */
+/** Someone whose request was refused or closed still can't see the session, so its notification has nothing to open. */
 function opensSession(notification: Pick<CloudCpNotification, "type" | "sessionId">): boolean {
-	return Boolean(notification.sessionId) && notification.type !== SESSION_ACCESS_DECLINED;
+	return Boolean(notification.sessionId) && notification.type !== SESSION_ACCESS_DECLINED && notification.type !== SESSION_ACCESS_CLOSED;
 }
 
 /** Opens Share at the requests once the session a request is about is on screen. */
@@ -608,9 +608,9 @@ export function NotificationRuntime() {
 			// CloudMentionRuntime alerts mentions and aside replies, as the person's
 			// settings allow, and opens them at the message; one alert each.
 			if (notification.type === MENTIONED || notification.type === ASIDE_REPLY) continue;
-			// SharedWithYouNotifier says who let them in, with a way to open the session.
-			if (notification.type === SESSION_ACCESS_GRANTED && teamsRef.current) continue;
 			if (!shouldAlert(notification.type, "cloud")) continue;
+			// In the app, SharedWithYouNotifier says who let them in; only the OS alert is left.
+			const toldInApp = notification.type === SESSION_ACCESS_GRANTED && teamsRef.current;
 			const id = `${CLOUD_NOTIFICATION_PREFIX}${notification.id}`;
 			shownCloudNotifications.current.set(id, notification);
 			if (shownCloudNotifications.current.size > 256) {
@@ -639,11 +639,11 @@ export function NotificationRuntime() {
 				body: notification.body || undefined,
 				type: notification.type,
 				watched,
-				alertWhenFocused: notificationsRevampEnabled(useUiStore.getState()),
+				alertWhenFocused: !toldInApp && notificationsRevampEnabled(useUiStore.getState()),
 			}).then((shown) => {
-				if (!watched && !shown?.toasted) showPopup();
+				if (!watched && !toldInApp && !shown?.toasted) showPopup();
 			}, () => {
-				if (!watched) showPopup();
+				if (!watched && !toldInApp) showPopup();
 			});
 		}
 	}, [cloudItems, cloudScope, queryClient, shouldAlert]);
@@ -2044,6 +2044,7 @@ function notificationIcon(type: string) {
 		case "session_access_requested":
 		case "session_access_granted":
 		case "session_access_declined":
+		case "session_access_closed":
 		case "write_access_requested":
 		case "write_access_approved":
 		case "write_access_declined":

@@ -1365,6 +1365,8 @@
 	"sessionAccess.ask": "Yalnızca oturum sahibi onaylayabilir. Adınızı ve {{email}} adresini görür.",
 	"sessionAccess.pending": "İstek bekliyor",
 	"sessionAccess.wait": "İstek gönderildi. Pencereyi açık bırakın veya bağlantıyı daha sonra açın.",
+	"sessionAccess.waitOffline": "İstek gönderildi. Canlı güncellemeler şu anda kullanılamıyor. Buradan tekrar kontrol edin veya bağlantıyı daha sonra açın.",
+	"sessionAccess.check": "Tekrar kontrol et",
 	"sessionAccess.rejected": "İstek reddedildi. 24 saat sonra tekrar deneyebilirsiniz.",
 	"sessionAccess.ended": "Bu oturum sona erdi",
 	"sessionAccess.endedHelp": "Artık erişim istenemez. Oturumdan hâlâ bir şeye ihtiyacınız varsa sahibine sorun.",

@@ -203,7 +203,10 @@ export async function subscribeNotificationEventsBridged(options: SubscribeNotif
 	await subscribeEventStream(`/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/notification-events`, stream);
 }
 
-export type SubscribeMyNotificationEventsBridgedOptions = Omit<SubscribeNotificationEventsBridgedOptions, "orgId">;
+export type SubscribeMyNotificationEventsBridgedOptions = Omit<SubscribeNotificationEventsBridgedOptions, "orgId"> & {
+	/** The control plane accepted the stream: events from here on arrive. */
+	onOpen?: () => void;
+};
 
 /**
  * The caller's notification events from every organization (a mentioned
@@ -232,7 +235,6 @@ export async function subscribeSideChatEventsBridged({ orgId, sessionId, sideCha
 
 interface EventStreamOptions<T> extends Omit<SubscribeMyNotificationEventsBridgedOptions, "onEvent"> {
 	onEvent: (event: T) => void;
-	onOpen?: () => void;
 }
 
 async function subscribeEventStream<T>(basePath: string, options: EventStreamOptions<T>): Promise<void> {

@@ -1408,6 +1408,8 @@
 	"sessionAccess.ask": "Nur der Sitzungsbesitzer kann zustimmen und sieht deinen Namen und {{email}}.",
 	"sessionAccess.pending": "Anfrage ausstehend",
 	"sessionAccess.wait": "Anfrage gesendet. Lass das Fenster offen oder öffne den Link später erneut.",
+	"sessionAccess.waitOffline": "Anfrage gesendet. Live-Aktualisierungen sind gerade nicht verfügbar. Prüfe hier erneut oder öffne den Link später.",
+	"sessionAccess.check": "Erneut prüfen",
 	"sessionAccess.rejected": "Anfrage abgelehnt. Nach 24 Stunden kannst du erneut anfragen.",
 	"sessionAccess.ended": "Diese Sitzung ist beendet",
 	"sessionAccess.endedHelp": "Zugriff kann nicht mehr angefragt werden. Wende dich an den Sitzungsbesitzer, wenn du noch etwas daraus brauchst.",

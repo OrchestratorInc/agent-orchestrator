@@ -1,8 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudInboxSupport } from "../hooks/useCloudNotifications";
 import { CloudCpError, type CloudCpSessionAccessState } from "../lib/cloud-cp";
-import { SESSION_ACCESS_DECLINED, SESSION_ACCESS_GRANTED, subscribeLiveCloudNotificationEvents } from "../lib/cloud-notifications";
+import {
+	cloudInboxStreamState,
+	SESSION_ACCESS_CLOSED,
+	SESSION_ACCESS_DECLINED,
+	SESSION_ACCESS_GRANTED,
+	subscribeCloudInboxStreamLive,
+	subscribeCloudInboxStreamState,
+	subscribeLiveCloudNotificationEvents,
+} from "../lib/cloud-notifications";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
@@ -19,8 +28,7 @@ import {
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 
-const PENDING_POLLS_BEFORE_SLOWING = 40;
-const pendingPollMs = (reads: number) => reads < PENDING_POLLS_BEFORE_SLOWING ? 3_000 : reads < 2 * PENDING_POLLS_BEFORE_SLOWING ? 10_000 : 30_000;
+const ANSWERS: readonly string[] = [SESSION_ACCESS_GRANTED, SESSION_ACCESS_DECLINED, SESSION_ACCESS_CLOSED];
 
 /** A project or session link this person can't open: not shared with them, or they aren't signed in. */
 export type LinkNoAccess = { kind: "session" | "project"; signedOut: boolean; email?: string; projectId?: string; sessionId?: string; rawUrl?: string };
@@ -83,6 +91,11 @@ export function LinkNoAccessDialog({ noAccess, onOpenChange, onSignIn, onGranted
 	);
 }
 
+/**
+ * Asks for access and waits for the answer. The state is read on opening and
+ * after that only when something may have changed it: an event on the person's
+ * own stream, that stream opening again, or the window getting focus.
+ */
 function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }: {
 	projectId: string;
 	sessionId: string;
@@ -99,8 +112,7 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 		enabled: ready,
 		retry: false,
 		gcTime: 0,
-		// Someone outside the owner's organization may get no event from it.
-		refetchInterval: (query) => query.state.data?.state === "pending" ? pendingPollMs(query.state.dataUpdateCount) : false,
+		refetchOnWindowFocus: "always",
 		queryFn: async ({ signal }) => {
 			try {
 				return await client.getSessionAccessRequest(projectId, sessionId, { signal });
@@ -112,13 +124,23 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 	});
 	const ask = useMutation({
 		mutationFn: () => client.requestSessionAccess(projectId, sessionId),
-		onSuccess: (data) => { queryClient.setQueryData(queryKey, data); },
+		onSuccess: (data) => {
+			queryClient.setQueryData(queryKey, data);
+			// The answer may have arrived before this response did.
+			if (data.state === "pending") void queryClient.invalidateQueries({ queryKey });
+		},
 		onError: () => void status.refetch(),
 	});
-	const { refetch } = status;
-	useEffect(() => subscribeLiveCloudNotificationEvents(({ notification }) => {
-		if (notification.sessionId === sessionId && (notification.type === SESSION_ACCESS_GRANTED || notification.type === SESSION_ACCESS_DECLINED)) void refetch();
-	}), [refetch, sessionId]);
+	useEffect(() => {
+		const refresh = () => { void queryClient.invalidateQueries({ queryKey: ["session-access-request", baseUrl, userId, projectId, sessionId] }); };
+		const stopEvents = subscribeLiveCloudNotificationEvents(({ notification }) => {
+			if (notification.sessionId === sessionId && ANSWERS.includes(notification.type)) refresh();
+		});
+		const stopLive = subscribeCloudInboxStreamLive(refresh);
+		return () => { stopEvents(); stopLive(); };
+	}, [baseUrl, projectId, queryClient, sessionId, userId]);
+	const inboxSupport = useCloudInboxSupport(baseUrl);
+	const streamDown = useSyncExternalStore(subscribeCloudInboxStreamState, () => cloudInboxStreamState() === "down") || inboxSupport === "unsupported";
 	const state = status.data?.state;
 	const orgId = status.data?.orgId;
 	useEffect(() => {
@@ -129,7 +151,7 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 	const message = limit ? t("sessionAccess.limit", { minutes: Math.max(1, Math.ceil((limit.retryAfterMs ?? 3_600_000) / 60_000)) })
 		: failed ? t("sessionAccess.failed")
 		: state === "available" ? t("sessionAccess.ask", { email })
-		: state === "pending" ? t("sessionAccess.wait")
+		: state === "pending" ? t(streamDown ? "sessionAccess.waitOffline" : "sessionAccess.wait")
 		: state === "rejected" ? t("sessionAccess.rejected")
 		: state === "ended" ? t("sessionAccess.endedHelp")
 		: state === "unavailable" ? t("deepLink.noAccess.askSession")
@@ -144,6 +166,7 @@ function RequestDialog({ projectId, sessionId, onGranted, onOpenChange, email }:
 				<DialogFooter>
 					<DialogClose asChild><Button variant="secondary">{t("common.close")}</Button></DialogClose>
 					{failed ? <Button variant="primary" onClick={() => { ask.reset(); void status.refetch(); }}>{t("settings.project.retry")}</Button>
+						: state === "pending" && streamDown ? <Button variant="primary" disabled={status.isFetching} onClick={() => void status.refetch()}>{t("sessionAccess.check")}</Button>
 						: state === "available" && !limit && <Button variant="primary" disabled={ask.isPending} onClick={() => ask.mutate()}>{t("sessionAccess.request")}</Button>}
 				</DialogFooter>
 			</DialogContent>

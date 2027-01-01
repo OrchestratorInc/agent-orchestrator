@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { CloudCpError, type CloudCpShareLink } from "../lib/cloud-cp";
 import type { CloudCpNotificationEvent } from "../lib/cloud-cp/types";
-import { publishLiveCloudNotificationEvent } from "../lib/cloud-notifications";
+import { publishLiveCloudNotificationEvent, recordCloudInboxStreamState, recordCloudInboxSupport, resetCloudInboxSupport, type CloudInboxStreamState } from "../lib/cloud-notifications";
 import { createdShareLinkUrl } from "../lib/share-links";
 import { useAccessRequestStore } from "../stores/access-request-store";
 import { broadestLink, forgetUrlsMadeHere, isPersonalWorkspace, remainingHours, shareLinkRequest, urlForBroadest } from "./share/linkAccess";
@@ -143,6 +143,7 @@ describe("general access", () => {
 		const queryClient = new QueryClient();
 		const onGranted = vi.fn();
 		mocks.client.getSessionAccessRequest.mockResolvedValueOnce({ state: "available" })
+			.mockResolvedValueOnce({ state: "pending" })
 			.mockResolvedValueOnce({ state: "rejected" })
 			.mockRejectedValue(new CloudCpError("not found", { status: 404 }));
 		mocks.client.requestSessionAccess.mockResolvedValue({ state: "pending" });
@@ -155,6 +156,7 @@ describe("general access", () => {
 		await userEvent.click(ask);
 		expect(await screen.findByText("Request pending")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Request access" })).toBeNull();
+		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 		await queryClient.invalidateQueries();
 		expect(await screen.findByText(/owner declined/)).toBeInTheDocument();
 		await queryClient.invalidateQueries();
@@ -184,16 +186,62 @@ describe("general access", () => {
 		await waitFor(() => expect(onGranted).toHaveBeenCalledWith("ao-app://sessions/project/s1", ORG));
 	});
 
-	it("lets in someone outside the owner's organization, who gets no event, within seconds", async () => {
+	const stream = (state: CloudInboxStreamState) => act(() => recordCloudInboxStreamState(state));
+
+	it.each([
+		["session_access_declined", "rejected", /owner declined/],
+		["session_access_closed", "ended", "This session has ended"],
+	])("says so when %s arrives", async (type, state, text) => {
+		mocks.client.getSessionAccessRequest.mockResolvedValueOnce({ state: "pending" }).mockResolvedValue({ state });
+		renderLink();
+		expect(await screen.findByText("Request pending")).toBeInTheDocument();
+		answer(type);
+		expect(await screen.findByText(text)).toBeInTheDocument();
+	});
+
+	it("waits without asking again on a timer, and reads the answer it missed once the stream is back or the window gets focus", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
-			mocks.client.getSessionAccessRequest.mockResolvedValueOnce({ state: "pending" }).mockResolvedValue({ state: "granted", orgId: ORG });
+			stream("live");
+			mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "pending" });
 			const onGranted = renderLink();
-			expect(await screen.findByText("Request pending")).toBeInTheDocument();
-			await act(() => vi.advanceTimersByTimeAsync(3_000));
+			expect(await screen.findByText(/enter automatically/)).toBeInTheDocument();
+			await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+			expect(mocks.client.getSessionAccessRequest).toHaveBeenCalledTimes(1);
+			stream("connecting");
+			stream("live");
+			await waitFor(() => expect(mocks.client.getSessionAccessRequest).toHaveBeenCalledTimes(2));
+			mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "granted", orgId: ORG });
+			act(() => { window.dispatchEvent(new Event("visibilitychange")); });
 			await waitFor(() => expect(onGranted).toHaveBeenCalledWith("ao-app://sessions/project/s1", ORG));
+			cleanup();
+			stream("down");
+			stream("live");
+			answer("session_access_granted");
+			expect(mocks.client.getSessionAccessRequest).toHaveBeenCalledTimes(3);
 		} finally {
 			vi.useRealTimers();
+			stream("connecting");
+		}
+	});
+
+	it.each([
+		["the stream is down", () => stream("down")],
+		["the control plane has no personal inbox", () => act(() => recordCloudInboxSupport("https://cp.example.test", "unsupported"))],
+	])("offers a check by hand while %s", async (_, interrupt) => {
+		mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "pending" });
+		try {
+			const onGranted = renderLink();
+			expect(await screen.findByText(/enter automatically/)).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+			interrupt();
+			expect(await screen.findByText(/Live updates aren’t available/)).toBeInTheDocument();
+			mocks.client.getSessionAccessRequest.mockResolvedValue({ state: "granted", orgId: ORG });
+			await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+			await waitFor(() => expect(onGranted).toHaveBeenCalledWith("ao-app://sessions/project/s1", ORG));
+		} finally {
+			stream("connecting");
+			resetCloudInboxSupport();
 		}
 	});
 
@@ -221,6 +269,10 @@ describe("general access", () => {
 		mocks.client.listSessionAccessRequests.mockResolvedValue({ maxMode: "trusted", requests: [{ id: LINK_B, name: "Bo", email: "bo@example.test" }] });
 		answer("session_access_requested");
 		await waitFor(() => expect(screen.queryByRole("group", { name: "alex@example.test" })).toBeNull());
+		const reads = mocks.client.listSessionAccessRequests.mock.calls.length;
+		stream("live");
+		await waitFor(() => expect(mocks.client.listSessionAccessRequests).toHaveBeenCalledTimes(reads + 1));
+		stream("connecting");
 		mocks.client.decideSessionAccessRequest.mockRejectedValue(new CloudCpError("conflict", { status: 409 }));
 		await userEvent.click(screen.getByRole("button", { name: "Reject" }));
 		expect(await screen.findByText(/already answered/)).toBeInTheDocument();

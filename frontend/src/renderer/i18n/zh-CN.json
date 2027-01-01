@@ -1408,6 +1408,8 @@
 	"sessionAccess.ask": "会话所有者将看到你的姓名和 {{email}}。只有所有者可以批准申请。",
 	"sessionAccess.pending": "等待批准",
 	"sessionAccess.wait": "申请已发送。请保持窗口打开，或稍后重新打开链接。",
+	"sessionAccess.waitOffline": "申请已发送。实时更新目前不可用。请在此处重新检查，或稍后重新打开链接。",
+	"sessionAccess.check": "重新检查",
 	"sessionAccess.rejected": "申请已被拒绝。24 小时后可再次申请。",
 	"sessionAccess.ended": "此会话已结束",
 	"sessionAccess.endedHelp": "无法再请求访问。如果仍需要其中的内容，请联系会话所有者。",

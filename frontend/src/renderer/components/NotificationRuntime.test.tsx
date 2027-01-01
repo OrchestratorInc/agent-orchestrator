@@ -40,7 +40,7 @@ const unreadCache: NotificationsCache = {
 
 const { setBadge, show, clickListeners, navigateToSession, cloud } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
-	show: vi.fn(async () => undefined),
+	show: vi.fn(async (_notification: { type?: string }) => undefined),
 	clickListeners: new Set<(id: string) => void>(),
 	navigateToSession: vi.fn(),
 	// The Cloud inbox CloudNotificationRuntime keeps live; absent until a test loads one.
@@ -189,6 +189,30 @@ describe("NotificationRuntime Cloud notifications", () => {
 		} finally {
 			cloud.data = undefined;
 			cloud.orgId = "org-1";
+		}
+	});
+
+	it("tells someone whose request window is closed how their access request ended, and opens only a session they were let into", () => {
+		show.mockClear();
+		navigateToSession.mockClear();
+		cloud.data = { items: [], unreadCount: 0 };
+		try {
+			const view = renderRuntimeOnly();
+			const kinds = ["session_access_granted", "session_access_declined", "session_access_closed"];
+			cloud.data = { items: kinds.map((type) => cloudNotification(type, { type, body: "" })), unreadCount: 3 };
+			view.rerender(
+				<QueryClientProvider client={new QueryClient()}>
+					<NotificationRuntime />
+				</QueryClientProvider>,
+			);
+			expect(show.mock.calls.map(([alert]) => alert.type)).toEqual(kinds);
+			for (const type of ["session_access_declined", "session_access_closed"]) act(() => { for (const listener of clickListeners) listener(`cloud-notification:${type}`); });
+			expect(navigateToSession).not.toHaveBeenCalled();
+			act(() => { for (const listener of clickListeners) listener("cloud-notification:session_access_granted"); });
+			expect(navigateToSession).toHaveBeenCalledWith("cloud-proj", "cloud-sess");
+			view.unmount();
+		} finally {
+			cloud.data = undefined;
 		}
 	});
 

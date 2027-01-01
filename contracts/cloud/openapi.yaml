@@ -7287,7 +7287,9 @@ paths:
       description: >-
         Ask the session owner once. Requires a verified account. The answer
         arrives as a session_access_granted or session_access_declined
-        notification.
+        notification, in the caller's own inbox and event stream
+        (listMyCloudNotifications, listMyCloudNotificationEvents). A request
+        nobody can answer any more arrives as session_access_closed.
       responses:
         "429":
           description: >-
@@ -11288,8 +11290,12 @@ paths:
         kind included. A guest mentioned in a session of a workspace they are
         not a member of gets that notification here, which the organization's
         own list (it needs membership) cannot give them. Only notifications
-        whose session the caller can still open are listed; one without a
-        session is always listed. unreadCount counts the same set, and
+        whose session the caller can still open are listed, and the answers to
+        their own requests for access to one (session_access_declined,
+        session_access_closed), which name no session title; one without a
+        session is always listed. The list does not depend on mentions: where
+        offering.features lacks `mentions`, it leaves out only mentions and
+        comment thread replies. unreadCount counts the same set, and
         latestSequence is the newest event of the caller's notification-events
         stream.
       parameters:
@@ -11319,8 +11325,8 @@ paths:
                 $ref: "#/components/schemas/NotificationPage"
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -11354,8 +11360,8 @@ paths:
                 type: string
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -11390,8 +11396,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -11412,8 +11418,8 @@ paths:
                 $ref: "#/components/schemas/NotificationPreferences"
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -11439,8 +11445,8 @@ paths:
                 $ref: "#/components/schemas/NotificationPreferences"
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
