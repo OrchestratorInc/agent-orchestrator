@@ -32,6 +32,24 @@ function fillReads(): Promise<unknown>[] {
 	return Array.from({ length: LANE_LIMIT - 1 }, (_, i) => read(`/r${i}`).catch((error: unknown) => error));
 }
 
+it("reserves Send and lets each queued preview yield once to a newer read", async () => {
+	const pending = fillReads();
+	pending.push(read("/preview1", { lanePriority: "prefetch" }), read("/preview2", { lanePriority: "prefetch" }));
+	pending.push(read("/conversation"), read("/page"), read("/send", { method: "POST" }));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(started.at(-1)).toBe("POST /send");
+	answers.get("/send")!();
+	answers.get("/r0")!();
+	await vi.advanceTimersByTimeAsync(0);
+	for (const path of ["/conversation", "/preview1", "/page", "/preview2"]) {
+		expect(started.at(-1)).toBe(`GET ${path}`);
+		answers.get(path)!();
+		await vi.advanceTimersByTimeAsync(0);
+	}
+	for (let i = 1; i < LANE_LIMIT - 1; i++) answers.get(`/r${i}`)!();
+	await Promise.all(pending);
+});
+
 it("holds a read beyond the lane until a slot frees, and runs its deadline from then", async () => {
 	const out = fillReads();
 	let waited: unknown;

@@ -11,6 +11,7 @@ import type { CloudCpProxyBinaryRequestInit, CloudCpProxyBinaryResponse } from "
 import { aoBridge } from "./bridge";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
 import { raceAbort } from "./cloud-cp/transport";
+import type { ConversationContentSummary } from "../types/conversation";
 
 /** An attachment as the control plane describes it. */
 export interface CloudAttachment {
@@ -64,7 +65,7 @@ function isAbort(error: unknown): boolean {
  * cannot outlive its time. Errors read as a person would: the IPC wrapper's
  * prefix is dropped, and an unreachable control plane says so.
  */
-async function binaryRequest(
+export async function binaryRequest(
 	init: Omit<CloudCpProxyBinaryRequestInit, "requestId" | "timeoutMs">,
 	options: CloudAttachmentRequestOptions = {},
 ): Promise<CloudCpProxyBinaryResponse> {
@@ -98,7 +99,7 @@ function base64Bytes(data: string): Uint8Array {
 	return bytes;
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 	const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -248,4 +249,16 @@ export function cloudMessageAttachments(
 		? text.slice(displayText.length)
 		: formatCapturedFileReferences("", fileReferences);
 	return { text: body + captures, displayText: body, attachmentIds };
+}
+
+/** A queued message's quotes as a steer row reads them, under excerpt.reference. */
+export function steerContent(content: readonly ConversationContentSummary[] | undefined): ConversationContentSummary[] | undefined {
+	if (!content?.length) return undefined;
+	return content.map((block) => block.type !== "excerpt" ? block : {
+		type: "excerpt", text: block.text,
+		excerpt: { selectedText: block.text, reference: {
+			id: block.annotationId, order: block.annotationOrder, conversationId: block.sourceConversationId,
+			messageId: block.sourceMessageId, revision: block.sourceRevision, text: block.text, comment: block.comment, snapshot: block.snapshot,
+		} },
+	});
 }

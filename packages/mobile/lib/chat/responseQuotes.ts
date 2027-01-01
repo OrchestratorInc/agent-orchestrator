@@ -1,3 +1,4 @@
+import { isComposerReference, shownReferences, type ComposerReference } from "./composerReferences";
 import type { ChatExcerpt } from "./types";
 
 /** Selected snippets retain their durable transcript provenance until send. */
@@ -17,7 +18,6 @@ export function responseReplyText(text: string, quotes: readonly ResponseQuote[]
 }
 
 export function responseExcerpts(quotes: readonly ResponseQuote[]): ChatExcerpt[] {
-	if (quotes.length > 8) throw new Error("Attach at most 8 selections to one message.");
 	return quotes.map((quote) => {
 		if (!isChatExcerpt({ ...quote.source, text: quote.text })) throw new Error("Reselect this older quote before sending so its source can be verified.");
 		return { ...quote.source!, text: quote.text };
@@ -29,15 +29,16 @@ export function excerptDraftText(text: string, excerpts?: readonly ChatExcerpt[]
 	return excerpts?.length ? JSON.stringify({ text, excerpts }) : text;
 }
 
-export function encodeResponseDraft(text: string, quotes: readonly ResponseQuote[]): string {
-	return quotes.length ? PREFIX + JSON.stringify({ text, quotes }) : text;
+export function encodeResponseDraft(text: string, quotes: readonly ResponseQuote[], picked: readonly ComposerReference[] = []): string {
+	const references = shownReferences(text, picked);
+	return quotes.length || references.length ? PREFIX + JSON.stringify({ text, quotes, ...(references.length ? { references } : {}) }) : text;
 }
 
-export function decodeResponseDraft(value: string | null): { text: string; quotes: ResponseQuote[] } {
+export function decodeResponseDraft(value: string | null): { text: string; quotes: ResponseQuote[]; references?: ComposerReference[] } {
 	if (value?.startsWith(PREFIX)) {
 		try {
 			const draft = JSON.parse(value.slice(PREFIX.length));
-			if (typeof draft.text === "string" && Array.isArray(draft.quotes) && draft.quotes.every((quote: unknown) => typeof quote === "object" && quote !== null && "id" in quote && typeof quote.id === "string" && "text" in quote && typeof quote.text === "string")) return draft;
+			if (typeof draft.text === "string" && Array.isArray(draft.quotes) && draft.quotes.every((quote: unknown) => typeof quote === "object" && quote !== null && "id" in quote && typeof quote.id === "string" && "text" in quote && typeof quote.text === "string")) return Array.isArray(draft.references) ? { ...draft, references: draft.references.filter(isComposerReference) } : draft;
 		} catch { /* Keep an unrecognized draft readable. */ }
 	}
 	return { text: value ?? "", quotes: [] };

@@ -95,7 +95,7 @@ func (s *Service) ListWorkspaceBranches(ctx context.Context, id domain.SessionID
 	if !projectOK || project.Kind.WithDefault() == domain.ProjectKindSingleRepo {
 		// HEAD is read from the files git reads; the recorded branch stands in
 		// only when they cannot be read.
-		if _, branch, head, ok := readGitHead(root); ok {
+		if _, _, branch, head, ok := readGitHead(root); ok {
 			checkedOut.Name, checkedOut.TipSHA, checkedOut.Detached = branch, head, branch == ""
 		}
 		if checkedOut.Detached {
@@ -324,7 +324,7 @@ func gitCommitTime(ctx context.Context, root, sha string) time.Time {
 	if !fullCommitSHA.MatchString(sha) {
 		return time.Time{}
 	}
-	out, err := gitWorkspaceOutput(ctx, root, "log", "-1", "--format=%ct", sha, "--")
+	out, err := gitWorkspaceOutput(ctx, root, "log", "-1", "--no-show-signature", "--format=%ct", sha, "--")
 	if err != nil {
 		return time.Time{}
 	}

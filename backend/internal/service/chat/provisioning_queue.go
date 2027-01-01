@@ -26,7 +26,7 @@ func (s *Service) QueueUserMessage(
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return s.queueWithoutController(ctx, record, msg, false)
+	return s.queueWithoutController(ctx, record, s.resolveSteerSender(ctx, msg), false, true)
 }
 
 func (s *Service) queueWithoutController(
@@ -34,6 +34,7 @@ func (s *Service) queueWithoutController(
 	record domain.SessionRecord,
 	msg ports.ChatUserMessage,
 	behindAccountMove bool,
+	asyncDrain bool,
 ) (domain.ConversationTurn, error) {
 	if msg.ClientPayloadHash == "" {
 		var err error
@@ -45,6 +46,49 @@ func (s *Service) queueWithoutController(
 	if !behindAccountMove && !record.ProvisionState.IsProvisioning() && record.HibernatedAt == nil {
 		return domain.ConversationTurn{}, ErrNotProvisioning
 	}
+	var releaseAppend func()
+	if record.HibernatedAt != nil {
+		for {
+			s.wakeMu.Lock()
+			held := s.sendHolds[record.ID]
+			if held == nil {
+				s.hibernatedAppends[record.ID]++
+				s.wakeMu.Unlock()
+				sessionID := record.ID
+				releaseAppend = func() {
+					s.wakeMu.Lock()
+					if s.hibernatedAppends[sessionID] <= 1 {
+						delete(s.hibernatedAppends, sessionID)
+					} else {
+						s.hibernatedAppends[sessionID]--
+					}
+					s.wakeMu.Unlock()
+				}
+				break
+			}
+			s.wakeMu.Unlock()
+			select {
+			case <-held:
+			case <-ctx.Done():
+				return domain.ConversationTurn{}, ctx.Err()
+			}
+			fresh, readErr := s.requireChatSession(ctx, record.ID)
+			if readErr != nil || fresh.IsTerminated {
+				return domain.ConversationTurn{}, ErrNoController
+			}
+			if fresh.HibernatedAt == nil {
+				return domain.ConversationTurn{}, ErrNotProvisioning
+			}
+			record = fresh
+		}
+	}
+	finishAppend := func() {
+		if releaseAppend != nil {
+			releaseAppend()
+			releaseAppend = nil
+		}
+	}
+	defer finishAppend()
 	conversation, err := s.ensureConversation(ctx, record)
 	if err != nil {
 		return domain.ConversationTurn{}, err
@@ -97,10 +141,12 @@ func (s *Service) queueWithoutController(
 		SenderSessionID:     msg.SenderSessionID,
 		SenderProjectID:     msg.SenderProjectID,
 		SenderDisplayName:   msg.SenderDisplayName,
+		SenderHost:          msg.SenderHost,
 		AuthoredByUser:      msg.AuthoredByUser,
 		SpawnOpeningPrompt:  msg.SpawnOpeningPrompt,
 		Continuation:        msg.Continuation,
 		InteractionAt:       msg.InteractionAt,
+		ExpectedOwnerID:     msg.ExpectedOwnerID,
 	}
 	created, err := s.store.AppendUserMessage(ctx, conversation.ID, record.ID, "", message, turnID, now)
 	if errors.Is(err, domain.ErrConversationRebound) {
@@ -118,6 +164,7 @@ func (s *Service) queueWithoutController(
 	if err != nil {
 		return domain.ConversationTurn{}, errors.Errorf("queue message for %s: %w", record.ID, err)
 	}
+	finishAppend()
 	if !created {
 		// Same client message id as an earlier delivery: already queued.
 		return domain.ConversationTurn{}, nil
@@ -131,9 +178,14 @@ func (s *Service) queueWithoutController(
 	}
 	// The controller may have appeared after Send read the provisioning row, or
 	// after a prior drain found the queue empty. Kicking the same serialized drain
-	// here closes both races; NextQueuedTurn still owns ordering.
-	if controller, controllerErr := s.Controller(record.ID); controllerErr == nil && controller.State() != ports.ChatControllerStopped {
-		_ = controller.drainOne(ctx) // The message is already accepted; drain logs failures.
+	// here closes both races; NextQueuedTurn still owns ordering. A parked
+	// message waits for the user's next message or a release instead.
+	if controller, controllerErr := s.Controller(record.ID); controllerErr == nil && controller.State() != ports.ChatControllerStopped && !msg.Parked {
+		if asyncDrain {
+			controller.triggerDrain()
+		} else {
+			_ = controller.drainOne(ctx)
+		}
 	}
 	return turn, nil
 }
@@ -165,11 +217,37 @@ func (s *Service) ensureConversation(
 	return conversation, nil
 }
 
-// DrainQueued dispatches messages saved before the controller started.
+// DrainQueued dispatches messages saved before the controller started. The
+// first goes alone, so a new session's opening prompt reaches the agent as
+// written; the rest follow at that turn's end.
 func (s *Service) DrainQueued(ctx context.Context, id domain.SessionID) error {
 	controller, err := s.Controller(id)
 	if err != nil {
 		return err
 	}
 	return controller.drainOne(ctx)
+}
+
+// ReleaseQueued starts a turn with the messages parked in id's queue: at once
+// when the agent is idle, after the wake when it is asleep, and at the running
+// turn's end when it is busy.
+func (s *Service) ReleaseQueued(ctx context.Context, id domain.SessionID) error {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if record.HibernatedAt != nil {
+		s.startBackgroundWake(id)
+		return nil
+	}
+	return s.drainAll(ctx, id)
+}
+
+// drainAll sends everything waiting in the queue as one turn.
+func (s *Service) drainAll(ctx context.Context, id domain.SessionID) error {
+	controller, err := s.Controller(id)
+	if err != nil {
+		return err
+	}
+	return controller.drain(ctx)
 }

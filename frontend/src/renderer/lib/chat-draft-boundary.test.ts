@@ -8,9 +8,14 @@ import {
 	chatDraftDiscardWarning,
 	confirmDiscardChatDraft,
 	confirmDiscardChatDrafts,
+	flushAndGetWindowChatDraftRisks,
 	getChatDraftBoundary,
 	getChatDraftBoundaries,
+	getWindowChatDraftRisks,
+	pendingChatDraftFlusherCountForTest,
+	registerRetainedChatDraftFlusher,
 	setChatDraftBoundary,
+	setWindowChatDraftRisk,
 	subscribeChatDraftBoundaries,
 } from "./chat-draft-boundary";
 
@@ -111,6 +116,26 @@ describe("Chat draft destructive-boundary state", () => {
 		).toBe(
 			`${chatDraftBoundaryCopy("persistence-failed")}\n\nLeave this chat anyway?`,
 		);
+	});
+
+	it("keeps retained window risks in the close snapshot until a retained flusher clears them", () => {
+		let canSave = false;
+		const unregister = registerRetainedChatDraftFlusher(() => {
+			if (canSave) setWindowChatDraftRisk("persistence-failed", false);
+		});
+		try {
+			setWindowChatDraftRisk("persistence-failed", true);
+			expect(pendingChatDraftFlusherCountForTest()).toBe(0);
+			expect(getWindowChatDraftRisks()).toEqual(["persistence-failed"]);
+			expect(flushAndGetWindowChatDraftRisks()).toEqual(["persistence-failed"]);
+
+			canSave = true;
+			expect(flushAndGetWindowChatDraftRisks()).toEqual([]);
+			expect(getWindowChatDraftRisks()).toEqual([]);
+		} finally {
+			unregister();
+			setWindowChatDraftRisk("persistence-failed", false);
+		}
 	});
 });
 

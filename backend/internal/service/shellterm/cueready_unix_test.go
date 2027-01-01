@@ -259,3 +259,57 @@ func TestCueReadinessFromInteractiveUnixShell(t *testing.T) {
 		})
 	}
 }
+
+func TestCueShellRunsCommandAtFirstPromptWithoutInput(t *testing.T) {
+	for _, name := range []string{"bash", "zsh", "fish"} {
+		t.Run(name, func(t *testing.T) {
+			path, err := exec.LookPath(name)
+			if err != nil {
+				t.Skipf("%s unavailable: %v", name, err)
+			}
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("ZDOTDIR", "")
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+			marker := filepath.Join(home, "ran")
+			dataDir := t.TempDir()
+			argv := []string{path}
+			delivery, err := prepareCueCommand(dataDir, argv, "printf ran > "+shellSingleQuote(marker))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer delivery.cleanup()
+			ready, err := prepareCueShell(dataDir, argv, nil, delivery.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ready.cleanup()
+			if !ready.autorun {
+				t.Fatalf("%s should run the command from its first-prompt hook", name)
+			}
+			cmd := exec.Command(ready.argv[0], ready.argv[1:]...)
+			cmd.Dir = home
+			cmd.Env = append(os.Environ(), "HOME="+home)
+			for key, value := range ready.env {
+				cmd.Env = append(cmd.Env, key+"="+value)
+			}
+			terminal, err := pty.Start(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cmd.Process.Kill(); _ = terminal.Close(); _ = cmd.Wait() }()
+			go func() { _, _ = io.Copy(io.Discard, terminal) }()
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				if data, _ := os.ReadFile(marker); string(data) == "ran" {
+					if _, err := os.Stat(delivery.file); !os.IsNotExist(err) {
+						t.Fatalf("%s ran the command but left its file behind", name)
+					}
+					return
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			t.Fatalf("%s did not run the command at its first prompt", name)
+		})
+	}
+}

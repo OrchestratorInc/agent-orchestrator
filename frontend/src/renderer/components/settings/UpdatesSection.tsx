@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2 } from "@/components/app-icons";
+import { AlertTriangle } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -11,12 +11,13 @@ import { useRequestUpdateInstall } from "../../hooks/useRequestUpdateInstall";
 import { useUpdateStatus, requestUpdateDownload } from "../../hooks/useUpdateStatus";
 import type { UpdateChannel, UpdateSettings, UpdateState, UpdateStatus } from "../../../main/update-settings";
 import { localizedUpdateError } from "../../lib/update-error-copy";
-import { Button } from "../ui/button";
+import { Button, WorkingContent } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { DesktopReleaseNotes } from "../DesktopReleaseNotes";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
+import { isLocalOnly } from "../../lib/local-only";
 import { SettingsSection } from "./SettingsSection";
 import { captureRendererEvent, releaseChannelFrom, setReleaseChannelContext } from "../../lib/telemetry";
 
@@ -270,6 +271,7 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 
 				{featurePr != null && (
 					<SettingsRow
+						activatesControl={false}
 						label={activeBuild
 							? t("settings.updates.onFeatureBuild", { pr: featurePr })
 							: t("settings.updates.featurePinned", { pr: featurePr })}
@@ -287,13 +289,13 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 			<SettingsSection title={t("settings.updates.preferencesSection")} grouped groupClassName="settings-even-rows">
 				<SettingsRow
 					label={t("settings.updates.automatic")}
-					description={t("settings.updates.automaticHelp")}
+					description={t(isLocalOnly() ? "settings.localOnly.offWhileOn" : "settings.updates.automaticHelp")}
 				>
 					<Switch
 						aria-label={t("settings.updates.automatic")}
-						checked={form.enabled}
+						checked={!isLocalOnly() && form.enabled}
 						onCheckedChange={setEnabled}
-						disabled={savingField === "automatic"}
+						disabled={isLocalOnly() || savingField === "automatic"}
 					/>
 				</SettingsRow>
 
@@ -396,7 +398,8 @@ function UpdateActions({
 	const { t, i18n } = useTranslation();
 	const locale = i18n.resolvedLanguage ?? i18n.language;
 	const version = useQuery({ queryKey: ["app-version"], queryFn: () => aoBridge.app.getVersion() });
-	const requestUpdateInstall = useRequestUpdateInstall();
+	const [installPending, setInstallPending] = useState(false);
+	const requestUpdateInstall = useRequestUpdateInstall(setInstallPending);
 	const installed = parseNightlyVersion(version.data);
 	const downloadButtonRef = useRef<HTMLButtonElement | null>(null);
 	const restartButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -533,6 +536,7 @@ function UpdateActions({
 				    dead button and no way to re-check. */}
 				{showCheck ? (
 					<Button
+						loading={manualCheckPending} loadingLabel={t("settings.updates.checking")}
 						ref={setCheckButtonRef}
 						type="button"
 						aria-label={checking ? t("settings.updates.checking") : t("settings.updates.check")}
@@ -543,8 +547,7 @@ function UpdateActions({
 						onClick={() => void checkNow()}
 						disabled={busy}
 					>
-						{checking ? <Loader2 className="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-						{checking ? t("settings.updates.checking") : t("settings.updates.check")}
+						{checking && !manualCheckPending ? <WorkingContent label={t("settings.updates.checking")} /> : t("settings.updates.check")}
 					</Button>
 				) : (
 					// Holds the button's height so the row never shrinks when Check
@@ -641,7 +644,16 @@ function UpdateActions({
 						// Opens the restart confirmation rather than installing outright:
 						// installing quits the app, which costs a turn on any chat session
 						// running a daemon-owned driver.
-						<Button ref={restartButtonRef} type="button" variant="primary" size="sm" className="min-w-30" onClick={requestUpdateInstall}>
+						<Button
+							ref={restartButtonRef}
+							loading={installPending}
+							loadingLabel={t("update.restart.preparing")}
+							type="button"
+							variant="primary"
+							size="sm"
+							className="min-w-30"
+							onClick={requestUpdateInstall}
+						>
 							{t("settings.updates.restartInstall")}
 						</Button>
 					)}

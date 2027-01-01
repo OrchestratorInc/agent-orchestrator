@@ -7,7 +7,7 @@ vi.mock("react-native-gesture-handler", () => ({
 	GestureDetector: "GestureDetector",
 	Gesture: { Pan: () => {
 		const pan: Record<string, (...args: any[]) => unknown> = {};
-		for (const method of ["activeOffsetX", "failOffsetY", "onBegin", "onUpdate", "onEnd", "onFinalize"]) {
+		for (const method of ["activeOffsetX", "failOffsetY", "onStart", "onUpdate", "onEnd"]) {
 			pan[method] = (callback) => { if (method.startsWith("on")) gesture.callbacks[method] = callback; return pan; };
 		}
 		return pan;
@@ -18,6 +18,7 @@ vi.mock("react-native-reanimated", async () => {
 	return {
 		default: { View: "AnimatedView" }, Easing: { out: (value: unknown) => value, cubic: null },
 		useSharedValue: (value: unknown) => React.useRef({ value }).current,
+		cancelAnimation: () => {},
 		useAnimatedStyle: (style: () => unknown) => style,
 		withSpring: (value: number) => value,
 		withTiming: (value: number, _options: unknown, done: (finished: boolean) => void) => { queueMicrotask(() => done(true)); return value; },
@@ -41,9 +42,9 @@ it("restores a refused clear and allows a later swipe after the host reconnects"
 	act(() => renderer!.root.findByType("View" as never).props.onLayout({ nativeEvent: { layout: { width: 300 } } }));
 	async function swipe() {
 		await act(async () => {
-			gesture.callbacks.onBegin();
+			gesture.callbacks.onStart();
 			gesture.callbacks.onUpdate({ translationX: -250 });
-			gesture.callbacks.onEnd();
+			gesture.callbacks.onEnd({}, true);
 		});
 	}
 	await swipe();
@@ -55,12 +56,27 @@ it("restores a refused clear and allows a later swipe after the host reconnects"
 	expect(animatedStyle().transform).toEqual([{ translateX: -300 }]);
 });
 
+it("keeps a notification when the system cancels an armed swipe", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const clear = vi.fn(() => true);
+	act(() => { renderer = create(<NotificationSwipeRow onClear={clear}><></></NotificationSwipeRow>); });
+	act(() => renderer!.root.findByType("View" as never).props.onLayout({ nativeEvent: { layout: { width: 300 } } }));
+	await act(async () => {
+		gesture.callbacks.onStart();
+		gesture.callbacks.onUpdate({ translationX: -250 });
+		gesture.callbacks.onEnd({}, false);
+	});
+	expect(clear).not.toHaveBeenCalled();
+	const animatedStyle = renderer!.root.findByType("AnimatedView" as never).props.style[2];
+	expect(animatedStyle().transform).toEqual([{ translateX: 0 }]);
+});
+
 it("bumps once as the row crosses the clear threshold, and again only after backing out", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	act(() => { renderer = create(<NotificationSwipeRow onClear={() => true}><></></NotificationSwipeRow>); });
 	act(() => renderer!.root.findByType("View" as never).props.onLayout({ nativeEvent: { layout: { width: 300 } } }));
 	await act(async () => {
-		gesture.callbacks.onBegin();
+		gesture.callbacks.onStart();
 		gesture.callbacks.onUpdate({ translationX: -200 });
 	});
 	expect(haptics.armed).not.toHaveBeenCalled();

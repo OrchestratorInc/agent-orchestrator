@@ -7,7 +7,7 @@ import { useCallback } from "react";
 // other route, Settings, Notifications, Pull Requests, New task and pairing a
 // machine among them, is a page, and a page opened from one goes on top like
 // any other push.
-const PRESENTED_ROUTES = new Set(["render"]);
+const PRESENTED_ROUTES = new Set(["render", "media"]);
 
 export function isPresentedRoute(name: string): boolean {
 	return PRESENTED_ROUTES.has(name) || name.startsWith("sheets/");

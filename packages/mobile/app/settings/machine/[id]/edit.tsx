@@ -1,11 +1,14 @@
+import { LoadingState } from "../../../../lib/LoadingState";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { usePreventRemove } from "expo-router/build/react-navigation/core";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
+import { shareHostName } from "../../../../lib/accountHosts";
 import { backOr } from "../../../../lib/backNavigation";
 import { saveEnvironmentMachine } from "../../../../lib/environmentActions";
 import { activeHost, findHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineEditorForm } from "../../../../lib/MachineEditorForm";
+import { leaveThroughHold } from "../../../../lib/navigationHold";
 import { hostIdFromMachineRoute, machineRouteId } from "../../../../lib/machineRoute";
 import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
@@ -40,7 +43,7 @@ export default function MachineEditScreen() {
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
 			{machine === undefined ? (
-				<View style={[styles.screen, styles.center]}><Spinner size="large" accessibilityLabel="Loading machine" /></View>
+				<View style={[styles.screen, styles.center]}><LoadingState label="Loading machine" /></View>
 			) : machine === null ? (
 				<EmptyState icon="disconnected" title="Machine not found" message="This machine is no longer paired with this phone." />
 			) : (
@@ -57,6 +60,7 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 	const snapshot = hostStates.find((item) => item.hostId === host.id);
 	const editor = useMachineEditor(host, snapshot?.config ?? configForHost(host.id) ?? undefined, async (draft) => {
 		const { routeChanged, appearanceError } = await saveEnvironmentMachine(host, draft, Platform.OS);
+		if (draft.machineName.trim() !== host.name) void shareHostName().catch(() => {});
 		await reloadHostMetadata();
 		// The default machine reconnects over the route it was just given.
 		if (routeChanged && isDefault) void reloadConfig().catch(() => {});
@@ -110,12 +114,18 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 		for (const screen of held) screen?.setOptions({ gestureEnabled: false });
 		return () => { for (const screen of held) screen?.setOptions({ gestureEnabled: true }); };
 	}, [holding, navigation]);
-	usePreventRemove(holding, ({ data }) => {
-		if (saved) { navigation.dispatch(data.action); return; }
+	// React Navigation holds a re-dispatched removal again, so let go first.
+	const [leaving, setLeaving] = useState(false);
+	const letGo = usePreventRemove(holding && !leaving, ({ data }) => {
+		const leave = () => {
+			setLeaving(true);
+			leaveThroughHold(letGo, () => navigation.dispatch(data.action));
+		};
+		if (saved) { leave(); return; }
 		if (saving) return;
 		Alert.alert("Discard changes?", "Your changes to this machine haven't been saved.", [
 			{ text: "Keep editing", style: "cancel" },
-			{ text: "Discard", style: "destructive", onPress: () => navigation.dispatch(data.action) },
+			{ text: "Discard", style: "destructive", onPress: leave },
 		]);
 	});
 	// Leave once the save has landed.

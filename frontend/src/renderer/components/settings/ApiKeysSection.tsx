@@ -115,7 +115,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 					<div className="settings-row-bar text-sm text-settings-muted">{t("settings.apiKeys.empty")}</div>
 				) : (
 					live.map((key) => (
-						<SettingsRow key={key.id} data-testid="api-key" label={key.name} description={
+						<SettingsRow key={key.id} data-testid="api-key" activatesControl={false} label={key.name} description={
 								<>
 									{describe(key)}
 									{computers ? (

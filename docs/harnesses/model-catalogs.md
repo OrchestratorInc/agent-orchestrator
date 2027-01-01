@@ -14,6 +14,8 @@ and the broader provider sources already supported by each harness:
   configuration or installed package catalogs.
 - OMP: its read-only native model database.
 - FX: Gateway, Codex, Grok and declared custom connection models.
+- Muse Code: the account's model choices from `muse acp` session/new, run
+  with `--no-session-log` so the probe is not saved in the user's history.
 
 Claude models come from the configured provider. Failed discovery retains the
 last cached catalog for matching discovery inputs; no hardcoded Claude list is

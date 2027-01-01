@@ -223,41 +223,6 @@ describe("SessionsBoardView", () => {
 		},
 	);
 
-	it("gives a compact card branch and time on one line, PRs below, and no status strip", () => {
-		const onOpen = vi.fn();
-		render(
-			<SessionCardView
-				branchAction={<button type="button">Copy branch</button>}
-				compact
-				externalLink={ExternalLink}
-				labels={{
-					formatTime: () => "5m ago",
-					intakeIssue: (id) => `Issue ${id}`,
-					pr: progressLabels,
-					updatedAt: (timestamp) => `Updated ${timestamp}`,
-				}}
-				onOpen={onOpen}
-				prs={[{ number: 7, state: "merged", url: "https://example.test/pull/7" }]}
-				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				selected={false}
-				session={{ ...baseSession, branch: "ao/compact-branch", status: "terminated", isTerminated: true }}
-			/>,
-		);
-
-		const card = screen.getByTestId("board-session-card");
-		const meta = within(card).getByTestId("session-card-meta");
-		expect(meta).toHaveTextContent("ao/compact-branch");
-		expect(within(meta).getByRole("link", { name: "PR #7 merged" })).toBeInTheDocument();
-		expect(within(meta).getByText("5m ago")).toBeInTheDocument();
-		expect(card.querySelector(".border-t")).toBeNull();
-		// A list that owns the selection: no hover fill, no whole-card button.
-		expect(card).not.toHaveClass("hover:bg-interactive-hover", "focus-within:bg-interactive-hover");
-		expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Copy branch"]);
-		expect(card).not.toHaveAttribute("data-selected");
-		fireEvent.click(within(meta).getByText("ao/compact-branch"));
-		expect(onOpen).toHaveBeenCalledTimes(1);
-	});
-
 	it("shows a session branch as its topic and hides it when it only repeats the title", () => {
 		const renderCard = (branch: string, title: string) =>
 			render(
@@ -271,7 +236,6 @@ describe("SessionsBoardView", () => {
 					}}
 					onOpen={vi.fn()}
 					renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-					selected={false}
 					session={{ ...baseSession, branch, title }}
 				/>,
 			);
@@ -283,26 +247,6 @@ describe("SessionsBoardView", () => {
 
 		renderCard("ao/fix-login/root", "Fix login");
 		expect(screen.queryByText("fix-login")).not.toBeInTheDocument();
-	});
-
-	it("fills a selected list card and keeps the board card's own hover otherwise", () => {
-		const labels = {
-			formatTime: () => "5m ago",
-			intakeIssue: (id: string) => `Issue ${id}`,
-			pr: progressLabels,
-			updatedAt: (timestamp: string) => `Updated ${timestamp}`,
-		};
-		const { rerender } = render(
-			<SessionCardView compact externalLink={ExternalLink} labels={labels} onOpen={() => undefined} renderAvatar={() => null} selected session={baseSession} />,
-		);
-		const card = screen.getByTestId("board-session-card");
-		expect(card).toHaveAttribute("data-selected", "true");
-		expect(card).toHaveClass("bg-interactive-hover", "border-border-strong");
-		expect(card).not.toHaveClass("bg-surface");
-
-		rerender(<SessionCardView externalLink={ExternalLink} labels={labels} onOpen={() => undefined} renderAvatar={() => null} session={baseSession} />);
-		expect(screen.getByTestId("board-session-card")).toHaveClass("hover:bg-interactive-hover");
-		expect(within(screen.getByTestId("board-session-card")).getByRole("button", { name: "portable task" })).toBeInTheDocument();
 	});
 
 	it("leaves ordinary cards on the neutral surface", () => {
@@ -463,11 +407,10 @@ describe("SessionsBoardView", () => {
 		expect(onOpen).toHaveBeenCalledOnce();
 	});
 
-	it.each([false, true])("links the session's tracker issue before it has a PR (compact=%s)", (compact) => {
+	it("links the session's tracker issue before it has a PR", () => {
 		const onOpen = vi.fn();
 		render(
 			<SessionCardView
-				compact={compact}
 				externalLink={ExternalLink}
 				labels={{
 					formatTime: () => "5m ago",
@@ -901,7 +844,7 @@ describe("SessionsBoardView", () => {
 		expect(status?.querySelector(".rounded-full")).toBeNull();
 	});
 
-	it("paints a merged PR purple inside the Ready lane", () => {
+	it.each(["Merged", undefined])("paints a merged PR purple inside the Ready lane (display status %s)", (displayStatus) => {
 		const { container } = render(
 			<SessionCardView
 				externalLink={ExternalLink}
@@ -917,7 +860,7 @@ describe("SessionsBoardView", () => {
 				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
 				session={{
 					...baseSession,
-					displayStatus: "Merged",
+					displayStatus,
 					kanbanColumn: "ready",
 					status: "merged",
 				}}
@@ -927,6 +870,39 @@ describe("SessionsBoardView", () => {
 		const status = container.querySelector('[data-kanban-column="ready"]');
 		expect(status).toHaveClass("text-status-merged");
 		expect(status).not.toHaveClass("text-status-ready");
+	});
+
+	it("keeps a supplied status line's own color on a merged card without a display status", () => {
+		render(
+			<SessionCardView
+				externalLink={ExternalLink}
+				labels={{
+					formatTime: () => "1h ago",
+					intakeIssue: (id) => `Issue ${id}`,
+					pr: {
+						short: "PR",
+						states: { closed: "closed", draft: "draft", merged: "merged", open: "open" },
+					},
+					updatedAt: (timestamp) => `Updated ${timestamp}`,
+				}}
+				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
+				session={{
+					...baseSession,
+					displayStatus: undefined,
+					kanbanColumn: "ready",
+					status: "merged",
+					statusPresentation: {
+						className: "text-status-working",
+						indicatorClassName: "bg-status-working",
+						label: "Sam working",
+					},
+				}}
+			/>,
+		);
+
+		const status = screen.getByText("Sam working").parentElement;
+		expect(status).toHaveClass("text-status-working");
+		expect(status).not.toHaveClass("text-status-merged");
 	});
 
 	it("caps merged PRs to the most recent entries and expands on demand without opening the card", () => {
