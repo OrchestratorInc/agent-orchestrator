@@ -2277,6 +2277,14 @@ WHERE member.conversation_id = ?1
         AND loaded.batched_input = 1
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
+      UNION
+      SELECT message.turn_id
+      FROM conversation_messages AS message
+      WHERE message.conversation_id = ?1
+        AND message.sequence >= ?2
+        AND message.sequence < ?3
+        AND message.role = 'user'
+        AND message.turn_id IS NOT NULL
   )
 `
 
@@ -2294,8 +2302,9 @@ type ListConversationBatchedTurnsInRangeRow struct {
 }
 
 // The batched turns a page needs: every member of a batch with a message in
-// [from_sequence, before_sequence), so a drain can still find its siblings'
-// human message. Bounded by the page rather than by the whole history.
+// [from_sequence, before_sequence), its leading one included, so a drain can
+// still find its siblings' human message. Bounded by the page rather than by
+// the whole history.
 func (q *Queries) ListConversationBatchedTurnsInRange(ctx context.Context, arg ListConversationBatchedTurnsInRangeParams) ([]ListConversationBatchedTurnsInRangeRow, error) {
 	rows, err := q.db.QueryContext(ctx, listConversationBatchedTurnsInRange, arg.ConversationID, arg.FromSequence, arg.BeforeSequence)
 	if err != nil {

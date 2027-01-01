@@ -1075,7 +1075,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	slack := slackOffer{path: filepath.Join(cfg.DataDir, "slack-offered"), controlPlaneURL: cfg.CloudControlPlaneURL, changed: func() {
 		go func() {
 			defer sentryobs.RecoverBackground()
-			if err := sessMgr.RefreshOrchestratorPrompts(ctx, ""); err != nil && ctx.Err() == nil {
+			if err := sessMgr.RefreshOrchestratorPromptsAfterStart(ctx); err != nil && ctx.Err() == nil {
 				log.Warn("refresh orchestrator prompts after AO Cloud changed its Slack offer", "err", err)
 			}
 		}()

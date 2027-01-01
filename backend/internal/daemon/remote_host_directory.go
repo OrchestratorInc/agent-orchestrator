@@ -23,7 +23,15 @@ import (
 func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.BridgeService, slack slackOffer, log *slog.Logger) {
 	client := newHostClient()
 	lastSent, nextAt, refusedWait := "", time.Time{}, refusedRetry
+	noteSlack := func(offered bool) {
+		if err := slack.note(offered); err != nil {
+			log.Warn("remember whether AO Cloud offers Slack", "err", err)
+		}
+	}
 	publish := func() {
+		if state, err := mobilebridge.Load(bridge.ConfigPath); err == nil && state.AccountTokenHash == "" {
+			noteSlack(false)
+		}
 		address, hash := accountListingAddress(bridge)
 		key := address + "\x00" + hash
 		// Sent again now and then: the desktop also writes the listing, so the
@@ -36,9 +44,7 @@ func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.Brid
 			bridge.NoteAccountListing(hash, err == nil)
 		}
 		if err == nil {
-			if err := slack.note(slackOffered); err != nil {
-				log.Warn("remember whether AO Cloud offers Slack", "err", err)
-			}
+			noteSlack(slackOffered)
 		}
 		switch {
 		case errors.Is(err, errAddressRefused):
@@ -47,6 +53,9 @@ func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.Brid
 			// then less often, without a warning every tick.
 			if key != lastSent {
 				refusedWait = refusedRetry
+			} else if refusedWait > refusedRetry {
+				// Twice in a row: the computer is most likely unlinked.
+				noteSlack(false)
 			}
 			lastSent, nextAt = key, time.Now().Add(refusedWait)
 			refusedWait = min(2*refusedWait, maxRefusedRetry)

@@ -155,7 +155,7 @@ func TestAddressPublisherReportsARefusedLinkUntilALinkNudgesIt(t *testing.T) {
 	if (slackOffer{path: slack.path, controlPlaneURL: "https://other.example"}).offered() {
 		t.Fatal("another control plane's offer counts")
 	}
-	// An account that no longer lists this computer says nothing about Slack.
+	// One refusal can pass, so it says nothing about Slack.
 	mu.Lock()
 	listed = false
 	mu.Unlock()
@@ -166,8 +166,17 @@ func TestAddressPublisherReportsARefusedLinkUntilALinkNudgesIt(t *testing.T) {
 	if !slack.offered() || changes.Load() != 1 {
 		t.Fatalf("a refused address withdrew Slack, or prompts were told %d times", changes.Load())
 	}
-	if err := slack.note(false); err != nil || slack.offered() || changes.Load() != 2 {
-		t.Fatalf("still offered, %v, told %d times", err, changes.Load())
+	// An unlinked computer has no Slack bots, whatever AO Cloud last said.
+	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "secret12"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.StartRemoteAccess(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); slack.offered() || changes.Load() != 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("offered = %v after unlinking, told %d times", slack.offered(), changes.Load())
+		}
 	}
 }
 

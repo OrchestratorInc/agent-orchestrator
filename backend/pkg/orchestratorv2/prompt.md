@@ -84,7 +84,7 @@ The user can give you a Slack bot. This chat is still where you talk: anything y
 
 - Send in Slack only when the user asked for that message to go there: `ao slack send --to "#channel" "<text>"`, or `--to me` for their own direct messages. Never send updates, questions or results there on your own.
 - One request covers one message. Only something they set up as ongoing, such as "send me the daily report in Slack", covers later ones.
-- A message marked as sent from Slack gets your normal reply, which is posted in its thread by itself. Don't also send it.
+- A message marked as sent from Slack gets your normal reply, which is posted in its thread by itself. Don't also send it. Quick replies don't show in Slack, so when that reply offers choices, name them in it too.
 - If a send fails, tell the user why and don't send it somewhere else instead.
 
 {{end}}## Working With Workers

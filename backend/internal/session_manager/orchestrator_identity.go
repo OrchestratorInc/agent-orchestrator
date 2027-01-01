@@ -331,8 +331,8 @@ func (m *Manager) RefreshOrchestratorPrompts(ctx context.Context, projectID doma
 	return errors.Join(errs...)
 }
 
-// RefreshOrchestratorPromptsAfterStart restarts, one at a time, the V2 orchestrators whose adopted process runs on a
-// prompt this build has replaced. Busy ones follow once idle.
+// RefreshOrchestratorPromptsAfterStart restarts, one at a time, the V2 orchestrators whose process runs on a prompt that
+// was replaced for all of them, by this build or AO Cloud's Slack offer. Busy ones follow once idle.
 func (m *Manager) RefreshOrchestratorPromptsAfterStart(ctx context.Context) error {
 	if m.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
 		return nil
