@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { isRenderableDiagram, MAX_DIAGRAM_CHARS, renderMermaidDiagram } from "./mermaid-diagram";
+import { isRenderableDiagram, MAX_DIAGRAM_CHARS, mayLoadOutsideContent, renderMermaidDiagram } from "./mermaid-diagram";
 
 describe("mermaid-diagram validation", () => {
 	it("accepts ordinary diagram source", () => {
@@ -22,5 +22,26 @@ describe("mermaid-diagram validation", () => {
 
 	it("accepts a block exactly at the limit", () => {
 		expect(isRenderableDiagram(`x${"y".repeat(MAX_DIAGRAM_CHARS - 1)}`)).toBe(true);
+	});
+});
+
+describe("mayLoadOutsideContent", () => {
+	it.each([
+		`%%{init: {"themeCSS": ".node{background:red}"}}%%\nflowchart TD\n A --> B`,
+		"flowchart TD\n A --> B\n style A background-image:url(//example.com/a.png)",
+		"flowchart TD\n A --> B\n style A background-image:u#114;l(//example.com/a.png)",
+		"flowchart TD\n A --> B\n style A background-image:u\\72l(//example.com/a.png)",
+		`flowchart TD\n A["<img src='https://example.com/a.png'>"] --> B`,
+		`flowchart TD\n A@{ img: "https://example.com/a.png" }`,
+	])("flags source that could fetch from another host: %s", (code) => {
+		expect(mayLoadOutsideContent(code)).toBe(true);
+	});
+
+	it.each([
+		`flowchart TB\n A["POST https://example.com<br/>fast\\nreply"]:::e <--> B\n classDef e fill:#333,color:#fff;`,
+		"classDiagram\n class Shape{\n <<interface>>\n +draw() void\n }\n Shape <|-- Circle",
+		`flowchart TD\n A --> B\n click A "https://example.com"`,
+	])("leaves ordinary diagrams alone: %s", (code) => {
+		expect(mayLoadOutsideContent(code)).toBe(false);
 	});
 });

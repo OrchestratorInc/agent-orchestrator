@@ -1,7 +1,7 @@
 /**
  * Mermaid diagrams for ```mermaid fences in agent-authored markdown.
  *
- * Shared by `chat/ChatMarkdown.tsx` and `markdown/MarkdownFileView.tsx`, for
+ * Shared by `chat/ChatMarkdown.tsx`, `markdown/MarkdownFileView.tsx` and `PRMarkdown.tsx`, for
  * the same reason `markdown-fence.ts` is shared: one place for the render
  * policy to drift from.
  *
@@ -39,6 +39,17 @@ export type DiagramTheme = "light" | "dark";
 // synchronously on the render thread, and a pasted 100KB "diagram" is really a
 // log file with the wrong label. Shared with the mobile app's diagram viewer.
 export { isRenderableDiagram, MAX_DIAGRAM_CHARS };
+
+// Tags with attributes, custom CSS, image shapes and icons, and the escapes that could spell them.
+const LOADING_SYNTAX = /<[a-z][^\s>/]*[\s/]+[^\s>/]|themeCSS|url\s*[(#]|image(?:-set)?\s*[(#]|@import|\b(?:img|icon)["']?\s*:|\\(?!n)/i;
+
+/**
+ * Whether a diagram's source could fetch something while it is drawn. Mermaid lays
+ * out in the live document, so those requests leave before its SVG is sanitized.
+ */
+export function mayLoadOutsideContent(code: string): boolean {
+	return LOADING_SYNTAX.test(code.replace(/#(\d+);/g, (_, digits: string) => String.fromCharCode(Number(digits))));
+}
 
 /* -------------------------------------------------------------------------- */
 /* cache                                                                      */
@@ -177,6 +188,8 @@ export async function renderMermaidDiagram(code: string, theme: DiagramTheme): P
 	if (!clean || !clean.includes("<svg")) {
 		throw new Error("mermaid produced no diagram");
 	}
-	store(key, clean);
-	return clean;
+	// Mermaid writes flowchart links as `xlink:href`, which the `a[href]` click policies cannot see.
+	const linked = clean.replaceAll(" xlink:href=", " href=");
+	store(key, linked);
+	return linked;
 }

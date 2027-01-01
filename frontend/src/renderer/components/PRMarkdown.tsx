@@ -5,9 +5,12 @@ import remarkGfm from "remark-gfm";
 import { Image } from "@/components/app-icons";
 import { commentPlugins, isDecorativeIcon, isGitHubImage, isReviewAsset } from "../lib/github-html";
 import { useMainViewVisible } from "../lib/main-view-visibility";
+import { fenceOf } from "../lib/markdown-fence";
+import { mayLoadOutsideContent } from "../lib/mermaid-diagram";
 import { cn } from "../lib/utils";
 import { useResolvedTheme } from "../stores/ui-store";
-import { AppLink } from "./AppLink";
+import { AppBrowserLinkContext, AppLink } from "./AppLink";
+import { MermaidBlock } from "./chat/MermaidBlock";
 import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
 import { linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
 import { PRImageGallery, type DescriptionImage } from "./PRImageGallery";
@@ -119,6 +122,17 @@ function GitHubVideo({ src, children }: { src: string; children?: ReactNode }) {
 	);
 }
 
+// The body's own code styles would outrank the block's on its source view.
+const mermaidClass = cn(
+	"my-3 [&>*]:my-0",
+	"[&_pre]:my-0! [&_pre]:rounded-none! [&_pre]:border-0! [&_pre]:bg-transparent! [&_pre]:px-3! [&_pre]:pt-1! [&_pre]:pb-3! [&_pre_code]:text-xs!",
+);
+
+function MermaidFence({ code }: { code: string }) {
+	const openBrowser = useContext(AppBrowserLinkContext);
+	return <div className={mermaidClass}><MermaidBlock code={code} onLinkOpen={openBrowser} /></div>;
+}
+
 /**
  * A PR description's, comment's or review's markdown with the HTML GitHub
  * allows in it, sanitized to GitHub's own allowlist (see commentPlugins). The
@@ -146,6 +160,12 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 				return <PRDescriptionImage alt={alt} src={typeof src === "string" ? src : undefined} />;
 			},
 			details: ({ node: _node, ...props }) => <details {...props} onToggle={({ currentTarget }) => { if (!currentTarget.open) pauseVideos(currentTarget); }} />,
+			pre: ({ node: _node, children, ...props }) => {
+				const fence = fenceOf(children);
+				// Anyone can write a PR: a diagram that could load from another host stays source.
+				const drawn = fence?.language?.toLowerCase() === "mermaid" && !mayLoadOutsideContent(fence.code);
+				return drawn ? <MermaidFence code={fence.code} /> : <pre {...props}>{children}</pre>;
+			},
 			video: ({ src, children }) => typeof src === "string" ? <GitHubVideo key={src} src={src}>{children}</GitHubVideo> : null,
 		};
 	}, []);
