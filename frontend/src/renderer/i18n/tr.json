@@ -407,6 +407,7 @@
 	"chat.usageLimit.scheduled": "Otomatik devam planlandı.",
 	"chat.usageLimit.scheduledAt": "{{time}} itibarıyla otomatik devam edecek.",
 	"chat.usageLimit.resetsAt": "{{time}} itibarıyla sıfırlanır.",
+	"chat.usageLimit.loadingReset": "Sıfırlanma zamanı yükleniyor",
 	"chat.usageLimit.waiting": "Otomatik devam, yeniden denemeyi bekliyor.",
 	"chat.usageLimit.resume": "Devam et",
 	"chat.usageLimit.resumeOn": "{{name}} ile devam et",

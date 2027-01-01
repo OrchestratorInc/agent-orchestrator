@@ -453,6 +453,7 @@
 	"chat.usageLimit.scheduled": "Автоматическое возобновление запланировано.",
 	"chat.usageLimit.scheduledAt": "Автовозобновление в {{time}}.",
 	"chat.usageLimit.resetsAt": "Сброс в {{time}}.",
+	"chat.usageLimit.loadingReset": "Загрузка времени сброса",
 	"chat.usageLimit.waiting": "Ожидание повторной попытки автоматического возобновления.",
 	"chat.usageLimit.resume": "Продолжить",
 	"chat.usageLimit.resumeOn": "Продолжить с {{name}}",

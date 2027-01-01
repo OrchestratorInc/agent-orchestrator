@@ -4,6 +4,7 @@ import { Gauge, Play } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import type { ConversationUsageLimit } from "../../types/conversation";
 import { Button } from "../ui/button";
+import { WorkingSweep } from "./WorkingSweep";
 
 /** How long the daemon may take to look up a reset time the provider left out. */
 const RESET_LOOKUP_MS = 10_000;
@@ -94,7 +95,8 @@ export function UsageLimitNotice({
 	const picked = Boolean(onResume && resumeOn);
 	const scheduled = usageLimit.autoResume && !picked;
 	const showResume = onResume && (picked || (resetAt === undefined && !scheduled && now >= lookupEndsAt));
-	const showAutoResume = onAutoResumeChange && !picked && (scheduled || (resetAt !== undefined && !ready));
+	const lookingUp = !picked && !scheduled && resetAt === undefined && now < lookupEndsAt;
+	const showAutoResume = onAutoResumeChange && !picked && (scheduled || lookingUp || (resetAt !== undefined && !ready));
 	const resetTime = resetAt === undefined || ready ? null : new Intl.DateTimeFormat(i18n.language,
 		resetAt - now < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }).format(resetAt);
 
@@ -123,6 +125,11 @@ export function UsageLimitNotice({
 				<span role="status" className="text-pretty text-xs text-muted-foreground">
 					{ready ? t("chat.usageLimit.waiting") : resetTime ? t("chat.usageLimit.scheduledAt", { time: resetTime }) : t("chat.usageLimit.scheduled")}
 				</span>
+			) : showAutoResume && lookingUp ? (
+				<span role="status" className="chat-working-sweep-host text-xs">
+					<span className="chat-working-shimmer chat-working-shimmer--swept">{t("chat.usageLimit.loadingReset")}</span>
+					<WorkingSweep text={t("chat.usageLimit.loadingReset")} />
+				</span>
 			) : showAutoResume && resetTime ? (
 				<span className="text-pretty text-xs text-muted-foreground">{t("chat.usageLimit.resetsAt", { time: resetTime })}</span>
 			) : null}
@@ -140,7 +147,7 @@ export function UsageLimitNotice({
 				<Button
 					type="button" size="sm" variant={scheduled ? "ghost" : "secondary"}
 					onClick={() => onAutoResumeChange?.(!usageLimit.autoResume)}
-					disabled={pending || (!scheduled && disabled)}
+					disabled={pending || lookingUp || (!scheduled && disabled)}
 				>
 					{t(usageLimit.autoResume ? "chat.usageLimit.cancelAutoResume" : "chat.usageLimit.autoResume")}
 				</Button>

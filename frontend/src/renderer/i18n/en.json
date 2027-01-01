@@ -475,6 +475,7 @@
 	"chat.usageLimit.scheduled": "Auto-resume is scheduled.",
 	"chat.usageLimit.scheduledAt": "Auto-resume at {{time}}.",
 	"chat.usageLimit.resetsAt": "Resets at {{time}}.",
+	"chat.usageLimit.loadingReset": "Loading reset time",
 	"chat.usageLimit.waiting": "Auto-resume is waiting to retry.",
 	"chat.usageLimit.resume": "Resume",
 	"chat.usageLimit.resumeOn": "Resume on {{name}}",
