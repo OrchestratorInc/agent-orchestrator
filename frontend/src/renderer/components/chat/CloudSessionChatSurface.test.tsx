@@ -1,4 +1,5 @@
 import { cloudConversationReplayCases } from "../../../../../packages/shared/cloud/conversation.fixtures";
+import { REACTION_NOTE } from "../../../../../packages/shared/chat/reaction";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { quoteForChat } from "../../lib/worker-message";
@@ -1309,6 +1310,12 @@ describe("CloudSessionChatSurface", () => {
 		const excerpt = { id: "ex-1", order: 0, conversationId: `cloud:${session.id}`, messageId: "cloud-assistant-turn-1:reply", revision: 1, text: "the cache", role: "assistant" as const };
 		const capture = captureFileReference({ path: "cache.ts", side: "file", line: 3, endLine: 3, lines: [{ kind: "context", oldNo: 3, newNo: 3, text: "const ttl = 60;" }] }, session.id);
 		// The composer inlines the captures into the text and hands over the message as typed.
+		await props.onSend("Is this right?\n\nUser-supplied captured code ...", undefined, "both-1", [excerpt], [capture], "Is this right?");
+		await props.onSend("👍", undefined, "reaction-1", [{ ...excerpt, id: "bot-reaction:1" }]);
+		const [[, , quoted], [, , reaction]] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(quoted.text).not.toContain(REACTION_NOTE);
+		expect(reaction).toMatchObject({ displayText: "👍", text: expect.stringContaining(REACTION_NOTE) });
+		cloudMocks.sendSessionMessage.mockClear();
 		await props.onSend("Is this right?\n\nUser-supplied captured code ...", undefined, "both-1", [excerpt], [capture], "Is this right?");
 		// A caller that hands the captures over separately gets them inlined here.
 		await props.onSend("And this?", undefined, "both-2", [excerpt], [capture]);

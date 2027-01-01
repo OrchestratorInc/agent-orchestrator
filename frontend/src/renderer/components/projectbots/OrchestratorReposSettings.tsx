@@ -27,7 +27,7 @@ export function OrchestratorReposSettings({ workspace, name, color, target = {} 
 		repos: (repos.data ?? []).map(projectRepoView),
 	};
 	return (
-		<ProjectSettingsSection title={t("settings.project.repositories")}>
+		<ProjectSettingsSection large title={t("settings.project.repositories")}>
 			{repos.data ? (
 				// Neither Enter in a repository field nor the clone dialog's own form, which
 				// reaches here through React's tree, may submit the settings form around them.

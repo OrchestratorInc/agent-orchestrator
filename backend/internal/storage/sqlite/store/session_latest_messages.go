@@ -43,7 +43,8 @@ var hiddenV2ReplySQL = `(
   AND NOT EXISTS (SELECT 1 FROM conversation_messages y WHERE y.turn_id = m.turn_id AND y.role = 'user'
     AND (y.origin = 'human' OR y.authored_by_user = 1))
   AND NOT EXISTS (SELECT 1 FROM conversation_activities y WHERE y.turn_id = m.turn_id
-    AND y.kind = 'system' AND y.detail_json LIKE '%"event":"steer"%' AND (y.detail_json LIKE '%"authoredByUser":true%' OR y.detail_json NOT LIKE '%"senderSessionId":%'))
+    AND y.kind = 'system' AND y.detail_json LIKE '%"event":"steer"%' AND (y.detail_json LIKE '%"authoredByUser":true%' OR y.detail_json NOT LIKE '%"senderSessionId":%')
+    AND (y.sequence < m.sequence OR julianday(substr(m.created_at, 1, instr(m.created_at, ' +') - 1)) >= julianday(json_extract(y.detail_json, '$.sentAt')) OR y.detail_json NOT LIKE '%"id":"bot-reaction:%'))
   AND (EXISTS (SELECT 1 FROM conversation_activities q WHERE q.turn_id = m.turn_id AND q.sequence < m.sequence AND (
       (q.kind = 'user_input' AND q.status = 'pending')
       OR (q.kind = 'mcp_tool' AND q.summary LIKE '%ask_user%' AND q.detail_json LIKE '%The user has not answered yet.%')))

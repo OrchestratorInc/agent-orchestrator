@@ -1275,8 +1275,13 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 		if (next === "browser" && modularBrowserTabs && browserView) {
 			setTabMenuOpen(false);
-			const hasOpenBrowserTab = openTabIds.some((id) => isBrowserInspectorView(id));
-			if (hasOpenBrowserTab || browserView.tabs.length === 0) {
+			if (browserView.tabsLoaded === false) {
+				setView("browser");
+				void browserView.openTab(undefined, { ifEmpty: true }).catch(() => undefined);
+				return;
+			}
+			const addingToBrowser = isBrowserInspectorView(view) && !placeholderView;
+			if (addingToBrowser || browserView.tabs.length === 0) {
 				const prevIds = new Set(browserView.tabs.map((tab) => tab.id));
 				pendingNewBrowserTabRef.current = true;
 				setOptimisticBrowserTab({ key: uiKey, prevIds });
@@ -1288,7 +1293,7 @@ export const SessionInspector = memo(function SessionInspector({
 							setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? null : cur));
 							pendingNewBrowserTabRef.current = false;
 							if (uiSessionId) closeInspectorTab(uiSessionId, browserTabView(PENDING_BROWSER_TAB_ID));
-							if (!hasOpenBrowserTab) setView("browser");
+							if (!addingToBrowser) setView("browser");
 						});
 					},
 					() => {

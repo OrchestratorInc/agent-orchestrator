@@ -196,6 +196,36 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
+	wake("reacted", "Checking the workers.")
+	if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-reacted", domain.ConversationActivity{
+		ID: "reaction", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "👎", ProviderItemID: "reaction",
+		Detail: json.RawMessage(`{"event":"steer","origin":"human","text":"👎","content":[{"type":"excerpt","excerpt":{"reference":{"id":"bot-reaction:1"}}}]}`),
+	}, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("words before a reaction joined", "Nothing new since the merge.")
+	if err := s.AppendAssistantDelta(ctx, conversation.ID, "item-reacted-after", "provider-wake-reacted", "What would you change?", "reply-reacted-after", at); err != nil {
+		t.Fatal(err)
+	}
+	expect("words after a reaction joined", "What would you change?")
+	turn("before-late", domain.MessageOriginHuman, "Nothing new since the merge.")
+	sent := at.Add(1500 * time.Millisecond)
+	wake("late", "Checking the workers.")
+	late := func(sentAt time.Time) {
+		t.Helper()
+		if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-late", domain.ConversationActivity{
+			ID: "reaction-late", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "👎", ProviderItemID: "reaction-late",
+			Detail: json.RawMessage(`{"event":"steer","origin":"human","text":"👎","sentAt":"` + sentAt.UTC().Format(time.RFC3339Nano) + `","content":[{"type":"excerpt","excerpt":{"reference":{"id":"bot-reaction:2"}}}]}`),
+		}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late(at.Add(500 * time.Millisecond))
+	expect("a reply begun before a reaction recorded after it was sent", "Nothing new since the merge.")
+	late(sent)
+	expect("a reply begun after a reaction recorded late was sent", "Checking the workers.")
+	turn("after-reaction", domain.MessageOriginHuman, "Nothing new since the merge.")
+
 	open("6")
 	say("6", "Should I merge now?")
 	expect("reply repeating an open question card", "Nothing new since the merge.")
