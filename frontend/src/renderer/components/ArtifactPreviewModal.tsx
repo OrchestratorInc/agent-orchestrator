@@ -76,7 +76,11 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
 	const share = useArtifactShareFile(artifact);
 	// Slides and sheets are not published yet.
-	const publishOff = useMoreArtifacts() && Boolean(artifact && isSlidesOrSheet(artifact.path));
+	const moreArtifacts = useMoreArtifacts();
+	const publishOff = moreArtifacts && Boolean(artifact && isSlidesOrSheet(artifact.path));
+	// A sheet's cells are drawn by the app: there is no page to pick from, unless it shows as one.
+	const [sheetPage, setSheetPage] = useState(false);
+	const showsSheet = moreArtifacts && !sheetPage && Boolean(artifact && !artifact.cloud && (!artifact.hostId || artifact.hostId === LOCAL_HOST) && isSheetPath(artifact.path));
 	const startSession = useStartSessionFromArtifact();
 	const cloudUserId = useCloudMeUserId(Boolean(artifact?.cloud));
 	const own = Boolean(artifact && !artifact.shared && canChangeSessionArtifacts(artifact.cloud, cloudUserId));
@@ -147,7 +151,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 								</DialogClose>
 							</div>
 						) : <div className="relative z-10 flex shrink-0 items-center gap-0.5">
-							{takesNotes && notesPlaceable(artifact) && localCommentsPickable(artifact.path) ? <LocalArtifactCommentsButton queueKey={notesKey} slug={publishedSlug} /> : null}
+							{takesNotes && !showsSheet && notesPlaceable(artifact) && localCommentsPickable(artifact.path) ? <LocalArtifactCommentsButton queueKey={notesKey} slug={publishedSlug} /> : null}
 							{share && !publishOff ? <ShareArtifactButton className="transition-none" file={share} iconOnly name={artifact.name} published={Boolean(artifact.shareUrl)} revision={artifact.updatedAt} /> : null}
 							<ArtifactActionsMenu
 								artifact={artifact}
@@ -182,7 +186,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 						<ArtifactFindScope identity={artifactKey(artifact)} enabled={!artifact.cloud && !artifact.hostId && !artifact.shared}>
 							{artifact.shared
 								? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} onFailed={onSharedFailed} onViewed={onSharedViewed} title={nameOf(artifact.name)} unavailableAction={sharedUnavailableAction} />
-								: <ArtifactPreviewBody artifact={artifact} key={artifactKey(artifact)} live={live} onSent={openInSession} publishedFile={share} publishedSlug={publishedSlug} publishedWithoutComments={publishedWithoutComments} sessionArtifacts={sessionArtifacts} takesNotes={takesNotes} />}
+								: <ArtifactPreviewBody artifact={artifact} key={artifactKey(artifact)} live={live} onSent={openInSession} onSheetPage={setSheetPage} publishedFile={share} publishedSlug={publishedSlug} publishedWithoutComments={publishedWithoutComments} sessionArtifacts={sessionArtifacts} takesNotes={takesNotes} />}
 						</ArtifactFindScope>
 						</ArtifactOverlayContext.Provider>
 					</div>
@@ -201,7 +205,7 @@ function notesPlaceable(artifact: ArtifactRow): boolean {
 }
 
 /** `live`: its session takes this person's messages; `takesNotes`: a file that takes new comments, on its link (`publishedSlug`) once published. */
-function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedSlug, publishedWithoutComments, sessionArtifacts, takesNotes }: { artifact: ArtifactRow; live: boolean; onSent: () => void; publishedFile?: PublishedFile; publishedSlug: string | null; publishedWithoutComments: boolean; sessionArtifacts?: readonly SessionFile[]; takesNotes: boolean }) {
+function ArtifactPreviewBody({ artifact, live, onSent, onSheetPage, publishedFile, publishedSlug, publishedWithoutComments, sessionArtifacts, takesNotes }: { artifact: ArtifactRow; live: boolean; onSent: () => void; onSheetPage: (shown: boolean) => void; publishedFile?: PublishedFile; publishedSlug: string | null; publishedWithoutComments: boolean; sessionArtifacts?: readonly SessionFile[]; takesNotes: boolean }) {
 	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	// A send that ends after this preview closed, or moved to another file, opens nothing.
@@ -265,7 +269,7 @@ function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedS
 		return withPageComments(<CloudArtifactFrame cacheGroup={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}`} cacheKey={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} key={`${artifact.rawUrl}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path, hostId: artifact.hostId }} source="host" title={nameOf(artifact.name)} url={artifact.rawUrl} />);
 	}
 	if (page && moreArtifacts && isSheetPath(artifact.path)) {
-		return withPageComments(<SheetFileView key={page} name={artifactTitle(artifact.name)} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} />);
+		return withPageComments(<SheetFileView key={page} name={artifactTitle(artifact.name)} onPage={onSheetPage} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} />);
 	}
 	if (page && slides) {
 		return withPageComments(<SlideDeckView key={page} name={artifactTitle(artifact.name)} owner={{ sessionId: artifact.sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly revision={artifact.updatedAt} sessionId={artifact.sessionId} toolbarHost={null} />);

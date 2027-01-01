@@ -26,8 +26,9 @@ export function loadSheetLibrary(): Promise<Library> {
 /** A workbook the engine calculates. Rows, columns and sheets count from 0 here, rows and columns from 1 in the engine. */
 export class SheetEngine {
 	readonly model: Model;
-	/** See-through fills: the engine keeps only solid colours, so each is kept by the one it was given for it. */
-	readonly clearFills = new Map<string, string>();
+	/** The colours asked for, by the solid one the engine was given for each: it keeps no others. */
+	readonly asked = new Map<string, string>();
+	private readonly given = new Map<string, string>();
 
 	/** Throws when the engine refuses a sheet, such as for its name. */
 	constructor({ Model: EngineModel }: Library, tabs: readonly SheetTab[]) {
@@ -36,7 +37,12 @@ export class SheetEngine {
 			this.model.pauseEvaluation();
 			for (let i = 1; i < tabs.length; i += 1) this.model.newSheet();
 			// Through names nobody uses: one sheet's own may be another's default until it is renamed.
-			tabs.forEach((_, i) => this.model.renameSheet(i, `~${i}`));
+			let spare = 0;
+			tabs.forEach((_, i) => {
+				while (tabs.some((tab) => tab.name === `~${spare}`)) spare += 1;
+				this.model.renameSheet(i, `~${spare}`);
+				spare += 1;
+			});
 			tabs.forEach((tab, i) => this.model.renameSheet(i, tab.name));
 			tabs.forEach((tab, i) => {
 				for (const [key, cell] of tab.cells) this.write(i, keyRow(key), keyColumn(key), cell, false);
@@ -93,8 +99,15 @@ export class SheetEngine {
 	private solid(css: string | undefined): string {
 		const color = parseColor(css);
 		if (!color || color.a === 0) return "";
-		const hex = hexOf(color);
-		if (color.a < 1) this.clearFills.set(hex, cssOf(color));
+		const own = cssOf(color);
+		const known = this.given.get(own);
+		if (known) return known;
+		let hex = hexOf(color);
+		// Colours that differ only in how see-through they are get solid ones a shade apart.
+		const shade = color.b < 128 ? 1 : -1;
+		while (this.asked.has(hex)) hex = `#${((Number.parseInt(hex.slice(1), 16) + shade) & 0xffffff).toString(16).padStart(6, "0")}`;
+		this.asked.set(hex, own);
+		this.given.set(own, hex);
 		return hex;
 	}
 

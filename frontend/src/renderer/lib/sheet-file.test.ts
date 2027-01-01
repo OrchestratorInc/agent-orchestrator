@@ -45,6 +45,12 @@ describe("sheet files", () => {
 		expect(saved).toBe(file.replace(">1200<", ">1300<").replace(">$1,200<", ">$1,300<"));
 	});
 
+	it("keeps a result's own spaces when its cell is changed with it", () => {
+		const before: SheetCell = { input: "=SUM(B2:B2)" };
+		const saved = applySheetChange(file, { ...edit(2, 1, before, { ...before, look: { bold: true } }), results: [{ tab: "Budget", cells: [{ row: 2, column: 1, text: "  x  " }] }] })!;
+		expect(readSheetTabs(saved)?.[0]?.results.get(cellKey(2, 1))).toBe("  x  ");
+	});
+
 	it("refuses a cell that is no longer as the person saw it", () => {
 		expect(applySheetChange(file, edit(1, 1, { input: "900", format: "$#,##0" }, { input: "1300" }))).toBeNull();
 		expect(applySheetChange(file, edit(9, 9, { input: "x" }, { input: "y" }))).toBeNull();
@@ -113,6 +119,7 @@ describe("sheet formulas", () => {
 	it("keeps copied cells apart through the clipboard", () => {
 		const rows = [["a\tb", "say \"hi\""], ["", "two\nlines"]];
 		expect(readTsv(writeTsv(rows))).toEqual(rows);
+		expect(readTsv(writeTsv([["keep"], [""]]))).toEqual([["keep"], [""]]);
 		expect(pasteRange({ top: 0, left: 0, bottom: 3, right: 1 }, 2, 1)).toEqual({ top: 0, left: 0, bottom: 3, right: 1 });
 	});
 });

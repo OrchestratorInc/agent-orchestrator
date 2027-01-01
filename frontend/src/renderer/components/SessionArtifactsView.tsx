@@ -717,8 +717,9 @@ function LocalSlideDeck(props: LocalArtifactPageProps) {
 /** Spreadsheets are part of the More Artifacts preview too. */
 function LocalSheet(props: LocalArtifactPageProps) {
 	const { artifact, page, readOnly, sessionId, toolbarHost } = props;
+	const onPage = useArtifactBar()?.setSheetPage;
 	if (!useMoreArtifacts()) return <LocalHtmlPage {...props} />;
-	return <SheetFileView name={artifactTitle(artifact.name)} owner={{ sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost} />;
+	return <SheetFileView name={artifactTitle(artifact.name)} onPage={onPage} owner={{ sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost} />;
 }
 
 /** Paths each tracked file was renamed from, so a path one file left is not taken for another's. */
@@ -884,7 +885,8 @@ export function SessionArtifactsView({
 	const [barBelow, setBarBelow] = useState<HTMLElement | null>(null);
 	const [barThreads, setBarThreads] = useState(false);
 	const [barSlides, setBarSlides] = useState(false);
-	const bar = useMemo(() => ({ start: barStart, end: barEnd, below: barBelow, setThreads: setBarThreads, setSlides: setBarSlides }), [barBelow, barEnd, barStart]);
+	const [barSheetPage, setBarSheetPage] = useState(false);
+	const bar = useMemo(() => ({ start: barStart, end: barEnd, below: barBelow, setThreads: setBarThreads, setSlides: setBarSlides, setSheetPage: setBarSheetPage }), [barBelow, barEnd, barStart]);
 	const [htmlSourcePath, setHtmlSourcePath] = useState<string | null>(initial.htmlSource ? initial.path : null);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
 	const [fullscreen, setFullscreen] = useState(Boolean(onClose));
@@ -1100,7 +1102,7 @@ export function SessionArtifactsView({
 	// Only while the deck is on screen as slides: its source, an earlier version, a deck too large to edit, or one whose slides can't be
 	// found shows as a plain page, with the usual zoom bar.
 	const showsSlides = moreArtifacts && !cloud && !remote && barSlides && Boolean(selected && isSlideDeckPath(selected.path));
-	const showsSheet = moreArtifacts && !cloud && !remote && Boolean(selected && isSheetPath(selected.path) && selected.size <= MAX_ARTIFACT_SOURCE_BYTES);
+	const showsSheet = moreArtifacts && !cloud && !remote && !barSheetPage && Boolean(selected && isSheetPath(selected.path) && selected.size <= MAX_ARTIFACT_SOURCE_BYTES);
 	const publishOff = moreArtifacts && Boolean(selected && isSlidesOrSheet(selected.path));
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => {
 		const hostLink = hostId ? findHostShareLink(hostShareLinks, hostId, session.id, artifact) : undefined;

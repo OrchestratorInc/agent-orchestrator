@@ -9,8 +9,8 @@ const DAY_MS = 86_400_000;
 
 const dayOf = (input: string) => {
 	const match = DATE.exec(input);
-	const day = match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / DAY_MS : Number.NaN;
-	return Number.isFinite(day) ? day : null;
+	const day = match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : Number.NaN;
+	return Number.isFinite(day) && new Date(day).toISOString().startsWith(input) ? day / DAY_MS : null;
 };
 
 /** The value `n` steps past the end of an even run of numbers or days, or null when the inputs are not one. */
@@ -32,8 +32,8 @@ function continueSeries(inputs: readonly string[], back: boolean): ((n: number) 
 const shifted = (cell: SheetCell | undefined, rows: number, columns: number): SheetCell | undefined =>
 	cell && isFormula(cell.input) ? { ...cell, input: shiftFormula(cell.input, rows, columns) } : cell;
 
-/** What dragging the fill handle writes: `to` is `from` grown on one side. */
-export function fillCells(tab: SheetTab, from: CellRange, to: CellRange): CellWrite[] {
+/** What dragging the fill handle writes: `to` is `from` grown on one side. With `copy`, no series goes on. */
+export function fillCells(tab: SheetTab, from: CellRange, to: CellRange, copy = false): CellWrite[] {
 	const writes: CellWrite[] = [];
 	const down = to.top < from.top || to.bottom > from.bottom;
 	const back = to.top < from.top || to.left < from.left;
@@ -44,7 +44,7 @@ export function fillCells(tab: SheetTab, from: CellRange, to: CellRange): CellWr
 	for (let lane = down ? from.left : from.top; lane <= (down ? from.right : from.bottom); lane += 1) {
 		const cellAt = (at: number) => tab.cells.get(down ? cellKey(at, lane) : cellKey(lane, at));
 		const inputs = Array.from({ length: size }, (_, i) => cellAt(back ? last - i : first + i)?.input ?? "");
-		const series = continueSeries(inputs, back);
+		const series = copy ? null : continueSeries(inputs, back);
 		for (let n = 1; n <= count; n += 1) {
 			const target = back ? first - n : last + n;
 			const source = back ? last - ((n - 1) % size) : first + ((n - 1) % size);
@@ -82,7 +82,11 @@ export function pasteClip(clip: SheetClip, to: CellRange): CellWrite[] {
 
 const quotedField = (text: string) => /[\t\n"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 
-export const writeTsv = (rows: readonly (readonly string[])[]) => rows.map((row) => row.map(quotedField).join("\t")).join("\n");
+export function writeTsv(rows: readonly (readonly string[])[]): string {
+	const text = rows.map((row) => row.map(quotedField).join("\t")).join("\n");
+	// A reader takes one line break at the end for the last row's own, not for a blank row.
+	return text.endsWith("\n") ? `${text}\n` : text;
+}
 
 /** Copied cells from another app: tabs between cells, lines between rows, a cell holding either in quotes. */
 export function readTsv(text: string): string[][] {

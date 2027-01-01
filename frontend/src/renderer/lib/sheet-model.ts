@@ -95,15 +95,15 @@ export class SheetModel {
 	private withColors(block: CellsBlock): CellsBlock {
 		const { colors, engine } = this;
 		if (!colors || !engine) return block;
-		const fillOf = (color: string | undefined) => color ? engine.clearFills.get(color.toLowerCase()) ?? color : undefined;
+		const askedFor = (color: string | undefined) => color ? engine.asked.get(color.toLowerCase()) ?? color : undefined;
 		const looks = block.styles.map(({ style }) => {
 			const color = typeof style.font.color === "string" ? style.font.color : engine.model.resolveColor(style.font.color);
 			const fill = typeof style.fill.color === "string" ? style.fill.color : engine.model.resolveColor(style.fill.color);
-			return { back: fillOf(fill), text: this.mix(fillOf(fill), color, colors).text };
+			return { back: askedFor(fill), text: this.mix(askedFor(fill), askedFor(color), colors).text };
 		});
 		return {
 			...block,
-			fills: block.fills.map((run) => run.color ? { ...run, color: this.mix(fillOf(run.color), undefined, colors).fill ?? "" } : run),
+			fills: block.fills.map((run) => run.color ? { ...run, color: this.mix(askedFor(run.color), undefined, colors).fill ?? "" } : run),
 			texts: block.texts.map((text) => {
 				const look = looks[block.style_indices[(text.row - block.row) * block.width + text.column - block.column]!]!;
 				// The grid turns a hex colour about on a dark theme; this one already suits it.

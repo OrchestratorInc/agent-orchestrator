@@ -77,7 +77,7 @@ function tidyLook(look: CellLook): CellLook | undefined {
 export function SheetWorkbook({ content, editor, edits, onHistory, readOnly, view }: {
 	content: string | null;
 	editor: ReturnType<typeof useSheetEditor>;
-	edits: Pick<ArtifactPageEdits, "change" | "discardUnsaved" | "registerHandover">;
+	edits: Pick<ArtifactPageEdits, "change" | "registerHandover">;
 	onHistory: (redo: boolean) => void;
 	readOnly: boolean;
 	view: SheetView;
@@ -99,8 +99,8 @@ export function SheetWorkbook({ content, editor, edits, onHistory, readOnly, vie
 	const byKey = useRef(false);
 	const pressed = useRef(false);
 	const afterMenu = useRef<(() => void) | null>(null);
-	const { model, move, step, tryLook, write } = editor;
-	const { change, discardUnsaved, registerHandover } = edits;
+	const { discardUnsaved, model, move, step, tryLook, write } = editor;
+	const { change, registerHandover } = edits;
 
 	const place = useSyncExternalStore(model.subscribe, model.getPlace);
 	const index = Math.min(place.index, view.tabs.length - 1);
@@ -454,7 +454,7 @@ export function SheetWorkbook({ content, editor, edits, onHistory, readOnly, vie
 		else if (letter === "u") toggle("underline");
 		else if (letter === "x" && shiftKey) toggle("strike");
 		else if (letter === "d") {
-			if (range.bottom > range.top) writeHere(fillCells(tab, { ...range, bottom: range.top }, range));
+			if (range.bottom > range.top) writeHere(fillCells(tab, { ...range, bottom: range.top }, range, true));
 		} else return false;
 		return true;
 	};
@@ -486,7 +486,9 @@ export function SheetWorkbook({ content, editor, edits, onHistory, readOnly, vie
 		if (text && !readOnly) openCell(text);
 	};
 
-	const swatches = useColorSwatches(content);
+	const named = useColorSwatches(content);
+	// A sheet cannot draw a colour that is the page's own variable.
+	const swatches = useMemo(() => named.map((swatch) => ({ ...swatch, value: swatch.color, token: undefined })), [named]);
 	const color = (name: "color" | "fill") => (
 		<ColorButton
 			clearable

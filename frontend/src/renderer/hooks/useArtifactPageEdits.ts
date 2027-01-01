@@ -63,7 +63,7 @@ export interface ArtifactPageChange {
 	rebase?: "reload" | "adopt";
 	onSaved?: () => void;
 	onRefused: () => void;
-	onFailed?: () => void;
+	onFailed?: (error?: unknown) => void;
 	/** A failure to save is not told again: this is one more try. */
 	quiet?: boolean;
 	/** What was typed, to copy from the message when it is refused or fails and its view will not keep it. */
@@ -276,7 +276,7 @@ export function useArtifactPageEdits({ path, rawUrl, revision, sessionId }: { pa
 			onSaved?.();
 		};
 		const failed = (error: unknown) => {
-			onFailed?.();
+			onFailed?.(error);
 			if (quiet) return;
 			if (!typed) throw error;
 			tellLost(t("artifacts.editText.failed"), error instanceof Error ? error.message : undefined, typed);

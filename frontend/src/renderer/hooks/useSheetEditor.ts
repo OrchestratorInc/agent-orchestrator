@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { loadSheetLibrary, openBook, type Book } from "../lib/sheet-engine";
 import { writeTsv, type CellWrite } from "../lib/sheet-fill";
@@ -94,10 +94,13 @@ function takeStep(book: Book, step: SheetStep): SheetChange["cells"] {
 	});
 }
 
-/** The text a change puts in cells, a line for each row: the grid goes back to the file when it is not saved. */
-function typedIn({ cells }: SheetChange): string {
+const applyAll = (source: string, changes: readonly SheetChange[]) =>
+	changes.reduce<string | null>((next, each) => next === null ? null : applySheetChange(next, each), source);
+
+/** The text the changes put in cells, a line for each row: the grid goes back to the file when they are refused. */
+function typedIn(changes: readonly SheetChange[]): string {
 	const rows = new Map<string, string[]>();
-	for (const { edits, tab } of cells) {
+	for (const { edits, tab } of changes.flatMap((each) => each.cells)) {
 		for (const { after, before, row } of edits) {
 			if (!after?.input || after.input === before?.input) continue;
 			const key = `${tab}\n${row}`;
@@ -117,8 +120,9 @@ export interface SheetView {
  * A spreadsheet file as a workbook to edit. A change shows at once and is then
  * written into the file on its own; whenever the file is not what is shown (the
  * agent wrote it, an undo, a change refused), the workbook is read from it again.
+ * A change that could not be written stays shown, and is written with the next one.
  */
-export function useSheetEditor({ change, content, tellLost }: Pick<ArtifactPageEdits, "change" | "content" | "tellLost">) {
+export function useSheetEditor({ change, content, discardUnsaved, keepUnsaved, stepHistory, tellLost }: Pick<ArtifactPageEdits, "change" | "content" | "discardUnsaved" | "keepUnsaved" | "stepHistory" | "tellLost">) {
 	const { t } = useTranslation();
 	const [library, setLibrary] = useState<Library | null>(null);
 	const [failed, setFailed] = useState(false);
@@ -131,6 +135,11 @@ export function useSheetEditor({ change, content, tellLost }: Pick<ArtifactPageE
 	// The source with the rows and columns the workbook shown has, without what the agent has written since.
 	const base = useRef<string | null>(null);
 	const waiting = useRef(0);
+	// The changes shown that could not be written, in order, and the message that says so.
+	const unsaved = useRef<SheetChange[]>([]);
+	const told = useRef(0);
+	const open = useRef(false);
+	const retry = useRef<() => void>(() => undefined);
 
 	useEffect(() => {
 		let current = true;
@@ -150,8 +159,69 @@ export function useSheetEditor({ change, content, tellLost }: Pick<ArtifactPageE
 		});
 	}, []);
 
+	/** Writes the change, after any that could not be written before; without one, tries those again. */
+	const save = useCallback((made?: SheetChange) => {
+		if (!library) return;
+		waiting.current += 1;
+		let saved: string | null = null;
+		let onShown = false;
+		const all = () => made ? [...unsaved.current, made] : unsaved.current;
+		const settle = (kept: boolean) => {
+			const changes = all();
+			synced.current = kept && onShown ? saved : null;
+			if (kept) base.current = onShown ? saved : base.current && applyAll(base.current, changes.map((each) => ({ ...each, results: [] })));
+			// What was changed after a step that was not made is placed as if it had been.
+			else if (changes.some((each) => each.step)) base.current = null;
+			if (unsaved.current.length) discardUnsaved();
+			unsaved.current = [];
+			useUiStore.getState().dismissGlobalToast(told.current);
+			waiting.current -= 1;
+			setSettled((count) => count + 1);
+		};
+		change({
+			rebase: "adopt",
+			shown: () => true,
+			apply: (source) => {
+				const changes = all();
+				onShown = source === synced.current;
+				// Rows, columns and sheets are changed by their place, which a newer file may have moved.
+				if (!onShown && (changes.some((each) => each.step) || base.current === null || !keepsPlaces(base.current, source, changes.flatMap((each) => each.cells)))) return saved = null;
+				const next = applyAll(source, onShown ? changes : changes.map((each) => ({ ...each, results: [] })));
+				return saved = next === null || onShown ? next : withResults(library, next);
+			},
+			quiet: true,
+			onSaved: () => settle(true),
+			onRefused: () => {
+				const typed = typedIn(all());
+				settle(false);
+				tellLost(t("artifacts.sheets.changed"), undefined, typed);
+			},
+			onFailed: (error?: unknown) => {
+				const body = error instanceof Error ? error.message : undefined;
+				if (!open.current) {
+					const typed = typedIn(all());
+					settle(false);
+					return tellLost(t("artifacts.editText.failed"), body, typed);
+				}
+				unsaved.current = all();
+				waiting.current -= 1;
+				keepUnsaved();
+				const ui = useUiStore.getState();
+				ui.dismissGlobalToast(told.current);
+				ui.showGlobalToast(t("artifacts.editText.failed"), body, { action: { label: t("files.retry"), run: () => retry.current() }, durationMs: 0, tone: "error" });
+				told.current = useUiStore.getState().globalToastSequence;
+			},
+		});
+	}, [change, discardUnsaved, keepUnsaved, library, t, tellLost]);
+
+	useLayoutEffect(() => {
+		retry.current = () => { if (unsaved.current.length && !waiting.current) save(); };
+	}, [save]);
+
 	useEffect(() => {
-		if (!library || content === null || waiting.current > 0 || content === synced.current) return;
+		if (!library || content === null || waiting.current > 0) return;
+		if (unsaved.current.length) return retry.current();
+		if (content === synced.current && book.current) return;
 		const next = openBook(library, content);
 		model.show(next?.engine ?? null);
 		book.current?.engine.free();
@@ -162,46 +232,16 @@ export function useSheetEditor({ change, content, tellLost }: Pick<ArtifactPageE
 		show();
 	}, [content, library, model, settled, show]);
 
-	useEffect(() => () => {
-		model.show(null);
-		book.current?.engine.free();
-		book.current = null;
-		synced.current = null;
-	}, [model]);
-
-	const save = useCallback((made: SheetChange) => {
-		if (!library) return;
-		waiting.current += 1;
-		let saved: string | null = null;
-		let onShown = false;
-		const typed = typedIn(made);
-		const settle = (kept: boolean) => {
-			synced.current = kept && onShown ? saved : null;
-			if (kept) base.current = onShown ? saved : base.current && applySheetChange(base.current, { cells: made.cells, results: [] });
-			// What was changed after a step that was not made is placed as if it had been.
-			else if (made.step) base.current = null;
-			waiting.current -= 1;
-			setSettled((count) => count + 1);
+	useEffect(() => {
+		open.current = true;
+		return () => {
+			open.current = false;
+			retry.current();
+			model.show(null);
+			book.current?.engine.free();
+			book.current = null;
 		};
-		change({
-			rebase: "adopt",
-			shown: () => true,
-			apply: (source) => {
-				onShown = source === synced.current;
-				// Rows, columns and sheets are changed by their place, which a newer file may have moved.
-				if (!onShown && (made.step || base.current === null || !keepsPlaces(base.current, source, made.cells))) return saved = null;
-				const next = applySheetChange(source, onShown ? made : { ...made, results: [] });
-				return saved = next === null || onShown ? next : withResults(library, next);
-			},
-			onSaved: () => settle(true),
-			onRefused: () => {
-				settle(false);
-				tellLost(t("artifacts.sheets.changed"), undefined, typed);
-			},
-			onFailed: () => settle(false),
-			typed,
-		});
-	}, [change, library, t, tellLost]);
+	}, [model]);
 
 	const commit = useCallback((make: (book: Book) => Omit<SheetChange, "results"> | null): boolean => {
 		const shown = book.current;
@@ -264,5 +304,13 @@ export function useSheetEditor({ change, content, tellLost }: Pick<ArtifactPageE
 		}
 	}, []);
 
-	return useMemo(() => ({ failed, model, move, step, tryLook, view, write }), [failed, model, move, step, tryLook, view, write]);
+	const history = useCallback((redo: boolean) => {
+		retry.current();
+		stepHistory(redo);
+	}, [stepHistory]);
+
+	/** The open cell has nothing of its own left to save; a change that could not be written still has. */
+	const discardOpen = useCallback(() => { if (!unsaved.current.length) discardUnsaved(); }, [discardUnsaved]);
+
+	return useMemo(() => ({ discardUnsaved: discardOpen, failed, history, model, move, step, tryLook, view, write }), [discardOpen, failed, history, model, move, step, tryLook, view, write]);
 }

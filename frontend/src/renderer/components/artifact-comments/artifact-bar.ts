@@ -9,6 +9,8 @@ export type ArtifactBar = {
 	setThreads: (shown: boolean) => void;
 	/** Set while a deck is shown as slides: the bar then holds the slide tools in place of zoom. */
 	setSlides?: (shown: boolean) => void;
+	/** Set while a spreadsheet file is shown as the page it is, not as a grid. */
+	setSheetPage?: (shown: boolean) => void;
 };
 
 export const ArtifactBarContext = createContext<ArtifactBar | null>(null);

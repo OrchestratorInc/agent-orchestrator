@@ -294,7 +294,7 @@ function cellSplices(source: string, table: TablePlace, edits: readonly CellEdit
 		const now = readCell(source, place);
 		if (!now || !sameCell(now.cell, before)) return null;
 		const input = after?.input ?? "";
-		const typed = now.cell.input === input ? undefined : writeInput(input, shown.get(key) ?? "");
+		const typed = now.cell.input === input && !(isFormula(input) && shown.has(key)) ? undefined : writeInput(input, shown.get(key) ?? "");
 		const tag = tagWith(source, place.tag, { ...typed?.attributes, "data-format": after?.format ?? null }, lookStyle(now.cell.look, after?.look, place.tag.name === "th"));
 		splices.push({ start: place.tag.start, end: place.tag.end, text: tag });
 		if (typed) {
@@ -302,14 +302,13 @@ function cellSplices(source: string, table: TablePlace, edits: readonly CellEdit
 			shown.delete(key);
 		}
 	}
-	const retagged = new Set(edits.map((edit) => cellKey(edit.row, edit.column)));
 	for (const [key, text] of shown) {
 		const place = table.rows[keyRow(key)]?.cells[keyColumn(key)];
 		if (!place) continue;
 		const now = readCell(source, place);
 		if (!now || !isFormula(now.cell.input)) continue;
 		const { attributes, html } = writeInput(now.cell.input, text);
-		if (!retagged.has(key)) splices.push({ start: place.tag.start, end: place.tag.end, text: tagWith(source, place.tag, attributes) });
+		splices.push({ start: place.tag.start, end: place.tag.end, text: tagWith(source, place.tag, attributes) });
 		splices.push({ start: place.tag.end, end: place.inner, text: html });
 	}
 	const cellsHtml = (row: number, from: number) => {

@@ -22,10 +22,19 @@ export function changeDecimals(format: string, by: 1 | -1): string | null {
 	const kind = formatKind(format);
 	if (kind === "date") return null;
 	const base = kind === "general" ? "0" : format;
-	const next = base.split(";").map((part) => {
-		const decimals = /\.(0+)/.exec(part);
-		if (decimals) return part.replace(decimals[0], by > 0 ? `${decimals[0]}0` : decimals[0].length > 2 ? decimals[0].slice(0, -1) : "");
-		const last = part.lastIndexOf("0");
+	// Quoted, escaped and bracketed text blanked out, at its own length.
+	const digits = base.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, (text) => " ".repeat(text.length));
+	let from = 0;
+	const next = digits.split(";").map((shown) => {
+		const part = base.slice(from, from + shown.length);
+		from += shown.length + 1;
+		const decimals = /\.0+/.exec(shown);
+		if (decimals) {
+			const end = decimals.index + decimals[0].length;
+			if (by > 0) return `${part.slice(0, end)}0${part.slice(end)}`;
+			return part.slice(0, decimals[0].length > 2 ? end - 1 : decimals.index) + part.slice(end);
+		}
+		const last = shown.lastIndexOf("0");
 		return by > 0 && last >= 0 ? `${part.slice(0, last + 1)}.0${part.slice(last + 1)}` : part;
 	}).join(";");
 	return next === base ? null : next;
