@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -164,12 +164,9 @@ function CodeFence({ code, language }: { code: string; language?: string }) {
 	return (
 		<div className="group/md-code relative my-3 [&>pre]:my-0!">
 			<pre className="markdown-code"><code><HighlightedCode code={code} language={canonicalLanguage(language)} /></code></pre>
-			<CopyButton
-				compact
-				className="absolute top-1.5 right-1.5 bg-background opacity-0 transition-opacity focus-visible:opacity-100 group-hover/md-code:opacity-100"
-				label={t("files.copyCode")}
-				text={code}
-			/>
+			<div className="absolute top-1.5 right-1.5 rounded-(--radius-control) bg-background opacity-0 transition-opacity focus-within:opacity-100 group-hover/md-code:opacity-100">
+				<CopyButton compact label={t("files.copyCode")} text={code} />
+			</div>
 		</div>
 	);
 }
@@ -218,7 +215,7 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 			code: ({ node: _node, className, children, ...props }) => {
 				const text = typeof children === "string" ? children : "";
 				if (className === "language-math") return <MathFormula tex={text} />;
-				return <code className={className} {...props}>{children}{COLOR.test(text) ? <span aria-hidden="true" className="ml-1 inline-block size-2 rounded-full border border-border" style={{ backgroundColor: text }} /> : null}</code>;
+				return <code className={className} {...props}>{children}{COLOR.test(text) ? <span aria-hidden="true" className="ml-1 inline-block size-2 rounded-full border border-border bg-(--swatch)" style={{ "--swatch": text } as CSSProperties} /> : null}</code>;
 			},
 			pre: ({ node, children, ...props }) => {
 				const fence = fenceOf(children);
