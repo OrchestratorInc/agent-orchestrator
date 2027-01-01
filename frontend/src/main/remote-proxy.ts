@@ -544,7 +544,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 
 	const answerUpstreamFailure = (res: ProxyResponse, error: Error, method: string | undefined, path: string, kind?: PreviewTarget["kind"]): void => {
 		warn(`upstream ${upstream.host} failed on ${method} ${safeLogPath(path, kind)} (${failureText(error)}); answering 502`);
-		if (res.headersSent) {
+		// Chromium reads a video on after a dropped connection, but gives up on an error answer.
+		if (res.headersSent || /^bytes=[1-9]/.test(res.req.headers.range ?? "")) {
 			// With an error, as in relayResponse.
 			res.destroy(error);
 			return;

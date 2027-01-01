@@ -27,7 +27,7 @@ import {
 	type CommentsSelectionRect,
 } from "../../../shared/artifact-comments";
 import { mediaPlayerState, mediaTime, rememberMediaPlayerState, rememberMediaTime } from "../../lib/media-playback";
-import { bufferedRanges, dropQueuedSeek, playbackUrl, releaseDetachedVideo, reloadVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
+import { bufferedRanges, dropQueuedSeek, holdSeek, playbackUrl, releaseDetachedVideo, reloadVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
 import { artifactCommentAnchorText } from "./anchor-label";
 import { Pressable } from "../ui/pressable";
 
@@ -317,7 +317,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		setTime(at);
 		if (positionKeyRef.current) rememberMediaTime(positionKeyRef.current, at);
 	};
-	const seek = (at: number) => {
+	const seek = (at: number, hold = false) => {
 		const video = videoRef.current;
 		if (!video) return;
 		// The label and fill go there at once; the frame follows when it has decoded.
@@ -328,7 +328,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 			return;
 		}
 		// A scrub sends a seek per pointer move; only the latest waits behind the one decoding.
-		if (Math.abs(seekTarget(video) - at) > 0.01) seekVideo(video, at);
+		if (hold) holdSeek(video, at);
+		else if (Math.max(Math.abs(seekTarget(video) - at), Math.abs(video.currentTime - at)) > 0.01) seekVideo(video, at);
 	};
 	const seekRef = useRef(seek);
 	seekRef.current = seek;
@@ -538,10 +539,10 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		else void rootRef.current?.requestFullscreen?.()?.catch(() => undefined);
 	};
 	// The app's VideoPlayer keys: space or K plays and pauses, ←/→ skip 5 s, , and . step a frame, Home/End and 0–9 jump, M mutes, F goes full screen.
-	const seekWithin = (to: number) => {
+	const seekWithin = (to: number, hold?: boolean) => {
 		const video = videoRef.current;
 		const end = duration > 0 ? duration : video?.duration;
-		seek(Math.max(0, end !== undefined && Number.isFinite(end) ? Math.min(end, to) : to));
+		seek(Math.max(0, end !== undefined && Number.isFinite(end) ? Math.min(end, to) : to), hold);
 	};
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
 		if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;

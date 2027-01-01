@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Check, LoaderCircle, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useMainViewVisible } from "../lib/main-view-visibility";
 import { cn } from "../lib/utils";
-import { bufferedRanges, FRAME_STEP_SECONDS, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
+import { bufferedRanges, FRAME_STEP_SECONDS, holdSeek, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
 import { Button } from "./ui/button";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "./ui/option-menu";
 import { Skeleton } from "./ui/skeleton";
@@ -254,13 +254,13 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		else video.pause();
 	}, []);
 
-	const seek = useCallback((to: number) => {
+	const seek = useCallback((to: number, hold = false) => {
 		const video = videoRef.current;
 		if (!video || !Number.isFinite(video.duration)) return;
 		const next = Math.min(Math.max(to, 0), video.duration);
 		// The person moved the playhead: show that frame, not the first.
 		setPosterDone(true);
-		seekVideo(video, next);
+		(hold ? holdSeek : seekVideo)(video, next);
 		setTime(next);
 		seekTrackRef.current?.style.setProperty("--slider-value", trackPercent(next, video.duration));
 	}, []);

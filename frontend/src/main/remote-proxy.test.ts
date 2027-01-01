@@ -879,6 +879,13 @@ describe("startRemoteProxy", () => {
 		expect(everything).not.toContain(token);
 	});
 
+	it("drops a read from the middle of a file when the host is gone, so a video player tries it again", async () => {
+		proxy = await startRemoteProxy({ label: "workbox", url: "http://127.0.0.1:1", password: "pw" });
+		const read = (range: string) => fetch(`${proxy!.base}/api/v1/clip.mp4`, { headers: { range } }).then((res) => res.status, () => "dropped");
+		expect(await read("bytes=0-")).toBe(502);
+		expect(await read("bytes=4096-")).toBe("dropped");
+	});
+
 	it("warns which upstream failed when it answers 502, naming no secret", async () => {
 		const { port } = await startUpstream(() => ({ status: 200, body: "{}" }));
 		await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));

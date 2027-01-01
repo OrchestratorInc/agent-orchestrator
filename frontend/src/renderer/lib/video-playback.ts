@@ -1,3 +1,5 @@
+import { baseUrlForHost, connectedHosts } from "./host-clients";
+
 /** One frame at 30 fps: what , and . step by when the file's frame rate is unknown. */
 export const FRAME_STEP_SECONDS = 1 / 30;
 
@@ -23,7 +25,7 @@ export function seekVideo(video: HTMLVideoElement, to: number): void {
 	}
 	const queued = queuedSeek.get(video);
 	if (queued) window.clearTimeout(queued.timer);
-	else video.addEventListener("seeked", onSeeked);
+	video.addEventListener("seeked", onSeeked);
 
 	// After scrubbing stops, a buffered frame needn't wait for a distant download.
 	const timer = window.setTimeout(() => {
@@ -35,6 +37,19 @@ export function seekVideo(video: HTMLVideoElement, to: number): void {
 		video.currentTime = to;
 	}, SCRUB_IDLE_MS);
 	queuedSeek.set(video, { target: to, timer });
+}
+
+/** Shows the playhead at `to` without loading its frame, until seekVideo does. */
+export function holdSeek(video: HTMLVideoElement, to: number): void {
+	dropQueuedSeek(video);
+	queuedSeek.set(video, { target: to, timer: 0 });
+}
+
+const HOST_ARTIFACT_ORIGIN = /^http:\/\/ao-preview-[0-9a-f]{32}\.localhost[:/]/;
+
+/** Whether a video is read from another computer, over a connection slower than this one's disk. */
+export function isDistantVideo(src: string): boolean {
+	return HOST_ARTIFACT_ORIGIN.test(src) || connectedHosts().some((host) => src.startsWith(`${baseUrlForHost(host)}/`));
 }
 
 /** Where a daemon answers an artifact video with the copy that plays best. */
