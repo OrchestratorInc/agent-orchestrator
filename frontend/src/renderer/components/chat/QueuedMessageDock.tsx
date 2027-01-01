@@ -258,7 +258,7 @@ function QueuedMessageRowContent({
 				) : null}
 				{text.trim() || attachments.length === 0 ? (
 					<p
-						className="queue-dock-row-text min-w-0 truncate text-xs leading-relaxed text-foreground"
+						className={cn("min-w-0 text-xs leading-relaxed text-foreground", annotations ? "line-clamp-2 whitespace-pre-wrap break-words" : "queue-dock-row-text truncate")}
 						title={tooltip}
 					>
 						{text}

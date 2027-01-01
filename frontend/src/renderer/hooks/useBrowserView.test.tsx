@@ -217,6 +217,7 @@ function setupBridge() {
 		onProfileManage: vi.fn(() => () => undefined),
 		onProfileSwitchConfirm: vi.fn(() => () => undefined),
 		onProfileSwitchFailed: vi.fn(() => () => undefined),
+		onAnnotationReleased: vi.fn(() => () => undefined),
 		onAnnotationSubmit: vi.fn(() => () => undefined),
 		onAnnotationCancel: vi.fn(() => () => undefined),
 		onAnnotationState: vi.fn((listener: AnnotationStateListener) => {
@@ -1292,6 +1293,24 @@ describe("useBrowserView", () => {
 		expect(result.current.closedTabs).toEqual([]);
 	});
 
+	it("keeps annotating when another page's batch is submitted, and names the shown batch with each action", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalled());
+		await act(() => result.current.setAnnotationMode(true));
+		expect(result.current.annotationMode).toBe(true);
+		const [submitted] = (bridge.onAnnotationSubmit as unknown as { mock: { calls: Array<[(payload: object) => void]> } }).mock.calls.at(-1)!;
+		act(() => submitted({ viewId: "42:sess-1", annotating: true }));
+		expect(result.current.annotationMode).toBe(true);
+
+		act(() => bridge.emitAnnotationState({ viewId: "42:sess-1", count: 2, screenshotCount: 0, hasDraft: false, tabId: "a1", pageKey: "https://a.example/" }));
+		await act(() => result.current.annotationAction!("submit"));
+		expect(bridge.annotationAction).toHaveBeenCalledWith({ viewId: "42:sess-1", action: "submit", tabId: "a1", pageKey: "https://a.example/" });
+
+		act(() => submitted({ viewId: "42:sess-1" }));
+		expect(result.current.annotationMode).toBe(false);
+	});
+
 	// Regression: unlike live tabs (kept alive in the main process and simply
 	// re-fetched), Recently Closed was built up purely from this hook's own
 	// state — so switching sessions and back lost the list for good, even
@@ -2147,6 +2166,41 @@ describe("useBrowserView", () => {
 				expect(lookup).toHaveBeenCalledTimes(2);
 				expect(browser.openTab).toHaveBeenCalledWith({ viewId: "42:ses-1", url: agentUrl });
 				expect(remoteLookup).not.toHaveBeenCalled();
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("asks again after 1, 2, then every 5 seconds while a cloud session's worker is reconnecting, and from 1 second the next time", async () => {
+			vi.useFakeTimers();
+			try {
+				const browser = setupBridge();
+				const lookup = vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValue("reconnecting");
+				const { unmount } = renderHook(() => useBrowserView({ sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false }));
+				await act(() => vi.advanceTimersByTimeAsync(0));
+				let asked = 1;
+				expect(lookup).toHaveBeenCalledTimes(asked);
+				for (const wait of [1_000, 2_000, 5_000, 5_000]) {
+					await act(() => vi.advanceTimersByTimeAsync(wait - 1));
+					expect(lookup).toHaveBeenCalledTimes(asked);
+					await act(() => vi.advanceTimersByTimeAsync(1));
+					expect(lookup).toHaveBeenCalledTimes(++asked);
+				}
+				lookup.mockResolvedValueOnce("");
+				await act(() => vi.advanceTimersByTimeAsync(5_000));
+				expect(lookup).toHaveBeenCalledTimes(++asked);
+				await act(() => vi.advanceTimersByTimeAsync(2_000));
+				expect(lookup).toHaveBeenCalledTimes(++asked);
+				await act(() => vi.advanceTimersByTimeAsync(999));
+				expect(lookup).toHaveBeenCalledTimes(asked);
+				await act(() => vi.advanceTimersByTimeAsync(1));
+				expect(lookup).toHaveBeenCalledTimes(++asked);
+				expect(browser.openTab).not.toHaveBeenCalled();
+				unmount();
+				lookup.mockResolvedValue(agentUrl);
+				await act(() => vi.advanceTimersByTimeAsync(30_000));
+				expect(lookup).toHaveBeenCalledTimes(asked);
+				expect(browser.openTab).not.toHaveBeenCalled();
 			} finally {
 				vi.useRealTimers();
 			}

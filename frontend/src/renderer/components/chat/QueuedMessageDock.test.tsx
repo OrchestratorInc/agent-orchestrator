@@ -585,3 +585,15 @@ it("keeps local names for files without sender labels in the same queued turn", 
 	expect(files).toHaveTextContent("local.txt");
 	expect(files).toHaveTextContent("launch.txt");
 });
+
+it("keeps a multiline annotation in the queue preview and full tooltip", () => {
+	const comment = "  Move  this\n\n    below";
+	const messages = queuedMessages([`<browser_annotations>\nBrowser feedback\nPage: Example\nAnnotation 1 (comment):\nComment (3 lines): ${comment}\n</browser_annotations>`]);
+	messages[0]!.message.origin = "automation";
+	messages[0]!.message.authoredByUser = true;
+	render(<QueuedMessageDock messages={messages} />);
+	const preview = screen.getByTestId("queued-message-queued-1").querySelector("p");
+	expect(preview?.textContent).toContain(comment);
+	expect(preview?.title).toContain(comment);
+	expect(preview).toHaveClass("whitespace-pre-wrap");
+});

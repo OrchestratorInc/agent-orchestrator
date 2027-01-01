@@ -145,7 +145,7 @@ export type BrowserIpcContext = {
     event: IpcMainEvent,
     annotationSession: BrowserAnnotationSession,
   ) => void;
-  discardAnnotationFromPage: (event: IpcMainEvent) => void;
+  discardAnnotationFromPage: (event: IpcMainEvent, input?: { pageUrl?: unknown }) => void;
 };
 
 export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
@@ -589,6 +589,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // by itself, unless it failed to load while the host was away (an error
     // page, without the viewer's script): that one loads again.
     if (url && options.isAgentBrowserUrl?.(url)) {
+      session.cloudAgentViewer = Boolean(options.agentDevTools?.handles(url));
       const agentTabs = [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
       if (input.show) {
         const entry = await openPersonAgentPage(session, url);
@@ -654,5 +655,6 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     (event, annotationSession: BrowserAnnotationSession) =>
       updateAnnotationState(event, annotationSession),
   );
-  on("browser:annotation:discard", (event) => discardAnnotationFromPage(event));
+  on("browser:annotation:discard", (event, input) =>
+    discardAnnotationFromPage(event, input as { pageUrl?: unknown } | undefined));
 }

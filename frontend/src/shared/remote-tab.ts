@@ -17,21 +17,30 @@ export type RemoteTabReport = {
 	/** The viewer streams as the panel's tab in front (main tells it which). */
 	shown: boolean;
 	url: string;
+	/** Full address when the displayed URL is shortened. */
+	annotationUrl?: string;
 	title: string;
 	/** The page's icon as an image data URL, "" when none (see iconDataURL). */
 	favicon: string;
 	loading: boolean;
 	back: boolean;
 	fwd: boolean;
+	/** The viewer answers the annotation overlay (annotate-preload's remote mode). */
+	annotate?: true;
 };
 
 const text = (value: unknown, max: number): string => (typeof value === "string" ? value.slice(0, max) : "");
 
 // Only web addresses reach the address bar from a report.
-const webURL = (value: unknown): string => {
+export const webURL = (value: unknown): string => {
 	const url = text(value, 8192);
 	return /^https?:\/\//i.test(url) ? url : "";
 };
+
+// An annotation belongs to one route, including the end of long hash routes.
+// Bound it by the same limit as the entire viewer report.
+export const annotationURL = (value: unknown): string =>
+	typeof value === "string" && value.length <= 512_000 && webURL(value) ? value : "";
 
 // The tab icon comes inline, as a base64 image data URL, and is shown as is.
 // AO never fetches an icon address a remote page names: the fetch would leave
@@ -66,12 +75,14 @@ export function parseRemoteTabReport(message: string): RemoteTabReport | null {
 		tabId,
 		tabs,
 		url: webURL(r.url),
+		...(annotationURL(r.url).length > 8192 ? { annotationUrl: annotationURL(r.url) } : {}),
 		title: text(r.title, 1024),
 		favicon: iconDataURL(r.favicon),
 		loading: r.loading === true,
 		back: r.back === true,
 		fwd: r.fwd === true,
 		shown: r.shown === true,
+		...(r.annotate === true ? { annotate: true as const } : {}),
 		...(follow ? { follow } : {}),
 		...(closed ? { closed } : {}),
 	};

@@ -782,7 +782,7 @@ function BrowserFeedbackBody({ annotations }: { annotations: ParsedBrowserAnnota
 					<li key={item.number} className="flex min-w-0 items-baseline gap-2">
 						<span className="shrink-0 text-xs tabular-nums text-muted-foreground">{item.number}</span>
 						<span className="min-w-0">
-							<span>{item.comment || t("chat.automation.visualChanges", { count: item.changes.length })}</span>
+							<span className="whitespace-pre-wrap break-words">{item.comment || t("chat.automation.visualChanges", { count: item.changes.length })}</span>
 							{item.target ? <span className="ml-1.5 text-xs text-muted-foreground">{item.target}</span> : null}
 							{item.text ? <span className="ml-1.5 text-xs text-muted-foreground">{item.text}</span> : null}
 						</span>

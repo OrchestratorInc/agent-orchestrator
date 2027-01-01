@@ -477,7 +477,9 @@ export function tabResult(
     ...(entry.audible ? { audible: true } : {}),
     ...(entry.blankPopup ? { blankPopup: true } : {}),
     ...(entry.favicon ? { favicon: entry.favicon } : {}),
-    ...(entry.agentTab !== undefined ? { remote: { tabId: entry.agentTab } } : {}),
+    ...(entry.agentTab !== undefined
+      ? { remote: { tabId: entry.agentTab, ...(entry.remote?.annotate ? { annotate: true } : {}) } }
+      : {}),
     untrustedExternalContent: true,
   };
 }

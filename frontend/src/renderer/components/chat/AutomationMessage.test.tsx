@@ -84,6 +84,12 @@ function draw(text: string, extra: Partial<ConversationMessage> = {}, queued = f
 }
 
 describe("reading AO's automation messages", () => {
+	it("preserves the comment's line breaks and indentation on the feedback card", () => {
+		const comment = "  Move  this\n\n    below";
+		const { container } = draw(`<browser_annotations>\nBrowser feedback\nPage: Example\nAnnotation 1 (comment):\nComment (3 lines): ${comment}\n</browser_annotations>`, { authoredByUser: true });
+		expect(container.querySelector("li .whitespace-pre-wrap")?.textContent).toBe(comment);
+	});
+
 	it("reads file feedback from the message the file view sends", () => {
 		const one = formatFileAnnotationMessage(
 			{ source: "Workspace", path: "backend/internal/sessionguard/guard.go", side: "new", line: 131, newLine: 131, lineText: "const slowLeaseHold = 5 * time.Second", scope: "committed", workspaceVersion: "f138c8", fileFingerprint: "1182ac" },

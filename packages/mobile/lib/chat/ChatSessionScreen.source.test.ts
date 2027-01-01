@@ -35,13 +35,13 @@ describe("active turn controls", () => {
 
 	it("docks queued messages above the composer with a per-message delete action", () => {
 		expect(screenSource).toContain("onCancelQueuedTurn={conversation.cancelQueuedTurn}");
-		expect(composerSource).toContain('accessibilityLabel={`Delete queued message: ${entry.message.text}`}');
+		expect(composerSource).toContain('accessibilityLabel={`Delete queued message: ${label}`}');
 	});
 
 	it("promotes the exact queued turn when the user steers its dock row", () => {
 		expect(apiSource).toContain('`/turns/${encodeURIComponent(turnId)}/steer`');
 		expect(screenSource).toContain("onPromoteQueuedTurn={conversation.promoteQueuedTurn}");
-		expect(composerSource).toContain('accessibilityLabel={`Steer queued message: ${entry.message.text}`}');
+		expect(composerSource).toContain('accessibilityLabel={`Steer queued message: ${label}`}');
 	});
 
 	it("offers a queued message's actions only where the host takes them", () => {

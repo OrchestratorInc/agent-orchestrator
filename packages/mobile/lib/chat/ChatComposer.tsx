@@ -78,6 +78,7 @@ import { contextMeterModel, quotaChipModel } from "./contextMeter";
 import { RequestCard } from "./RequestCard";
 import type { RequestDockModel } from "./requestDockModel";
 import { createRequestGate } from "./requestGate";
+import { BrowserFeedbackBody } from "./BrowserFeedbackBody";
 import { queuedConversationMessages } from "./timelineModel";
 import { userFacingError } from "../connectionError";
 import type { DashboardPR } from "../api";
@@ -1416,15 +1417,18 @@ function Composer({
 			{notice}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
+					const label = entry.browserFeedback ? `Browser feedback on ${entry.browserFeedback.pageTitle}` : entry.message.text;
 					const promoting = promotingQueuedTurnId === entry.turnId;
 					const cancelling = cancellingQueuedTurnId === entry.turnId;
 					const queueActionPending = Boolean(promotingQueuedTurnId || cancellingQueuedTurnId);
 					return <View key={entry.turnId} style={[styles.queueRow, index > 0 && styles.queueRowDivider]}>
 						<AppSymbol name={queued} size={iconSize.sm} color={t.textTertiary} />
-						<Text numberOfLines={1} style={styles.queueText}>{entry.message.text}</Text>
+						{entry.browserFeedback
+							? <BrowserFeedbackBody annotations={entry.browserFeedback} queued />
+							: <Text numberOfLines={1} style={styles.queueText}>{label}</Text>}
 						{canSteer && onPromoteQueuedTurn ? <Pressable
 							accessibilityRole="button"
-							accessibilityLabel={`Steer queued message: ${entry.message.text}`}
+							accessibilityLabel={`Steer queued message: ${label}`}
 							accessibilityState={{ busy: promoting, disabled: queueActionPending }}
 							disabled={queueActionPending}
 							android_ripple={iconFeedback.android_ripple}
@@ -1449,7 +1453,7 @@ function Composer({
 						</Pressable> : null}
 						{onCancelQueuedTurn ? <Pressable
 							accessibilityRole="button"
-							accessibilityLabel={`Delete queued message: ${entry.message.text}`}
+							accessibilityLabel={`Delete queued message: ${label}`}
 							accessibilityState={{ busy: cancelling, disabled: queueActionPending }}
 							disabled={queueActionPending}
 							android_ripple={iconFeedback.android_ripple}

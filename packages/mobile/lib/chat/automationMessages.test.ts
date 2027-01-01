@@ -16,6 +16,7 @@ import {
 	humanVisibleText,
 	inlineRuns,
 	latestWorkerUpdateKeys,
+	parseBrowserFeedback,
 	piggybackedUpdates,
 	pullRequestFeedbackOf,
 	pullRequestFeedbackSummary,
@@ -449,4 +450,22 @@ describe("a PR's updates as one line", () => {
 		expect(summary!.comments).toHaveLength(1);
 		expect(summary!.at).toBe("2026-10-20T12:40:00Z");
 	});
+});
+
+describe("parseBrowserFeedback", () => {
+	it.each([
+		['"Plans \\u003cbeta> \\"2026\\""', 'Plans <beta> "2026"'],
+		["Plans and pricing", "Plans and pricing"],
+		["2026", "2026"],
+		["Untitled page", "Untitled page"],
+	])("shows the page title of %s", (written, title) => {
+		const text = `<browser_annotations>\nBrowser feedback\nPage: ${written}\nURL: https://example.com/\nAnnotations: 0\n\n</browser_annotations>`;
+		expect(parseBrowserFeedback(text)?.pageTitle).toBe(title);
+	});
+});
+
+it("keeps the exact lines in a browser comment, including lines resembling metadata", () => {
+	const body = "   one  two\n\n\tAnnotation 2 (comment):\nTarget: text  ";
+	const text = `<browser_annotations>\nBrowser feedback\nPage: Example\nAnnotation 1 (comment):\nComment (4 lines): ${body}\nSelector: button\n</browser_annotations>`;
+	expect(parseBrowserFeedback(text)?.items).toMatchObject([{ comment: body, target: "" }]);
 });

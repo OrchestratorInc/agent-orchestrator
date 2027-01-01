@@ -5,6 +5,13 @@ import { REMOTE_TAB_REPORT, parseRemoteTabReport } from "./remote-tab";
 const PNG_ICON = "data:image/png;base64,iVBORw0KGgo=";
 
 describe("parseRemoteTabReport", () => {
+	it("retains a long route for annotation identity separately from the address bar", () => {
+		const url = "https://example.test/#" + "a".repeat(9000) + "/orders";
+		const report = parseRemoteTabReport(REMOTE_TAB_REPORT + JSON.stringify({ tabId: "R", url }));
+		expect(report?.url).toHaveLength(8192);
+		expect(report?.annotationUrl).toBe(url);
+	});
+
 	it("reads a viewer's report of the agent browser page", () => {
 		const report = parseRemoteTabReport(REMOTE_TAB_REPORT + JSON.stringify({
 			tabId: "R1", url: "https://a.example/x", title: "A", favicon: PNG_ICON, loading: true, back: true, fwd: false,
@@ -14,6 +21,12 @@ describe("parseRemoteTabReport", () => {
 			tabId: "R1", url: "https://a.example/x", title: "A", favicon: PNG_ICON, loading: true, back: true, fwd: false,
 			follow: "R2", closed: { next: "R0" }, shown: false, tabs: [{ id: "R1", title: "A", url: "https://a.example/x" }],
 		});
+	});
+
+	it("says the viewer answers the annotation overlay only when it says so exactly", () => {
+		const annotate = (value: unknown) => parseRemoteTabReport(REMOTE_TAB_REPORT + JSON.stringify({ tabId: "R1", annotate: value }))?.annotate;
+		expect(annotate(true)).toBe(true);
+		for (const value of [false, "true", 1, null, undefined]) expect(annotate(value)).toBeUndefined();
 	});
 
 	it("keeps each listed tab's title and address, capped and filtered as the tab's own", () => {

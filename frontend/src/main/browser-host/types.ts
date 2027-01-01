@@ -68,8 +68,9 @@ export type BrowserTabState = {
   muted?: boolean;
   audible?: boolean;
   // Set when the tab shows the agent's own browser: the agent browser tab it
-  // shows ("" until its viewer first reports).
-  remote?: { tabId: string };
+  // shows ("" until its viewer first reports), and whether its viewer lets a
+  // person annotate the agent's page.
+  remote?: { tabId: string; annotate?: boolean };
   preview?: boolean;
   // BrowserEntry.blankPopup: about:blank here is a page, not an empty tab.
   blankPopup?: boolean;
@@ -367,6 +368,20 @@ export type BrowserViewHostOptions = {
   // Whether a tab's URL is AO's own agent-browser viewer (a connected remote
   // host's): only those may report the remote page a tab shows.
   isAgentBrowserUrl?: (url: string) => boolean;
+  // DevTools for an agent tab's remote page, in a window of its own (the
+  // tab's own DevTools would inspect the viewer). open/toggle answer false
+  // for a tab that has none.
+  agentDevTools?: {
+    open: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
+    toggle: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
+    close: (viewerUrl: string, page: string | undefined) => boolean;
+    isOpen: (viewerUrl: string, page: string | undefined) => boolean;
+    /** Whether a tab with this viewer gets the page's DevTools window (never the viewer's own). */
+    handles: (viewerUrl: string) => boolean;
+    closeAll: () => void;
+    /** Called when a window closes or reopens after disconnect. Returns how to stop. */
+    onStateChange: (listener: () => void) => () => void;
+  };
   mainWindow: BrowserWindowLike;
   shellWebContents?: WebContents;
   emptyPageColor?: () => string;
@@ -560,9 +575,13 @@ export type BrowserEntry = {
   navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
   annotationEnabled: boolean;
+  // Counts the times annotating was turned on here.
+  annotationRun: number;
+  // The page (annotationPageKey) the overlay was last turned on for.
+  annotationPage?: string;
   annotationSessions: Map<
     string,
-    { session: BrowserAnnotationSession; token: string }
+    { session: BrowserAnnotationSession; token: string; deliveryId: string }
   >;
   annotationTheme?: BrowserAnnotationModeInput["theme"];
   // Whether the annotation composer may offer dictation (macOS only).
@@ -670,6 +689,8 @@ export type BrowserSessionEntry = {
   // Agent tabs are numbered apart (a1, a2, ...) and kept from agent-browser:
   // it numbers the tabs it knows t1, t2, ... and AO relies on those matching.
   agentTabNumber?: number;
+  // Whether its agent tabs show a cloud viewer; kept when that viewer goes stale.
+  cloudAgentViewer?: boolean;
   // A Cloud session: the person's new tabs open in the sandbox's browser.
   newTabsInCloud?: boolean;
   // New sandbox pages the person asked for that no viewer has listed yet.

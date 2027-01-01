@@ -5,6 +5,7 @@ import { agentAccountProviderFor } from "../../hooks/useAgentAccounts";
 import { useBrowserActivityReveal } from "../../hooks/useBrowserActivityReveal";
 import { useBrowserView } from "../../hooks/useBrowserView";
 import { CLOUD_ACCOUNT_SWITCH_HARNESSES } from "../../hooks/useCloudAgentAccounts";
+import { useCloudAnnotationTarget } from "../../hooks/useCloudAnnotationTarget";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import type { NeedsYouItem } from "../../hooks/useNeedsYou";
@@ -389,6 +390,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 		onBrowserLink(openBrowserLink);
 		return () => onBrowserLink(undefined);
 	}, [onBrowserLink, openBrowserLink]);
+	const cloudAnnotationTarget = useCloudAnnotationTarget(home.cloud?.orgId);
 	const personHoldId = browserView.agentBrowserActivity?.personControl?.holdId;
 	useEffect(() => {
 		onBrowserControl((current) => {
@@ -423,6 +425,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
 		sessionId: home.id,
 		hostId,
+		cloud: cloudAnnotationTarget,
 		sourcePreviewUrl: home.previewUrl,
 		navUrl: browserView.navState.url,
 	});

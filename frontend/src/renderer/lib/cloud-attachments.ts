@@ -115,11 +115,12 @@ export async function uploadCloudAttachment(
 	orgId: string,
 	sessionId: string,
 	file: { name: string; data: string } | { name: string; bytes: Uint8Array },
-	options: Omit<CloudAttachmentRequestOptions, "timeoutMs"> = {},
+	options: Omit<CloudAttachmentRequestOptions, "timeoutMs"> & { account?: string } = {},
 ): Promise<CloudAttachment> {
 	const bytes = "bytes" in file ? file.bytes : base64Bytes(file.data);
 	const response = await binaryRequest({
 		baseUrl,
+		account: options.account,
 		path: `${sessionPath(orgId, sessionId)}?name=${encodeURIComponent(file.name)}`,
 		method: "POST",
 		headers: { "Content-Type": "application/octet-stream", [SHA256_HEADER]: await sha256Hex(bytes) },

@@ -34,6 +34,8 @@ export type ClosedBrowserTab = {
 };
 
 const MAX_CLOSED_TABS = 5;
+// Between lookups while a cloud session's worker is reconnecting, normally back within seconds.
+const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000];
 
 // Mirrors the main process's isBlankBrowserEntry (browser-view-host.ts):
 // a freshly-opened tab reports its URL as the literal string "about:blank"
@@ -140,7 +142,7 @@ export type BrowserViewModel = {
 	agentBrowserActivity: ObservedBrowserAgentActivity | null;
 	destroy: () => void;
 	annotationMode: boolean;
-	annotationState?: Pick<BrowserAnnotationStatePayload, "count" | "screenshotCount" | "hasDraft">;
+	annotationState?: Omit<BrowserAnnotationStatePayload, "viewId">;
 	setAnnotationMode: (enabled: boolean) => Promise<void>;
 	annotationAction?: (action: BrowserAnnotationActionInput["action"]) => Promise<void>;
 };
@@ -387,7 +389,7 @@ export function useBrowserView({
 	const [viewInstanceId, setViewInstanceId] = useState<number | undefined>(undefined);
 	const [navState, setNavState] = useState<BrowserNavState>(EMPTY_NAV_STATE);
 	const [annotationMode, setAnnotationModeState] = useState(false);
-	const [annotationState, setAnnotationState] = useState({ count: 0, screenshotCount: 0, hasDraft: false });
+	const [annotationState, setAnnotationState] = useState<Omit<BrowserAnnotationStatePayload, "viewId">>({ count: 0, screenshotCount: 0, hasDraft: false });
 	const [tabsState, setTabsState] = useState<BrowserTabsState>(EMPTY_TABS_STATE);
 	// Display-only tab order (drag-to-reorder). Re-projected onto every incoming
 	// tabsState push below, since the main process's own tab order is not
@@ -1236,9 +1238,9 @@ export function useBrowserView({
 		async (action: BrowserAnnotationActionInput["action"]) => {
 			const id = viewIdRef.current;
 			if (!id || !hasNativeBrowser) return;
-			await window.ao!.browser.annotationAction({ viewId: id, action });
+			await window.ao!.browser.annotationAction({ viewId: id, action, tabId: annotationState.tabId, pageKey: annotationState.pageKey });
 		},
-		[hasNativeBrowser],
+		[annotationState.pageKey, annotationState.tabId, hasNativeBrowser],
 	);
 
 	const selectTab = useCallback(
@@ -1462,7 +1464,7 @@ export function useBrowserView({
 
 	useEffect(() => {
 		const handleDone = (payload: BrowserAnnotationSubmitPayload | BrowserAnnotationCancelPayload) => {
-			if (payload.viewId !== viewIdRef.current) return;
+			if (payload.viewId !== viewIdRef.current || ("annotating" in payload && payload.annotating)) return;
 			setAnnotationModeState(false);
 		};
 		const offSubmit = window.ao?.browser.onAnnotationSubmit(handleDone);
@@ -1480,6 +1482,9 @@ export function useBrowserView({
 				count: payload.count,
 				screenshotCount: payload.screenshotCount,
 				hasDraft: payload.hasDraft,
+				tabId: payload.tabId,
+				pageKey: payload.pageKey,
+				stale: payload.stale,
 			});
 		});
 		return () => offState?.();
@@ -1580,12 +1585,14 @@ export function useBrowserView({
 		let retry = 0;
 		// ponytail: polls every 15 s at most while nothing shows; main could
 		// instead say when the agent browser comes up.
-		const again = (attempt: number) => {
-			if (!cancelled) retry = window.setTimeout(() => ask(attempt + 1), Math.min(2_000 * 2 ** attempt, 15_000));
+		const later = (delay: number, next: () => void) => {
+			if (!cancelled) retry = window.setTimeout(next, delay);
 		};
-		const ask = (attempt: number) => {
+		const again = (attempt: number) => later(Math.min(2_000 * 2 ** attempt, 15_000), () => ask(attempt + 1));
+		const ask = (attempt: number, reconnects = 0) => {
 			void agentBrowserUrl().then(async (url) => {
 				if (cancelled || viewIdRef.current !== viewId) return;
+				if (url === "reconnecting") return later(RECONNECT_DELAYS_MS[Math.min(reconnects, RECONNECT_DELAYS_MS.length - 1)], () => ask(attempt, reconnects + 1));
 				if (!url) return again(attempt);
 				const state = await window.ao!.browser.openTab({ viewId, url });
 				if (viewIdRef.current === viewId) setTabsState(state);

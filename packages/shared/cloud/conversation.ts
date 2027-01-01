@@ -164,6 +164,13 @@ export function queuedSteerTurnID(event: CloudClientEvent): string | undefined {
 	const queuedTurnID = eventPayload(event).queuedTurnId;
 	return typeof queuedTurnID === "string" && queuedTurnID ? queuedTurnID : undefined;
 }
+// Cloud records browser feedback as a person's prompt. Only a complete
+// generated handoff gets the feedback card and the non-editable queue row.
+function browserFeedback(text: string | undefined): boolean {
+	return !!text && text.startsWith("<browser_annotations>\nBrowser feedback\n") &&
+		text.endsWith("\n</browser_annotations>") && /^(?:Annotation \d+ \((comment|adjustment)\):|Reference screenshots:)$/m.test(text);
+}
+
 /** Who a steer is from: the orchestrator's reads as its message did, anyone else's as the person's. */
 function steerOrigin(payload: ReturnType<typeof eventPayload>): {
 	origin: string;
@@ -762,6 +769,13 @@ export function cloudConversationSnapshot(
 			if (edited && typeof text === "string") {
 				const attachments = eventAttachments(event);
 				edited.text = text;
+				if (browserFeedback(text)) {
+					edited.origin = "automation";
+					edited.authoredByUser = true;
+				} else if (edited.authoredByUser) {
+					edited.origin = "human";
+					delete edited.authoredByUser;
+				}
 				delete edited.content;
 				// An edited thread send (an older app could edit one) is its new text,
 				// not the thread its card showed.
@@ -1339,6 +1353,7 @@ export function cloudConversationSnapshot(
 			// A person's message with quotes or file captures reads as they typed it,
 			// with the captures beside it; the agent got them inlined.
 			const content = automation ? undefined : eventContent(payload);
+			const feedback = !automation && !content && !payload.senderSessionId && browserFeedback(text);
 			const senderSessionId = typeof payload.senderSessionId === "string" && payload.senderSessionId ? payload.senderSessionId : undefined;
 			const senderProjectId = senderSessionId && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
 			const senderDisplayName = (automation || senderSessionId) && typeof payload.senderDisplayName === "string" ? payload.senderDisplayName : undefined;
@@ -1351,7 +1366,8 @@ export function cloudConversationSnapshot(
 				revision: 1,
 				turnId: turnID,
 				role: "user",
-				origin: automation ? "automation" : "human",
+				origin: automation || feedback ? "automation" : "human",
+				...(feedback ? { authoredByUser: true } : {}),
 				authorName: automation ? undefined : promptAuthorName(payload, viewerUserId),
 				// An empty typed text is not recorded, so a message with captures and
 				// no display text was only the captures, and one with neither only its files.
@@ -1412,7 +1428,9 @@ export function cloudConversationSnapshot(
 					queuedTurnId: queuedTurnID,
 					text: steerText,
 					...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
-					...steerOrigin(payload),
+					...(!payload.senderSessionId && payload.origin !== "automation" && browserFeedback(steerText)
+						? { origin: "automation", authoredByUser: true }
+						: steerOrigin(payload)),
 					authorName: promptAuthorName(payload, viewerUserId),
 					clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined,
 					// Deleted while the agent was taking it: it got the message anyway.
@@ -1500,7 +1518,7 @@ export function cloudConversationSnapshot(
 				event: "steer",
 				pending: true,
 				text: steerText,
-				origin: "human",
+				...(message?.authoredByUser ? { origin: "automation", authoredByUser: true } : { origin: "human" }),
 				clientMessageId: message?.clientMessageId ?? key,
 				...(message
 					? { queuedTurnId: queuedTurnID, authorName: message.authorName, cloudAttachments: message.cloudAttachments, mentions: message.mentions, asideId: message.asideId, content: message.content }

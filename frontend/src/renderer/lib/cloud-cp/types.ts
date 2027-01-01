@@ -741,9 +741,25 @@ export interface CloudCpCreateSessionRequest {
 	 * offering.features lists session.transcriptImport.
 	 */
 	transcriptImportId?: string;
+	/**
+	 * The creator's language, time zone and color scheme for the session's
+	 * cloud browser. Only sent when offering.features lists
+	 * session.browserPreferences (withBrowserPreferences); an older control
+	 * plane rejects the whole create.
+	 */
+	browserPreferences?: CloudCpBrowserPreferences;
 	/** Artifact files uploaded to artifact-imports/{id}; only when offering.features lists session.artifactImport. */
 	artifactImportId?: string;
 	repositories?: { url: string; commit: string }[];
+}
+
+/** Browser preferences for both create endpoints: optional fields; unknown language/timeZone keep defaults. */
+export interface CloudCpBrowserPreferences {
+	/** A BCP 47 language tag, such as "de-DE". */
+	language?: string;
+	/** An IANA time zone name, such as "Europe/Berlin". */
+	timeZone?: string;
+	colorScheme?: "light" | "dark";
 }
 
 export interface CloudCpSessionStartResponse {
