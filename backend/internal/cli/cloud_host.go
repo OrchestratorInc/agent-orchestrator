@@ -48,7 +48,7 @@ type cloudAccount struct {
 	root, token, orgID string
 	orgs               []cloudOrg
 	userID, desktopDir string
-	desktopSignedIn    bool // Also true when an explicit login takes precedence.
+	protectShares      bool
 }
 
 func (c *commandContext) onCloud() bool {

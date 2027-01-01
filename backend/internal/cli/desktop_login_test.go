@@ -36,7 +36,11 @@ func fakeDesktop(t *testing.T, roots ...string) *atomic.Pointer[desktopauth.Cred
 			}
 			c := desktopauth.Credential{}
 			if slices.Contains(roots, req.CloudURL) {
-				c = *current.Load()
+				session := current.Load()
+				if session == nil {
+					continue // Leave the request pending until the client times out.
+				}
+				c = *session
 			}
 			if json.NewEncoder(parent).Encode(c) != nil {
 				return
@@ -45,7 +49,7 @@ func fakeDesktop(t *testing.T, roots ...string) *atomic.Pointer[desktopauth.Cred
 	}()
 	t.Cleanup(func() { parent.Close(); child.Close(); <-done })
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if desktopauth.Lookup(t.Context(), dir, desktopauth.Request{CloudURL: roots[0]}).UserID != "" {
+		if c, err := desktopauth.Lookup(t.Context(), dir, desktopauth.Request{CloudURL: roots[0]}); err == nil && c.UserID != "" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -134,13 +138,14 @@ func TestDesktopSignOutDuringShare(t *testing.T) {
 
 func TestDesktopCannotReplaceAnotherAccountsShare(t *testing.T) {
 	for _, tc := range []struct {
-		name                   string
-		explicit, duringUpload bool
+		name                                 string
+		explicit, duringUpload, unresponsive bool
 	}{
 		{name: "already recorded"},
 		{name: "recorded during upload", duringUpload: true},
 		{name: "explicit login during upload", explicit: true, duringUpload: true},
 		{name: "different explicit login", explicit: true},
+		{name: "desktop lookup timed out", explicit: true, unresponsive: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var f *cloudFake
@@ -148,7 +153,12 @@ func TestDesktopCannotReplaceAnotherAccountsShare(t *testing.T) {
 				f = newCloudFake(t)
 				t.Setenv("AO_SESSION_ID", "w1")
 				t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", f.url)
-				fakeDesktop(t, f.url).Store(&desktopauth.Credential{UserID: "user_2"})
+				desktop := fakeDesktop(t, f.url)
+				if tc.unresponsive {
+					desktop.Store(nil)
+				} else {
+					desktop.Store(&desktopauth.Credential{UserID: "user_2"})
+				}
 			} else {
 				f, _ = desktopOnlyCloud(t)
 			}
@@ -336,8 +346,8 @@ func TestDesktopCloudURL(t *testing.T) {
 	roots := slices.Concat(allowed, refused)
 	fakeDesktop(t, roots...)
 	for _, root := range roots {
-		c := desktopauth.Lookup(t.Context(), cfg.dataDir, desktopauth.Request{CloudURL: root, UserID: "user_1"})
-		if (c.AccessToken != "") != slices.Contains(allowed, root) {
+		c, err := desktopauth.Lookup(t.Context(), cfg.dataDir, desktopauth.Request{CloudURL: root, UserID: "user_1"})
+		if err != nil || (c.AccessToken != "") != slices.Contains(allowed, root) {
 			t.Errorf("unexpected desktop credential decision for %s", root)
 		}
 	}

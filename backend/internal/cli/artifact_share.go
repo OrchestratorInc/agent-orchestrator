@@ -136,7 +136,7 @@ func (g shareGrants) names() []string {
 }
 
 type shareScope struct {
-	desktopSignedIn bool
+	protectShares   bool
 	previousShareID string
 	session         string
 	recordSession   string
@@ -182,7 +182,7 @@ func (c *commandContext) shareScope(ctx context.Context, args []string, withPath
 	if err != nil {
 		return shareScope{}, "", err
 	}
-	scope := shareScope{session: session, recordSession: session, baseURL: account.root, cloud: c.onCloud(), desktopSignedIn: account.desktopSignedIn}
+	scope := shareScope{session: session, recordSession: session, baseURL: account.root, cloud: c.onCloud(), protectShares: account.protectShares}
 	if scope.cloud {
 		scope.recordSession = "cloud:" + account.orgID + "/" + session
 	}
@@ -398,7 +398,7 @@ func (c *commandContext) privateShare(ctx context.Context, file string, scope sh
 	}
 	link, live := activeShare(list, shareID)
 	if !live {
-		if scope.desktopSignedIn && !slices.ContainsFunc(list.Shares, func(s cloudShareLink) bool { return s.ID == shareID }) {
+		if scope.protectShares && !slices.ContainsFunc(list.Shares, func(s cloudShareLink) bool { return s.ID == shareID }) {
 			return "", exitError{code: exitRefused, err: fmt.Errorf("%s already has a link outside the selected account. Sign in as the account that published it", file)}
 		}
 		return "", nil
@@ -427,7 +427,7 @@ func (c *commandContext) lockPublication(ctx context.Context, scope shareScope, 
 		return nil, err
 	}
 	lock, err := datadirlock.AcquireNamed(ctx, cfg.DataDir, "cli-share.lock", 30*time.Second)
-	if errors.Is(err, datadirlock.ErrUnsupported) && !scope.desktopSignedIn {
+	if errors.Is(err, datadirlock.ErrUnsupported) && !scope.protectShares {
 		return func() {}, nil
 	}
 	if err != nil {
@@ -562,7 +562,7 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 	defer func() {
 		if !finalized {
 			err := c.cloudCall(context.WithoutCancel(ctx), http.MethodPost, "/me/artifact-shares/uploads/abort", map[string]string{"uploadToken": upload.UploadToken}, "", nil)
-			if err != nil && scope.desktopSignedIn && c.deps.Err != nil {
+			if err != nil && scope.protectShares && c.deps.Err != nil {
 				_, _ = fmt.Fprintln(c.deps.Err, "Could not confirm cleanup of the unfinished upload in Cloud.")
 			}
 		}

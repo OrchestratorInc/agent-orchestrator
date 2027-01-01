@@ -75,7 +75,7 @@ func TestStaleSocket(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if c := Lookup(ctx, dir, Request{CloudURL: "https://cloud.example.com"}); c != (Credential{}) || ctx.Err() != nil {
+	if c, err := Lookup(ctx, dir, Request{CloudURL: "https://cloud.example.com"}); err != nil || c != (Credential{}) || ctx.Err() != nil {
 		t.Fatal("stale socket did not fail fast")
 	}
 	restarted, err := listen(dir)

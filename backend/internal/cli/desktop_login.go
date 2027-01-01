@@ -42,7 +42,10 @@ func (c *commandContext) localCloudAccount(ctx context.Context) (*cloudAccount, 
 		ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()
 	}
-	desktop := desktopauth.Lookup(ctx, cfg.DataDir, desktopauth.Request{CloudURL: root, IdentityOnly: true})
+	desktop, lookupErr := desktopauth.Lookup(ctx, cfg.DataDir, desktopauth.Request{CloudURL: root, IdentityOnly: true})
+	if account != nil {
+		account.protectShares = lookupErr != nil || desktop.UserID != ""
+	}
 	if desktop.UserID == "" {
 		return account, login, err
 	}
@@ -56,10 +59,9 @@ func (c *commandContext) localCloudAccount(ctx context.Context) (*cloudAccount, 
 		}
 	}
 	if account != nil {
-		account.desktopSignedIn = true
 		return account, login, nil
 	}
-	return &cloudAccount{root: root, userID: desktop.UserID, desktopDir: cfg.DataDir, desktopSignedIn: true}, nil, nil
+	return &cloudAccount{root: root, userID: desktop.UserID, desktopDir: cfg.DataDir, protectShares: true}, nil, nil
 }
 
 // Pin the identity, never the desktop bearer. A sign-out or switch stops even
@@ -68,11 +70,11 @@ func (a *cloudAccount) authorize(ctx context.Context, client *http.Client) (stri
 	if a.desktopDir == "" {
 		return a.token, nil
 	}
-	credential := desktopauth.Lookup(ctx, a.desktopDir, desktopauth.Request{CloudURL: a.root, UserID: a.userID})
+	credential, lookupErr := desktopauth.Lookup(ctx, a.desktopDir, desktopauth.Request{CloudURL: a.root, UserID: a.userID})
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if credential.AccessToken == "" {
+	if lookupErr != nil || credential.AccessToken == "" {
 		return "", hintedError{errors.New("the desktop sign-in changed or is unavailable"), "check the desktop account or run `ao login`"}
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

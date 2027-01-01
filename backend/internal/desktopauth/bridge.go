@@ -52,29 +52,43 @@ func (r Request) filter(c Credential) Credential {
 	return c
 }
 
-// Lookup treats an absent, untrusted or unresponsive desktop as signed out.
-func Lookup(ctx context.Context, dir string, request Request) Credential {
+// Lookup returns an empty credential for an absent or signed-out desktop.
+// A timeout or interrupted exchange leaves the desktop account unknown.
+func Lookup(ctx context.Context, dir string, request Request) (Credential, error) {
 	if !request.validTarget() {
-		return Credential{}
+		return Credential{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	conn, err := dial(ctx, dir)
 	if err != nil {
-		return Credential{}
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return Credential{}, err
+		}
+		return Credential{}, nil
 	}
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
+	if !sameUser(conn, true) {
+		return Credential{}, errors.New("cannot verify the desktop user")
+	}
 	deadline, _ := ctx.Deadline()
-	if !sameUser(conn, true) || conn.SetDeadline(deadline) != nil || json.NewEncoder(conn).Encode(request) != nil {
-		return Credential{}
+	if err := conn.SetDeadline(deadline); err != nil {
+		return Credential{}, err
+	}
+	if err := json.NewEncoder(conn).Encode(request); err != nil {
+		return Credential{}, err
 	}
 	var c Credential
-	if json.NewDecoder(io.LimitReader(conn, 64<<10)).Decode(&c) != nil || ctx.Err() != nil {
-		return Credential{}
+	if err := json.NewDecoder(io.LimitReader(conn, 64<<10)).Decode(&c); err != nil {
+		return Credential{}, err
 	}
-	return request.filter(c)
+	if err := ctx.Err(); err != nil {
+		return Credential{}, err
+	}
+	return request.filter(c), nil
 }
 
 // Serve runs as a child of Electron. One request at a time keeps each reply

@@ -155,8 +155,9 @@ ao artifact share proof/index.html
 The links belong to the [active Cloud account](hosts.md#which-account-to-use).
 A local session can use the signed-in desktop or an explicit `ao login`.
 A local agent using `AO_TOKEN` needs the CLI sign-in.
-If the desktop account cannot see an existing link, ask the user to switch
-to the account that published it before updating the file.
+If `share` says a link is outside the selected account, ask the user to
+sign in as the account that published it. This check also applies when the
+desktop takes too long to reply and the command uses `ao login`.
 The links appear in the desktop app's Share menu and in `ao session get`.
 For a Cloud session, list them with `ao artifact shares <session> --host cloud`.
 If neither sign-in is available, ask the user to sign in. In an Orchestrator Cloud session they need no login: the links belong
