@@ -1649,6 +1649,7 @@ WHERE id = sqlc.arg(id)
 SELECT conversation_turns.id,
        conversation_messages.text,
        conversation_messages.client_message_id,
+       conversation_messages.revision,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
@@ -2842,8 +2843,9 @@ WHERE conversation_id = sqlc.arg(conversation_id)
   AND batch_delivery_kind != '';
 
 -- The batched turns a page needs: every member of a batch with a message in
--- [from_sequence, before_sequence), so a drain can still find its siblings'
--- human message. Bounded by the page rather than by the whole history.
+-- [from_sequence, before_sequence), its leading one included, so a drain can
+-- still find its siblings' human message. Bounded by the page rather than by
+-- the whole history.
 -- name: ListConversationBatchedTurnsInRange :many
 SELECT member.id, member.promoted_to_turn_id, member.batch_delivery_kind, member.batch_delivery_steer_id
 FROM conversation_turns AS member
@@ -2860,6 +2862,14 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.batched_input = 1
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
+      UNION
+      SELECT message.turn_id
+      FROM conversation_messages AS message
+      WHERE message.conversation_id = sqlc.arg(conversation_id)
+        AND message.sequence >= sqlc.arg(from_sequence)
+        AND message.sequence < sqlc.arg(before_sequence)
+        AND message.role = 'user'
+        AND message.turn_id IS NOT NULL
   );
 
 -- name: BumpConversationConfigOptionsRevision :exec
@@ -2936,7 +2946,10 @@ WHERE turn_id = sqlc.arg(turn_id)
   AND json_extract(detail_json, '$.event') = 'steer'
   AND (json_extract(detail_json, '$.authoredByUser') = 1
        OR (json_extract(detail_json, '$.origin') = 'human'
-           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(detail_json, '$.content') AS block
+    WHERE json_extract(block.value, '$.excerpt.reference.id') LIKE 'bot-reaction:%');
 
 -- Where the user's own latest message joined a turn while it ran; 0 when none did.
 -- name: SelectTurnLastUserSteerSequence :one
@@ -2946,7 +2959,10 @@ WHERE turn_id = sqlc.arg(turn_id)
   AND json_extract(detail_json, '$.event') = 'steer'
   AND (json_extract(detail_json, '$.authoredByUser') = 1
        OR (json_extract(detail_json, '$.origin') = 'human'
-           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(detail_json, '$.content') AS block
+    WHERE json_extract(block.value, '$.excerpt.reference.id') LIKE 'bot-reaction:%');
 
 -- A turn's tool calls, leaving out work it put in the background.
 -- name: SelectTurnToolTimes :many

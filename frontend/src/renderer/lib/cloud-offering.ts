@@ -66,6 +66,8 @@ export const SETUP_SNAPSHOTS_FEATURE = "setup-snapshots";
 export const KEEP_AWAKE_FEATURE = "keep-awake";
 /** The control plane keeps write-only secrets for Cloud sessions (AO_CLOUD_SECRETS). */
 export const SECRETS_FEATURE = "secrets";
+/** Offering feature of a control plane where people connect Slack and give their Cloud orchestrators Slack bots. */
+export const SLACK_FEATURE = "slack";
 export const COMMAND_RUNS_FEATURE = "session.commandRuns";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
