@@ -719,7 +719,7 @@ func TestTinyASRInstallsAndTranscribes(t *testing.T) {
 		if event.Type == "end" {
 			session.Close(true)
 			t.Log(event.Text)
-			if !strings.Contains(event.Text, "what you can do for your country") {
+			if !strings.Contains(event.Text, "my fellow Americans") || !strings.Contains(event.Text, "what you can do for your country") {
 				t.Fatalf("unexpected transcript %q", event.Text)
 			}
 			return
