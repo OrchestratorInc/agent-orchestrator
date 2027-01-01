@@ -717,8 +717,8 @@ function Composer({
 		restoredDiscard.current = discardedSend.id;
 		if (latestText.current || latestQuotes.current.length) return;
 		pickedReferences.current = sentReferences.current;
-		latestText.current = discardedSend.text;
 		restoredText.current = discardedSend.text;
+		latestText.current = discardedSend.text;
 		setText(discardedSend.text);
 	}, [discardedSend]);
 

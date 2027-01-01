@@ -45,10 +45,10 @@ describe("active turn controls", () => {
 	});
 
 	it("offers a queued message's actions only where the host takes them", () => {
-		expect(composerSource).toContain("{canSteer && onPromoteQueuedTurn ? <Pressable");
-		expect(composerSource).toContain("{onCancelQueuedTurn ? <Pressable");
-		expect(cloudScreenSource).toContain("onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}");
-		expect(cloudScreenSource).toContain("onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}");
+		expect(composerSource).toContain("{directs && canSteer && onPromoteQueuedTurn ? <Pressable");
+		expect(composerSource).toContain("{directs && onCancelQueuedTurn ? <Pressable");
+		expect(cloudScreenSource).toContain("onPromoteQueuedTurn={besideComposer.steer ? promoteQueuedTurn : undefined}");
+		expect(cloudScreenSource).toContain("onCancelQueuedTurn={besideComposer.delete ? cancelQueuedTurn : undefined}");
 	});
 
 	it("keeps the queued row compact without a second labeled steer pill", () => {
