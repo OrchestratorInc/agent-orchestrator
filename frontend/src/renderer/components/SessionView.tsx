@@ -884,6 +884,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	const hostRefused = remoteCode === "BAD_PASSWORD" || remoteCode === "HOST_API_INCOMPATIBLE";
 	const session = hostId ? (!hostRefused && remoteSessionQuery.data?.workspaceId === (projectId ?? remoteSessionQuery.data?.workspaceId) ? remoteSessionQuery.data : undefined)
 		: ambiguousRoute ? undefined : listedSession ?? directCloudSession ?? scopedFallback;
+	// Found by itself before its project is listed, an orchestrator may yet move to its V2 page.
+	const pageUndecided = Boolean(session && !hostId && !listedSession && isOrchestratorSession(session)
+		&& (workspaceQuery.isLoading || (session.cloud && Object.values(workspaceQuery.cloudSources).includes("pending"))));
 	useReportSessionRead(session, hostId);
 	// The Files review offers only what the session's kind of project has.
 	const remoteSessionProject = useRemoteSessionProject(sessionId, hostId);
@@ -3929,7 +3932,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		});
 	}, [uiSessionId]);
 	useEffect(() => {
-		if (!workspaceFileOpenRequest || !session || workspaceFileOpenRequest === heldFileRequest) return;
+		if (!workspaceFileOpenRequest || !session || pageUndecided || workspaceFileOpenRequest === heldFileRequest) return;
 		if (sessionUiKey(workspaceFileOpenRequest.sessionId, workspaceFileOpenRequest.hostId) !== uiSessionId) return;
 		const { line, nonce, path, source } = workspaceFileOpenRequest;
 		if (source === "artifact") {
@@ -3947,6 +3950,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		handleOpenFile,
 		heldFileRequest,
 		openCenterFile,
+		pageUndecided,
 		prepareFilesInspector,
 		session,
 		uiSessionId,
