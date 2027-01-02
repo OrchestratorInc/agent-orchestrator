@@ -5938,7 +5938,11 @@ func TestServiceLiveReconnectSkipsSettledHistoryBarrier(t *testing.T) {
 	provider := &liveReconnectedConversation{nativeHistoryConversation: native}
 	var prepareCalls atomic.Int32
 	svc := chatsvc.New(chatsvc.Options{
-		Store: st, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver: fakeDriver{
+		Store: st, Sessions: st,
+		Reader: chatsvc.SnapshotReaderFunc(func(context.Context, string) (chatsvc.ConversationRows, error) {
+			return chatsvc.ConversationRows{}, errors.New("live reconnect must not load transcript history")
+		}),
+		Drivers: fakeRegistry{driver: fakeDriver{
 			conv:  provider,
 			probe: func() error { return ports.ErrChatDriverUnavailable },
 		}},

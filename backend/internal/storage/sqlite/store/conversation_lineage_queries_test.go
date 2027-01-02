@@ -255,6 +255,9 @@ func TestLineageTurnQueriesAreBoundByConversation(t *testing.T) {
 
 				// Plan: the lineage lookups seek the turn's own rows.
 				plan := probe.plan(t)
+				if name == "ListVisibleRunningTurnsForConversation" && !strings.Contains(plan, "idx_conversation_turns_active_state (state=? AND conversation_id=?)") {
+					t.Fatalf("live reconnect does not seek running turns:\n%s", plan)
+				}
 				for _, table := range []string{"lineage_message", "lineage_activity"} {
 					found := false
 					for _, line := range strings.Split(plan, "\n") {
@@ -325,7 +328,7 @@ func TestConversationPageLookupsDoNotReadTheWholeHistory(t *testing.T) {
 	q := gen.New(probe)
 
 	if _, err := q.SelectOpenConversationQuestions(ctx, gen.SelectOpenConversationQuestionsParams{
-		ConversationID: conversationID, BeforeSequence: 1 << 40,
+		ConversationID: conversationID, BeforeSequence: 1 << 40, QuestionLimit: 10,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -410,5 +413,55 @@ func TestLegacyUsageSourceListingReadsOnlyTheOpenAttributionIndex(t *testing.T) 
 		if !strings.Contains(plan, "idx_model_usage_events_open_attribution") || strings.Contains(plan, "idx_model_usage_events_usage_source") {
 			t.Errorf("%s: the listing does not use the open-attribution index alone:\n%s", stage, plan)
 		}
+	}
+}
+
+func TestLiveReconnectPreservesProviderBoundaryAndAllOpenQuestions(t *testing.T) {
+	ctx := t.Context()
+	s, session, conversation := seededChatConversation(t)
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "old", "old")
+	if err := s.BindTurnToProvider(ctx, "turn-old", "old-provider", testNow); err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := s.ConversationForSession(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundary := domain.ConversationBranch{
+		ID: "next", ConversationID: conversation.ID, SessionID: session.ID,
+		ProviderConversationID: "thread-next", ParentBranchID: conversation.ActiveBranchID,
+		ForkAfterSequence: conversation.LatestSequence, ProviderScopeID: "next",
+	}
+	if err := s.CreateConversationBranch(ctx, boundary, testNow); err != nil {
+		t.Fatal(err)
+	}
+	activateTestBranch(t, s, session, conversation, boundary.ID, boundary.ProviderConversationID, "generation-next")
+	if has, err := s.HasConversationBranchTurn(ctx, conversation.ID, boundary.ID); err != nil || has {
+		t.Fatalf("a parent's turn must not count on an empty branch: has=%v err=%v", has, err)
+	}
+	appendBranchPrompt(t, s, session, conversation, "generation-next", "new", "new")
+	if err := s.BindTurnToProvider(ctx, "turn-new", "new-provider", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := s.HasConversationBranchTurn(ctx, conversation.ID, boundary.ID); err != nil || !has {
+		t.Fatalf("branch lost its first turn: has=%v err=%v", has, err)
+	}
+	for i := range 11 {
+		id := fmt.Sprintf("ao-ask-%d", i)
+		if err := s.UpsertActivity(ctx, conversation.ID, "new-provider", domain.ConversationActivity{
+			ID: id, Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, RequestID: id,
+		}, testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turns, questions, err := s.LoadLiveReconnectState(ctx, conversation.ID, boundary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 2 || turns[0].ID != "turn-old" || turns[0].ProviderTurnID != "" || turns[1].ProviderTurnID != "new-provider" {
+		t.Fatalf("reconnect must only restore ownership for the active provider: %+v", turns)
+	}
+	if len(questions) != 11 {
+		t.Fatalf("reconnect restored %d questions, want all 11", len(questions))
 	}
 }

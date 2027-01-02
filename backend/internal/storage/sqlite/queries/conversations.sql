@@ -593,6 +593,16 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
 ORDER BY conversation_messages.sequence, conversation_turns.id
 LIMIT 1;
 
+-- The active branch has no sequence ceiling. Match SelectConversationTurns:
+-- a rolled-back turn still establishes history, a promoted turn does not.
+-- name: HasConversationBranchTurn :one
+SELECT EXISTS (
+    SELECT 1 FROM conversation_turns INDEXED BY idx_conversation_turns_branch
+    WHERE branch_id = sqlc.arg(branch_id)
+      AND conversation_id = sqlc.arg(conversation_id)
+      AND promoted_to_turn_id IS NULL
+);
+
 -- name: ActivateConversationBranch :execrows
 UPDATE conversations
 SET active_branch_id = ?, updated_at = ?
@@ -1041,9 +1051,13 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_turns.provider_turn_id FROM conversation_turns
+SELECT conversation_turns.id, conversation_turns.branch_id, conversation_turns.provider_turn_id,
+       conversation_turns.requested_at, conversation_turns.rolled_back_at
+FROM conversation_turns INDEXED BY idx_conversation_turns_active_state
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  -- Match the partial index predicate explicitly so SQLite can seek running rows.
+  AND conversation_turns.state IN ('queued', 'running')
   AND conversation_turns.state = 'running'
   AND conversation_turns.promoted_to_turn_id IS NULL
   AND (path.max_sequence IS NULL OR EXISTS (
@@ -2399,7 +2413,7 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
         )
   ))
 ORDER BY conversation_activities.sequence DESC
-LIMIT 10;
+LIMIT sqlc.arg(question_limit);
 
 -- Push a provider thread title into the session label, without ever overwriting a
 -- name a person chose.

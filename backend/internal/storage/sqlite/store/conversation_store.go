@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"sort"
 	"time"
@@ -2500,11 +2501,64 @@ func (s *Store) ListVisibleRunningTurnProviderIDs(
 	ctx context.Context,
 	conversationID string,
 ) ([]string, error) {
-	providerTurnIDs, err := s.qr.ListVisibleRunningTurnsForConversation(ctx, conversationID)
+	rows, err := s.qr.ListVisibleRunningTurnsForConversation(ctx, conversationID)
 	if err != nil {
 		return nil, errors.Errorf("list visible running turns for %s: %w", conversationID, err)
 	}
+	providerTurnIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		providerTurnIDs = append(providerTurnIDs, row.ProviderTurnID)
+	}
 	return providerTurnIDs, nil
+}
+
+// HasConversationBranchTurn reports whether the branch has a turn of its own, excluding inherited turns.
+func (s *Store) HasConversationBranchTurn(ctx context.Context, conversationID, branchID string) (bool, error) {
+	return s.qr.HasConversationBranchTurn(ctx, gen.HasConversationBranchTurnParams{
+		ConversationID: conversationID, BranchID: branchID,
+	})
+}
+
+// LoadLiveReconnectState reads only the fields needed to restore a live host.
+// A page can miss a running turn or an older pending question.
+func (s *Store) LoadLiveReconnectState(ctx context.Context, conversationID string, active domain.ConversationBranch) ([]domain.ConversationTurn, []domain.ConversationActivity, error) {
+	rows, err := s.qr.ListVisibleRunningTurnsForConversation(ctx, conversationID)
+	if err != nil {
+		return nil, nil, errors.Errorf("select running turns: %w", err)
+	}
+	turns := make([]domain.ConversationTurn, 0, len(rows))
+	for _, row := range rows {
+		if row.RolledBackAt.Valid {
+			continue
+		}
+		turn := domain.ConversationTurn{
+			ID: row.ID, ConversationID: conversationID, BranchID: row.BranchID,
+			State: domain.TurnStateRunning, ProviderTurnID: row.ProviderTurnID, RequestedAt: row.RequestedAt,
+		}
+		// Match filterInactiveProviderTurn without loading every branch's history.
+		if active.ProviderScopeID != "" && row.BranchID != active.ID && row.BranchID != "" {
+			branch, err := s.ConversationBranch(ctx, conversationID, row.BranchID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if branch.ProviderScopeID != active.ProviderScopeID {
+				turn.ProviderTurnID = ""
+			}
+		}
+		turns = append(turns, turn)
+	}
+	// Restore all open questions, including those beyond the UI's ten-row limit.
+	pending, err := s.qr.SelectOpenConversationQuestions(ctx, gen.SelectOpenConversationQuestionsParams{
+		ConversationID: conversationID, BeforeSequence: math.MaxInt64, QuestionLimit: -1,
+	})
+	if err != nil {
+		return nil, nil, errors.Errorf("select open questions: %w", err)
+	}
+	questions := make([]domain.ConversationActivity, 0, len(pending))
+	for _, row := range pending {
+		questions = append(questions, activityToDomain(row))
+	}
+	return turns, questions, nil
 }
 
 // FixConversationApprovalMode saves a mode the user did not choose and keeps
@@ -5517,7 +5571,7 @@ func (s *Store) loadConversationSnapshotRange(
 	}
 	if hasMore {
 		questions, err := s.qr.SelectOpenConversationQuestions(ctx, gen.SelectOpenConversationQuestionsParams{
-			ConversationID: conversationID, AfterSequence: floor, BeforeSequence: oldest,
+			ConversationID: conversationID, AfterSequence: floor, BeforeSequence: oldest, QuestionLimit: 10,
 		})
 		if err != nil {
 			return ConversationSnapshot{}, errors.Errorf("select open questions: %w", err)

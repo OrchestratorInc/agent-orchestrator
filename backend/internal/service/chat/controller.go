@@ -101,6 +101,8 @@ type Store interface {
 	CleanupOwnedControllerWorkAfterExit(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedControllerWorkForQuit(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
+	HasConversationBranchTurn(ctx context.Context, conversationID, branchID string) (bool, error)
+	LoadLiveReconnectState(ctx context.Context, conversationID string, active domain.ConversationBranch) ([]domain.ConversationTurn, []domain.ConversationActivity, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
 	FixConversationApprovalMode(ctx context.Context, conversationID string, mode domain.PermissionMode, now time.Time) error

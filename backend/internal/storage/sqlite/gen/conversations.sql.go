@@ -1140,6 +1140,29 @@ func (q *Queries) GetSwitchContinueOutcome(ctx context.Context, arg GetSwitchCon
 	return result_json, err
 }
 
+const hasConversationBranchTurn = `-- name: HasConversationBranchTurn :one
+SELECT EXISTS (
+    SELECT 1 FROM conversation_turns INDEXED BY idx_conversation_turns_branch
+    WHERE branch_id = ?1
+      AND conversation_id = ?2
+      AND promoted_to_turn_id IS NULL
+)
+`
+
+type HasConversationBranchTurnParams struct {
+	BranchID       string
+	ConversationID string
+}
+
+// The active branch has no sequence ceiling. Match SelectConversationTurns:
+// a rolled-back turn still establishes history, a promoted turn does not.
+func (q *Queries) HasConversationBranchTurn(ctx context.Context, arg HasConversationBranchTurnParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasConversationBranchTurn, arg.BranchID, arg.ConversationID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasConversationTurns = `-- name: HasConversationTurns :one
 SELECT EXISTS (SELECT 1 FROM conversation_turns WHERE conversation_id = ?)
 `
@@ -2743,9 +2766,13 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_turns.provider_turn_id FROM conversation_turns
+SELECT conversation_turns.id, conversation_turns.branch_id, conversation_turns.provider_turn_id,
+       conversation_turns.requested_at, conversation_turns.rolled_back_at
+FROM conversation_turns INDEXED BY idx_conversation_turns_active_state
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = ?1
+  -- Match the partial index predicate explicitly so SQLite can seek running rows.
+  AND conversation_turns.state IN ('queued', 'running')
   AND conversation_turns.state = 'running'
   AND conversation_turns.promoted_to_turn_id IS NULL
   AND (path.max_sequence IS NULL OR EXISTS (
@@ -2762,23 +2789,37 @@ WHERE conversation_turns.conversation_id = ?1
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid
 `
 
+type ListVisibleRunningTurnsForConversationRow struct {
+	ID             string
+	BranchID       string
+	ProviderTurnID string
+	RequestedAt    time.Time
+	RolledBackAt   sql.NullTime
+}
+
 // The running turns visible on the active branch, in the same order as the
 // snapshot. Interrupt uses this exact projection when in-memory turn tracking
 // has lost what the UI is showing; nested provider turns mean more than one row
 // can legitimately be running at once, and Stop must not leave one behind.
-func (q *Queries) ListVisibleRunningTurnsForConversation(ctx context.Context, conversationID string) ([]string, error) {
+func (q *Queries) ListVisibleRunningTurnsForConversation(ctx context.Context, conversationID string) ([]ListVisibleRunningTurnsForConversationRow, error) {
 	rows, err := q.db.QueryContext(ctx, listVisibleRunningTurnsForConversation, conversationID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListVisibleRunningTurnsForConversationRow{}
 	for rows.Next() {
-		var provider_turn_id string
-		if err := rows.Scan(&provider_turn_id); err != nil {
+		var i ListVisibleRunningTurnsForConversationRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BranchID,
+			&i.ProviderTurnID,
+			&i.RequestedAt,
+			&i.RolledBackAt,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, provider_turn_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -6308,19 +6349,25 @@ WHERE conversation_activities.conversation_id = ?1
         )
   ))
 ORDER BY conversation_activities.sequence DESC
-LIMIT 10
+LIMIT ?4
 `
 
 type SelectOpenConversationQuestionsParams struct {
 	ConversationID string
 	AfterSequence  int64
 	BeforeSequence int64
+	QuestionLimit  int64
 }
 
 // Open questions older than a page: a page that stops short of them still
 // carries them, so a client knows what the chat waits on.
 func (q *Queries) SelectOpenConversationQuestions(ctx context.Context, arg SelectOpenConversationQuestionsParams) ([]ConversationActivity, error) {
-	rows, err := q.db.QueryContext(ctx, selectOpenConversationQuestions, arg.ConversationID, arg.AfterSequence, arg.BeforeSequence)
+	rows, err := q.db.QueryContext(ctx, selectOpenConversationQuestions,
+		arg.ConversationID,
+		arg.AfterSequence,
+		arg.BeforeSequence,
+		arg.QuestionLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
