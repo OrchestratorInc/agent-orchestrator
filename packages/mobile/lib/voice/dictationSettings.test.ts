@@ -105,6 +105,9 @@ describe("shared dictation language sync", () => {
 		locale.mockReturnValue({ locale: "hi-IN" } as Intl.ResolvedDateTimeFormatOptions);
 		expect(await sync("")).toBeNull();
 		locale.mockRestore();
+		const whisper = { selected: "w", models: [{ id: "w", name: "W", installed: true, available: true, languages: ["no", "tl", "zh", "he", "jw"] }] };
+		for (const tag of ["nb-NO", "fil-PH", "cmn-Hans-CN", "iw-IL", "jv-ID"]) expect(settings.desktopEngineReady(whisper, tag), tag).toBe(true);
+		expect(settings.desktopEngineReady(whisper, "hi-IN")).toBe(false);
 	});
 
 	it("uses the selected machine's cache when its status request fails", async () => {

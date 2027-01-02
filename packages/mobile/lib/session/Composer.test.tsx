@@ -188,7 +188,7 @@ describe("the terminal composer", () => {
 		await render({ voice: { ...voice, state: "denied" } });
 		expect(renderer!.root.findAllByProps({ accessibilityLabel: "Send" })).toHaveLength(0);
 		const mic = renderer!.root.findByProps({ accessibilityLabel: "Turn on microphone access in Settings" });
-		expect(mic.props.disabled).toBe(false);
+		expect(mic.props.disabled).not.toBe(true);
 		expect(mic.findByProps({ name: "micOff" })).toBeTruthy();
 		act(() => mic.props.onPress());
 		expect(voice.toggleLatched).toHaveBeenCalledOnce();

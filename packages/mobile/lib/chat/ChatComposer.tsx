@@ -1230,7 +1230,7 @@ function Composer({
 	const primary = listening ? "stopDictation" : transcribing ? "transcribing" : primaryAction === "stop" ? "stopTurn" : nothingToSend && canDictate ? "dictate" : "send";
 	// A lock that lands mid-dictation still lets the mic be stopped, so what was
 	// said is kept in the draft; it only keeps a new dictation from starting.
-	const micBlocked = (locked && primary !== "stopDictation") || stopped || submitting;
+	const micBlocked = (locked && primary !== "stopDictation" && primary !== "transcribing") || stopped || submitting;
 	// Down, the round button checks the machine again instead: a send would only
 	// fail a minute later as "delivery uncertain". A dictation already running
 	// keeps its stop, so what was said still lands in the draft.
@@ -1243,9 +1243,9 @@ function Composer({
 			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{!resolvingSend && (pending || submitting) ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
 				accessibilityRole="button"
-				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
-				accessibilityState={{ disabled: micBlocked || transcribing, busy: transcribing }}
-				disabled={micBlocked || transcribing}
+				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Cancel transcription" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
+				accessibilityState={{ disabled: micBlocked, busy: transcribing }}
+				disabled={micBlocked}
 				android_ripple={sendFeedback.android_ripple}
 				onPress={() => { if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}
 				style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, micBlocked && styles.inactive]}

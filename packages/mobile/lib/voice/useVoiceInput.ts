@@ -48,7 +48,8 @@ export type UseVoiceInput = {
 	pressOut(): void;
 	/**
 	 * Starts hands-free dictation, or finishes it when it is already running:
-	 * what a tap on the mic does, and a screen reader's activation. While
+	 * what a tap on the mic does, and a screen reader's activation. While the
+	 * text is still on its way it cancels the dictation instead. While
 	 * permission is still denied it opens the app's page in Settings instead.
 	 */
 	toggleLatched(): void;
@@ -87,6 +88,7 @@ export function useVoiceInput({
 	// True for the single press that switched us into latched mode, so its own
 	// release doesn't immediately stop the recording it just started.
 	const startedLatchedRef = useRef(false);
+	const transcribingSinceRef = useRef(0);
 	const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// Set when a tap on the denied mic sent the user to Settings, so the return
 	// to the app can tell them if access is still off. Any other return stays quiet.
@@ -165,6 +167,14 @@ export function useVoiceInput({
 		};
 	}, [device]);
 
+	const discard = useCallback(() => {
+		device.abort();
+		modeRef.current = "push";
+		setMode("push");
+		setPartial("");
+		setPhase("idle");
+	}, [device, setPhase]);
+
 	// Backgrounding the app must also close the mic: iOS will interrupt the audio
 	// session anyway, and leaving the UI stuck in `recording` is worse than
 	// dropping a phrase the user walked away from.
@@ -189,15 +199,10 @@ export function useVoiceInput({
 				return;
 			}
 			deniedRetryRef.current++;
-			if (!inProgress(stateRef.current)) return;
-			device.abort();
-			modeRef.current = "push";
-			setMode("push");
-			setPartial("");
-			setPhase("idle");
+			if (inProgress(stateRef.current)) discard();
 		});
 		return () => sub.remove();
-	}, [device, setPhase, clearNotice, showDeniedNotice]);
+	}, [device, setPhase, clearNotice, showDeniedNotice, discard]);
 
 	// Talking is not touching: the OS idle timer only resets on touch, so without
 	// this a hands-free dictation dims and locks the screen at the auto-lock
@@ -291,6 +296,7 @@ export function useVoiceInput({
 				},
 				onTranscribing: () => {
 					if (!mountedRef.current || stateRef.current !== "recording") return;
+					transcribingSinceRef.current = Date.now();
 					setPhase("transcribing");
 					emitLevel(0);
 				},
@@ -426,6 +432,11 @@ export function useVoiceInput({
 			});
 			return;
 		}
+		if (stateRef.current === "transcribing") {
+			// The second half of a double tap on Stop must not throw the words away.
+			if (Date.now() - transcribingSinceRef.current >= DOUBLE_TAP_MS) discard();
+			return;
+		}
 		if (modeRef.current === "latched" && stateRef.current !== "idle") {
 			finish();
 			return;
@@ -436,7 +447,7 @@ export function useVoiceInput({
 		}
 		startedLatchedRef.current = false;
 		beginRecording("latched");
-	}, [beginRecording, finish, retryDenied]);
+	}, [beginRecording, finish, retryDenied, discard]);
 
 	return { state, mode, partial, error, pressIn, pressOut, toggleLatched, subscribeLevel };
 }

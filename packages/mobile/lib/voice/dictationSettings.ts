@@ -11,10 +11,18 @@ let pendingSave = 0;
 let desktop: { cfg: ServerConfig | null; status: RemoteDictationStatus | null } = { cfg: null, status: null };
 const desktopListeners = new Set<() => void>();
 
+// Phones and speech models name some languages differently.
+const LANGUAGE_ALIASES: Record<string, string> = { nb: "no", fil: "tl", cmn: "zh", iw: "he", jv: "jw" };
+
+function baseLanguage(tag: string): string {
+	const base = tag.toLowerCase().split(/[-_]/)[0];
+	return LANGUAGE_ALIASES[base] ?? base;
+}
+
 export function desktopEngineReady(status: RemoteDictationStatus | null, language = getDictationLanguage()): boolean {
 	const model = status?.models.find((m) => m.id === status.selected);
 	if (!model?.installed || model.id === "native-macos") return false;
-	return !model.languages?.length || model.languages.includes(language.toLowerCase().split(/[-_]/)[0]);
+	return !model.languages?.length || model.languages.some((supported) => baseLanguage(supported) === baseLanguage(language));
 }
 
 export function getDesktopDictationTarget(): ServerConfig | null {

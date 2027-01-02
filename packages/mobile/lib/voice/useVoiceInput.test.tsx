@@ -386,6 +386,27 @@ it("shows a stopped recording as transcribing until its text lands, and drops it
 	expect(voice.current.state).toBe("idle");
 });
 
+it("cancels a transcription on a tap, but not on the second half of a double tap", async () => {
+	vi.useFakeTimers();
+	try {
+		const { provider, started } = fakeProvider();
+		const voice = mount(provider);
+		await act(async () => voice.current.toggleLatched());
+		act(() => started[0].callbacks.onReady());
+		act(() => voice.current.toggleLatched());
+		act(() => started[0].callbacks.onTranscribing?.());
+		act(() => { vi.advanceTimersByTime(299); voice.current.toggleLatched(); });
+		expect(voice.current.state).toBe("transcribing");
+		act(() => { vi.advanceTimersByTime(1); voice.current.toggleLatched(); });
+		expect(provider.abort).toHaveBeenCalledOnce();
+		expect(voice.current.state).toBe("idle");
+		await act(async () => voice.current.toggleLatched());
+		expect(started).toHaveLength(2);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it("releases the screen when the composer unmounts mid-dictation", async () => {
 	const { provider, started } = fakeProvider();
 	const voice = mount(provider);
