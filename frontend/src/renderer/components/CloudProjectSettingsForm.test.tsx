@@ -1,23 +1,26 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { startTransition } from "react";
+import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError, type CloudCpProject, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { CloudProjectCoderSettings } from "./CloudProjectSettingsForm";
 import { ProjectSettingsForm } from "./ProjectSettingsForm";
 import { SettingsDialog } from "./SettingsPageTestHarness";
+import { AutosaveTextField } from "./settings/AutosaveTextField";
 import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
-	get: vi.fn(), patch: vi.fn(), localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), models: vi.fn(), ready: true,
+	get: vi.fn(), patch: vi.fn(), identity: vi.fn(), workspaces: [] as unknown[], localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), models: vi.fn(), ready: true,
 	templates: [] as Array<{ id: string; name: string; displayName: string }>,
 	orgCoderConfig: null as { baseUrl: string; templateId?: string } | null,
 }));
-vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, listUserAgentModels: mocks.models, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, setOrchestratorIdentity: mocks.identity, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, listUserAgentModels: mocks.models, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	workspaceQueryKey: ["workspaces"], cloudProjectsQueryKey: ["cloud-projects"], useWorkspaceQuery: () => ({ data: [] }),
+	workspaceQueryKey: ["workspaces"], cloudProjectsQueryKey: ["cloud-projects"], useWorkspaceQuery: () => ({ data: mocks.workspaces }),
 	workspaceQueryOptions: { queryKey: ["workspaces"], queryFn: async () => [] },
 	useCloudProjectsQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
 }));
@@ -25,11 +28,14 @@ vi.mock("../hooks/useCoderTemplates", () => ({ useCoderTemplates: () => ({ templ
 vi.mock("../hooks/useOrgCoderConfig", () => ({ useOrgCoderConfig: () => ({ data: mocks.orgCoderConfig, isLoading: false }) }));
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: mocks.localGet }, apiErrorMessage: (error: { message: string }) => error.message }));
 
-let project: CloudCpProject;
+vi.mock("./projectbots/OrchestratorReposSettings", () => ({ OrchestratorReposSettings: ({ target }: { target: { cloudOrgId: string } }) => <div data-testid="repositories">{target.cloudOrgId}</div> }));
 
-function mount(section: "general" | "agents" | "sandbox" = "agents", onSaveState = vi.fn()) {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	return render(<QueryClientProvider client={client}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section={section} onSaveState={onSaveState} /></TooltipProvider></QueryClientProvider>);
+let project: CloudCpProject;
+let queryClient: QueryClient;
+
+function mount(section: "general" | "agents" | "sandbox" | "pullRequests" = "agents", onSaveState = vi.fn(), asOrchestrator = false) {
+	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	return render(<QueryClientProvider client={queryClient}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section={section} onSaveState={onSaveState} asOrchestrator={asOrchestrator} /></TooltipProvider></QueryClientProvider>);
 }
 
 async function choose(label: string, choice: string) {
@@ -40,6 +46,8 @@ async function choose(label: string, choice: string) {
 beforeEach(() => {
 	mocks.get.mockReset();
 	mocks.patch.mockReset();
+	mocks.identity.mockReset();
+	mocks.workspaces = [];
 	mocks.localGet.mockReset();
 	// Cloud's list for the account names the same models these tests pick, so
 	// they exercise the field through the list a Cloud project's settings use.
@@ -57,7 +65,7 @@ beforeEach(() => {
 	mocks.templateParameters.mockResolvedValue({ parameters: [] });
 	mocks.me.mockReset();
 	// A B2B org by default: its projects run on Coder.
-	mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] } });
+	mocks.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] } });
 	mocks.localGet.mockImplementation(async (_path: string, options: { params: { path: { agent: string } } }) => ({ data: {
 		agent: options.params.path.agent, selectionMode: "catalog", allowCustom: true,
 		models: ["worker-model", "orchestrator-model", "reviewer-model", "review-codex"].map((id) => ({ id, label: id, efforts: ["low", "high", "max"] })),
@@ -138,6 +146,26 @@ describe("Cloud project settings", () => {
 		expect(screen.getByRole("button", { name: `${label} agent` })).toHaveTextContent(agent === "codex" ? "Codex" : "Claude Code");
 	});
 
+	it("saves a Grok effort Codex and Claude Code do not have, and a rename beside it", async () => {
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [], chatHarnesses: ["claude-code", "codex", "grok"] } });
+		project.config.worker = { agent: "grok", agentConfig: { model: "gpt-6-luna", effort: "minimal" } };
+		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
+			{ id: "gpt-6-luna", label: "GPT 6 Luna", isDefault: true, efforts: ["none", "minimal", "low"], defaultEffort: "low" },
+		] } });
+		const general = mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Project name" }));
+		const name = screen.getByRole("textbox", { name: "Project name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Renamed");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { displayName: "Renamed" }));
+		general.unmount();
+		mount();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("Minimal"));
+		await userEvent.click(screen.getByRole("button", { name: "Worker Effort" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "None" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { worker: { agent: "grok", agentConfig: { model: "gpt-6-luna", effort: "none", permissions: "", mode: "" } } } }));
+	});
+
 	it("edits an agy reviewer's model and approval, its effort riding in the model id", async () => {
 		project.config.reviewers = [{ harness: "agy", agentConfig: { permissions: "auto" } }];
 		// agy's list names each effort as its own model id and reports no separate levels.
@@ -203,6 +231,24 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", {
 			config: expect.objectContaining({ worker: { agent: "claude-code", agentConfig: expect.objectContaining({ model: "claude-opus-5" }) } }),
 		}));
+	});
+
+	it("names the model and effort Cloud starts an unset role on, once Cloud applies one", async () => {
+		project.config = { worker: { agent: "claude-code" }, orchestrator: { agent: "claude-code", agentConfig: { model: "sonnet" } } };
+		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.354", newSessionDefault: { model: "opus", reasoningEffort: "high" }, models: [
+			{ id: "sonnet", displayName: "Sonnet", description: "Sonnet 5.6 · Everyday tasks", default: true, efforts: ["low", "medium", "high"] },
+			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Complex work", default: false, efforts: ["low", "medium", "high"] },
+		] });
+		mount();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("Opus 5.6"));
+		expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("High");
+		expect(screen.getByRole("button", { name: "Orchestrator model" })).toHaveTextContent("Sonnet 5.6");
+		expect(mocks.patch).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker Effort" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "High" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalled());
+		expect(JSON.stringify(mocks.patch.mock.calls.at(-1))).toContain('"effort":"high"');
 	});
 
 	it("says a saved model the account's own Cloud list lacks won't run", async () => {
@@ -299,8 +345,8 @@ describe("Cloud project settings", () => {
 		project.config.sessionPrefix = "team";
 		const view = mount("general");
 		expect(await screen.findByRole("link", { name: "https://github.com/owner/repo" })).toHaveAttribute("href", project.repositoryUrl);
-		await userEvent.click(screen.getByRole("button", { name: "Edit Session prefix" }));
-		const prefix = screen.getByRole("textbox", { name: "Session prefix" });
+		await userEvent.click(screen.getByRole("button", { name: "Edit Worker prefix" }));
+		const prefix = screen.getByRole("textbox", { name: "Worker prefix" });
 		await userEvent.clear(prefix);
 		await userEvent.type(prefix, "review");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { sessionPrefix: "review" } }));
@@ -332,9 +378,9 @@ describe("Cloud project settings", () => {
 		project.config = { trackerIntake: { enabled: true, assignee: "octo" } };
 		mount("general");
 		expect(await screen.findByText(/opened by the repository's owners, members and collaborators/)).toHaveTextContent(
-			"or by Orchestrator agents when the issue carries the label. Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
+			"or by Orchestrator agents when the issue carries the label. Issues from anyone else are skipped. These workers don't get the project's environment variables.",
 		);
-		expect(screen.queryByText("Auto-spawn worker sessions from matching tracker issues.")).not.toBeInTheDocument();
+		expect(screen.queryByText("Auto-spawn workers from matching tracker issues.")).not.toBeInTheDocument();
 	});
 
 	it("refreshes the shared project list after a rename so the sidebar and board show the new name", async () => {
@@ -421,6 +467,334 @@ describe("Cloud project settings", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
 		await waitFor(() => expect(useUiStore.getState().settingsModal).toBeNull());
 		expect(mocks.localGet).not.toHaveBeenCalled();
+	});
+
+	it("offers a retry in place of an orchestrator's repositories when the project list lacks it", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		mocks.workspaces = [];
+		mount("general", vi.fn(), true);
+		expect(await screen.findByText("Couldn't load this orchestrator's repositories.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+		expect(screen.queryByTestId("repositories")).not.toBeInTheDocument();
+	});
+
+	it("shows a V2 project as its orchestrator, renamed without renaming the project", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { name }: { name: string }) => {
+			project = { ...project, identity: { ...project.identity!, name } };
+			return { project };
+		});
+		mount("general", vi.fn(), true);
+		expect(await screen.findByTestId("repositories")).toHaveTextContent("org");
+		expect(screen.queryByRole("switch", { name: "Workers request a built-in review" })).not.toBeInTheDocument();
+		expect(screen.getByText("Nova")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit Name" }));
+		const name = screen.getByRole("textbox", { name: "Name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Vega{Enter}");
+		await waitFor(() => expect(mocks.identity).toHaveBeenLastCalledWith("org", "project", { name: "Vega" }));
+		expect(mocks.patch).not.toHaveBeenCalled();
+		expect(await screen.findByText("Vega")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("switch", { name: "Show background updates" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { digest: { enabled: true } } }));
+	});
+
+	it("shows a V2 orchestrator's new name even when the rest of the save fails", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { name }: { name: string }) => ({ project: { ...project, identity: { ...project.identity!, name } } }));
+		mocks.patch.mockRejectedValue(new CloudCpError("offline", { status: 503 }));
+		mount("general", vi.fn(), true);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Name" }));
+		const name = screen.getByRole("textbox", { name: "Name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Vega");
+		await userEvent.click(screen.getByRole("switch", { name: "Show background updates" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalled());
+		expect(queryClient.getQueriesData<CloudCpProject>({}).some(([, data]) => data?.identity?.name === "Vega")).toBe(true);
+		expect(mocks.identity).toHaveBeenCalledTimes(1);
+	});
+
+	it("carries a V2 orchestrator's instructions over and patches only the edited one", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		project.config = { ...project.config, agentRules: "Run focused tests.", orchestratorRules: "Ask before a review." };
+		const view = mount("general", vi.fn(), true);
+		await userEvent.type(await screen.findByRole("textbox", { name: "Your instructions" }), " Be brief.");
+		await userEvent.click(document.body);
+		await waitFor(() => expect(mocks.patch.mock.calls).toEqual([["org", "project", { config: { orchestratorRules: "Ask before a review. Be brief." } }]]));
+		view.unmount();
+		mount("agents", vi.fn(), true);
+		expect(await screen.findByRole("textbox", { name: "Instructions" })).toHaveValue("Run focused tests.");
+	});
+
+	it("stays open with the typed objective while its save fails, and closes once it is saved", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		mocks.identity.mockRejectedValue(new CloudCpError("offline", { status: 503 }));
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(objective, " Always.");
+		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+		expect(await screen.findByText("offline")).toBeInTheDocument();
+		expect(objective).toHaveValue("Keep CI green. Always.");
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => ({ project: { ...project, identity: { ...project.identity!, objective } } }));
+		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toBeNull());
+		expect(mocks.identity).toHaveBeenLastCalledWith("org", "project", { objective: "Keep CI green. Always." });
+	});
+
+	it("saves the last text when it is put back during a save and the page is left at once", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		let finish = () => {};
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			if (objective !== "Keep CI green.") await new Promise<void>((resolve) => { finish = resolve; });
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(objective, "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
+		await userEvent.type(objective, "{Backspace}");
+		await userEvent.click(screen.getByRole("button", { name: "Agents" }));
+		await act(async () => finish());
+		await waitFor(() => expect(screen.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-current", "page"));
+		expect(project.identity!.objective).toBe("Keep CI green.");
+	});
+
+	it("forgets a page switch made during a save once clearing the objective is cancelled", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		let finish = () => {};
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			if (objective === "Keep CI green.!") await new Promise<void>((resolve) => { finish = resolve; });
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(objective, "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
+		await userEvent.click(screen.getByRole("button", { name: "Agents" }));
+		await userEvent.clear(objective);
+		await act(async () => finish());
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(objective).toHaveValue("Keep CI green.!"));
+		await userEvent.type(objective, "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await waitFor(() => expect(project.identity!.objective).toBe("Keep CI green.!!"));
+		await screen.findByText(/^Saved/);
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+	});
+
+	it("forgets a page switch when the save it waited for fails on instructions that became read-only", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		const offering = { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] };
+		const signedInAs = (role: string) => ({ user: { id: "user", displayName: "Sam", email: "sam@example.com" }, organizations: [{ id: "org", displayName: "Org", role, offering }], offering });
+		mocks.me.mockResolvedValue(signedInAs("owner"));
+		let fail = () => {};
+		mocks.patch.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new CloudCpError("forbidden", { status: 403 })); }));
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const instructions = await screen.findByRole("textbox", { name: "Your instructions" });
+		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await screen.findByText(/^Saved/);
+		await userEvent.type(instructions, "Be brief.");
+		await userEvent.click(screen.getByRole("button", { name: "Agents" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
+		mocks.me.mockResolvedValue(signedInAs("member"));
+		await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-org"] }); });
+		await waitFor(() => expect(instructions).toBeDisabled());
+		await act(async () => fail());
+		await screen.findByText("forbidden");
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+		expect(screen.getByRole("textbox", { name: "Objective" })).toBeDisabled();
+		mocks.me.mockResolvedValue(signedInAs("owner"));
+		await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-org"] }); });
+		await waitFor(() => expect(instructions).toBeEnabled());
+		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "!");
+		await userEvent.click(screen.getByText("Orchestrator settings"));
+		await waitFor(() => expect(project.identity!.objective).toBe("Keep CI green.!!"));
+		await screen.findByText(/^Saved/);
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+	});
+
+	it("lets a member edit their own private orchestrator, and only read a shared one", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		const offering = { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] };
+		mocks.me.mockResolvedValue({ user: { id: "user", displayName: "Sam", email: "sam@example.com" }, organizations: [{ id: "org", displayName: "Org", role: "member", offering }], offering });
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		mount("general", vi.fn(), true);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		const instructions = screen.getByRole("textbox", { name: "Your instructions" });
+		await waitFor(() => expect(objective).toBeDisabled());
+		expect(instructions).toBeDisabled();
+		project = { ...project, privateOrchestrator: true };
+		await act(async () => { await queryClient.invalidateQueries(); });
+		await waitFor(() => expect(objective).toBeEnabled());
+		await userEvent.type(objective, "!");
+		await userEvent.type(instructions, "Be brief.");
+		await userEvent.click(document.body);
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledWith("org", "project", { objective: "Keep CI green.!" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { orchestratorRules: expect.stringContaining("Be brief.") } }));
+	});
+
+	it("keeps text put back during a save when settings are left without waiting", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		let finish = () => {};
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			await new Promise<void>((resolve) => { finish = resolve; });
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		const view = mount("general", vi.fn(), true);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(objective, "!");
+		await userEvent.click(document.body);
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
+		await userEvent.type(objective, "{Backspace}");
+		view.unmount();
+		await act(async () => finish());
+		expect(project.identity!.objective).toBe("Keep CI green.!");
+		mount("general", vi.fn(), true);
+		expect(await screen.findByRole("textbox", { name: "Objective" })).toHaveValue("Keep CI green.");
+		await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+	});
+
+	it.each([
+		["put back", "{Backspace}", "Keep CI green."],
+		["being saved", "", "Keep CI green.!"],
+	])("shows the text %s when settings are reopened before the save ends", async (_, keys, kept) => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		let finish = () => {};
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			await new Promise<void>((resolve) => { finish = resolve; });
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const open = () => render(<QueryClientProvider client={queryClient}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section="general" asOrchestrator /></TooltipProvider></QueryClientProvider>);
+		const view = open();
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(objective, "!");
+		await userEvent.click(document.body);
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
+		if (keys) await userEvent.type(objective, keys);
+		view.unmount();
+		const again = open();
+		expect(await screen.findByRole("textbox", { name: "Objective" })).toHaveValue(kept);
+		again.unmount();
+		open();
+		const reopened = await screen.findByRole("textbox", { name: "Objective" });
+		expect(reopened).toHaveValue(kept);
+		await act(async () => finish());
+		await waitFor(() => expect(screen.queryAllByRole("button", { name: "Discard" })).toHaveLength(keys ? 1 : 0));
+		expect(reopened).toHaveValue(kept);
+		if (keys) await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+		expect(reopened).toHaveValue("Keep CI green.!");
+	});
+
+	it("waits for the save left running before sending an edit made after reopening", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		let finish = () => {};
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { objective }: { objective: string }) => {
+			await new Promise<void>((resolve) => { finish = resolve; });
+			project = { ...project, identity: { ...project.identity!, objective } };
+			return { project };
+		});
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const open = () => render(<QueryClientProvider client={queryClient}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section="general" asOrchestrator /></TooltipProvider></QueryClientProvider>);
+		const view = open();
+		await userEvent.type(await screen.findByRole("textbox", { name: "Objective" }), "!");
+		await userEvent.click(document.body);
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(1));
+		view.unmount();
+		open();
+		const reopened = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.type(reopened, "?");
+		await userEvent.click(document.body);
+		await userEvent.click(screen.getByRole("switch", { name: "Show background updates" }));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 800)); });
+		expect(mocks.identity).toHaveBeenCalledTimes(1);
+		expect(mocks.patch).not.toHaveBeenCalled();
+		await act(async () => finish());
+		await waitFor(() => expect(mocks.identity).toHaveBeenCalledTimes(2));
+		await act(async () => finish());
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
+		expect(project.identity!.objective).toBe("Keep CI green.!?");
+		expect(reopened).toHaveValue("Keep CI green.!?");
+	});
+
+	it("stops showing a save as running when it ends while settings are reopening", async () => {
+		let finish = () => {};
+		const save = (text: string) => new Promise<string>((resolve) => { finish = () => resolve(text); });
+		const notes = <AutosaveTextField id="notes" draftKey="reopening" label="Notes" value="" normalize={(text) => text} save={save} />;
+		const view = render(notes);
+		await userEvent.type(screen.getByRole("textbox", { name: "Notes" }), "Hi");
+		await userEvent.click(document.body);
+		view.unmount();
+
+		const EndsSaveMidRender = () => {
+			finish();
+			const end = performance.now() + 20;
+			while (performance.now() < end);
+			return null;
+		};
+		const container = document.body.appendChild(document.createElement("div"));
+		const root = createRoot(container);
+		const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+		environment.IS_REACT_ACT_ENVIRONMENT = false;
+		try {
+			startTransition(() => root.render(<>{notes}<EndsSaveMidRender /><span /></>));
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved"));
+			expect(screen.getByRole("textbox", { name: "Notes" })).toHaveValue("Hi");
+		} finally {
+			environment.IS_REACT_ACT_ENVIRONMENT = true;
+			act(() => root.unmount());
+			container.remove();
+		}
+	});
+
+	it("keeps settings open when closing would clear the objective, until that is answered", async () => {
+		project = { ...project, orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "Keep CI green.", setUp: true, nameSet: true } };
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org" });
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+		const objective = await screen.findByRole("textbox", { name: "Objective" });
+		await userEvent.clear(objective);
+		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+		await screen.findByText("Clear the objective?");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(objective).toHaveValue("Keep CI green.");
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toBeNull());
+		expect(mocks.identity).not.toHaveBeenCalled();
+	});
+
+	it("gives a V2 orchestrator's pull request settings their own page", async () => {
+		mount("pullRequests", vi.fn(), true);
+		await userEvent.click(await screen.findByRole("switch", { name: "Workers request a built-in review" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
+		expect(mocks.identity).not.toHaveBeenCalled();
 	});
 
 	it("turns on workers requesting review through the settings patch", async () => {
@@ -541,7 +915,7 @@ describe("Cloud project Coder template", () => {
 	it("flags a template-less project when the org's own Coder has no default template", () => {
 		mocks.orgCoderConfig = { baseUrl: "https://coder.acme.test" };
 		renderCoder();
-		expect(screen.getByRole("alert")).toHaveTextContent("No template. Sessions can't start");
+		expect(screen.getByRole("alert")).toHaveTextContent("No template. Workers can't start");
 	});
 
 	it("shows the inherited default when the org has no bring-your-own Coder", () => {
@@ -597,7 +971,7 @@ describe("Cloud project Coder template", () => {
 
 	it("shows no Coder settings at all to a B2C org", async () => {
 		mocks.orgCoderConfig = { baseUrl: "https://coder.acme.test" };
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [] } });
+		mocks.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [], offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [] } });
 		project.config.coder = { templateId: "tpl-1", workspaceNamePrefix: "legacy" };
 		mount("general");
 		expect(await screen.findByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
@@ -607,20 +981,20 @@ describe("Cloud project Coder template", () => {
 	});
 
 	it("shows Coder settings for a project set up on Coder before projects recorded their provider", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
+		mocks.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
 		mount("general");
 		expect(await screen.findByText("Coder template")).toBeInTheDocument();
 	});
 
 	it("shows Coder settings for a project stored on Coder when the org offers both", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
+		mocks.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
 		project.config.sandboxProvider = "coder";
 		mount("general");
 		expect(await screen.findByText("Coder template")).toBeInTheDocument();
 	});
 
 	it("hides Coder settings for a project recorded on Freestyle when the org offers both", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
+		mocks.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
 		project.config.sandboxProvider = "freestyle";
 		mount("general");
 		expect(await screen.findByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
@@ -629,7 +1003,7 @@ describe("Cloud project Coder template", () => {
 	});
 
 	it("falls back to /me sandboxProviders on an older control plane", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], sandboxProviders: { available: ["coder"], default: "coder" } });
+		mocks.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [], sandboxProviders: { available: ["coder"], default: "coder" } });
 		mount("general");
 		expect(await screen.findByText("Coder template")).toBeInTheDocument();
 	});
@@ -656,7 +1030,7 @@ describe("Cloud project Coder template", () => {
 
 describe("Cloud project orchestrator placement", () => {
 	// A B2B org that may run Coder as its own, on a control plane offering both.
-	const withOrchestratorChoice = () => mocks.me.mockResolvedValue({ organizations: [], offering: {
+	const withOrchestratorChoice = () => mocks.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [], offering: {
 		providers: ["coder", "freestyle"], defaultProvider: "coder", billingMode: "contract", kind: "both", features: ["orchestrator-on-coder"],
 	} });
 
@@ -766,7 +1140,7 @@ describe("Cloud project Coder template options", () => {
 	});
 
 	it("never asks for template options on a non-Coder project", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
+		mocks.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [], offering: { providers: ["freestyle", "coder"], defaultProvider: "freestyle", billingMode: "contract", kind: "both", features: [] } });
 		project.config.coder = { templateId: "tpl-1" };
 		project.config.sandboxProvider = "freestyle";
 		mount("general");
@@ -801,7 +1175,7 @@ describe("Cloud project sandbox settings", () => {
 		expect(screen.getByRole("switch", { name: "Agents can use sudo" })).not.toBeChecked();
 		expect(screen.getByText(/Takes effect for new sandboxes/)).toBeInTheDocument();
 		expect(screen.getByText(/Saved logins are turned off in sandboxes where agents can use sudo/)).toBeInTheDocument();
-		expect(screen.getByText(/Applies to sessions started after you change it/)).toBeInTheDocument();
+		expect(screen.getByText(/Applies to workers started after you change it/)).toBeInTheDocument();
 	});
 
 	it("shows Docker off when the project says false", async () => {
@@ -847,7 +1221,7 @@ describe("Cloud project sandbox settings", () => {
 	});
 
 	it("hides Docker but keeps sudo for a project that does not run on Coder", async () => {
-		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [] } });
+		mocks.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [], offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [] } });
 		mount("sandbox");
 		expect(await screen.findByRole("switch", { name: "Agents can use sudo" })).toBeInTheDocument();
 		await waitFor(() => expect(mocks.me).toHaveBeenCalled());

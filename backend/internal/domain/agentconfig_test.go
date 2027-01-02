@@ -36,3 +36,25 @@ func TestAgentConfigAcceptsFieldsFromOtherVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestPortablePermissionMode(t *testing.T) {
+	for _, tc := range []struct {
+		harness AgentHarness
+		mode    PermissionMode
+		want    PermissionMode
+	}{
+		{HarnessAgy, PermissionModeAuto, PermissionModeAuto},
+		{HarnessAgy, PermissionModeDefault, PermissionModeDefault},
+		{HarnessAgy, PermissionModeAcceptEdits, PermissionModeAcceptEdits},
+		{HarnessAgy, PermissionModeBypassPermissions, PermissionModeBypassPermissions},
+		{HarnessCodex, PermissionModeDefault, PermissionModeBypassPermissions},
+		{HarnessCodex, PermissionModeAuto, PermissionModeAuto},
+		{HarnessClaudeCode, PermissionModeAuto, PermissionModeAuto},
+		{HarnessClaudeCode, PermissionModeDefault, PermissionModeDefault},
+		{HarnessClaudeCode, PermissionModeAsk, PermissionModeDefault},
+	} {
+		if got := PortablePermissionMode(tc.harness, tc.mode); got != tc.want {
+			t.Errorf("PortablePermissionMode(%q, %q) = %q, want %q", tc.harness, tc.mode, got, tc.want)
+		}
+	}
+}

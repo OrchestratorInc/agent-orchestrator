@@ -1,7 +1,8 @@
+import { LoadingState } from "./LoadingState";
 import { useEvent } from "expo";
 import { useVideoPlayer, VideoView, type VideoPlayer } from "expo-video";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { haptics } from "./haptics";
 import { formatMediaTime } from "./mediaTime";
@@ -9,7 +10,7 @@ import { Feather } from "./icons";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { fontScaleCap, iconSize, radius, space, type } from "./tokens";
-import { EmptyState } from "./ui";
+import { Button, EmptyState } from "./ui";
 import { useGlassBarInset } from "./useHeaderOverlap";
 
 // How long a failed Cloud source waits for its renewed address before saying it can't play.
@@ -30,7 +31,7 @@ const ON_VIDEO = { glyph: "#FFFFFF", text: "rgba(255,255,255,0.85)", button: "rg
  * for fresh access once (`renew`) and plays from the new address, and says it
  * can't play only if that fails too, as the web viewer does.
  */
-export function ArtifactMedia({ source, kind, active, name, label, hint, renew }: {
+export function ArtifactMedia({ source, kind, active, name, label, hint, renew, retry }: {
 	/** A daemon's source carries the credential; Cloud's signed address needs none. */
 	source: { uri: string; headers?: Record<string, string> };
 	kind: "video" | "audio";
@@ -43,8 +44,9 @@ export function ArtifactMedia({ source, kind, active, name, label, hint, renew }
 	hint?: string;
 	/** Asks for fresh access after a refused load (Cloud's signed address ran out). */
 	renew?: () => void;
+	/** Offered as "Try again" when the file fails to load. */
+	retry?: () => void;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const glassInset = useGlassBarInset();
 	// The gallery mounts the pages beside the one on screen: until a page is
@@ -78,9 +80,9 @@ export function ArtifactMedia({ source, kind, active, name, label, hint, renew }
 		const timer = setTimeout(() => setRenewTimedOut(true), RENEW_WAIT_MS);
 		return () => clearTimeout(timer);
 	}, [awaitingRenewal]);
-	if (awaitingRenewal) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (awaitingRenewal) return <View style={styles.center}><LoadingState label="Loading media" /></View>;
 	if (failed) {
-		return <View style={styles.center}><EmptyState icon={kind === "video" ? { ios: "video.slash", android: "videocam_off" } : { ios: "speaker.slash", android: "music_off" }} title={kind === "video" ? "This video can't play on the phone" : "This audio can't play on the phone"} message={hint ? `${label}\n${hint}` : label} /></View>;
+		return <View style={styles.center}><EmptyState icon={kind === "video" ? { ios: "video.slash", android: "videocam_off" } : { ios: "speaker.slash", android: "music_off" }} title={kind === "video" ? "This video can't play on the phone" : "This audio can't play on the phone"} message={hint ? `${label}\n${hint}` : label} action={retry ? <Button title="Try again" icon="refresh" onPress={retry} /> : undefined} /></View>;
 	}
 	// A rewritten file is a new source: fresh controls, so none of the last player's state (playing) carries over.
 	if (kind === "audio") return <AudioPlayer key={source.uri} player={player} name={name} ready={status === "readyToPlay"} />;

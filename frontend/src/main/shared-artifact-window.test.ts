@@ -51,7 +51,11 @@ describe("isolated shared artifact window", () => {
 		const callback = vi.fn();
 		state.permission.mock.calls[0][0](null, "camera", callback);
 		expect(callback).toHaveBeenCalledWith(false);
-		expect(state.checkPermission.mock.calls[0][0]()).toBe(false);
+		const fullscreen = vi.fn();
+		state.permission.mock.calls[0][0](null, "fullscreen", fullscreen);
+		expect(fullscreen).toHaveBeenCalledWith(true);
+		expect(state.checkPermission.mock.calls[0][0](null, "camera")).toBe(false);
+		expect(state.checkPermission.mock.calls[0][0](null, "fullscreen")).toBe(true);
 	});
 	it("never opens malformed or credential-bearing URLs, or another site's page", () => {
 		openSharedArtifact(`${viewer}?token=secret`);

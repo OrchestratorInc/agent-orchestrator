@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Globe, Loader2, LogOut, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Terminal, Trash2 } from "@/components/app-icons";
 import { connectorKeyFrom, connectorsApi, connectorsQueryKey, useConnectors, type Connector } from "../../hooks/useConnectors";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { EmptyState } from "../EmptyState";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Switch } from "../ui/switch";
@@ -111,7 +112,11 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 				) : query.error && query.data === undefined ? (
 					<div className="settings-row-bar text-caption text-error" role="alert">{query.error.message}</div>
 				) : connectors.length === 0 ? (
-					<div className="settings-row-bar text-caption text-settings-muted">{t(all.length === 0 ? "settings.connectors.empty" : "settings.connectors.noMatch")}</div>
+					all.length === 0 ? (
+						<EmptyState className="px-6 py-8" scene="connectors" size="panel" title={t("settings.connectors.empty")} />
+					) : (
+						<div className="settings-row-bar text-caption text-settings-muted">{t("settings.connectors.noMatch")}</div>
+					)
 				) : (
 					<div role="list" className="divide-y divide-border">
 						{connectors.map((connector) => {

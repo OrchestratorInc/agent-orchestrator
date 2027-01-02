@@ -194,6 +194,17 @@ index 45700cd..ecb864d 100644
  - (void)textViewDidChangeSelection:(UITextView *)textView
  {
    if (_suppressSelectionChange) {
+diff --git a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewManager.mm b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewManager.mm
+index e2e062d..de049ab 100644
+--- a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewManager.mm
++++ b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewManager.mm
+@@ -1,6 +1,5 @@
+ #import <React/RCTViewManager.h>
+ #import <React/RCTUIManager.h>
+-#import "RCTBridge.h"
+ 
+ @interface RNUITextViewManager : RCTViewManager
+ @end
 diff --git a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.cpp b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.cpp
 index 15b5c6b..e7f8e76 100644
 --- a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.cpp

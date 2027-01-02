@@ -3,7 +3,9 @@ package mobilebridge
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,9 +22,19 @@ const tailscaleTimeout = 3 * time.Second
 // tests never invoke the real binary.
 type TailscaleRunner func(ctx context.Context, args ...string) ([]byte, error)
 
+const tailscaleMacApp = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+
 // execTailscale is the production TailscaleRunner.
 func execTailscale(ctx context.Context, args ...string) ([]byte, error) {
-	out, err := aoprocess.CommandContext(ctx, "tailscale", args...).Output()
+	name := "tailscale"
+	if _, err := exec.LookPath(name); err != nil && runtime.GOOS == "darwin" {
+		if _, err := os.Stat(tailscaleMacApp); err == nil {
+			name = tailscaleMacApp
+		}
+	}
+	cmd := aoprocess.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "TAILSCALE_BE_CLI=1")
+	out, err := cmd.Output()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		if msg := strings.TrimSpace(string(exitErr.Stderr)); msg != "" {

@@ -1,4 +1,4 @@
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import { useCloud } from "./CloudProvider";
 import { cloudAgentsOffered } from "./plan";
 import { useCloudPlan } from "./planStore";
@@ -13,14 +13,10 @@ export type CloudProjectOffer = "yes" | "no" | "pending";
  * keep an explicit choice of Cloud instead of treating it as unavailable.
  */
 export function useCloudProjectOffer(): CloudProjectOffer {
-	const { cloud } = useApp();
+	const cloud = useAppSelector((state) => state.cloud);
 	const { status, client, org } = useCloud();
 	const plan = useCloudPlan(client, cloud ? org?.id : undefined);
 	if (!cloud) return status === "loading" || status === "connecting" ? "pending" : "no";
 	const offered = cloudAgentsOffered(plan, org?.offering);
 	return offered === undefined ? "pending" : offered ? "yes" : "no";
-}
-
-export function useCanCreateCloudProject(): boolean {
-	return useCloudProjectOffer() === "yes";
 }

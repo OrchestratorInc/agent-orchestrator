@@ -1,8 +1,22 @@
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationItem } from "../../types/conversation";
-import { admitArrivals, ARRIVAL_CLOCK_SKEW_MS, ChatEntrance, createChatEntranceGate, isChatQuiet, STREAM_OPEN_QUIET_MS, useChatEntrance, useRequestedEntrance, type ChatEntranceGate } from "./chat-entrance";
+import { notRendered } from "../../lib/page-hidden";
+import {
+	admitArrivals,
+	ARRIVAL_CLOCK_SKEW_MS,
+	ChatEntrance,
+	COMPOSER_TYPING_QUIET_MS,
+	createChatEntranceGate,
+	isChatQuiet,
+	isComposerActivelyTyping,
+	markComposerTyping,
+	resetComposerTyping,
+	STREAM_OPEN_QUIET_MS,
+	useChatEntrance,
+	type ChatEntranceGate,
+} from "./chat-entrance";
 
 const NOW = Date.parse("2026-11-12T10:00:00Z");
 
@@ -27,6 +41,8 @@ function setVisibility(state: DocumentVisibilityState) {
 
 afterEach(() => {
 	Reflect.deleteProperty(document, "visibilityState");
+	resetComposerTyping();
+	vi.restoreAllMocks();
 });
 
 describe("admitArrivals", () => {
@@ -142,34 +158,45 @@ describe("isChatQuiet", () => {
 	});
 });
 
-describe("useRequestedEntrance", () => {
-	const withGate = (gate: ChatEntranceGate) => ({ children }: { children: ReactNode }) => (
-		<ChatEntrance.Provider value={gate}>{children}</ChatEntrance.Provider>
-	);
+describe("notRendered", () => {
+	it("fast-paths connected elements with positive box dimensions without calling checkVisibility", () => {
+		const el = document.createElement("div");
+		document.body.append(el);
+		const checkVisibility = vi.fn(() => false);
+		Object.defineProperty(el, "checkVisibility", { configurable: true, value: checkVisibility });
+		Object.defineProperty(el, "clientWidth", { configurable: true, get: () => 400 });
+		Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 300 });
+		try {
+			expect(notRendered(el)).toBe(false);
+			expect(checkVisibility).not.toHaveBeenCalled();
 
-	it("plays when asked after the row mounted, and keeps playing through re-renders", () => {
-		const gate = createChatEntranceGate();
-		const hook = renderHook(({ requested }) => useRequestedEntrance("prompt", requested), {
-			initialProps: { requested: false },
-			wrapper: withGate(gate),
-		});
-		expect(hook.result.current).toBe(false);
-		hook.rerender({ requested: true });
-		expect(hook.result.current).toBe(true);
-		hook.rerender({ requested: true });
-		expect(hook.result.current).toBe(true);
+			Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 0 });
+			expect(notRendered(el)).toBe(true);
+			expect(checkVisibility).toHaveBeenCalledTimes(1);
+		} finally {
+			el.remove();
+		}
 	});
+});
 
-	it("does not play again for a row remounted with the flag still set", () => {
-		// The timeline windows rows out and back in; the sent prompt keeps its flag until the next send.
-		const gate = createChatEntranceGate();
-		renderHook(() => useRequestedEntrance("prompt", true), { wrapper: withGate(gate) }).unmount();
-		expect(renderHook(() => useRequestedEntrance("prompt", true), { wrapper: withGate(gate) }).result.current).toBe(false);
-		expect(renderHook(() => useRequestedEntrance("other", true), { wrapper: withGate(gate) }).result.current).toBe(true);
-	});
+describe("composer typing quiet window", () => {
+	it("suppresses fade while typing, expires after the window, and tolerates clock resets", () => {
+		let now = 1000;
+		vi.spyOn(performance, "now").mockImplementation(() => now);
+		expect(isComposerActivelyTyping()).toBe(false);
 
-	it("plays whenever asked outside a chat timeline", () => {
-		renderHook(() => useRequestedEntrance("prompt", true)).unmount();
-		expect(renderHook(() => useRequestedEntrance("prompt", true)).result.current).toBe(true);
+		markComposerTyping();
+		expect(isComposerActivelyTyping()).toBe(true);
+
+		now += COMPOSER_TYPING_QUIET_MS - 1;
+		expect(isComposerActivelyTyping()).toBe(true);
+
+		now += 1;
+		expect(isComposerActivelyTyping()).toBe(false);
+
+		now = 5000;
+		markComposerTyping();
+		now = 100;
+		expect(isComposerActivelyTyping()).toBe(false);
 	});
 });

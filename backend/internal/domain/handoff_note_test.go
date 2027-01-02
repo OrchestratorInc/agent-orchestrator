@@ -247,17 +247,21 @@ func TestBuildHandoffNoteCarriesTheSessionAndPointsAtItsHistory(t *testing.T) {
 	}
 }
 func TestBuildHandoffNoteForAMovedSession(t *testing.T) {
+	artifacts := []SessionArtifactFile{{Path: "report.md", Size: 10}}
+	for i := range 52 {
+		artifacts = append(artifacts, SessionArtifactFile{Path: fmt.Sprintf("frames/%02d.png", i), Size: 10})
+	}
 	got := BuildHandoffNote(HandoffNoteInput{
 		SourceHarness: HarnessClaudeCode, TargetHarness: HarnessClaudeCode,
 		SessionTitle: "Importer", Project: "proj-a", WorkspacePath: "/Users/me/.ao/worktrees/proj-a/s-1",
 		Branch: "feature/importer", ArtifactDir: "/Users/me/.ao/artifacts/s-1",
-		Artifacts:    []SessionArtifactFile{{Path: "report.md", Size: 10}},
+		Artifacts:    artifacts,
 		HistoryFiles: []HandoffHistoryFile{{Harness: HarnessCodex, Path: "/Users/me/.codex/sessions/x.jsonl"}},
 		Turns:        handoffTestTurns(3), MovedFrom: "MacBook A", MovedWIP: true,
 	})
 	for _, want := range []string{
 		"moved here from MacBook A", "Moved from: MacBook A", `"WIP: uncommitted changes", holds the work that was not committed on MacBook A`,
-		"stayed in the session's artifact directory on MacBook A", "- report.md", "The full conversation stays on MacBook A.",
+		"53 files stayed in the session's artifact directory on MacBook A", "- report.md", "(3 more not listed)", "The user can, on MacBook A", "The full conversation stays on MacBook A.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("note is missing %q", want)

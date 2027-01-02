@@ -52,7 +52,23 @@ func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader
 	if err != nil {
 		return msg, errors.Errorf("read interrupted conversation: %w", err)
 	}
-	reminder := continuationContext(rows, ContinuableTurnID(rows.Turns), "", "")
+	targetTurnID := ContinuableTurnID(rows.Turns)
+	if msg.ContinueTurnID != "" {
+		foundTurn := false
+		for _, turn := range rows.Turns {
+			if turn.ID == msg.ContinueTurnID {
+				if turn.State == domain.TurnStateInterrupted && continuationRelevantTurn(turn) {
+					foundTurn = true
+				}
+				break
+			}
+		}
+		if !foundTurn {
+			return msg, ErrContinuationUnavailable
+		}
+		targetTurnID = msg.ContinueTurnID
+	}
+	reminder := continuationContext(rows, targetTurnID, "", "")
 	if reminder == "" {
 		return msg, ErrContinuationUnavailable
 	}
@@ -166,6 +182,7 @@ func continuationContext(rows ConversationRows, stoppedID, startID, request stri
 		}
 	}
 
+	original.Text = domain.WithoutSlackReply(original.Text)
 	requestTruncated := request == "" && len(original.Text) > continuationTextBudget
 	if requestTruncated {
 		request = truncateUTF8Head(original.Text, continuationTextBudget/2) +
@@ -249,6 +266,7 @@ func withUnansweredRequest(ctx context.Context, store Store, reader SnapshotRead
 	if strings.TrimSpace(request) == "" {
 		return msg
 	}
+	request = domain.WithoutSlackReply(request)
 	if len(request) > continuationTextBudget {
 		request = truncateUTF8Head(request, continuationTextBudget)
 	}

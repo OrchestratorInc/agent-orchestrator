@@ -6,7 +6,8 @@ import { useCloud } from "./cloud/CloudProvider";
 import { useCloudSessionOrg } from "./cloud/sessionOrg";
 import { isCloudHost } from "./cloud/mapping";
 import { holdArtifactsBackend, useHeldBackend } from "./heldBackend";
-import { useApp } from "./store";
+import { useLastVerifiedConfig } from "./useLastVerifiedConfig";
+import { useAppSelector } from "./store";
 
 /**
  * The artifacts backend for one session on the host this screen is scoped to:
@@ -14,7 +15,9 @@ import { useApp } from "./store";
  * reached; `unavailable` says why, for Cloud, when waiting will not help.
  */
 export function useArtifactsBackend(sessionId: string): { backend: ArtifactsBackend | null; cloud: boolean; unavailable?: string } {
-	const { config, currentHostId, machine } = useApp();
+	const config = useAppSelector((state) => state.config);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const machine = useAppSelector((state) => state.machine);
 	const { client, org, me, status, sessions, error: cloudError } = useCloud();
 	const cloud = isCloudHost(currentHostId);
 	// The session's own organization: one shared from another lives there, and
@@ -36,9 +39,10 @@ export function useArtifactsBackend(sessionId: string): { backend: ArtifactsBack
 	// A machine's file shows a public link only when the person's own Cloud
 	// list has it: the machine's word alone could be anything written there.
 	const signedIn = status === "ready";
+	const credential = useLastVerifiedConfig(config, machine)?.password;
 	const daemon = useMemo(
-		() => held ? withVerifiedShareLinks(held, () => signedIn ? readShareList(client) : Promise.resolve(null)) : null,
-		[client, held, signedIn],
+		() => held && credential !== undefined ? withVerifiedShareLinks(held, () => signedIn ? readShareList(client) : Promise.resolve(null)) : null,
+		[client, held, signedIn, credential],
 	);
 	const { root, renew } = access;
 	const remote = useMemo(

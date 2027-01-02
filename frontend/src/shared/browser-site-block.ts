@@ -1,7 +1,7 @@
 // Recognises a site refusing AO's Browser panel, so the panel can offer to
 // continue in the person's own Chrome. Only signals that sites send on
 // purpose count; page text is never matched. A miss shows nothing and the
-// browser menu's Open in Chrome still works, while a false alarm would nag on
+// address bar's open button still works, while a false alarm would nag on
 // a page that works.
 
 /** Why a site will not work here. */
