@@ -178,6 +178,34 @@ describe("repairStreamingInline", () => {
 		expect(repairStreamingInline("Some **bold ")).toBe("Some **bold** ");
 	});
 
+	it("does not add a closer to a literal emphasis run", () => {
+		expect(repairStreamingInline("Literal ** a")).toBe("Literal ** a");
+		expect(repairStreamingInline("Literal ~~ a")).toBe("Literal ~~ a");
+	});
+
+	it("does not count a marker beside a space when a later span streams", () => {
+		for (const done of ["**hello **world**", "~~hello ~~world~~", "__hello __world__", "2 ** 3 is **big**"]) {
+			expect(repairStreamingInline(done)).toBe(done);
+		}
+		expect(repairStreamingInline("Literal ** a **bold")).toBe("Literal ** a **bold**");
+		expect(repairStreamingInline("Literal ~~ a ~~struck")).toBe("Literal ~~ a ~~struck~~");
+		expect(repairStreamingInline("***italic* bold")).toBe("***italic* bold**");
+		expect(repairStreamingInline("***both")).toBe("***both");
+		expect(repairStreamingInline("\\** a **")).toBe("\\** a ");
+		for (const literal of ["~~ a ~~", "** a **", "key sk-******abcd", "a ******", "a ******bold", "**bold****** tail", "~~gone~~~~~~ tail"]) {
+			expect(repairStreamingInline(literal)).toBe(literal);
+		}
+	});
+
+	it("pairs `__` only where underscores can open emphasis", () => {
+		expect(repairStreamingInline("__bold text")).toBe("__bold text__");
+		expect(repairStreamingInline("Here is __")).toBe("Here is ");
+		expect(repairStreamingInline("___italic_ bold")).toBe("___italic_ bold__");
+		for (const literal of ["snake__case", "snake__", "__init__ and", "___", "___both", "___both___", "__bold_"]) {
+			expect(repairStreamingInline(literal)).toBe(literal);
+		}
+	});
+
 	it("leaves finished text, escaped markers, and an open code fence alone", () => {
 		expect(repairStreamingInline("**done**")).toBe("**done**");
 		expect(repairStreamingInline("2 \\** 3")).toBe("2 \\** 3");
@@ -215,6 +243,7 @@ describe("repairStreamingInline", () => {
 
 	it("closes an open code span first, then the spans around it, the latest opened first", () => {
 		expect(repairStreamingInline("**Use `npm")).toBe("**Use `npm`**");
+		expect(repairStreamingInline("**`npm` now")).toBe("**`npm` now**");
 		expect(repairStreamingInline("**a ~~b")).toBe("**a ~~b~~**");
 		expect(repairStreamingInline("~~a **b")).toBe("~~a **b**~~");
 	});
