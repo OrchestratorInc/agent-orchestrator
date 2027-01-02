@@ -102,6 +102,18 @@ describe("PDF artifact find", () => {
 		await search(query);
 		await screen.findByText("No results");
 	});
+	it("tracks fraction boundaries independently of enclosing graphemes", async () => {
+		render(<ArtifactFindScope identity="half-grapheme"><Pdf pdf={fakePdf(["\u0600½"])} texts={["\u0600½"]} /></ArtifactFindScope>);
+		const input = await search("1");
+		await screen.findByText("No results");
+		fireEvent.change(input, { target: { value: "2" } }); await screen.findByText("No results");
+		fireEvent.change(input, { target: { value: "/" } }); await screen.findByText("No results");
+		fireEvent.change(input, { target: { value: "1/2" } }); await screen.findByText("1/1");
+		cleanup();
+		render(<ArtifactFindScope identity="half-zwj"><Pdf pdf={fakePdf(["½\u200d"])} texts={["½\u200d"]} /></ArtifactFindScope>);
+		const zwjInput = await search("½"); await screen.findByText("1/1");
+		fireEvent.change(zwjInput, { target: { value: "1/2" } }); await screen.findByText("1/1");
+	});
 	it("distinguishes scanned documents from a text search with no matches", async () => {
 		render(<ArtifactFindScope identity="scan"><Pdf pdf={fakePdf(["", ""])} texts={["", ""]} /></ArtifactFindScope>);
 		await search("needle"); await screen.findByText(/no searchable text/);
