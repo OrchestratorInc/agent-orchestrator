@@ -897,14 +897,14 @@ func TestRetryRecoversAnExitedAuthenticationController(t *testing.T) {
 	const wantBudget = 20*time.Minute + ports.AgentResumeRequestBudget
 	extended := make(chan time.Duration, 3)
 	requestCtx := func() context.Context {
-		return ports.WithSpawnRequestBudget(ctx, time.Minute, func(total time.Duration) { extended <- total })
+		return ports.WithSpawnRequestBudget(ctx, ports.AgentResumeRequestBudget, func(total time.Duration) { extended <- total })
 	}
 	awaitExtension := func(caller string) {
 		t.Helper()
 		select {
 		case total := <-extended:
-			if total < wantBudget {
-				t.Fatalf("%s request extended to %s, want at least %s", caller, total, wantBudget)
+			if total < wantBudget-5*time.Second || total > wantBudget+5*time.Second {
+				t.Fatalf("%s request extended to %s, want about %s", caller, total, wantBudget)
 			}
 		case <-ctx.Done():
 			t.Fatalf("%s request was not extended with the shared resume's Setup", caller)
@@ -988,6 +988,110 @@ func TestRetryRecoversAnExitedAuthenticationController(t *testing.T) {
 	}
 	if attempts.Load() != 2 || len(resumed.sentTexts()) != 1 || h.svc.HasLiveChatController(testSession) {
 		t.Fatalf("resume attempts=%d deliveries=%v live=%v", attempts.Load(), resumed.sentTexts(), h.svc.HasLiveChatController(testSession))
+	}
+}
+
+type stallingConversation struct {
+	*fakeConversation
+	stall   atomic.Bool
+	stalled chan struct{}
+}
+
+func (c *stallingConversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if !c.stall.Load() {
+		return c.fakeConversation.SendTurn(ctx, msg)
+	}
+	c.stalled <- struct{}{}
+	<-ctx.Done()
+	return ports.ChatTurnRef{}, ctx.Err()
+}
+
+func TestStalledRetryDoesNotHoldSendOrStop(t *testing.T) {
+	for _, resume := range []bool{false, true} {
+		name := "live"
+		if resume {
+			name = "after resume"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(chatsvc.SetRetryDispatchLimit(3 * time.Second))
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			conv := &stallingConversation{fakeConversation: newFakeConversation(), stalled: make(chan struct{}, 1)}
+			var h *harness
+			source := conv.fakeConversation
+			if resume {
+				var first *hibernationConversation
+				h, first = hibernationHarnessWith(t, "", func(opts *chatsvc.Options) {
+					driver := opts.Drivers.(fakeRegistry).driver.(fakeDriver)
+					driver.resume = func(ports.ChatResumeConfig) (ports.ChatConversation, error) { return conv, nil }
+					opts.Drivers = fakeRegistry{driver: driver}
+				})
+				source = first.fakeConversation
+				conv.turnSeq = 1
+				workspace := t.TempDir()
+				h.svc.SetResumeAgentCallback(func(ctx context.Context, id domain.SessionID) error {
+					_, err := h.svc.Start(ctx, chatsvc.StartConfig{SessionID: id, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: workspace, ProviderConversationID: source.ProviderConversationID()})
+					return err
+				})
+			} else {
+				h = newHarnessWithConversation(t, conv)
+			}
+			failed, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "try this", ClientMessageID: "stalled-source"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: failed.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: ports.NewChatProviderFailure("login required", "", ports.ErrChatAuthRequired)})
+			failedTurnSnapshot(t, h, failed.ID)
+			if resume {
+				if err := h.svc.Stop(ctx, testSession); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			conv.stall.Store(true)
+			retried := make(chan error, 1)
+			go func() {
+				_, err := h.svc.RetryTurn(ctx, testSession, failed.ID)
+				retried <- err
+			}()
+			select {
+			case <-conv.stalled:
+			case err := <-retried:
+				t.Fatalf("retry returned before reaching the provider: %v", err)
+			}
+			controller, err := h.svc.Controller(testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waits := make(chan error, 2)
+			short, stopWaiting := context.WithTimeout(ctx, 100*time.Millisecond)
+			defer stopWaiting()
+			go func() {
+				_, err := controller.Send(short, ports.ChatUserMessage{Text: "next", ClientMessageID: "during-stall"})
+				waits <- err
+			}()
+			go func() { waits <- controller.Interrupt(short) }()
+			for range 2 {
+				select {
+				case err := <-waits:
+					if !errors.Is(err, context.DeadlineExceeded) {
+						t.Fatalf("Send or Stop during a stalled retry = %v, want context.DeadlineExceeded", err)
+					}
+				case err := <-retried:
+					t.Fatalf("Send or Stop outlived its own deadline until the retry ended: %v", err)
+				}
+			}
+			if err := <-retried; !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+				t.Fatalf("stalled retry = %v, want its own timeout", err)
+			}
+			conv.stall.Store(false)
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "next", ClientMessageID: "during-stall"}); err != nil {
+				t.Fatalf("Send after the stalled retry = %v", err)
+			}
+			if sent := conv.sentTexts(); len(sent) == 0 || sent[len(sent)-1] != "next" {
+				t.Fatalf("provider received %v, want the message sent after the stall", sent)
+			}
+		})
 	}
 }
 

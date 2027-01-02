@@ -3853,10 +3853,10 @@ func (s *Service) retryTurn(ctx context.Context, id domain.SessionID, turnID str
 type retryResume struct {
 	done chan struct{}
 	err  error
-	// deadline is set once Setup extends the resume; extended is closed and
+	// setupDeadline is set once Setup extends the resume; extended is closed and
 	// replaced each time. Both are guarded by retryResumeMu.
-	deadline time.Time
-	extended chan struct{}
+	setupDeadline time.Time
+	extended      chan struct{}
 }
 
 // RetryResumeError wraps a lifecycle failure from retry-triggered resume.
@@ -3932,10 +3932,10 @@ func (s *Service) resumeRefusedRetry(ctx context.Context, id domain.SessionID, t
 		}
 		s.retryResumes[id] = pending
 
-		resumeCtx, release := ports.NewSharedSpawnRequestContext(ctx, ports.AgentResumeRequestBudget, func(total time.Duration) {
+		resumeCtx, release := ports.NewSharedSpawnRequestContext(ctx, ports.AgentResumeRequestBudget, func(setup time.Duration) {
 			s.retryResumeMu.Lock()
 			defer s.retryResumeMu.Unlock()
-			pending.deadline = time.Now().Add(total)
+			pending.setupDeadline = time.Now().Add(setup)
 			close(pending.extended)
 			pending.extended = make(chan struct{})
 		})
@@ -3956,11 +3956,11 @@ func (s *Service) resumeRefusedRetry(ctx context.Context, id domain.SessionID, t
 
 	for {
 		s.retryResumeMu.Lock()
-		deadline, extended := pending.deadline, pending.extended
+		setupDeadline, extended := pending.setupDeadline, pending.extended
 		s.retryResumeMu.Unlock()
-		if !deadline.IsZero() {
+		if !setupDeadline.IsZero() {
 			// Keep this request open as long as the Setup it is waiting on.
-			_, cancel := ports.ExtendSpawnRequestBudget(ctx, time.Until(deadline))
+			_, cancel := ports.ExtendSpawnRequestBudget(ctx, max(0, time.Until(setupDeadline)))
 			cancel()
 		}
 		select {

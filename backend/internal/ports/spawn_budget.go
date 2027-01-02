@@ -63,7 +63,7 @@ func NewSpawnRequestContext(parent context.Context, base time.Duration) (ctx con
 // NewSharedSpawnRequestContext starts a budget for work that several requests
 // wait on. It keeps ctx's values but not its cancellation, and lasts at least
 // minimum or ctx's own budget. When the work extends the budget, onExtend gets
-// the new time remaining so the waiting requests can be extended too.
+// the time added to base, so each waiting request can extend its own.
 func NewSharedSpawnRequestContext(ctx context.Context, minimum time.Duration, onExtend func(time.Duration)) (context.Context, func()) {
 	base := minimum
 	if request, ok := ctx.Value(spawnRequestBudgetKey{}).(spawnRequestBudget); ok {
@@ -76,7 +76,7 @@ func NewSharedSpawnRequestContext(ctx context.Context, minimum time.Duration, on
 	own, _ := shared.Value(spawnRequestBudgetKey{}).(spawnRequestBudget)
 	return WithSpawnRequestBudget(shared, base, func(total time.Duration) {
 		own.extend(total)
-		onExtend(total)
+		onExtend(total - base)
 	}), release
 }
 

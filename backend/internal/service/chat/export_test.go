@@ -46,6 +46,12 @@ func SetChatWakeLimit(limit time.Duration) (restore func()) {
 	return func() { chatWakeLimit = previous }
 }
 
+func SetRetryDispatchLimit(limit time.Duration) (restore func()) {
+	previous := retryDispatchLimit
+	retryDispatchLimit = limit
+	return func() { retryDispatchLimit = previous }
+}
+
 func SetForcedHandoffInterruptLimit(limit time.Duration) (restore func()) {
 	previous := forcedHandoffInterruptLimit
 	forcedHandoffInterruptLimit = limit
