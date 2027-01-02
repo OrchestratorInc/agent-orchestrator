@@ -42,7 +42,7 @@ type cliReference struct {
 func writeCLIReference(w io.Writer) error {
 	root := cli.NewRootCommand(cli.Deps{Out: io.Discard, Err: io.Discard})
 	root.InitDefaultHelpFlag()
-	ref := cliReference{GlobalFlags: exportFlags(root.PersistentFlags()), Commands: exportCommands(root)}
+	ref := cliReference{GlobalFlags: exportFlags(root.PersistentFlags(), nil), Commands: exportCommands(root)}
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	encoder.SetEscapeHTML(false)
@@ -64,7 +64,7 @@ func exportCommands(parent *cobra.Command) []cliCommand {
 			Example:     strings.TrimRight(cmd.Example, "\n "),
 			Aliases:     cmd.Aliases,
 			Runnable:    cmd.Runnable(),
-			Flags:       exportFlags(cmd.NonInheritedFlags()),
+			Flags:       exportFlags(cmd.Flags(), cmd.Root().PersistentFlags()),
 			Subcommands: exportCommands(cmd),
 		})
 	}
@@ -72,10 +72,13 @@ func exportCommands(parent *cobra.Command) []cliCommand {
 	return out
 }
 
-func exportFlags(set *pflag.FlagSet) []cliFlag {
+func exportFlags(set, globals *pflag.FlagSet) []cliFlag {
 	var out []cliFlag
 	set.VisitAll(func(f *pflag.Flag) {
 		if f.Hidden || f.Deprecated != "" || f.Name == "help" {
+			return
+		}
+		if globals != nil && globals.Lookup(f.Name) == f {
 			return
 		}
 		name, usage := pflag.UnquoteUsage(f)
