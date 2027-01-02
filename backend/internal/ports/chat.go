@@ -753,6 +753,31 @@ type ChatModelSwitchValidator interface {
 	ValidateModelSwitch(ctx context.Context, model string) error
 }
 
+// ChatTurnWorkStopper is implemented by drivers whose agent keeps a turn's
+// subagents working after Interrupt. StopTurn interrupts the turn and ends them.
+type ChatTurnWorkStopper interface {
+	StopTurn(ctx context.Context, providerTurnID string) error
+}
+
+// ChatUnfinishedStop is implemented by a resumed conversation whose host may
+// remember a Stop of a turn that never settled. UnfinishedStop returns that
+// turn's provider id, or "", and whether its work has ended. On a live host,
+// ActivateLiveReconnect with the same id finishes it; a replaced host has no
+// result left, so the caller settles the turn.
+type ChatUnfinishedStop interface {
+	UnfinishedStop() (providerTurnID string, workEnded bool)
+}
+
+// ChatStoppedTurnError is a failed Resume that had already ended the host
+// remembering a Stop, so the stopped turn has no other record.
+type ChatStoppedTurnError struct {
+	ProviderTurnID string
+	Err            error
+}
+
+func (e *ChatStoppedTurnError) Error() string { return e.Err.Error() }
+func (e *ChatStoppedTurnError) Unwrap() error { return e.Err }
+
 // ChatTurnIdleWaiter is implemented by drivers whose active turn may still be
 // unwinding briefly after Interrupt returns ErrChatNoActiveTurn.
 type ChatTurnIdleWaiter interface {
@@ -1644,10 +1669,16 @@ type ChatProviderHibernator interface {
 	Hibernate() error
 }
 
-// ChatEndpointRefresher reports a live-reconnected provider holding a stale
-// daemon endpoint that should be replaced once CanHibernate allows it.
+// ChatEndpointRefresher reports a provider to replace once CanHibernate allows
+// it: one holding a stale daemon endpoint, or one a Stop shut down.
 type ChatEndpointRefresher interface {
 	NeedsEndpointRefresh() bool
+}
+
+// ChatEndedProvider reports a provider that a Stop shut down and that takes no
+// more prompts, so queued messages wait for its replacement.
+type ChatEndedProvider interface {
+	ProviderEnded() bool
 }
 
 // ChatLiveReconnector identifies attachment to the same initialized provider

@@ -75,9 +75,17 @@ func (c *conversation) RequestPermission(
 		return c.cancelPermission(ctx, "unavailable", nil)
 	}
 	c.mu.Lock()
+	stopping := c.stopping
 	policy, mode, noFileEdits, writableDir, workDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir, c.workDir
 	params.ToolCall = mergePermissionToolCall(c.tools[string(params.ToolCall.ToolCallId)], params.ToolCall)
 	c.mu.Unlock()
+	if stopping {
+		// Before any automatic allow: the turn's subagents may still be asking.
+		if requestID := stableACPRequestID(params.Meta); requestID != "" {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+		}
+		return c.cancelPermission(ctx, "decision", nil)
+	}
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
 	}
@@ -501,6 +509,12 @@ func (c *conversation) requestApproval(
 		c.mu.Unlock()
 		return "", nil
 	}
+	if c.stopping {
+		c.mu.Unlock()
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+		return "", nil
+	}
+	request.round = c.requestRound
 	accepted, hasAccepted := c.accepted[requestID]
 	if hasAccepted && accepted.Kind == persistentInteractionApproval {
 		delete(c.accepted, requestID)
@@ -522,8 +536,7 @@ func (c *conversation) requestApproval(
 	})
 	close(request.ready)
 	if hasAccepted && accepted.Kind == persistentInteractionApproval {
-		c.emit(persistentInteractionEvent(accepted))
-		request.result <- accepted.Decision.ID
+		c.settlePermission(request, accepted)
 	}
 
 	timer := timeAfter(approvalWait)
@@ -646,13 +659,17 @@ func (c *conversation) requestInputWithMode(
 	}
 	accepted, hasAccepted := c.accepted[requestID]
 	turnID := c.activeTurn
-	parked.turnID = turnID
+	parked.turnID, parked.round = turnID, c.requestRound
 	if hasAccepted && accepted.Kind == persistentInteractionInput {
 		delete(c.accepted, requestID)
-	} else if c.turnInterruptedLocked(turnID) {
+	} else if c.stopping || c.turnInterruptedLocked(turnID) {
 		// Stop already closed this turn's questions; one that arrives after
 		// that scan would otherwise wait with no deadline.
+		stopping := c.stopping
 		c.mu.Unlock()
+		if stopping {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: requestID})
+		}
 		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
 	} else {
 		c.pendingInputs[requestID] = parked
@@ -665,8 +682,7 @@ func (c *conversation) requestInputWithMode(
 	})
 	close(parked.ready)
 	if hasAccepted && accepted.Kind == persistentInteractionInput {
-		c.emit(persistentInteractionEvent(accepted))
-		parked.result <- *accepted.Input
+		c.settleInput(parked, accepted)
 	}
 
 	// Unlike an approval, a question has no deadline: it waits for an answer, the
@@ -686,6 +702,9 @@ func (c *conversation) requestInputWithMode(
 }
 
 func (c *conversation) providerDetaching() bool {
+	if c.providerEnded.Load() {
+		return false // AO ended the provider: no later daemon answers its requests.
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.closed && c.proc != nil && c.proc.terminate != nil && c.conn != nil {
@@ -721,7 +740,7 @@ func (c *conversation) ResolveInput(
 	}
 	c.mu.Lock()
 	request, ok := c.pendingInputs[requestID]
-	if !ok {
+	if !ok || c.stopping {
 		c.mu.Unlock()
 		return ports.ErrChatRequestNotPending
 	}
@@ -735,8 +754,9 @@ func (c *conversation) ResolveInput(
 		RequestID: requestID, Kind: persistentInteractionInput, Input: &response,
 	}
 	if request.localOnly {
-		c.emit(persistentInteractionEvent(command))
-		request.result <- response
+		if !c.settleInput(request, command) {
+			return ports.ErrChatRequestNotPending
+		}
 		return nil
 	}
 	eventID, err := c.recordPersistentInteraction(ctx, command)
@@ -744,7 +764,7 @@ func (c *conversation) ResolveInput(
 		c.mu.Lock()
 		// A question whose turn was stopped or has since ended is not put back:
 		// nothing would close it, since questions have no deadline.
-		stopped := !c.closed && (c.turnInterruptedLocked(request.turnID) ||
+		stopped := !c.closed && (request.round != c.requestRound || c.turnInterruptedLocked(request.turnID) ||
 			(request.turnID != "" && request.turnID != c.activeTurn))
 		if !c.closed && !stopped {
 			c.pendingInputs[requestID] = request
@@ -763,8 +783,9 @@ func (c *conversation) ResolveInput(
 	}
 	command.EventID = eventID
 
-	c.emit(persistentInteractionEvent(command))
-	request.result <- response
+	if !c.settleInput(request, command) {
+		return ports.ErrChatRequestNotPending
+	}
 	return nil
 }
 
@@ -1767,6 +1788,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		modeID := string(update.CurrentModeUpdate.CurrentModeId)
 		c.mu.Lock()
 		c.appliedMode = modeID
+		c.nativeMode = modeID
 		c.mu.Unlock()
 		if modeID != "" && c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: modeID}) && !c.historyReplayActive() {
 			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -207,5 +208,152 @@ func TestSideRestoredRunningTurnReconcilesTerminalHistory(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type stoppedSideConversation struct {
+	recoveredSideTestConversation
+	unfinished  string
+	workEnded   bool
+	replaced    bool
+	activateErr error
+	activated   []string
+}
+
+func (c *stoppedSideConversation) ReconnectedLive() bool          { return !c.replaced }
+func (c *stoppedSideConversation) UnfinishedStop() (string, bool) { return c.unfinished, c.workEnded }
+func (c *stoppedSideConversation) ActivateLiveReconnect(_ context.Context, turn string) error {
+	if c.replaced {
+		return nil
+	}
+	c.activated = append(c.activated, turn)
+	if c.activateErr == nil {
+		c.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn, ProviderEventID: "acp-host:9", TurnState: domain.TurnStateInterrupted}
+	}
+	return c.activateErr
+}
+
+type stoppedSideDriver struct {
+	ports.ChatDriver
+	conv      ports.ChatConversation
+	resumeErr error
+}
+
+func (d stoppedSideDriver) Driver(domain.AgentHarness) (ports.ChatDriver, error) { return d, nil }
+func (stoppedSideDriver) SupportsChat(domain.AgentHarness) bool                  { return true }
+func (d stoppedSideDriver) Resume(context.Context, ports.ChatResumeConfig) (ports.ChatConversation, error) {
+	return d.conv, d.resumeErr
+}
+
+func TestSideRestoreFinishesAnUnfinishedStop(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		unfinished  string
+		workEnded   bool
+		replaced    bool
+		activateErr error
+		resumeErr   error
+		wantTurn    string
+		wantStopped bool
+	}{
+		{name: "a kept Stop is finished", unfinished: "native", wantTurn: "failed"},
+		{name: "a kept Stop that cannot be finished ends the host", unfinished: "native", activateErr: errors.New("host is idle"), wantTurn: "failed", wantStopped: true},
+		{name: "a kept Stop of a turn missing from the snapshot ends the host", unfinished: "newer", wantTurn: "running", wantStopped: true},
+		{name: "a kept Stop of a replaced host settles its turn", unfinished: "native", workEnded: true, replaced: true, wantTurn: "failed"},
+		{name: "a kept Stop settles its turn when the host's replacement fails", resumeErr: &ports.ChatStoppedTurnError{ProviderTurnID: "native", Err: errors.New("launch failed")}, wantTurn: "failed"},
+		{name: "a kept Stop that ended its work leaves the host running", unfinished: "newer", workEnded: true, wantTurn: "running"},
+		{name: "a turn nobody stopped is left alone", wantTurn: "running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Now().UTC()
+			conv := &stoppedSideConversation{unfinished: tc.unfinished, workEnded: tc.workEnded, replaced: tc.replaced, activateErr: tc.activateErr}
+			conv.events = make(chan ports.ChatEvent, 1)
+			conv.acknowledged = make(chan string, 1)
+			svc := New(Options{AppRunID: "run", Sessions: sideSessionReader{}, Drivers: stoppedSideDriver{conv: conv, resumeErr: tc.resumeErr}})
+			t.Cleanup(svc.sides.stopAll)
+			svc.controllers["session"] = &Controller{}
+			hostStopped := false
+			svc.stopProviderHost = func(context.Context, domain.SessionID) error { hostStopped = true; return nil }
+			store := svc.sides.store
+			_, _ = store.ClaimSideLaunch(ctx, "run", now)
+			svc.sides.runID = "run"
+			side := domain.SideConversation{
+				PolicyVersion: sidePolicyVersion, ID: "side", SessionID: "session", MainConversationID: "main", AppRunID: "run",
+				ProviderHostID: "btw-run-side", ProviderForkID: "fork", Harness: domain.HarnessFX, Generation: "g", State: "ready",
+				LaunchConfig: []byte(`{}`),
+			}
+			_, _, _ = store.CreateSideConversation(ctx, side)
+			for _, id := range []string{"earlier", "turn"} {
+				_, _, _ = store.ReserveSideTurn(ctx, domain.SideTurn{ID: id, SideID: "side", ClientMessageID: id, CreatedAt: now}, "run")
+				_, _, _, _ = store.ClaimNextSideTurn(ctx, "run", nil, now)
+				_ = store.UpsertSideActivity("side", "g", domain.SideActivity{ID: "ask-" + id, SideID: "side", TurnID: id, RequestID: "ask-" + id, Kind: "approval", Status: "pending"})
+				if id == "earlier" {
+					_ = store.SettleSideTurn(ctx, "side", id, "g", "completed", "earlier-native", "", now)
+				}
+			}
+			_ = store.SetSideTurnProviderID(ctx, "side", "turn", "g", "native")
+
+			svc.sides.restore(ctx, side)
+
+			if tc.unfinished == "native" && !tc.replaced && tc.activateErr == nil {
+				select {
+				case <-conv.acknowledged:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the stopped turn never settled")
+				}
+			}
+			for _, request := range []string{"ask-earlier", "ask-turn"} {
+				if _, err := store.SideApproval("side", request); (err != nil) != (tc.wantTurn == "failed") {
+					t.Fatalf("%s still answerable = %v after the turn ended %q", request, err == nil, tc.wantTurn)
+				}
+			}
+			turns, _, _ := store.SideTurns(ctx, "side", time.Time{}, 0)
+			turns = slices.DeleteFunc(turns, func(turn domain.SideTurn) bool { return turn.ID != "turn" })
+			if len(turns) != 1 || turns[0].State != tc.wantTurn || hostStopped != tc.wantStopped {
+				t.Fatalf("turns = %+v, host stopped = %v", turns, hostStopped)
+			}
+			if tc.wantTurn == "failed" && turns[0].ErrorMessage != "Stopped." {
+				t.Fatalf("turn error = %q, want the user's Stop", turns[0].ErrorMessage)
+			}
+			if (tc.unfinished == "native" && !tc.replaced) != (len(conv.activated) == 1 && conv.activated[0] == "native") {
+				t.Fatalf("activated %q with unfinished Stop = %q", conv.activated, tc.unfinished)
+			}
+		})
+	}
+}
+
+type endedSideConversation struct{ recoveredSideTestConversation }
+
+func (*endedSideConversation) ProviderEnded() bool { return true }
+
+func TestSideStopThatEndedItsProviderClosesLeftoverApprovals(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	now := time.Now().UTC()
+	svc := New(Options{AppRunID: "run", Sessions: sideSessionReader{}, NewID: func() string { return "new" }})
+	store := svc.sides.store
+	_, _ = store.ClaimSideLaunch(ctx, "run", now)
+	side := domain.SideConversation{PolicyVersion: sidePolicyVersion, ID: "side", SessionID: "session", AppRunID: "run", Generation: "g", State: "ready"}
+	_, _, _ = store.CreateSideConversation(ctx, side)
+	_, _, _ = store.ReserveSideTurn(ctx, domain.SideTurn{ID: "turn", SideID: "side", ClientMessageID: "turn", CreatedAt: now}, "run")
+	_, _, _, _ = store.ClaimNextSideTurn(ctx, "run", nil, now)
+	if err := store.UpsertSideActivity("side", "g", domain.SideActivity{ID: "left", SideID: "side", TurnID: "turn", RequestID: "left", Kind: "approval", Status: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	conv := &endedSideConversation{}
+	conv.events = make(chan ports.ChatEvent, 2)
+	conv.events <- ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: "never-shown"}
+	conv.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "native", TurnState: domain.TurnStateInterrupted}
+	runtime := &sideRuntime{side: side, conv: conv, cancel: cancel, activeTurnID: "turn", completed: make(chan ports.ChatEvent, 1),
+		messageIDs: map[string]string{}, messageText: map[string]string{}, activityIDs: map[string]string{}, activityText: map[string]string{}}
+	go svc.sides.consumeEvents(ctx, runtime)
+	select {
+	case <-runtime.completed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stopped turn never completed")
+	}
+	if rows := store.SideActivities("side", []string{"turn"}); len(rows) != 1 || rows[0].ID != "left" || rows[0].Status != "completed" {
+		t.Fatalf("requests after Stop ended the provider = %+v, want only the leftover approval, closed", rows)
 	}
 }

@@ -580,6 +580,21 @@ func (q *Queries) CancelQueuedConversationTurns(ctx context.Context, arg CancelQ
 	return err
 }
 
+const clearConversationQueueStop = `-- name: ClearConversationQueueStop :exec
+DELETE FROM conversation_queue_stops WHERE conversation_id = ? AND cutoff = ? AND harness = ?
+`
+
+type ClearConversationQueueStopParams struct {
+	ConversationID string
+	Cutoff         time.Time
+	Harness        string
+}
+
+func (q *Queries) ClearConversationQueueStop(ctx context.Context, arg ClearConversationQueueStopParams) error {
+	_, err := q.db.ExecContext(ctx, clearConversationQueueStop, arg.ConversationID, arg.Cutoff, arg.Harness)
+	return err
+}
+
 const clearSettledProviderEventPayloads = `-- name: ClearSettledProviderEventPayloads :execrows
 UPDATE conversation_provider_events SET payload_json = '{}'
 WHERE conversation_provider_events.id > ?1
@@ -2333,6 +2348,33 @@ func (q *Queries) ListConversationBatchedTurnsInRange(ctx context.Context, arg L
 	return items, nil
 }
 
+const listConversationQueueStops = `-- name: ListConversationQueueStops :many
+SELECT conversation_id, cutoff, harness FROM conversation_queue_stops WHERE conversation_id = ? ORDER BY cutoff
+`
+
+func (q *Queries) ListConversationQueueStops(ctx context.Context, conversationID string) ([]ConversationQueueStop, error) {
+	rows, err := q.db.QueryContext(ctx, listConversationQueueStops, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConversationQueueStop{}
+	for rows.Next() {
+		var i ConversationQueueStop
+		if err := rows.Scan(&i.ConversationID, &i.Cutoff, &i.Harness); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFailedLatestTurns = `-- name: ListFailedLatestTurns :many
 WITH RECURSIVE wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
@@ -3647,6 +3689,22 @@ type RetireRolledBackMessageProviderItemsParams struct {
 // archive still shows what it was. Rows already retired are left alone.
 func (q *Queries) RetireRolledBackMessageProviderItems(ctx context.Context, arg RetireRolledBackMessageProviderItemsParams) error {
 	_, err := q.db.ExecContext(ctx, retireRolledBackMessageProviderItems, arg.UpdatedAt, arg.ConversationID)
+	return err
+}
+
+const saveConversationQueueStop = `-- name: SaveConversationQueueStop :exec
+INSERT INTO conversation_queue_stops (conversation_id, cutoff, harness) VALUES (?, ?, ?)
+ON CONFLICT DO NOTHING
+`
+
+type SaveConversationQueueStopParams struct {
+	ConversationID string
+	Cutoff         time.Time
+	Harness        string
+}
+
+func (q *Queries) SaveConversationQueueStop(ctx context.Context, arg SaveConversationQueueStopParams) error {
+	_, err := q.db.ExecContext(ctx, saveConversationQueueStop, arg.ConversationID, arg.Cutoff, arg.Harness)
 	return err
 }
 

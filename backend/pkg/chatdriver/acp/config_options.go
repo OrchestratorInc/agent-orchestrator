@@ -66,9 +66,14 @@ func (c *conversation) SetConfigOption(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	release, err := c.holdOptions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	c.mu.Lock()
 	sessionID := c.sessionID
-	closed := c.closed
+	closed, lost := c.closed, c.sessionLost
 	// session/set_model returns nothing, while a config option change returns the
 	// new model's settings, such as Cursor's thinking and fast mode.
 	legacyModel := c.legacyModel && !c.modelConfigOption
@@ -86,6 +91,9 @@ func (c *conversation) SetConfigOption(
 
 	if closed {
 		return nil, errConversationClosed
+	}
+	if lost {
+		return nil, errProviderEnded
 	}
 	if sessionID == "" {
 		return nil, errors.New("ACP session is not open")
@@ -195,6 +203,7 @@ func (c *conversation) SetConfigOption(
 // has no options and is applied as given. It reports whether the catalog
 // differs from the one it replaced.
 func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption) bool {
+	c.noteNativeMode(options, nil)
 	if c.suppressSessionModes {
 		options = withoutModeOptions(options)
 	}
@@ -204,10 +213,31 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 	changed := !reflect.DeepEqual(c.configOptions, normalized)
 	c.configOptions = normalized
 	c.restoredFrom = nil // the provider has stated every current value
+	c.optionsStale = false
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}
 	return changed
+}
+
+// noteNativeMode records the mode an agent states, which a hidden picker drops from configOptions.
+func (c *conversation) noteNativeMode(options []acpsdk.SessionConfigOption, modes *acpsdk.SessionModeState) {
+	stated := ""
+	if modes != nil {
+		stated = string(modes.CurrentModeId)
+	}
+	for _, option := range options {
+		if option.Select != nil && option.Select.Category != nil &&
+			*option.Select.Category == acpsdk.SessionConfigOptionCategoryMode {
+			stated = string(option.Select.CurrentValue)
+		}
+	}
+	if stated == "" {
+		return
+	}
+	c.mu.Lock()
+	c.nativeMode = stated
+	c.mu.Unlock()
 }
 
 // applyAcceptedConfigOption records a value the agent accepted but did not echo

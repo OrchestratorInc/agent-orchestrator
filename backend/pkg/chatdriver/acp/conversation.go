@@ -64,15 +64,19 @@ type interruptAttempt struct {
 	turnID string
 	done   chan struct{}
 	err    error
+	// stopWork asks for the turn's subagents to end too. Guarded by mu.
+	stopWork bool
 }
 
 type parkedPermission struct {
+	round   int
 	options map[string]json.RawMessage
 	result  chan string
 	ready   chan struct{}
 }
 
 type parkedInput struct {
+	round     int
 	request   ports.ChatInputRequest
 	turnID    string
 	result    chan ports.ChatInputResponse
@@ -110,6 +114,8 @@ type conversation struct {
 	restoredEffort       string
 	harness              domain.AgentHarness
 	suppressSessionModes bool
+	// nativeMode is the mode the agent last stated, kept while its picker is hidden; guarded by mu.
+	nativeMode string
 	// probeConfig, when set, collects config-option updates for a discovery
 	// probe; guarded by mu. See probe_settle.go.
 	probeConfig        *probeConfigRecorder
@@ -163,8 +169,31 @@ type conversation struct {
 	rollback       *Rollback
 	rollbackLaunch LaunchConfig
 	// openedWith is how the live session was opened, to reopen it after a
-	// rollback. Guarded by mu.
-	openedWith *sessionParams
+	// rollback or a Stop. Guarded by mu.
+	openedWith   *sessionParams
+	reopenOnStop bool
+	// optionsStale is set when a live reconnect rebuilt configOptions from the
+	// host's session/new snapshot, until the agent states them again. Guarded by mu.
+	optionsStale bool
+	// stopping refuses the agent's requests from Stop until its turn settles.
+	// stoppedTurn is that turn until its result is acknowledged, and stopEndedWork
+	// that nothing of it still runs. The host keeps those two, so a restart still
+	// finishes the Stop. Guarded by mu; keepStopMu orders the sends.
+	stopping      bool
+	stoppedTurn   string
+	stopEndedWork bool
+	// replacedStop is the stopped turn of the host this conversation replaced.
+	replacedStop string
+	// closeRequestsMu lets a turn settle only after the requests a Stop closes.
+	// Closing them starts a new requestRound, so an answer to one of them that is
+	// still being recorded is refused even once the turn has settled. Guarded by mu.
+	closeRequestsMu sync.Mutex
+	requestRound    int
+	keepsStop       bool
+	keepStopMu      sync.Mutex
+	// optionGate holds option changes while a Stop reopens the session. Nil when
+	// Stop never does.
+	optionGate chan struct{}
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
@@ -224,7 +253,9 @@ type conversation struct {
 	closed            bool
 	// sessionLost records that the agent stopped holding this conversation's
 	// session and the provider was stopped for it. See providerSessionLost.
-	sessionLost       bool
+	sessionLost bool
+	// providerEnded: a Stop shut the provider down; the stream stays open so AO can replace it.
+	providerEnded     atomic.Bool
 	staleAOMCP        bool
 	modeFor           func(ports.PermissionMode) string
 	optionsFor        func(ports.ChatTurnSettings) []SessionOption
@@ -771,6 +802,9 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	if durableBusy && c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "" && c.promptErrorTracker != nil {
 		c.promptErrorTracker.PromptStarted()
 	}
+	if durableBusy {
+		c.resumeStop(ctx, providerTurnID)
+	}
 	c.pollSubagentRecords()
 	for _, event := range c.reopenRestoredRuns() {
 		c.emit(event)
@@ -779,10 +813,13 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	return nil
 }
 
+// ProviderEnded reports a provider that a Stop shut down and AO has not replaced yet.
+func (c *conversation) ProviderEnded() bool { return c.providerEnded.Load() }
+
 func (c *conversation) NeedsEndpointRefresh() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.staleAOMCP
+	return c.staleAOMCP || c.providerEnded.Load()
 }
 
 // SendTurn prepares the long-lived ACP prompt request. AO's controller starts it
@@ -799,6 +836,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		apply = c.applyRestoredSettings
 	}
 	c.mu.Unlock()
+	if c.providerEnded.Load() {
+		return ports.ChatTurnRef{}, &providerRefusal{err: errProviderEnded}
+	}
 	prompt, err := c.promptContent(msg)
 	if err != nil {
 		return ports.ChatTurnRef{}, err
@@ -1567,6 +1607,18 @@ func (c *conversation) finishPrompt(
 	c.mu.Unlock()
 	stopPendingQuestion(staleQuestion)
 	interruptRequested := interrupt != nil && interrupt.turnID == turnID
+	// Before the turn settles, so nothing of it still runs once it reads as stopped.
+	var stopErr error
+	if c.stopsWork(interrupt, turnID) {
+		if isACPSessionMissing(err) || !c.endTurnWork(turnID) {
+			if c.providerDetaching() {
+				return // The host kept the Stop; the next daemon finishes it.
+			}
+			stopErr = c.endProvider()
+		} else {
+			c.closeOpenRequests(nil)
+		}
+	}
 	// The children's last steps and reports belong to this turn: file them
 	// before it settles.
 	c.drainSubagentJournal()
@@ -1584,7 +1636,10 @@ func (c *conversation) finishPrompt(
 	var turnErr error
 	var failureCode domain.ConversationFailureCode
 	sessionLost := false
-	if err != nil {
+	if stopErr != nil {
+		state = domain.TurnStateFailed
+		turnErr = errors.Errorf("the agent did not confirm that it stopped and may still be working: %w", stopErr)
+	} else if err != nil {
 		if isACPSessionMissing(err) {
 			// The prompt never reached a session. Fail this turn with the cause,
 			// then stop the provider below instead of announcing readiness. This
@@ -1762,6 +1817,8 @@ func (c *conversation) finishPrompt(
 		c.mu.Lock()
 		c.terminalEventID = eventID
 		c.mu.Unlock()
+	} else {
+		c.forgetStop(context.Background())
 	}
 	c.clearNativeTools()
 	c.emit(ports.ChatEvent{
@@ -1784,10 +1841,15 @@ func (c *conversation) finishPrompt(
 		c.providerFailure = nil
 		if c.interrupt == interrupt {
 			c.interrupt = nil
+			c.stopping = c.stopping && c.providerEnded.Load()
 		}
 		c.releasePendingSteersLocked()
 	}
 	c.mu.Unlock()
+	if c.providerEnded.Load() {
+		go c.closeEndedProvider(turnID)
+		return
+	}
 	if sessionLost {
 		// Ready would let the queue drain into a provider that cannot serve it.
 		// Stopping ends the stream after the failed turn above, so the controller
@@ -1810,6 +1872,10 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	if c.closed {
 		c.mu.Unlock()
 		return ports.ChatCompactionResult{}, errConversationClosed
+	}
+	if c.providerEnded.Load() {
+		c.mu.Unlock()
+		return ports.ChatCompactionResult{}, errProviderEnded
 	}
 	if !c.capabilities.Has(ports.ChatCapabilityCompaction) {
 		c.mu.Unlock()
@@ -2365,15 +2431,28 @@ func turnState(reason acpsdk.StopReason) domain.TurnState {
 }
 
 func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) error {
+	return c.interruptTurn(ctx, providerTurnID, false)
+}
+
+func (c *conversation) interruptTurn(ctx context.Context, providerTurnID string, stopWork bool) error {
 	c.mu.Lock()
 	active := c.activeTurn
 	sessionID := c.sessionID
-	if active == "" || c.settlingTurn == active || (providerTurnID != "" && providerTurnID != active) {
+	reopening := c.interrupt != nil && c.interrupt.stopWork
+	if active == "" || (c.settlingTurn == active && !reopening) || (providerTurnID != "" && providerTurnID != active) {
 		c.mu.Unlock()
 		return ports.ErrChatNoActiveTurn
 	}
 	if prior := c.interrupt; prior != nil {
+		upgraded := stopWork && !prior.stopWork
+		if upgraded {
+			prior.stopWork, c.stopping = true, true
+			c.stoppedTurn, c.stopEndedWork = active, false
+		}
 		c.mu.Unlock()
+		if upgraded {
+			c.keepStop(ctx)
+		}
 		// A repeated Stop for the turn already being cancelled is the same request,
 		// not a new one: ACP's session/cancel is a notification with no turn id, so
 		// sending it again cannot be scoped and adds nothing. Answer with the first
@@ -2385,17 +2464,28 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		}
 		c.mu.Lock()
 		err := prior.err
+		endsWork := prior.stopWork
 		c.mu.Unlock()
 		if err != nil {
 			return errors.Errorf("ACP session/cancel: %w", err)
 		}
+		if endsWork {
+			c.closeOpenRequests(prior)
+		}
 		return nil
 	}
-	attempt := &interruptAttempt{turnID: active, done: make(chan struct{})}
+	attempt := &interruptAttempt{turnID: active, done: make(chan struct{}), stopWork: stopWork}
 	c.interrupt = attempt
+	c.stopping = stopWork
+	if stopWork {
+		c.stoppedTurn, c.stopEndedWork = active, false
+	}
 	staleQuestion := c.cancelPendingQuestionLocked()
 	c.mu.Unlock()
 	stopPendingQuestion(staleQuestion)
+	if stopWork {
+		c.keepStop(ctx)
+	}
 
 	err := c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
 	c.mu.Lock()
@@ -2405,15 +2495,24 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		// The notification never crossed the connection, so keep the local
 		// Prompt alive and allow a later retry to make a fresh attempt.
 		c.interrupt = nil
+		c.stopping, c.stoppedTurn = false, ""
 	}
+	stopWork = attempt.stopWork
 	c.mu.Unlock()
 	if err != nil {
+		if stopWork {
+			c.keepStop(context.WithoutCancel(ctx))
+		}
 		return errors.Errorf("ACP session/cancel: %w", err)
 	}
 	// Not every provider withdraws its open questions on session/cancel (ACP
 	// leaves answering them to the client), so close them here: otherwise
 	// Stop leaves the turn waiting on a question nobody can answer.
-	c.cancelTurnInputs(active)
+	if stopWork {
+		c.closeOpenRequests(attempt)
+	} else {
+		c.cancelTurnInputs(active)
+	}
 	// The provider owns the root Prompt until it returns a terminal result. Keep
 	// AO busy after accepting session/cancel so a restart cannot start a second
 	// root prompt while the first one is still executing downstream.
@@ -2464,7 +2563,7 @@ func (c *conversation) ResolveRequest(
 	}
 	c.mu.Lock()
 	request, ok := c.pending[requestID]
-	if !ok {
+	if !ok || c.stopping {
 		c.mu.Unlock()
 		return ports.ErrChatRequestNotPending
 	}
@@ -2488,16 +2587,23 @@ func (c *conversation) ResolveRequest(
 	eventID, err := c.recordPersistentInteraction(ctx, command)
 	if err != nil {
 		c.mu.Lock()
-		if !c.closed {
+		// Stop has closed the open approvals already and could not see this one.
+		stopped := !c.closed && request.round != c.requestRound
+		if !c.closed && !stopped {
 			c.pending[requestID] = request
 		}
 		c.mu.Unlock()
+		if stopped {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+			c.answerPermission(request, "")
+		}
 		return err
 	}
 	command.EventID = eventID
 
-	c.emit(persistentInteractionEvent(command))
-	request.result <- decision.ID
+	if !c.settlePermission(request, command) {
+		return ports.ErrChatRequestNotPending
+	}
 	return nil
 }
 
@@ -2543,6 +2649,9 @@ func (c *conversation) IdleTimeout() time.Duration {
 }
 
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
+	if c.providerEnded.Load() {
+		return true, nil
+	}
 	c.mu.Lock()
 	busy := c.closed || c.prepared != nil || c.activeTurn != "" || len(c.pending) > 0 || len(c.pendingInputs) > 0
 	id := c.sessionID
@@ -2685,13 +2794,20 @@ func (c *conversation) AcknowledgeProviderEvent(ctx context.Context, providerEve
 	if lost || providerEventID == "" || providerEventID != terminal || c.proc.terminate == nil {
 		return nil
 	}
-	return c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
+	if err := c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
 		"eventId": providerEventID,
-	})
+	}); err != nil {
+		return err
+	}
+	c.forgetStop(ctx)
+	return nil
 }
 
 func (c *conversation) watchConnection() {
 	<-c.conn.Done()
+	if c.providerEnded.Load() {
+		<-c.closing
+	}
 	c.mu.Lock()
 	detaching := c.detaching
 	preserve := !c.closed && c.proc.terminate != nil
@@ -2747,7 +2863,7 @@ func (c *conversation) emit(event ports.ChatEvent) {
 	if c.eventsClosed {
 		return
 	}
-	if c.host != nil {
+	if c.host != nil || c.providerEnded.Load() {
 		select {
 		case c.events <- event:
 		case <-c.closing:

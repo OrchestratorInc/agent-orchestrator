@@ -192,6 +192,10 @@ type Config struct {
 	// session/load with "already loaded". It applies only when the agent
 	// advertises session/close.
 	CloseSessionBeforeReload bool
+	// ReopenOnStop closes and resumes the session when the user stops a turn.
+	// Set it for agents whose session/cancel leaves subagents working. It
+	// applies only when the agent advertises session/close and session/resume.
+	ReopenOnStop bool
 	// PermissionPolicy lets a provider binding resolve permission requests that
 	// have an exact AO policy mapping before the generic client parks them for a
 	// human. Returning handled=false preserves the ordinary approval flow.
@@ -982,6 +986,7 @@ func (d *Driver) openNewSession(
 		return errors.New("ACP session/new returned no session id")
 	}
 	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	conv.noteNativeMode(resp.ConfigOptions, resp.Modes)
 	conv.start(
 		string(resp.SessionId), d.sessionCapabilities(init),
 		modeFor, optionsFor, permissionFor,
@@ -1100,6 +1105,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if err != nil {
 		return nil, err
 	}
+	if endedByStop(live) {
+		conv.liveState = live
+		return d.replaceLiveHost(ctx, conv, launchCfg, cfg, reportedProviderConversationID)
+	}
 	if live != nil {
 		if live.SessionID != cfg.ProviderConversationID {
 			conv.discard()
@@ -1169,6 +1178,9 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.setSessionPreamble(d.sessionPreamble(launchCfg))
 		// The snapshot's current values are the agent's launch defaults; the
 		// provider process is in the state these restored settings describe.
+		conv.mu.Lock()
+		conv.optionsStale = true
+		conv.mu.Unlock()
 		conv.markSettingsApplied(ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions})
 		if staleAOMCP && canRestore && !live.ActivePrompt && !live.ActiveCompaction && live.PendingResultEventID == "" {
 			if conv.hibernationCheck != nil && conv.proc.gate != nil {
@@ -1180,21 +1192,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 					"sessionID", launchCfg.SessionID, "error", checkErr)
 			}
 			if checkErr == nil && canHibernate {
-				if err := conv.Hibernate(); err != nil {
-					return nil, errors.Errorf("%w: stop ACP host with stale AO MCP endpoint: %w", ports.ErrChatRecoveryInconclusive, err)
-				}
-				if cfg.ReconnectOnly {
-					return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
-				}
-				conv, init, live, err = d.connect(ctx, launchCfg, cfg.PrepareEnv)
-				if err != nil {
-					return nil, err
-				}
-				if live != nil {
-					conv.discard()
-					return nil, errors.Errorf("%w: ACP host reattached unexpectedly after stale AO MCP shutdown", ports.ErrChatRecoveryInconclusive)
-				}
-				return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
+				return d.replaceLiveHost(ctx, conv, launchCfg, cfg, reportedProviderConversationID)
 			}
 		}
 		return conv, nil
@@ -1223,6 +1221,38 @@ func (d *Driver) resumeSessionParams(
 		meta = d.cfg.SessionMeta(launchCfg)
 	}
 	return sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta}, nil
+}
+
+// replaceLiveHost stops the host conv is attached to and resumes its session in a new one.
+func (d *Driver) replaceLiveHost(
+	ctx context.Context,
+	conv *conversation,
+	launchCfg LaunchConfig,
+	cfg ports.ChatResumeConfig,
+	reportedProviderConversationID string,
+) (resumed ports.ChatConversation, err error) {
+	stopped, _ := conv.UnfinishedStop()
+	if err := conv.Hibernate(); err != nil {
+		return nil, errors.Errorf("%w: stop the ACP host to replace it: %w", ports.ErrChatRecoveryInconclusive, err)
+	}
+	defer func() {
+		if err != nil && stopped != "" {
+			err = &ports.ChatStoppedTurnError{ProviderTurnID: stopped, Err: err}
+		}
+	}()
+	if cfg.ReconnectOnly {
+		return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
+	}
+	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
+	if err != nil {
+		return nil, err
+	}
+	if live != nil {
+		conv.discard()
+		return nil, errors.Errorf("%w: ACP host reattached unexpectedly after its shutdown", ports.ErrChatRecoveryInconclusive)
+	}
+	conv.replacedStop = stopped
+	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
 }
 
 func (d *Driver) resumeSession(
@@ -1321,6 +1351,7 @@ func (d *Driver) resumeSession(
 	}
 	conv.hasDurableTurns = cfg.HasPriorTurns
 	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	conv.noteNativeMode(configOptions, modes)
 	conv.start(
 		cfg.ProviderConversationID, d.sessionCapabilities(init),
 		modeFor, optionsFor, permissionFor,
@@ -1489,6 +1520,11 @@ func (d *Driver) initialize(
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
 	conv.rollback, conv.rollbackLaunch = d.cfg.Rollback, cfg
+	conv.reopenOnStop = d.cfg.ReopenOnStop
+	if conv.reopenOnStop {
+		conv.optionGate = make(chan struct{}, 1)
+		conv.keepsStop = proc.acpState != nil && proc.acpState.KeepsClientState
+	}
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
 	if d.cfg.RewriteUpdates != nil {
 		conv.rewriteUpdate = d.cfg.RewriteUpdates()
@@ -2136,6 +2172,10 @@ func (e promptStalledError) Unwrap() error { return e.error }
 
 func (e promptStalledError) Is(target error) bool { return target == ports.ErrChatPromptStalled }
 
+// fxNoActiveSession is fx's answer to session/prompt when no session is open,
+// as after a daemon that died between session/close and session/resume.
+const fxNoActiveSession = "No active session"
+
 // acpSessionNotFoundDetail is the text claude-agent-acp throws from every
 // session-scoped handler (session/prompt, set_config_option, set_mode, close,
 // steering) once its sessions map no longer holds the id.
@@ -2148,7 +2188,13 @@ const acpSessionNotFoundDetail = "session not found"
 // inferred from a generic -32603.
 func isACPSessionMissing(err error) bool {
 	var requestErr *acpsdk.RequestError
-	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
+	if !errors.As(err, &requestErr) {
+		return false
+	}
+	if requestErr.Code == -32602 && requestErr.Message == fxNoActiveSession {
+		return true
+	}
+	if requestErr.Code != -32603 {
 		return false
 	}
 	data, _ := requestErr.Data.(map[string]any)

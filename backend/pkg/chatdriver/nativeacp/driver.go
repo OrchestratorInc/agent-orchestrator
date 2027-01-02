@@ -71,6 +71,8 @@ type Config struct {
 	LaunchSessionOptions     func(acpdriver.LaunchConfig) []acpdriver.SessionOption
 	RequireAdvertisedOptions bool
 	CloseSessionBeforeReload bool
+	// ReopenOnStop: see acpdriver.Config.
+	ReopenOnStop bool
 	// ValidateInitialize optionally admits only the ACP agent and version the
 	// handshake identifies. See acpdriver.Config.ValidateInitialize.
 	ValidateInitialize func(acpsdk.InitializeResponse) error
@@ -249,6 +251,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		LaunchSessionOptions:         cfg.LaunchSessionOptions,
 		RequireAdvertisedOptions:     cfg.RequireAdvertisedOptions,
 		CloseSessionBeforeReload:     cfg.CloseSessionBeforeReload,
+		ReopenOnStop:                 cfg.ReopenOnStop,
 		ValidateInitialize:           cfg.ValidateInitialize,
 		AfterInitialize:              cfg.AfterInitialize,
 		SessionMeta:                  cfg.SessionMeta,

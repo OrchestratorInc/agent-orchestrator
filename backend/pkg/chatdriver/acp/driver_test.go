@@ -857,6 +857,9 @@ type fakeAgent struct {
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
 	blockResume       bool
+	resumeConfig      []acpsdk.SessionConfigOption
+	ignoreOption      string
+	onResume          func()
 	blockInitialize   bool
 	onInitialize      func()
 	loadStarted       chan struct{}
@@ -1191,12 +1194,16 @@ func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessi
 	a.resumeParams = params
 	a.resumeCalls++
 	block := a.blockResume
+	config, onResume := a.resumeConfig, a.onResume
 	a.mu.Unlock()
+	if onResume != nil {
+		onResume()
+	}
 	if block {
 		<-ctx.Done()
 		return acpsdk.ResumeSessionResponse{}, ctx.Err()
 	}
-	return acpsdk.ResumeSessionResponse{}, nil
+	return acpsdk.ResumeSessionResponse{ConfigOptions: config}, nil
 }
 func (a *fakeAgent) UnstableForkSession(ctx context.Context, params acpsdk.UnstableForkSessionRequest) (acpsdk.UnstableForkSessionResponse, error) {
 	a.mu.Lock()
@@ -1273,6 +1280,11 @@ func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetS
 			a.options = make(map[string]string)
 		}
 		a.options[string(params.ValueId.ConfigId)] = string(params.ValueId.Value)
+		if a.ignoreOption == string(params.ValueId.ConfigId) {
+			response := a.resumeConfig
+			a.mu.Unlock()
+			return acpsdk.SetSessionConfigOptionResponse{ConfigOptions: response}, nil
+		}
 	}
 	if params.Boolean != nil {
 		if a.options == nil {

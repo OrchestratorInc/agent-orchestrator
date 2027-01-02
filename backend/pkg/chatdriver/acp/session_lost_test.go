@@ -34,6 +34,8 @@ func TestIsACPSessionMissing(t *testing.T) {
 			Data: map[string]any{"providerData": map[string]any{"details": "Session not found"}, "ao.persistentEventId": "e1"}}, true},
 		{"wrapped in fmt", fmt.Errorf("set ACP session option %q: %w", "model", &acpsdk.RequestError{
 			Code: -32603, Data: map[string]any{"details": "Session not found"}}), true},
+		// fx, when the daemon died between session/close and session/resume.
+		{"fx without a session", &acpsdk.RequestError{Code: -32602, Message: "No active session"}, true},
 		{"other internal error", &acpsdk.RequestError{Code: -32603, Data: map[string]any{"details": "context deadline exceeded"}}, false},
 		{"internal error without data", &acpsdk.RequestError{Code: -32603, Message: "Internal error"}, false},
 		{"other code", &acpsdk.RequestError{Code: -32602, Data: map[string]any{"details": "Session not found"}}, false},
