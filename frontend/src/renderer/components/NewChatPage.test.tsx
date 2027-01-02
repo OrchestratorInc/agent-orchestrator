@@ -1075,6 +1075,28 @@ describe("New chats on the host chosen in Settings", () => {
 		expect(h.navigate).toHaveBeenCalledTimes(2);
 	});
 
+	it("stays on the same host's project once the person opens it there, after a chat came back from it", async () => {
+		openAt({ project: "proj-1" });
+		act(() => useUiStore.setState({ developerMode: false }));
+		await waitFor(() => expect(h.workspace?.remoteHostId).toBeUndefined());
+		cleanup();
+		h.navigate.mockClear();
+
+		openAt({ project: "app-there", host: "box" });
+		expect(h.workspace?.remoteHostId).toBe("box");
+		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
+	it("stays there too when the person asked for that project while its page was open", () => {
+		openAt({ project: "proj-1" });
+		expect(h.workspace?.remoteHostId).toBe("box");
+		act(() => useUiStore.getState().requestNewTask("app-there", "box"));
+		h.navigate.mockClear();
+		act(() => useUiStore.setState({ developerMode: false }));
+		expect(h.workspace?.remoteHostId).toBe("box");
+		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
 	it("stays on a host that the person opened, or with files on it, when Test suite is switched off", () => {
 		openAt({ project: "app-there", host: "box" });
 		act(() => useUiStore.setState({ developerMode: false }));

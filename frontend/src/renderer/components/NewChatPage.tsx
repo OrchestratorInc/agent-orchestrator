@@ -105,6 +105,11 @@ export function NewChatPage({ projectId, hostId: namedHost, report, home = false
 		if (targetHost && targetProject) useUiStore.setState({ newChatSentTo: { hostId: targetHost, projectId: targetProject, from: projectId } });
 		void navigate({ to: home ? "/" : "/new", search: { project: targetProject, host: targetHost }, replace: true });
 	}, [home, hostId, moves, navigate, projectId, t, targetHost, targetProject]);
+	// The mark is for that one visit: a chat opened there later is the person's own choice.
+	const left = !moves && sentTo !== undefined && (sentTo.hostId !== hostId || sentTo.projectId !== projectId);
+	useEffect(() => {
+		if (left) useUiStore.setState({ newChatSentTo: undefined });
+	}, [left]);
 	if (moves) return null;
 	return <NewChat projectId={projectId} hostId={hostId} namedHost={namedHost} defaultMachine={report ? undefined : machine} report={report} home={home} />;
 }
@@ -197,7 +202,6 @@ function NewChat({ projectId, hostId, namedHost, defaultMachine, report, home = 
 			}
 			if (attachments.length > 0) showGlobalToast(t("newTask.attachmentsStay", { count: attachments.length }));
 		}
-		useUiStore.setState({ newChatSentTo: undefined });
 		const staysHere = choosesDefaultHost && (pickedHere || namedHost === LOCAL_HOST);
 		void navigate({ to: pagePath, search: { project: nextProject, host: nextHost ?? (staysHere ? LOCAL_HOST : undefined) }, replace: true });
 	};
