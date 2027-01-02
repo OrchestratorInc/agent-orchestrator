@@ -10072,6 +10072,7 @@ func (m *Manager) cleanupPreparedAgentWorkspaceStrict(ctx context.Context, agent
 }
 
 func (m *Manager) cleanupAgentWorkspace(ctx context.Context, rec domain.SessionRecord, workspacePath string) {
+	m.revokeCursorTrust(ctx, rec, workspacePath)
 	agent, ok := m.agents.Agent(rec.Harness)
 	if !ok {
 		return
@@ -10102,6 +10103,27 @@ func (m *Manager) cleanupAgentWorkspace(ctx context.Context, rec domain.SessionR
 		}); err != nil {
 			m.logger.Warn("workspace cleanup: agent cleanup failed", "sessionID", rec.ID, "workspacePath", workspacePath, "error", err)
 		}
+	}
+}
+
+func (m *Manager) revokeCursorTrust(ctx context.Context, rec domain.SessionRecord, workspacePath string) {
+	if strings.TrimSpace(workspacePath) == "" {
+		return
+	}
+	agent, ok := m.agents.Agent(domain.HarnessCursor)
+	if !ok {
+		return
+	}
+	revoker, ok := agent.(interface {
+		RevokeWorkspaceTrust(context.Context, ports.WorkspaceHookConfig) error
+	})
+	if !ok {
+		return
+	}
+	if err := revoker.RevokeWorkspaceTrust(ctx, ports.WorkspaceHookConfig{
+		DataDir: m.dataDir, SessionID: string(rec.ID), WorkspacePath: workspacePath,
+	}); err != nil {
+		m.logger.Warn("workspace cleanup: Cursor trust cleanup failed", "sessionID", rec.ID, "workspacePath", workspacePath, "error", err)
 	}
 }
 

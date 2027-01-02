@@ -359,6 +359,33 @@ func (p *Plugin) CleanupWorkspace(ctx context.Context, cfg ports.WorkspaceHookCo
 	return nil
 }
 
+// RevokeWorkspaceTrust removes all AO-created trust in a removed workspace, whichever session or agent launch created it.
+func (p *Plugin) RevokeWorkspaceTrust(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return nil
+	}
+	cleanupErr := p.CleanupWorkspace(ctx, cfg)
+	root, err := filepath.Abs(cfg.WorkspacePath)
+	if err != nil {
+		return errors.Join(cleanupErr, errors.Errorf("resolve workspace: %w", err))
+	}
+	projects := filepath.Join(cursorDataDir(cfg.DataDir), cursorProjectsDir)
+	entries, err := os.ReadDir(projects)
+	if errors.Is(err, os.ErrNotExist) {
+		return cleanupErr
+	}
+	if err != nil {
+		return errors.Join(cleanupErr, errors.Errorf("read %s: %w", projects, err))
+	}
+	errs := []error{cleanupErr}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), cursorWorkspaceProjectName(root)) {
+			errs = append(errs, removeCursorWorkspaceTrustAt(filepath.Join(projects, entry.Name(), cursorTrustedFile), root))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // AreHooksInstalled reports whether any AO Cursor hook is present in the
 // workspace-local hooks file. A missing file means none are installed.
 func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (bool, error) {
@@ -506,7 +533,14 @@ func removeCursorWorkspaceTrustAt(trustPath, absWorkspace string) error {
 	if err := json.Unmarshal(data, &trust); err != nil {
 		return errors.Errorf("decode %s: %w", trustPath, err)
 	}
-	if !trust.AOManaged || trust.WorkspacePath != absWorkspace {
+	if !trust.AOManaged {
+		return nil
+	}
+	rel, err := filepath.Rel(absWorkspace, trust.WorkspacePath)
+	if err != nil {
+		return errors.Errorf("compare trusted folder in %s: %w", trustPath, err)
+	}
+	if !filepath.IsLocal(rel) {
 		return nil
 	}
 	if err := os.Remove(trustPath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -539,7 +573,11 @@ func cursorWorkspaceTrustStatePath(cfg ports.WorkspaceHookConfig) string {
 	if strings.TrimSpace(cfg.DataDir) == "" || strings.TrimSpace(cfg.SessionID) == "" {
 		return ""
 	}
-	return filepath.Join(cfg.DataDir, cursorTrustStateDir, cfg.SessionID+".json")
+	name := cfg.SessionID + ".json"
+	if !filepath.IsLocal(name) {
+		return ""
+	}
+	return filepath.Join(cfg.DataDir, cursorTrustStateDir, name)
 }
 
 func isCursorAOTrustMarker(trustPath, absWorkspace string) bool {

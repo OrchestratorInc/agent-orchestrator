@@ -3,6 +3,7 @@ package cursoracp
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -374,6 +376,64 @@ func TestConfigureRemovesTheOldPluginFolders(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(data, "cursor", "acp-plugins")); !os.IsNotExist(err) {
 		t.Fatalf("old plugin folders still there: %v", err)
+	}
+}
+
+func TestSessionLaunchTrustsItsWorkspaceUntilRemoved(t *testing.T) {
+	ctx, data, workspace := context.Background(), t.TempDir(), t.TempDir()
+	plugin := cursor.New()
+	launch := configureTrusted(plugin, slog.New(slog.DiscardHandler))
+	trusted := func() []string {
+		t.Helper()
+		markers, err := filepath.Glob(filepath.Join(data, "cursor", "projects", "*", ".workspace-trusted"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var workspaces []string
+		for _, marker := range markers {
+			body, err := os.ReadFile(marker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var trust struct {
+				WorkspacePath string `json:"workspacePath"`
+			}
+			if err := json.Unmarshal(body, &trust); err != nil {
+				t.Fatal(err)
+			}
+			workspaces = append(workspaces, trust.WorkspacePath)
+		}
+		return workspaces
+	}
+
+	background := acpdriver.LaunchConfig{SessionID: "background-1", DataDir: data, WorkspacePath: workspace, Ephemeral: true}
+	if _, _, err := launch(ctx, background); err != nil {
+		t.Fatalf("background launch: %v", err)
+	}
+	if got := trusted(); len(got) != 0 {
+		t.Fatalf("background launch trusted %q, want nothing left behind", got)
+	}
+
+	args, _, err := launch(ctx, acpdriver.LaunchConfig{SessionID: "s1", DataDir: data, WorkspacePath: workspace})
+	if err != nil {
+		t.Fatalf("session launch: %v", err)
+	}
+	if !reflect.DeepEqual(args, []string{"acp"}) {
+		t.Fatalf("args = %#v, want only acp", args)
+	}
+	if got := trusted(); !reflect.DeepEqual(got, []string{workspace}) {
+		t.Fatalf("trusted workspaces = %q, want %q: Cursor refuses session/new without it", got, workspace)
+	}
+
+	if records, err := filepath.Glob(filepath.Join(data, "cursor-trust", "*")); err != nil || len(records) != 0 {
+		t.Fatalf("session trust records = %q (%v), want none: a side chat's or subagent's would be orphaned", records, err)
+	}
+
+	if err := plugin.RevokeWorkspaceTrust(ctx, ports.WorkspaceHookConfig{SessionID: "owner", DataDir: data, WorkspacePath: workspace}); err != nil {
+		t.Fatalf("RevokeWorkspaceTrust: %v", err)
+	}
+	if got := trusted(); len(got) != 0 {
+		t.Fatalf("trusted workspaces after cleanup = %q, want none", got)
 	}
 }
 
