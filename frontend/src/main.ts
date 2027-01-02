@@ -226,6 +226,7 @@ import {
 	recheckSavedSignIn,
 	setCloudSignInStateListener,
 } from "./main/cloud-auth";
+import { startDesktopCLIAuth } from "./main/desktop-cli-auth";
 import { createPendingCloudSignIn } from "./main/pending-cloud-sign-in";
 import { ensureLinuxUrlHandler, nodeLinuxUrlHandlerDeps, runningAppImagePath } from "./main/linux-url-handler";
 import type { CloudSignInLinkResult } from "./shared/cloud-sign-in";
@@ -2767,9 +2768,9 @@ function resolvedDaemonPort(): number {
 	return isDev && !process.env.AO_PORT ? DEV_DAEMON_PORT : expectedDaemonPort(process.env);
 }
 
-function daemonLaunchEnv(): NodeJS.ProcessEnv {
+function windowsDevDaemonBinary(): string | undefined {
 	if (!isDev || process.platform !== "win32") {
-		return process.env;
+		return undefined;
 	}
 	try {
 		const daemonDir = path.resolve(app.getAppPath(), "daemon");
@@ -2779,13 +2780,18 @@ function daemonLaunchEnv(): NodeJS.ProcessEnv {
 			const daemonPath = path.resolve(parsed.path.trim());
 			const relativePath = path.relative(daemonDir, daemonPath);
 			if (relativePath && !relativePath.startsWith("..") && !path.isAbsolute(relativePath)) {
-				return { ...process.env, AO_DEV_DAEMON_BINARY: daemonPath };
+				return daemonPath;
 			}
 		}
 	} catch {
 		// Fall back to the legacy fixed dev path; build-daemon writes the manifest.
 	}
-	return process.env;
+	return undefined;
+}
+
+function daemonLaunchEnv(): NodeJS.ProcessEnv {
+	const binary = windowsDevDaemonBinary();
+	return binary ? { ...process.env, AO_DEV_DAEMON_BINARY: binary } : process.env;
 }
 
 // `npm run dev` builds resources/acp-runtime in predev, but a cache cleaner or a
@@ -6133,6 +6139,9 @@ void app.whenReady().then(async () => {
 		powerMonitor.on("shutdown", () => desktopQuit.quitCompletely());
 	}
 	exitFeedbackFacts.start();
+	if (!localOnly) {
+		app.once("will-quit", startDesktopCLIAuth(desktopDataDir, cloudDataDir(), cloudControlPlaneUrl, windowsDevDaemonBinary()));
+	}
 	// Boot the daemon alongside the window, not after it: the board cannot show
 	// until the daemon answers. createWindow links the browser runtime itself
 	// when the daemon is already ready by the time the window exists. Windows

@@ -152,11 +152,15 @@ ao artifact share proof/index.html
 - `shares` lists this session's links: path, link, who it opens for, and who it
   is shared with.
 
-The links belong to the person signed in with `ao login` on this machine, and
-show in the desktop app's Share menu and in `ao session get` (not with `--host
-cloud`; there, list them with `ao artifact shares <session> --host cloud`). Without `ao login`
-these commands fail; then ask the user to publish with the desktop app's Share
-button. In an Orchestrator Cloud session they need no login: the links belong
+The links belong to the [active Cloud account](hosts.md#which-account-to-use).
+A local session can use the signed-in desktop or an explicit `ao login`.
+A local agent using `AO_TOKEN` needs the CLI sign-in.
+If `share` says a link is outside the selected account, ask the user to
+sign in as the account that published it. This check also applies when the
+desktop takes too long to reply and the command uses `ao login`.
+The links appear in the desktop app's Share menu and in `ao session get`.
+For a Cloud session, list them with `ao artifact shares <session> --host cloud`.
+If neither sign-in is available, ask the user to sign in. In an Orchestrator Cloud session they need no login: the links belong
 to the person who started the session. With `--host cloud`, Orchestrator must also be running on this machine. These commands act
 only on the links of this session's own artifacts. `--host NAME` shares another
 machine's session and `--host cloud` an Orchestrator Cloud session; name the

@@ -707,6 +707,38 @@ export async function getCloudCredential(
   return refreshed.session ? { token: refreshed.session.accessToken, userId: refreshed.session.user.id } : null;
 }
 
+export interface DesktopCLIRequest {
+  cloudUrl: string;
+  userId: string;
+  identityOnly: boolean;
+}
+
+// The local CLI gets only the current WorkOS identity and, for a matching
+// account, a short-lived access token. Keep renewal and storage in Electron.
+export async function desktopCLIReply(
+  dataDir: string,
+  controlPlaneUrl: () => Promise<string | null>,
+  request: DesktopCLIRequest,
+) {
+  const generation = authGeneration(dataDir);
+  const root = await controlPlaneUrl();
+  if (!root || root.replace(/\/+$/, "") !== request.cloudUrl) return null;
+  const { session } = await readAuthStore(dataDir);
+  if (!session?.user.id || isLocalSession(session) || generation !== authGeneration(dataDir)) return null;
+  const identity = { userId: session.user.id, email: session.user.email };
+  if (request.identityOnly || request.userId !== identity.userId) return identity;
+  const account = await getCloudSession(dataDir);
+  if (account?.user.id !== identity.userId || (await controlPlaneUrl()) !== root) return null;
+  return withAuthMutation(dataDir, async () => {
+    const { session: current } = await readAuthStore(dataDir);
+    if (!current || isLocalSession(current) || current.user.id !== identity.userId || generation !== authGeneration(dataDir)) return null;
+    const exp = jwtPayload(current.accessToken)?.exp;
+    const now = Date.now() / 1000;
+    if (typeof exp !== "number" || exp <= now || exp > now + 3600) return null;
+    return { ...identity, accessToken: current.accessToken };
+  });
+}
+
 async function refreshCloudSession(
   dataDir: string,
   storedSession: StoredSession,

@@ -107,8 +107,11 @@ tok_...  notes-bot  operate  notes-app  2026-12-12 04:58  2026-12-05 04:58
 
 `ao token create|ls|revoke --host cloud` makes, lists and revokes your API
 keys for Orchestrator Cloud, in the organization `--org` names (default: the
-desktop app's). A key lets a script, CI job or bot run `--host cloud` commands
-without `ao login`: set `AO_API_KEY` to it.
+desktop app's). Desktop sign-in alone lets you list keys. To create or revoke
+one with your account, run `ao login`.
+
+A script, CI job or bot can set `AO_API_KEY` to run `--host cloud` commands
+without signing in. The CLI uses that key first and Cloud checks its permissions.
 
 ```console
 $ ao token create ci-deploy --host cloud
@@ -128,7 +131,7 @@ $ AO_API_KEY=aok_... ao session ls --host cloud
 - A key stops working when it is revoked, when it expires, and when you leave
   the organization.
 - An `AO_API_KEY` that is set but empty is refused (exit `2`); it never falls
-  back to your `ao login`.
+  back to either the CLI or desktop sign-in.
 - A call the key's level does not allow exits `5` with `SERVICE_KEY_FORBIDDEN`,
   and `ao task` commands also print it as a failed task.
 - What a key sends is marked `[via <key name>]`.
@@ -411,15 +414,28 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | Command | What it does |
 | --- | --- |
 | `ao login` | Sign this CLI in to your Orchestrator account. It prints a link and a QR code (`--no-qr` for the link only); open it on any device, check that it shows the same code, and sign in. |
-| `ao logout` | Forget the sign-in and unlink this machine, so your account's other devices and Cloud agents can no longer open it. It stays listed as offline, and devices paired with a code or link stay paired. The link is left alone while the app on the machine is signed in to the same account, or when another account holds it. |
+| `ao logout` | Forget the CLI sign-in and unlink this machine, so your account's other devices and Cloud agents can no longer open it. It stays listed as offline, and devices paired with a code or link stay paired. The link is left alone while the app on the machine is signed in to the same account, or when another account holds it. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
 | `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
-```console
-$ ao hosts
-not signed in; run `ao login`
-```
+With the desktop running and signed in, you can use `ao hosts`, `--host cloud`
+and artifact links without a separate `ao login`. This includes agents running
+as your OS user on this computer. The CLI and desktop must use the same data
+directory and Cloud URL. Quitting the app, signing out or switching accounts
+ends access to the previous desktop account. Remote machines, hosted sessions
+and commands using `AO_TOKEN` cannot borrow that sign-in. Local only mode
+disables Cloud access.
+
+An explicit `ao login` takes priority over the desktop. When the accounts
+differ, the CLI tells you which one it uses. If that login expires, the desktop
+can stand in only for the same account. Run `ao login` to renew it. Running
+`ao logout` leaves the desktop signed in and can unlink this machine from the
+CLI account. A named machine (`--host NAME`) still needs the CLI login.
+
+`ao hosts` cannot use an API key. If `AO_API_KEY` is set, even to an empty
+value, `ao hosts` requires a CLI login. Unset `AO_API_KEY` for this command
+to use the desktop sign-in.
 
 `ao login` keeps the sign-in in `cli-login.json` in the data directory, readable
 only by you. It does not add this machine to the account; `ao remote on` does.
@@ -648,16 +664,15 @@ its traffic.
 `ao login`, `ao logout`, `ao hosts` and `--host` are described in
 [Other machines](#other-machines).
 
-`--host cloud` runs a command on Orchestrator Cloud with the account `ao
-login` signed in to, in the organization the desktop app opens, or with the
-API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
+`--host cloud` uses the organization the desktop app opens. It checks
+`AO_API_KEY` first, then `ao login`, then the running desktop (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
 `ao session ls|get|history|wait|interrupt|answer|kill` (and `get --transcript`), `ao send` (not
 `--steer`), `ao subagent start|ls|wait` (`start` needs `--session`), `ao task
 start|status|wait`, `ao spawn` for a worker (`--project` required; no `--base`,
 `--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`), `ao project
 ls|get`, `ao folder` (an agent session can only `list`), and `ao artifact
 ls|get|share|unshare|shares`; any other command says it is not available on Orchestrator Cloud yet.
-`share`, `unshare` and `shares` need `ao login` (an API key is refused) and
+`share`, `unshare` and `shares` need a CLI or desktop sign-in (an API key is refused) and
 Orchestrator running on this machine, which keeps the record of each link.
 `--org <id, slug or name>` picks another of your organizations; with no match
 it lists the ones you can use.
@@ -752,7 +767,7 @@ the report. Re-running skips rows that already exist.
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
 | `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
 | `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
-| `ao artifact share [<session>] <path>` | `POST /api/v1/sessions/{id}/artifact-snapshots` (copy, part hashes, uploads), then Orchestrator Cloud's `/me/artifact-shares` upload and finalize routes with the `ao login` sign-in, always with access `restricted` and `privateOnly`, then `POST .../artifact-snapshots/{snapshotId}/share-record`. With `--host cloud`, `POST /orgs/{org}/sessions/{id}/artifacts/share` and `PUT /api/v1/share-links` on this machine. Refused (exit `5`) when the file's link is public or shared with someone. Inside a session, only that session. In an Orchestrator Cloud session (the run-file says `hosted`), no sign-in: `POST /api/v1/sessions/{id}/artifact-shares` with the `path`, and `unshare` and `shares` use `DELETE` (with `?path=`) and `GET` on that route. |
+| `ao artifact share [<session>] <path>` | `POST /api/v1/sessions/{id}/artifact-snapshots` (copy, part hashes, uploads), then Orchestrator Cloud's `/me/artifact-shares` upload and finalize routes with the CLI or desktop sign-in, always with access `restricted` and `privateOnly`, then `POST .../artifact-snapshots/{snapshotId}/share-record`. With `--host cloud`, `POST /orgs/{org}/sessions/{id}/artifacts/share` and `PUT /api/v1/share-links` on this machine. Refused (exit `5`) when the file's link is public or shared with someone. Inside a session, only that session. In an Orchestrator Cloud session (the run-file says `hosted`), no sign-in: `POST /api/v1/sessions/{id}/artifact-shares` with the `path`, and `unshare` and `shares` use `DELETE` (with `?path=`) and `GET` on that route. |
 | `ao artifact unshare [<session>] <path>` | `DELETE /me/artifact-shares/{shareId}` on Orchestrator Cloud, then `DELETE /api/v1/share-links/{shareId}` |
 | `ao artifact shares [<session>]`    | `GET /api/v1/share-links`, then Orchestrator Cloud's `GET /me/artifact-shares` and each link's grants |
 | `ao secrets [list]`                 | Orchestrator Cloud sessions only: `GET /api/v1/sessions/{id}/secrets` on the session's daemon. Names, modes, placeholders and how to use each, never a value. Elsewhere it says it works only in an Orchestrator Cloud session; so do the next three rows. |

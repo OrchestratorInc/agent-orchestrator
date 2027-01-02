@@ -123,13 +123,15 @@ ao token revoke <id-or-name> --host cloud
 ```
 
 - Run these only when the user asks for a key. They make, list and revoke the
-  user's own keys in one organization.
+  user's own keys in one organization. Desktop sign-in alone lets you list
+  keys. To create or revoke one with your account, run `ao login`.
+  If `AO_API_KEY` is set, it takes precedence and Cloud checks its permissions.
 - `--level` defaults to `operate` here. `--expires` takes `1d` to `365d`, or
   `never`; it defaults to `30d`. `--project` is refused: a key works in its
   whole organization.
 - A key does what the user who made it may do, capped by its level, and stops
   working when that user leaves the organization.
 - A program runs `--host cloud` commands with the key in `AO_API_KEY`, with no
-  `ao login`. An empty `AO_API_KEY` is refused, not replaced by `ao login`.
+  `ao login`. An empty `AO_API_KEY` is refused even when the CLI or desktop is signed in.
   A refused call exits `5` with `SERVICE_KEY_FORBIDDEN`, and `ao task`
   commands also print it as a failed task.

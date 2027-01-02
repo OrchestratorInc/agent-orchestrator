@@ -21,15 +21,33 @@ ao remote devices revoke <ID> | --all
 ao remote view-only on|off
 ```
 
+## Which account to use
+
+For `--host cloud`, `ao hosts` and artifact links, try the command before asking
+the user to sign in. Local agents running as the same OS user can use the
+running desktop's Cloud account for the same data directory and Cloud URL.
+Closing the app or signing out ends that access. `AO_TOKEN`, hosted sessions
+and `--host NAME` cannot use it. Local only mode disables Cloud access.
+
+An explicit `ao login` takes precedence. If the desktop uses another account,
+check the CLI message before acting. An expired CLI login can use the desktop
+only for the same account. Ask the user before changing accounts. `ao logout`
+leaves the desktop signed in and can unlink this machine from the CLI account.
+Where supported, `AO_API_KEY` still takes priority.
+
+`ao hosts` cannot use an API key. If `AO_API_KEY` is set, even to an empty
+value, `ao hosts` requires a CLI login. Unset `AO_API_KEY` for this command
+to use the desktop sign-in.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `login` | Print a sign-in link and a QR code, and wait up to 5 minutes for the user to sign in from any device. Then `hosts` and `--host` work. It does not add this machine to the account; `remote on` does. |
-| `logout` | Forget this machine's sign-in and unlink it: the account's other devices and Cloud agents can no longer open it until `remote on` runs again. Devices paired with a code or link stay paired. It stays linked while the app on it is signed in to the same account, or when another account holds it. With the daemon stopped it only signs out, and says so. |
-| `hosts` | List the account's machines with `online` or `offline`. Needs `login` first. |
-| `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. |
-| `--host cloud` | Run the command on Orchestrator Cloud with the `login` sign-in: session `ls`, `get` (with `--transcript`), `history`, `wait`, `interrupt`, `answer` and `kill`; subagent `start` (with `--session`), `ls` and `wait`; `send` (no `--recover-only`); orchestrator `ls`; `spawn` for a worker (`--project` required; no `--base`, `--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`); folder `list` and, outside an agent session, its changes; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
+| `logout` | Forget the CLI sign-in and unlink this machine. The account's other devices and Cloud agents can no longer open it until `remote on` runs again. Devices paired with a code or link stay paired. It stays linked while the app on it is signed in to the same account, or when another account holds it. With the daemon stopped it only signs out, and says so. |
+| `hosts` | List the account's machines with `online` or `offline`. Use the desktop or `login`. |
+| `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. Requires `login`. |
+| `--host cloud` | Run the command on Orchestrator Cloud: session `ls`, `get` (with `--transcript`), `history`, `wait`, `interrupt`, `answer` and `kill`; subagent `start` (with `--session`), `ls` and `wait`; `send` (no `--recover-only`); orchestrator `ls`; `spawn` for a worker (`--project` required; no `--base`, `--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`); folder `list` and, outside an agent session, its changes; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
 | `remote` | Show whether remote access is on, this machine's host ID and addresses, and whether the address is fixed. `--show-password` also prints the pairing password. |
 | `remote on` | Serve this machine through a Cloudflare tunnel and add it to the account with a fixed `https://h-….useao.dev` address. Signs in first when needed, like `login`. `--lan` also opens it on the local network; `--lan-only` opens only the local network and needs no account. Both are refused while **Use Tailscale** keeps the machine off the local network; the user turns it off first in Settings → Mobile. `--label` names the machine on the user's devices. Prints a one-time pairing code. Safe to run again. |
 | `remote off` | Turn off remote access. Sessions keep running, and the sign-in stays. |

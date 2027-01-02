@@ -47,6 +47,8 @@ var (
 type cloudAccount struct {
 	root, token, orgID string
 	orgs               []cloudOrg
+	userID, desktopDir string
+	protectShares      bool
 }
 
 func (c *commandContext) onCloud() bool {
@@ -82,6 +84,9 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, err
 	}
 	if c.cloud != nil {
+		if account.userID != c.cloud.userID || account.root != c.cloud.root || account.desktopDir != c.cloud.desktopDir {
+			return nil, errors.New("the Cloud sign-in changed while the command ran; run it again")
+		}
 		account.orgID, account.orgs = c.cloud.orgID, c.cloud.orgs
 		c.cloud = account
 		return account, nil
@@ -133,11 +138,8 @@ func (c *commandContext) cloudCredentials(ctx context.Context) (*cloudAccount, e
 		}
 		return &cloudAccount{root: root, token: key}, nil
 	}
-	login, session, err := c.accountSession(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &cloudAccount{root: strings.TrimRight(login.CloudURL, "/"), token: session.AccessToken}, nil
+	account, _, err := c.localCloudAccount(ctx)
+	return account, err
 }
 
 func cloudKeyRoot() (string, error) {
@@ -206,7 +208,7 @@ func (c *commandContext) cloudCall(ctx context.Context, method, rel string, body
 	}
 	err = c.cloudDo(ctx, account, method, rel, body, idempotencyKey, out)
 	var refused apiResponseError
-	if !errors.As(err, &refused) || refused.StatusCode != http.StatusUnauthorized {
+	if account.desktopDir != "" || !errors.As(err, &refused) || refused.StatusCode != http.StatusUnauthorized {
 		return err
 	}
 	if account, err = c.cloudLogin(ctx, true); err != nil {
@@ -216,11 +218,20 @@ func (c *commandContext) cloudCall(ctx context.Context, method, rel string, body
 }
 
 func (c *commandContext) cloudDo(ctx context.Context, account *cloudAccount, method, rel string, body any, idempotencyKey string, out any) error {
+	// Both issuing and revoking a key have effects beyond this sign-in.
+	if account.desktopDir != "" && method != http.MethodGet && (rel == cloudKeysPath || strings.HasPrefix(rel, cloudKeysPath+"/")) {
+		return exitError{code: exitRefused, err: errors.New("creating or revoking a Cloud API key requires an explicit CLI sign-in. Run `ao login` first")}
+	}
 	target := account.root + "/api/cloud/v1"
 	if rel != "/me" && !strings.HasPrefix(rel, "/me/") {
 		target += "/orgs/" + url.PathEscape(account.orgID)
 	}
-	return cloudFailure(cloudJSON(ctx, c.cloudClient(), method, target+rel, account.token, idempotencyKey, body, out))
+	client := c.cloudClient()
+	token, err := account.authorize(ctx, client)
+	if err != nil {
+		return err
+	}
+	return cloudFailure(cloudJSON(ctx, client, method, target+rel, token, idempotencyKey, body, out))
 }
 
 func (c *commandContext) cloudClient() *http.Client {

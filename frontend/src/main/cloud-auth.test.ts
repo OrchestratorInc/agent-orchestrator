@@ -101,6 +101,7 @@ import {
   setCloudSignInStateListener,
   signInFailureReason,
   getCloudAccessToken,
+  desktopCLIReply,
   getCloudSession,
   handleCloudDeepLink,
   installCloudIPC,
@@ -111,6 +112,7 @@ import {
   signOutCloud,
   selectLinuxKeyring,
   writeAuthStore,
+  type StoredSession,
 } from "./cloud-auth";
 
 describe("native WorkOS authentication", () => {
@@ -145,6 +147,51 @@ describe("native WorkOS authentication", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const shortLivedToken = () => `header.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 300 })).toString("base64url")}.signature`;
+
+  it("only lends a short-lived access token for this desktop account and Cloud URL", async () => {
+    const cloudUrl = "https://cloud.example.com";
+    const reply = (overrides = {}) => desktopCLIReply(dataDir, async () => cloudUrl, {
+      cloudUrl, userId: "user_1", identityOnly: false, ...overrides,
+    });
+    const identity = { userId: "user_1", email: "one@example.com" };
+    const accessToken = shortLivedToken();
+    const session: StoredSession = {
+      accessToken, refreshToken: "desktop-only", authProvider: "workos",
+      user: { id: identity.userId, email: identity.email, displayName: "One" }, storedAt: new Date().toISOString(),
+    };
+    await writeAuthStore(dataDir, { session, pkce: null });
+    expect(await reply()).toEqual({ ...identity, accessToken });
+    expect(await reply({ identityOnly: true })).toEqual(identity);
+    expect(await reply({ userId: "someone-else" })).toEqual(identity);
+    expect(await reply({ cloudUrl: cloudUrl + "/other" })).toBeNull();
+    expect(await reply({ cloudUrl: "https://other.example.com" })).toBeNull();
+    await writeAuthStore(dataDir, { session: { ...session, accessToken: ACCESS_TOKEN }, pkce: null });
+    expect(await reply()).toBeNull();
+    await writeAuthStore(dataDir, { session: { ...session, authProvider: "local" }, pkce: null });
+    expect(await reply()).toBeNull();
+    await writeAuthStore(dataDir, { session, pkce: null });
+    await signOutCloud(dataDir);
+    expect(await reply()).toBeNull();
+  });
+
+  it("does not lend the previous account's token when sign-out races a refresh", async () => {
+    const cloudUrl = "https://cloud.example.com";
+    const user = { id: "user_1", email: "one@example.com", displayName: "One" };
+    const session: StoredSession = {
+      accessToken: EXPIRED_ACCESS_TOKEN, refreshToken: "desktop-only", authProvider: "workos",
+      user, storedAt: new Date().toISOString(),
+    };
+    await writeAuthStore(dataDir, { session, pkce: null });
+    mocks.authenticateWithRefreshToken.mockImplementationOnce(async () => {
+      await signOutCloud(dataDir);
+      return { user, accessToken: shortLivedToken(), refreshToken: "rotated" };
+    });
+    expect(await desktopCLIReply(dataDir, async () => cloudUrl, { cloudUrl, userId: user.id, identityOnly: false })).toBeNull();
+    expect(mocks.authenticateWithRefreshToken).toHaveBeenCalledOnce();
+    expect((await readAuthStore(dataDir)).session).toBeNull();
   });
 
   it("starts PKCE and exchanges the callback without an AO website", async () => {
