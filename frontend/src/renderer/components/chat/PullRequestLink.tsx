@@ -2,6 +2,7 @@ import { useContext, useMemo, type ContextType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CircleDashed, X } from "@/components/app-icons";
 import { useLinkPreview } from "../../hooks/useLinkPreview";
+import { useProjectRepos } from "../../hooks/useProjectBot";
 import { ChatPROwners, usePullRequestCardPreview, usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
@@ -13,7 +14,7 @@ import { prRepositoryShortName } from "../../lib/pr-display";
 import { readPullRequestLink } from "../../lib/pull-request-link";
 import { getSessionRowIndicator } from "../../lib/session-presentation";
 import { formatRelativeTime } from "../../lib/usage-format";
-import { repositoryPath, sessionProject, type WorkspaceSummary } from "../../types/workspace";
+import { isScratchpadWorkspace, repositoryPath, sessionProject, STANDALONE_PROJECT_KIND } from "../../types/workspace";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { LinkPreviewCardLoading, LinkPreviewHoverCard } from "../LinkPreviewCard";
@@ -142,8 +143,8 @@ function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: 
 	);
 }
 
-function otherRepositoryLabel(repo: string, project: WorkspaceSummary | undefined): string | undefined {
-	const own = [project?.repo, ...(project?.workspaceRepos ?? []).map((item) => item.repo)]
+function otherRepositoryLabel(repo: string, projectRepos: readonly (string | undefined)[]): string | undefined {
+	const own = projectRepos
 		.map((url) => (url ? (repositoryPath(url) ?? url).toLowerCase() : undefined))
 		.filter((path): path is string => Boolean(path));
 	if (own.includes(repo.toLowerCase())) return undefined;
@@ -156,7 +157,11 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 	const owners = useContext(ChatPROwners);
 	const workspaces = useWorkspaceQuery({ enabled: false }).data;
 	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false }).data;
-	const project = owners?.current ? sessionProject(owners.current, [...(workspaces ?? []), ...remoteWorkspaces]) : undefined;
+	const current = owners?.current;
+	const project = current ? sessionProject(current, [...(workspaces ?? []), ...remoteWorkspaces]) : undefined;
+	const listsRepos = Boolean(project && !project.repo && !project.workspaceRepos?.length && project.kind !== STANDALONE_PROJECT_KIND && !isScratchpadWorkspace(project));
+	const listedRepos = useProjectRepos(project?.id ?? "", { hostId: current?.hostId, cloudOrgId: current?.cloud?.orgId }, listsRepos).data;
+	const projectRepos = [project?.repo, ...(project?.workspaceRepos ?? []).map((item) => item.repo), ...(listedRepos ?? []).map((item) => item.repo)];
 	const state = chatPrState(preview.state);
 	const StateIcon = state.icon;
 	const active = preview.state === "open" || preview.state === "draft";
@@ -169,7 +174,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 		else void openLinkInSystemBrowser(url);
 	};
 	const facts = [
-		otherRepositoryLabel(preview.repo, project),
+		listsRepos && !listedRepos ? undefined : otherRepositoryLabel(preview.repo, projectRepos),
 		checks && preview.state === "open" ? undefined : t(`prLink.state.${preview.state}`),
 		checks ? t(checks.labelKey) : undefined,
 		when || undefined,
