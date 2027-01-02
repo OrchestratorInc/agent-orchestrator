@@ -28,12 +28,20 @@ func redirectToPlayback(w http.ResponseWriter, r *http.Request, root, asset stri
 	query.Del(playbackQuery)
 	_, tail, _ := strings.Cut(r.URL.EscapedPath(), "/preview/files/")
 	to := "./" + path.Base(tail)
-	if name, err := playbackcopy.Name(file); err == nil {
-		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
-			to = strings.Repeat("../", strings.Count(tail, "/")) + filepath.ToSlash(name)
-		}
+	if name, err := playbackcopy.Name(file); err == nil && hasFile(root, name) {
+		to = strings.Repeat("../", strings.Count(tail, "/")) + filepath.ToSlash(name)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Location", to+"?"+query.Encode())
 	w.WriteHeader(http.StatusFound)
+}
+
+func hasFile(dir, name string) bool {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	_, err = root.Stat(name)
+	return err == nil
 }

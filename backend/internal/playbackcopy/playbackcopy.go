@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -154,9 +155,12 @@ func (m *Maker) Stop(dir string) {
 	if m == nil {
 		return
 	}
-	left, _ := filepath.Glob(filepath.Join(dir, sessionartifacts.VersionsDir, "playback", "*.todo"))
-	for _, todo := range left {
-		_ = os.Remove(todo)
+	if root, err := os.OpenRoot(dir); err == nil {
+		left, _ := fs.Glob(root.FS(), sessionartifacts.VersionsDir+"/playback/*.todo")
+		for _, todo := range left {
+			_ = root.Remove(filepath.FromSlash(todo))
+		}
+		_ = root.Close()
 	}
 	m.mu.Lock()
 	working, cancel, stopped := m.working, m.cancel, m.stopped
@@ -176,9 +180,13 @@ func (m *Maker) Delete(dir, path string) {
 	if err != nil {
 		return
 	}
-	copied := filepath.Join(dir, name)
-	if os.Remove(strings.TrimSuffix(copied, ".mp4")+".todo") == nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer func() { _ = root.Close() }()
+	if root.Remove(strings.TrimSuffix(name, ".mp4")+".todo") == nil {
 		m.Stop(dir)
 	}
-	_ = os.Remove(copied)
+	_ = root.Remove(name)
 }
