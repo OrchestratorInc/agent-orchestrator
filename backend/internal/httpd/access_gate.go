@@ -75,6 +75,7 @@ func (g *accessGate) middleware(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
+		logCaller(r.Context(), who)
 		r = r.WithContext(access.WithCaller(r.Context(), who))
 		if who.Grant == nil {
 			next.ServeHTTP(w, r)

@@ -11,12 +11,17 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
@@ -340,6 +345,50 @@ func TestLoggersHideHookKey(t *testing.T) {
 		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/hooks/secretKey123", nil))
 		if strings.Contains(buf.String(), "secretKey123") || !strings.Contains(buf.String(), "path=/hooks/{hookKey}") {
 			t.Fatalf("%s log = %q, want the hook key hidden", name, buf.String())
+		}
+	}
+}
+
+func TestRequestLogNamesTheCallerWithoutSecrets(t *testing.T) {
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, _ := access.NewGrant(access.LevelRead, nil, time.Time{})
+	token, secret, err := registry.Create("nightly-bot", grant, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	router := NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(&buf, nil)), nil, APIDeps{Access: registry}, ControlDeps{})
+	for _, tc := range []struct {
+		name, session, bearer string
+		device                requestscope.Credential
+		want                  string
+	}{
+		{name: "user", want: "caller=user\n"},
+		{name: "session", session: "ao-2", want: "caller=session callerID=ao-2\n"},
+		{name: "session with a line break", session: "ao-2\nlevel=ERROR", want: `caller=session callerID="ao-2\nlevel=ERROR"` + "\n"},
+		{name: "token", bearer: secret, want: "caller=token callerID=" + token.ID + "\n"},
+		{name: "device", device: requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: "phone-1"}, want: "caller=device callerID=phone-1\n"},
+		{name: "unknown token", bearer: access.TokenPrefix + "made-up", want: "caller=unknown\n"},
+	} {
+		buf.Reset()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/access/check", strings.NewReader(`{"action":"session.send"}`))
+		req = req.WithContext(requestscope.WithCredential(req.Context(), tc.device))
+		if tc.session != "" {
+			req.Header.Set(caller.Header, tc.session)
+		}
+		if tc.bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.bearer)
+		}
+		router.ServeHTTP(httptest.NewRecorder(), req)
+		line := buf.String()
+		if !strings.HasSuffix(line, tc.want) || strings.Count(line, "\n") != 1 {
+			t.Errorf("%s: log = %q, want one line ending %q", tc.name, line, tc.want)
+		}
+		if strings.Contains(line, "nightly-bot") || tc.bearer != "" && strings.Contains(line, tc.bearer) {
+			t.Errorf("%s: log = %q, want no token or token name", tc.name, line)
 		}
 	}
 }

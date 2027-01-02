@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -53,6 +54,15 @@ func requestLogger(log *slog.Logger, sink ports.EventSink) func(http.Handler) ht
 	return requestLoggerWithCapture(log, sink, sentryobs.CaptureErrorAsync)
 }
 
+type loggedCallerKey struct{}
+
+// logCaller tells the request logger, which runs before the caller is known, who made the request.
+func logCaller(ctx context.Context, who access.Caller) {
+	if logged, ok := ctx.Value(loggedCallerKey{}).(*access.Caller); ok {
+		*logged = who
+	}
+}
+
 type captureHTTPErrorFunc func(context.Context, error, map[string]string, string, telemetrymeta.SafeRoute, telemetrymeta.FailureSite)
 
 func logPath(r *http.Request) string {
@@ -67,6 +77,8 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			r, capturedErr := envelope.WithErrorCapture(r)
+			who := access.Caller{Kind: "unknown"}
+			r = r.WithContext(context.WithValue(r.Context(), loggedCallerKey{}, &who))
 			start := time.Now()
 			defer func() {
 				attrs := []any{
@@ -77,6 +89,10 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 					"bytes", ww.BytesWritten(),
 					"duration", time.Since(start),
 					"remote", r.RemoteAddr,
+					"caller", who.Kind,
+				}
+				if who.ID != "" {
+					attrs = append(attrs, "callerID", who.ID)
 				}
 				captured := capturedErr()
 				if captured.Err != nil && ww.Status() >= http.StatusInternalServerError {
