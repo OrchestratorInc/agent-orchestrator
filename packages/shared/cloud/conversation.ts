@@ -1203,8 +1203,9 @@ export function cloudConversationSnapshot(
 				items.push(activity);
 				continue;
 			}
-			// The worker's one turn notice: the approval mode it ran in place of
-			// one the turn's model does not offer. Only its words are kept, so a
+			// A turn's notices: the approval mode the worker ran in place of one
+			// the turn's model does not offer, and a damaged agent conversation the
+			// turn replaced. Only its words are kept, so a
 			// worker row can never name a page or artifact this desktop would open.
 			// A page the agent rendered (ao render, html_render) is the one
 			// exception: the control plane records it, and it is framed only when
@@ -1230,7 +1231,8 @@ export function cloudConversationSnapshot(
 					items.push(activity);
 					continue;
 				}
-				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string") continue;
+				const notice = detail.event;
+				if ((notice !== "approval_mode.substituted" && notice !== "conversation.recovered") || typeof value.summary !== "string") continue;
 				const activity: ConversationActivity = {
 					kind: "activity",
 					id: `cloud-activity-${key}`,
@@ -1240,7 +1242,7 @@ export function cloudConversationSnapshot(
 					activityKind: "system",
 					status: "completed",
 					summary: value.summary,
-					detail: { event: "approval_mode.substituted" },
+					detail: { event: notice },
 					createdAt: event.createdAt,
 				};
 				activities.set(key, activity);
