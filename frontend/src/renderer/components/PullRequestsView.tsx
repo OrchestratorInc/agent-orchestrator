@@ -12,6 +12,7 @@ import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, typ
 import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
 import { EmptyState } from "./EmptyState";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
 import { prStateIcon } from "./PRPills";
@@ -204,6 +205,7 @@ function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; com
 		closed: t("pullRequests.tab.closed"),
 	};
 	return (
+		<PullRequestContextMenu hostId={row.hostId} onOpen={onOpen} url={pr.url}>
 		<Pressable
 			className={cn(
 				"group grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-0.5 rounded-lg transition-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
@@ -228,5 +230,6 @@ function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; com
 				))}
 			</span>
 		</Pressable>
+		</PullRequestContextMenu>
 	);
 }

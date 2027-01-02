@@ -2159,6 +2159,7 @@
 	"pr.state.action.reopen": "重新打开 PR",
 	"pr.actions.menu": "PR #{{number}} 的更多操作",
 	"pr.actions.branch": "分支",
+	"pr.actions.copyNumber": "复制编号",
 	"pr.actions.close": "关闭拉取请求",
 	"pr.actions.blockedDraft": "标记为准备好审查后才能合并。",
 	"pr.actions.blockedConflict": "解决与基础分支的冲突后即可合并。",

@@ -125,6 +125,7 @@ import { useSessionImportStore } from "../stores/session-import-store";
 import { runAppShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { requestOpenShareLink } from "./OpenShareLinkDialog";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { CommandDialog, CommandEmpty, CommandFooter, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "./ui/command";
@@ -1895,7 +1896,7 @@ function PaletteRow({
 	const pathSubtitle = PATH_SUBTITLE_GROUPS.has(item.group);
 	// A row that leads to a list of choices rather than doing something.
 	const opensPicker = rowOpensList(item);
-	return (
+	const row = (
 		<CommandItem
 			value={item.id}
 			disabled={item.disabled || blocked}
@@ -1984,6 +1985,7 @@ function PaletteRow({
 			) : null}
 		</CommandItem>
 	);
+	return item.pullRequest && item.action?.kind === "navigate" ? <PullRequestContextMenu onOpen={onSelect} url={item.pullRequest.url}>{row}</PullRequestContextMenu> : row;
 }
 
 /** The open session's actions the blank list shows; the others wait for a search. */

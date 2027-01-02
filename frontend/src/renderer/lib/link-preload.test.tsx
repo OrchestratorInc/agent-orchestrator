@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppLink } from "../components/AppLink";
 import { linkPreviewQueryKey } from "../hooks/useLinkPreview";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import { isPullRequestLink, observeLinkForPreload } from "./link-preload";
+import { observeLinkForPreload } from "./link-preload";
+import { isPullRequestLink } from "./pull-request-link";
 import { queryClient } from "./query-client";
 
 const { getMock, readArtifact } = vi.hoisted(() => ({ getMock: vi.fn(), readArtifact: vi.fn() }));

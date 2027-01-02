@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import { closeWhenReleased } from "../lib/card-hold";
 
 // Brief pointer-intent delay before mounting the hover preview portal so
 // sweeping the cursor across sidebar rows paints CSS :hover on the first frame
@@ -389,7 +390,9 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		clearTimeout(openTimerRef.current);
 		if (!openRef.current) return;
 		clearTimeout(leaveTimerRef.current);
-		leaveTimerRef.current = setTimeout(hide, LEAVE_GRACE_MS);
+		leaveTimerRef.current = setTimeout(() => {
+			if (!closeWhenReleased(leave)) hide();
+		}, LEAVE_GRACE_MS);
 	}, [hide]);
 
 	const stay = useCallback(() => {
@@ -481,7 +484,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 					return;
 				}
 				clickSuppressedRef.current = false;
-				hide();
+				if (!closeWhenReleased(leave)) hide();
 			},
 			// Focus moved here from another control previews the row. Focus from
 			// nowhere is the archive confirm handing it back on close: with the pointer

@@ -2177,6 +2177,7 @@
 	"pr.state.action.reopen": "PR wieder öffnen",
 	"pr.actions.menu": "Weitere Aktionen für PR #{{number}}",
 	"pr.actions.branch": "Branch",
+	"pr.actions.copyNumber": "Nummer kopieren",
 	"pr.actions.close": "Pull Request schließen",
 	"pr.actions.blockedDraft": "Zum Mergen als bereit zur Überprüfung markieren.",
 	"pr.actions.blockedConflict": "Mergen ist möglich, sobald der Konflikt mit dem Basis-Branch gelöst ist.",
