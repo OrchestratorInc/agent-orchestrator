@@ -202,7 +202,8 @@ import { InterfaceSwitchCard } from "./InterfaceSwitchCard";
 import { INTERFACE_HANDOFF_WAIT_MS } from "./useInterfaceHandoff";
 import { TERMINAL_PAINT_WAIT_MS } from "./terminalPaint";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
-import { sendMessage } from "../api";
+import { ApiError, sendMessage } from "../api";
+import { AWAITING_DECISION } from "./sendRoute";
 import { MOBILE_EVENTS } from "../telemetry/events";
 import { setMessageSentSink } from "../telemetry/messagesSent";
 import { beginRestore, endRestore } from "../archive/restoreGate";
@@ -566,10 +567,31 @@ it("keeps the text for a terminal that closed while the field settled", async ()
 
 describe("messages sent from the terminal's composer", () => {
 	const sink = vi.fn();
-	const composer = () => find("Composer")[0].props as { onTargetChange(target: string): void; onSend(text: string): Promise<void> };
+	const composer = () => find("Composer")[0].props as { onChangeText(text: string): void; onTargetChange(target: string): void; onSend(text: string): Promise<void>; value: string };
 	const counted = (outcome: "succeeded" | "failed") => [MOBILE_EVENTS.messageSent, { mode: "tui", outcome }];
 	beforeEach(() => { sink.mockReset(); setMessageSentSink(sink); });
 	afterEach(() => setMessageSentSink(null));
+
+	it.each(["agent", "reroute"] as const)("preserves edits while waiting for %s delivery", async (route) => {
+		await mount();
+		await act(async () => fixtures.mux!.handlers.onStatus("open"));
+		const delivery = Promise.withResolvers<void>();
+		vi.mocked(sendMessage).mockReturnValueOnce(delivery.promise);
+		act(() => composer().onChangeText("first"));
+		let pending!: Promise<void>;
+		act(() => { pending = composer().onSend(composer().value); });
+		act(() => composer().onChangeText("replacement"));
+		if (route === "agent") act(() => composer().onChangeText("first"));
+		await act(async () => {
+			if (route === "reroute") delivery.reject(Object.assign(new ApiError(409, "paused"), { code: AWAITING_DECISION }));
+			else delivery.resolve();
+			await pending;
+		});
+		expect(fixtures.mux!.sendInput).toHaveBeenCalledTimes(route === "reroute" ? 1 : 0);
+		expect(composer().value).toBe(route === "agent" ? "first" : "replacement");
+		await act(async () => composer().onSend(composer().value));
+		expect(composer().value).toBe("");
+	});
 
 	it("counts one delivered to the agent, and one the machine refused", async () => {
 		await mount();

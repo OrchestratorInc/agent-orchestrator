@@ -148,6 +148,11 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const [kbHeight, setKbHeight] = useState(0); // iOS: space to reserve for keyboard
 	const [kbVisible, setKbVisible] = useState(false); // both platforms
 	const [msg, setMsg] = useState("");
+	const draftRevision = useRef(0);
+	const editDraft = useCallback<typeof setMsg>((value) => {
+		draftRevision.current++;
+		setMsg(value);
+	}, []);
 	const [sending, setSending] = useState(false);
 	// A plain shell has no agent to message. Otherwise each send goes to the agent
 	// unless the composer's toggle routes it to the terminal, and falls back to the
@@ -520,6 +525,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 			}
 			return;
 		}
+		const sentRevision = draftRevision.current;
 		setSending(true);
 		// Counted once, by how it ended: delivered, typed into the terminal instead,
 		// or not sent (messagesSent.ts).
@@ -529,7 +535,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 			await sendMessage(activeConfig, id, text, { userAuthored: true });
 			outcome = "succeeded";
 			haptics.success();
-			setMsg("");
+			if (draftRevision.current === sentRevision) setMsg("");
 		} catch (e) {
 			const failure = e instanceof ApiError ? e : null;
 			// Only reroute onto a mux we actually hold open — otherwise the write is
@@ -538,7 +544,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 				muxRef.current.sendInput(terminalHandleId, terminalPayload(text), projectId);
 				outcome = "succeeded";
 				haptics.success();
-				setMsg("");
+				if (draftRevision.current === sentRevision) setMsg("");
 				// Reroute this one send only. Leaving the toggle alone keeps later
 				// messages on the agent's delivery path once the prompt is answered.
 				showNotice(REROUTED_NOTICE, "info");
@@ -573,9 +579,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 			// terminal mid-phrase.
 			// Append, so several held phrases build one prompt (the same way holding
 			// the key again appends in Claude Code's own dictation).
-			setMsg((m) => (m ? `${m} ${text}` : text));
+			editDraft((m) => (m ? `${m} ${text}` : text));
 			haptics.success();
-		}, []),
+		}, [editDraft]),
 	});
 
 	// Recognition failures surface as a notice rather than new UI.
@@ -1059,7 +1065,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 
 				<Composer
 					value={msg}
-					onChangeText={setMsg}
+					onChangeText={editDraft}
 					onSend={sendPrompt}
 					sending={sending || switchCardShown}
 					target={sendTarget}
