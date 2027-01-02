@@ -356,11 +356,11 @@ func TestStripJSONCKeepsStringsAndDropsTrailingCommas(t *testing.T) {
 func TestConfiguredDefaultFingerprint(t *testing.T) {
 	home := isolateHome(t)
 	workDir := newGitRepo(t).dir
-	if got := discoveryConfigInputs(context.Background(), "opencode", workDir, nil); got != "" {
+	if got := discoveryConfigInputs(context.Background(), "droid", workDir, nil); got != "" {
 		t.Fatalf("no configured default must keep the binary-only fingerprint, got %q", got)
 	}
-	writeConfig(t, filepath.Join(home, ".config", "opencode", "opencode.json"), `{"model": "openai/gpt-5.4"}`)
-	if got := discoveryConfigInputs(context.Background(), "opencode", workDir, nil); got != "default=openai/gpt-5.4" {
+	writeConfig(t, filepath.Join(home, ".factory", "settings.json"), `{"model": "openai/gpt-5.4"}`)
+	if got := discoveryConfigInputs(context.Background(), "droid", workDir, nil); got != "default=openai/gpt-5.4" {
 		t.Fatalf("configured default must feed the fingerprint, got %q", got)
 	}
 }
