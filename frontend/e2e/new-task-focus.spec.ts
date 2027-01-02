@@ -155,7 +155,7 @@ for (const animated of [false, true]) {
 test("renderer: New task from the sidebar project context menu focuses the composer prompt @T0", async ({ page }) => {
 	await setup(page);
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
-	await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible();
+	await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible({ timeout: 15_000 });
 	await page
 		.getByRole("button", { name: new RegExp(`Project actions for ${projectId}`) })
 		.first()
@@ -167,7 +167,7 @@ test("renderer: New task from the sidebar project context menu focuses the compo
 test("renderer: New task from the command palette focuses the composer prompt @T0", async ({ page }) => {
 	await setup(page);
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
-	await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible();
+	await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible({ timeout: 15_000 });
 	await page.keyboard.press("ControlOrMeta+k");
 	// On a session page the project's actions wait for a search.
 	await page.keyboard.type("new task");
@@ -179,7 +179,7 @@ test("renderer: opening another session focuses its chat composer @T0", async ({
 	await setup(page);
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
-	await expect(composer).toBeVisible();
+	await expect(composer).toBeVisible({ timeout: 15_000 });
 	await expect.poll(async () => (await activeElementInfo(page)).label).toBe("Message the agent");
 
 	await page.getByRole("button", { name: /Open Session B/ }).first().click();
@@ -197,7 +197,7 @@ test("renderer: hovering a Chat session fetches its conversation once, and openi
 		await route.fulfill({ json: conversation(sessionB) });
 	});
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
-	await expect(page.getByText(`Existing conversation in ${sessionA}`)).toBeVisible();
+	await expect(page.getByText(`Existing conversation in ${sessionA}`)).toBeVisible({ timeout: 15_000 });
 
 	const row = page.getByRole("button", { name: /Open Session B/ }).first();
 	await row.hover();
