@@ -1065,7 +1065,7 @@ async function fetchPublishedReleases(owner: string, repo: string, signal?: Abor
     if (strict) {
       if (err instanceof TypeError && err.cause instanceof Error) {
         const code = "code" in err.cause ? String(err.cause.code) : "";
-        throw new Error(`${err.message}: ${code} ${err.cause.message}`, { cause: err });
+        throw new AoError("UPDATE_DISCOVERY_NETWORK", `${err.message}: ${code} ${err.cause.message}`, { cause: err });
       }
       throw err;
     }
