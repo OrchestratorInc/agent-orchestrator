@@ -98,10 +98,14 @@ export function BrowserStartPage({
 		const timer = window.setTimeout(() => {
 			void aoBridge.browser.historySuggestions({ viewId, query: trimmedQuery }).then(
 				(next) => {
-					if (current) setMatches(next.slice(0, MATCH_LIMIT));
+					if (!current) return;
+					setMatches(next.slice(0, MATCH_LIMIT));
+					setActiveMatch(-1);
 				},
 				() => {
-					if (current) setMatches([]);
+					if (!current) return;
+					setMatches([]);
+					setActiveMatch(-1);
 				},
 			);
 		}, MATCH_DELAY_MS);
