@@ -219,6 +219,7 @@ func ignoreCopilotPath(workspacePath, pattern string) error {
 		return nil
 	}
 	excludePath := filepath.Join(gitDir, "info", "exclude")
+	defer hookutil.LockExclude(excludePath)()
 	data, err := os.ReadFile(excludePath) //nolint:gosec // path derived from the workspace .git metadata
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Errorf("read %s: %w", excludePath, err)

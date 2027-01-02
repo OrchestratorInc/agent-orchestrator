@@ -371,6 +371,8 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 		return
 	}
+	// The saved row protects the checkout from cleanup; other starts need not wait for this agent.
+	releaseWorkspaceGate()
 	stageStarted = time.Now()
 	started := BeginSpawnStep(ctx, SpawnStepAgentStart)
 	if in.earlyAgent && m.chat.HasLiveChatController(id) {
@@ -394,8 +396,6 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		return
 	}
 	started(nil)
-	// The agent owns the checkout now; nothing below touches the workspace.
-	releaseWorkspaceGate()
 	m.logAsyncChatSpawnStage(id, "controller_start", stageStarted)
 	stageStarted = time.Now()
 	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
