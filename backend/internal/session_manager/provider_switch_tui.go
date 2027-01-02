@@ -78,7 +78,11 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if err != nil {
 		return err
 	}
-	if err := preflightTUISwitchTarget(ctx, target, targetAgent, m.dataDir); err != nil {
+	linkedKeys, err := m.resolveTerminalKeys(ctx, rec.ProjectID, target, project.Config.Env)
+	if err != nil {
+		return err
+	}
+	if err := preflightTUISwitchTarget(ctx, target, targetAgent, m.dataDir, linkedKeys); err != nil {
 		return err
 	}
 
@@ -332,7 +336,7 @@ func (m *Manager) confirmTUISwitchTargetAlive(ctx context.Context, rec domain.Se
 // that cannot answer does not block: the launch itself still validates.
 // The sign-in check uses the credentials the relaunch will get, so a harness
 // signed in through AO itself (Claude's setup-token login) can be a target.
-func preflightTUISwitchTarget(ctx context.Context, harness domain.AgentHarness, target ports.Agent, dataDir string) error {
+func preflightTUISwitchTarget(ctx context.Context, harness domain.AgentHarness, target ports.Agent, dataDir string, linkedKeys linkedTerminalKeys) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if resolver, ok := target.(ports.AgentBinaryResolver); ok {
@@ -345,9 +349,9 @@ func preflightTUISwitchTarget(ctx context.Context, harness domain.AgentHarness, 
 	if runtimeChecker, ok := target.(ports.AgentRuntimeAuthChecker); ok && dataDir != "" {
 		// The probe sees what the relaunched session gets: no key AO holds
 		// back from this harness.
-		probeCtx := ports.WithAuthEnvironment(ctx, providerkeys.Withheld(dataDir, string(harness)))
+		probeCtx := ports.WithAuthEnvironment(ctx, linkedKeys.apply(providerkeys.Withheld(dataDir, string(harness))))
 		status, _, _, err = runtimeChecker.AuthStatusForRuntime(probeCtx, dataDir)
-	} else if checker, ok := target.(ports.AgentAuthChecker); ok {
+	} else if checker, ok := target.(ports.AgentAuthChecker); ok && len(linkedKeys) == 0 {
 		status, err = checker.AuthStatus(ctx)
 	}
 	if err == nil && status == ports.AgentAuthStatusUnauthorized {

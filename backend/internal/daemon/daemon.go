@@ -33,6 +33,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/bitwarden"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
@@ -213,7 +214,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// ao.daemon.ready's steps start here, so config loading and data
 	// directory preparation count toward the prepare step.
 	steps := newStartupSteps(time.Now(), time.Now)
-	terminalKeys, err := agentauth.BitwardenFromEnv()
+	terminalKeys, err := bitwardenFromEnv()
 	if err != nil {
 		return err
 	}
@@ -2963,3 +2964,17 @@ var _ interface {
 
 // The routines controller finds the pause route's service by its interface.
 var _ controllers.RoutinePauser = (*projectsvc.Service)(nil)
+
+func bitwardenFromEnv() (sessionmanager.TerminalKeys, error) {
+	raw, enabled := os.LookupEnv("AO_BITWARDEN_LINKS")
+	if !enabled {
+		return nil, nil
+	}
+	session := os.Getenv("BW_SESSION")
+	for _, name := range []string{"BW_SESSION", "AO_BITWARDEN_LINKS"} {
+		if err := os.Unsetenv(name); err != nil {
+			return nil, errors.New("cannot isolate Bitwarden credentials")
+		}
+	}
+	return agentauth.BitwardenKeys(raw, bitwarden.New(session))
+}

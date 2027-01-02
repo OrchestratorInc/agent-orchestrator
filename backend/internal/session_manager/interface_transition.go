@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -1194,29 +1195,38 @@ func (m *Manager) preflightInterfaceTarget(
 	pinRuntimePermissionEnv(env, config.Permissions)
 	m.augmentAgentRuntimeEnv(agent, env)
 	m.applyImportedConfigEnv(ctx, rec, env)
-	if err := m.preflightLaunchAuth(ctx, agent, rec, env); err != nil {
+	linkedKeys, err := m.preflightLaunchAuth(ctx, agent, rec, env, true)
+	if err != nil {
 		return err
 	}
-	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID, env)
+	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID, linkedKeys.commandEnv(env))
 }
 
 // preflightLaunchAuth refuses a target whose login the provider reports as
 // unauthorized in the exact launch environment. An inconclusive probe passes.
-func (m *Manager) preflightLaunchAuth(ctx context.Context, agent ports.Agent, rec domain.SessionRecord, env map[string]string) error {
+func (m *Manager) preflightLaunchAuth(ctx context.Context, agent ports.Agent, rec domain.SessionRecord, env map[string]string, terminal bool) (linkedTerminalKeys, error) {
+	var keys linkedTerminalKeys
+	if terminal {
+		var err error
+		keys, err = m.resolveTerminalKeys(ctx, rec.ProjectID, rec.Harness, env)
+		if err != nil {
+			return nil, err
+		}
+	}
 	validator, ok := agent.(ports.AgentLaunchAuthValidator)
 	if !ok {
-		return nil
+		return keys, nil
 	}
-	status, authErr := validator.ValidateLaunchAuth(ctx, rec.Metadata.WorkspacePath, env)
+	status, authErr := validator.ValidateLaunchAuth(ctx, rec.Metadata.WorkspacePath, keys.apply(env))
 	if authErr != nil {
 		m.logger.Debug("interface transition: launch authentication probe inconclusive; continuing",
-			"sessionID", rec.ID, "harness", rec.Harness, "error", authErr)
-		return nil
+			"sessionID", rec.ID, "harness", rec.Harness, "error", agentlaunch.RedactError(authErr, keys))
+		return keys, nil
 	}
 	if status == ports.AgentAuthStatusUnauthorized {
-		return errors.WithStack(ports.ErrAgentAuthRequired)
+		return nil, errors.WithStack(ports.ErrAgentAuthRequired)
 	}
-	return nil
+	return keys, nil
 }
 
 // preflightTerminalLaunch builds the terminal target's launch command, so a

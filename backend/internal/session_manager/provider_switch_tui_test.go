@@ -198,10 +198,10 @@ func (a runtimeAuthSwitchTarget) AuthStatusForRuntime(_ context.Context, dataDir
 
 func TestPreflightTUISwitchTargetAcceptsAOSavedLogin(t *testing.T) {
 	target := runtimeAuthSwitchTarget{dataDir: "/daemon/data"}
-	if err := preflightTUISwitchTarget(context.Background(), domain.HarnessClaudeCode, target, "/daemon/data"); err != nil {
+	if err := preflightTUISwitchTarget(context.Background(), domain.HarnessClaudeCode, target, "/daemon/data", nil); err != nil {
 		t.Fatalf("preflight refused a target signed in through an AO-saved login: %v", err)
 	}
-	if err := preflightTUISwitchTarget(context.Background(), domain.HarnessClaudeCode, target, ""); !errors.Is(err, ports.ErrAgentAuthRequired) {
+	if err := preflightTUISwitchTarget(context.Background(), domain.HarnessClaudeCode, target, "", nil); !errors.Is(err, ports.ErrAgentAuthRequired) {
 		t.Fatalf("preflight without a data directory = %v, want the native sign-in refusal", err)
 	}
 }
@@ -295,5 +295,29 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 	err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "haiku"})
 	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || agent.restoreCalls != 1 {
 		t.Fatalf("restart with no thread to resume = %v, restores = %d; want a refusal before anything stops", err, agent.restoreCalls)
+	}
+}
+
+type linkedSwitchTarget struct{ runtimeAuthSwitchTarget }
+
+func (linkedSwitchTarget) AuthStatusForRuntime(ctx context.Context, _ string) (ports.AgentAuthStatus, domain.AgentAccountIdentity, []domain.AgentAuthDiagnostic, error) {
+	status := ports.AgentAuthStatusUnauthorized
+	if value, ok := ports.AuthEnvironmentOverride(ctx, "ANTHROPIC_API_KEY"); ok && value == "linked" {
+		status = ports.AgentAuthStatusAuthorized
+	}
+	return status, domain.AgentAccountIdentity{}, nil, nil
+}
+
+func TestPreflightTUISwitchTargetUsesLinkedKeys(t *testing.T) {
+	dir := t.TempDir()
+	target := linkedSwitchTarget{}
+	keys := linkedTerminalKeys{"ANTHROPIC_API_KEY": "linked"}
+	for _, dataDir := range []string{dir, ""} {
+		if err := preflightTUISwitchTarget(t.Context(), domain.HarnessClaudeCode, target, dataDir, keys); err != nil {
+			t.Fatalf("linked target refused: %v", err)
+		}
+		if err := preflightTUISwitchTarget(t.Context(), domain.HarnessClaudeCode, target, dataDir, nil); !errors.Is(err, ports.ErrAgentAuthRequired) {
+			t.Fatal("unlinked target bypassed sign-in")
+		}
 	}
 }

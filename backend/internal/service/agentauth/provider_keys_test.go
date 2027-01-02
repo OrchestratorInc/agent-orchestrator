@@ -544,47 +544,21 @@ func TestRemoveProviderKeyChecksExpectedRevision(t *testing.T) {
 	}
 }
 
+type bitwardenTestVault map[string]string
+
+func (v bitwardenTestVault) ReadItem(_ context.Context, id string) ([]byte, error) {
+	if item, ok := v[id]; ok {
+		return []byte(item), nil
+	}
+	return nil, errors.New("vault locked")
+}
+
 func TestBitwardenLinks(t *testing.T) {
-	const item = "12345678-1234-1234-1234-123456789abc"
-	const links = `[{"project":"demo","agent":"claude-code","key":"ANTHROPIC_API_KEY","item":"` + item + `","field":"fields.token"}]`
-	dir := t.TempDir()
-	path := filepath.Join(dir, "bw")
-	script := `#!/bin/sh
-[ "$BW_SESSION" = unlocked ] && [ "$*" = "get item ` + item + ` --nointeraction" ] || exit 1
-echo '{"id":"` + item + `","fields":[{"name":"token","value":"only-for-demo"}]}'
-`
-	if runtime.GOOS == "windows" {
-		path += ".cmd"
-		script = `@echo off
-if not "%BW_SESSION%"=="unlocked" exit /b 1
-if not "%*"=="get item ` + item + ` --nointeraction" exit /b 1
-echo {"id":"` + item + `","fields":[{"name":"token","value":"only-for-demo"}]}
-`
-	}
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	t.Setenv("AO_BITWARDEN_LINKS", links)
-	t.Setenv("BW_SESSION", "unlocked")
-	resolve, err := BitwardenFromEnv()
-	if err != nil || os.Getenv("BW_SESSION") != "" || os.Getenv("AO_BITWARDEN_LINKS") != "" {
-		t.Fatalf("Bitwarden environment isolation failed: %v", err)
-	}
-	keys, err := resolve(t.Context(), "demo", "claude-code")
-	if err != nil || len(keys) != 1 || keys["ANTHROPIC_API_KEY"] != "only-for-demo" {
-		t.Fatalf("field resolution failed: %v", err)
-	}
-	t.Setenv("AO_BITWARDEN_LINKS", links)
-	t.Setenv("BW_SESSION", "locked")
-	locked, err := BitwardenFromEnv()
+	const id = "12345678-1234-1234-1234-123456789abc"
+	const links = `[{"project":"demo","agent":"claude-code","key":"ANTHROPIC_API_KEY","item":"` + id + `","field":"login.password"}]`
+	vault := bitwardenTestVault{}
+	resolve, err := BitwardenKeys(links, vault)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if keys, err := locked(t.Context(), "demo", "claude-code"); err == nil || keys != nil {
-		t.Fatal("locked vault supplied a credential")
-	}
-	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	for _, scope := range [][2]string{{"other", "claude-code"}, {"demo", "goose"}} {
@@ -592,8 +566,14 @@ echo {"id":"` + item + `","fields":[{"name":"token","value":"only-for-demo"}]}
 			t.Fatal("unrelated launch accessed Bitwarden")
 		}
 	}
+	vault[id] = `{"id":"` + id + `","login":{"password":"only-for-demo"}}`
+	keys, err := resolve(t.Context(), "demo", "claude-code")
+	if err != nil || len(keys) != 1 || keys["ANTHROPIC_API_KEY"] != "only-for-demo" {
+		t.Fatal("linked password missing")
+	}
+	delete(vault, id)
 	if keys, err := resolve(t.Context(), "demo", "claude-code"); err == nil || keys != nil {
-		t.Fatal("unavailable vault returned a cached key")
+		t.Fatal("locked vault returned a cached key")
 	}
 }
 

@@ -169,7 +169,8 @@ func (m *Manager) preflightAccountTarget(
 	config := restoredAgentConfig(rec, project.Config)
 	pinRuntimePermissionEnv(env, config.Permissions)
 	m.augmentAgentRuntimeEnv(agent, env)
-	if err := m.preflightLaunchAuth(ctx, agent, rec, env); err != nil {
+	linkedKeys, err := m.preflightLaunchAuth(ctx, agent, rec, env, domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat)
+	if err != nil {
 		return err
 	}
 	// Account folders link their history to the computer's own, so the target
@@ -194,7 +195,7 @@ func (m *Manager) preflightAccountTarget(
 		}
 		return m.chat.PreflightChat(ctx, rec.Harness, config.Permissions)
 	}
-	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID, env)
+	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID, linkedKeys.commandEnv(env))
 }
 
 // refuseImportPinnedMove refuses moving an imported agy session to a saved

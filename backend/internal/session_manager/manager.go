@@ -30,6 +30,7 @@ import (
 	kiroagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/providerenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
@@ -2383,11 +2384,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrepare, err)
 	}
 	defer releaseStartup()
+	commandCfg := launchCfg
+	commandCfg.Env = linkedKeys.commandEnv(env)
 	var argv []string
 	if transferNativeID != "" {
-		argv, err = transferRestoreArgv(ctx, agent, transferNativeID, launchCfg)
+		argv, err = transferRestoreArgv(ctx, agent, transferNativeID, commandCfg)
 	} else {
-		argv, err = agent.GetLaunchCommand(ctx, launchCfg)
+		argv, err = agent.GetLaunchCommand(ctx, commandCfg)
 	}
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
@@ -2441,7 +2444,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		SessionID:     id,
 		WorkspacePath: ws.Path,
 		Argv:          argv,
-		Env:           linkedKeys.apply(env),
+		Env:           linkedKeys.runtimeEnv(cfg.Harness, env),
 	})
 	err = agentlaunch.RedactError(err, linkedKeys)
 	started(err)
@@ -5750,15 +5753,16 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if provider, ok := agent.(ports.AgentFreshNativeSessionIDProvider); ok && forceFresh && promptOverride != nil {
 		freshNativeSessionID = provider.NewNativeSessionID()
 	}
+	commandEnv := linkedKeys.commandEnv(env)
 	if restorer, ok := agent.(ports.AgentInteractiveNativeRestorer); ok && !forceFresh {
 		identityUnverified := rec.Metadata.RuntimeLaunchID != "" && rec.Metadata.AgentSessionIDLaunchID != rec.Metadata.RuntimeLaunchID
 		if identityUnverified && requireNativeHistory {
 			err = ErrNotResumable
 		} else if identityUnverified {
 			argv, delivery, mode, err = freshLaunchArgv(ctx, agent, rec.ID, launchPath, rec.Metadata,
-				systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, true, freshNativeSessionID, env)
+				systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, true, freshNativeSessionID, commandEnv)
 		} else {
-			initialization, err = restorer.PrepareNativeRestore(ctx, ports.RestoreConfig{Env: env, Session: ports.SessionRef{ID: string(rec.ID), WorkspacePath: launchPath, Metadata: nativeRestoreMetadata(rec)}, DataDir: m.dataDir, Kind: rec.Kind, Config: agentConfig, Permissions: agentConfig.Permissions, SystemPrompt: systemPrompt, SystemPromptFile: systemPromptFile})
+			initialization, err = restorer.PrepareNativeRestore(ctx, ports.RestoreConfig{Env: commandEnv, Session: ports.SessionRef{ID: string(rec.ID), WorkspacePath: launchPath, Metadata: nativeRestoreMetadata(rec)}, DataDir: m.dataDir, Kind: rec.Kind, Config: agentConfig, Permissions: agentConfig.Permissions, SystemPrompt: systemPrompt, SystemPromptFile: systemPromptFile})
 			if err == nil {
 				argv = initialization.Argv()
 				for key, value := range initialization.LaunchEnv() {
@@ -5767,15 +5771,15 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 				delivery, mode = ports.PromptDeliveryInCommand, RestoreModeNative
 			} else if errors.Is(err, ports.ErrNativeHistoryUnavailable) && !requireNativeHistory {
 				argv, delivery, mode, err = freshLaunchArgv(ctx, agent, rec.ID, launchPath, rec.Metadata,
-					systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, true, freshNativeSessionID, env)
+					systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, true, freshNativeSessionID, commandEnv)
 			}
 		}
 	} else if forceFresh {
 		argv, delivery, mode, err = freshLaunchArgv(ctx, agent, rec.ID, launchPath, rec.Metadata,
-			systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, true, freshNativeSessionID, env)
+			systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, true, freshNativeSessionID, commandEnv)
 	} else {
 		argv, delivery, mode, err = restoreArgv(ctx, agent, rec.ID, launchPath, rec.Metadata,
-			systemPrompt, systemPromptFile, agentConfig, rec.Kind, rec.Harness, m.dataDir, env)
+			systemPrompt, systemPromptFile, agentConfig, rec.Kind, rec.Harness, m.dataDir, commandEnv)
 	}
 	if err != nil {
 		m.cleanupSystemPromptDir(rec.ID)
@@ -5841,7 +5845,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		SessionID:     rec.ID,
 		WorkspacePath: launchPath,
 		Argv:          argv,
-		Env:           linkedKeys.apply(env),
+		Env:           linkedKeys.runtimeEnv(rec.Harness, env),
 	}
 	var handle ports.RuntimeHandle
 	// A crash after runtime start but before its generation commits must not
@@ -6029,6 +6033,25 @@ func (keys linkedTerminalKeys) apply(env map[string]string) map[string]string {
 	maps.Copy(out, env)
 	for key, value := range keys {
 		setProtectedEnv(out, key, value, envKeysCaseInsensitive)
+	}
+	return out
+}
+
+func (keys linkedTerminalKeys) commandEnv(env map[string]string) map[string]string {
+	if len(keys) == 0 {
+		return env
+	}
+	present := make(linkedTerminalKeys, len(keys))
+	for name := range keys {
+		present[name] = "configured"
+	}
+	return present.apply(env)
+}
+
+func (keys linkedTerminalKeys) runtimeEnv(harness domain.AgentHarness, env map[string]string) map[string]string {
+	out := keys.apply(env)
+	if len(keys) > 0 && (harness == domain.HarnessPrimeAgent || harness == domain.HarnessMemcode) {
+		providerenv.Capture(out)
 	}
 	return out
 }
