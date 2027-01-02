@@ -2,6 +2,13 @@ import { useEffect, useMemo, type RefObject } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useArtifactFindRegistration } from "../components/ArtifactFindScope";
 import { createArtifactFindEngine, type ArtifactFindAdapter } from "../lib/artifact-find";
+import type { ArtifactSearchPreparedText } from "../../../../backend/internal/renderpage/artifact_find";
+
+export const PDF_PREPARED_TEXT_CACHE_BUDGET_BYTES = 16 * 1024 * 1024;
+
+function preparedTextBytes(prepared: ArtifactSearchPreparedText): number {
+	return prepared.text.length * 2 + (prepared.starts.length + prepared.ends.length) * 8;
+}
 
 /** Search every page's text without eagerly painting its canvas or text layer. */
 export function usePdfArtifactFind(pdf: PDFDocumentProxy | undefined, root: RefObject<HTMLDivElement | null>, enabled: boolean): void {
@@ -11,6 +18,9 @@ export function usePdfArtifactFind(pdf: PDFDocumentProxy | undefined, root: RefO
 		const element = root.current;
 		if (!register || !pdf || !element || !enabled) return;
 		const textCache = new Map<number, Promise<string>>();
+		const preparedCache = new Map<number, ArtifactSearchPreparedText>();
+		let preparedBytes = 0;
+		let preparedCacheFull = false;
 		let pendingReveal: number | undefined;
 		const adapter: ArtifactFindAdapter = {
 			async search(query, signal) {
@@ -26,8 +36,26 @@ export function usePdfArtifactFind(pdf: PDFDocumentProxy | undefined, root: RefO
 					try {
 						const content = await text;
 						hasText ||= Boolean(content.trim());
-						(await engine.occurrencesAsync(content, query, signal)).forEach((_, occurrence) => hits.push({ page, occurrence }));
-					} catch { incomplete = true; }
+						const prepared = preparedCache.get(page);
+						if (prepared) {
+							(await engine.occurrencesPreparedAsync(prepared, query, signal)).forEach((_, occurrence) => hits.push({ page, occurrence }));
+						} else if (preparedCacheFull) {
+							(await engine.occurrencesAsync(content, query, signal)).forEach((_, occurrence) => hits.push({ page, occurrence }));
+						} else {
+							const next = await engine.prepareText(content, signal);
+							const size = preparedTextBytes(next);
+							if (preparedBytes + size <= PDF_PREPARED_TEXT_CACHE_BUDGET_BYTES) {
+								preparedCache.set(page, next);
+								preparedBytes += size;
+							} else {
+								preparedCacheFull = true;
+							}
+							(await engine.occurrencesPreparedAsync(next, query, signal)).forEach((_, occurrence) => hits.push({ page, occurrence }));
+						}
+					} catch (err) {
+						if (signal.aborted) throw err;
+						incomplete = true;
+					}
 				}
 				if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
 				const layers = new Map<HTMLElement, Awaited<ReturnType<typeof engine.search>>>();
