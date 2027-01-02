@@ -50,8 +50,9 @@ connected just because it exists:
 - `stakpak auth status` reads stored credentials only. When it prints "No
   credentials configured.", AO still checks the providers below, since a
   keyless provider runs on `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or
-  `GEMINI_API_KEY`. Only with no usable key at all does it read as signed out,
-  so the Log in action is offered. A `STAKPAK_API_KEY` in the environment
+  `GEMINI_API_KEY`. With no provider configured, Stakpak runs on those keys
+  directly, so AO checks each one that is set. Only with no usable key at all
+  does it read as signed out, so the Log in action is offered. A `STAKPAK_API_KEY` in the environment
   can't be checked that way and reads as configured but unverified.
 - With a Stakpak API key, `stakpak auth status` checks it against the Stakpak
   API.

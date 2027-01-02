@@ -2,11 +2,13 @@ package stakpak
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -162,6 +164,9 @@ func TestProbeProvidersVerdict(t *testing.T) {
 		})
 	}
 	t.Run("no config", func(t *testing.T) {
+		for _, name := range providerKeyEnv {
+			t.Setenv(name, "")
+		}
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("USERPROFILE", t.TempDir())
 		if got, err := probeProviders(context.Background(), server.Client()); err != nil || got != ports.AgentAuthStatusUnauthorized {
@@ -263,6 +268,41 @@ func TestEnvironmentKeysAreNotSignedOut(t *testing.T) {
 	empty := t.TempDir()
 	t.Setenv("HOME", empty)
 	t.Setenv("USERPROFILE", empty)
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	geminiError := `{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}`
+	builtin := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		status, body := http.StatusUnauthorized, ""
+		switch {
+		case r.URL.Host == "generativelanguage.googleapis.com":
+			status, body = http.StatusBadRequest, geminiError
+		case r.URL.Host == "api.openai.com" && r.Header.Get("Authorization") == "Bearer env-key":
+			status = http.StatusOK
+		case r.URL.Host == "api.anthropic.com" && r.Header.Get("x-api-key") == "env-key":
+			status = http.StatusBadRequest
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})}
+	t.Setenv("OPENAI_API_KEY", "env-key")
+	keyCtx, keyEvidence := ports.WithAuthEvidence(context.Background())
+	if got, err := authCheck(keyCtx, builtin); err != nil || got != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("ANTHROPIC_API_KEY with no provider configured = %q, %v; want authorized", got, err)
+	}
+	if got := keyEvidence.Identity(); got.Source != "ANTHROPIC_API_KEY" || got.Provider != "anthropic" {
+		t.Fatalf("ANTHROPIC_API_KEY evidence = %+v", got)
+	}
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "wrong")
+	t.Setenv("GEMINI_API_KEY", "wrong")
+	if got, err := authCheck(context.Background(), builtin); err != nil || got != ports.AgentAuthStatusUnauthorized {
+		t.Fatalf("rejected provider keys = %q, %v; want unauthorized", got, err)
+	}
+	geminiError = `{"error":{"status":"FAILED_PRECONDITION"}}`
+	if got, err := authCheck(context.Background(), builtin); err != nil || got != ports.AgentAuthStatusConfigured {
+		t.Fatalf("GEMINI_API_KEY with an unrelated 400 = %q, %v; want configured", got, err)
+	}
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	if got, err := authCheck(context.Background(), server.Client()); err != nil || got != ports.AgentAuthStatusUnauthorized {
 		t.Fatalf("no credentials = %q, %v; want unauthorized", got, err)
 	}
@@ -294,6 +334,10 @@ func TestEnvironmentKeysAreNotSignedOut(t *testing.T) {
 		t.Fatalf("inconclusive profile recorded environment evidence %+v, want none", got)
 	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // authCheck is AuthStatus after `auth status` reports no stored credential.
 func authCheck(ctx context.Context, client *http.Client) (ports.AgentAuthStatus, error) {
