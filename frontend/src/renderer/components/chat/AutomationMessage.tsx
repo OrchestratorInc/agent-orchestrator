@@ -385,6 +385,10 @@ function readReviewDone(text: string): ReviewDoneAutomation | null {
 			result.reason = [line.slice("Reason: ".length), ...lines.slice(i + 1)].join("\n").trim();
 			return result;
 		}
+		if (completed && line.startsWith("GitHub post: ")) {
+			result.reason = lines.slice(i).join("\n").trim();
+			return result;
+		}
 		if (completed && result.reviewUrl === undefined && result.reviewId === undefined && line.startsWith("Review: ")) {
 			const reviewUrl = line.slice("Review: ".length).trim();
 			if (reviewUrl) result.reviewUrl = reviewUrl;

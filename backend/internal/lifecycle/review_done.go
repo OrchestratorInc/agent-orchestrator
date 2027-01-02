@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -385,8 +386,13 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 // Use the persisted completion time so a restart cannot extend the grace period.
 func (m *Manager) reviewDoneMessage(ctx context.Context, run domain.ReviewRun) (string, bool, error) {
 	msg := formatReviewDoneNotice(run)
+	// The reviewer may still correct a refused post, and the notice should name the posted review.
+	unposted := slices.Contains([]domain.ReviewPublishState{domain.ReviewPublishPending, domain.ReviewPublishPublishing, domain.ReviewPublishFailed}, run.PublishState)
+	if run.Status == domain.ReviewRunCompleted && unposted && run.EndedAt != nil && m.clock().Before(run.EndedAt.Add(reviewNoticeObserveGrace)) {
+		return "", false, nil
+	}
 	if run.Status != domain.ReviewRunCompleted || run.GithubReviewID == "" {
-		return msg, true, nil
+		return msg + unpostedReviewText(run), true, nil
 	}
 	anchor := "#pullrequestreview-" + run.GithubReviewID
 	reviews, err := m.store.ListPRReviews(ctx, run.PRURL)
@@ -483,6 +489,40 @@ func formatReviewDoneNotice(run domain.ReviewRun) string {
 		}
 	}
 	return msg.String()
+}
+
+func unpostedReviewText(run domain.ReviewRun) string {
+	var outcome string
+	switch run.PublishState {
+	case domain.ReviewPublishPending, domain.ReviewPublishFailed:
+		outcome = "failed. The review is not on the PR"
+	case domain.ReviewPublishPublishing, domain.ReviewPublishUncertain:
+		outcome = "unknown. The review may or may not be on the PR"
+	default:
+		return ""
+	}
+	if reason := domain.CapSingleLine(domain.SanitizeControlChars(run.PublishError), 300); reason != "" {
+		outcome += ": " + reason
+	}
+	var text strings.Builder
+	if len(run.Findings) > 0 {
+		text.WriteString("\n\nInline comments:")
+		for _, f := range run.Findings {
+			side := ""
+			if f.Side == "LEFT" {
+				side = " (deleted line)"
+			}
+			fmt.Fprintf(&text, "\n- %s:%d%s: %s", f.Path, f.Line, side, f.Body)
+		}
+	}
+	if body := strings.TrimSpace(run.Body); body != "" {
+		text.WriteString("\n\nReview text:\n" + body)
+	}
+	saved := domain.SanitizeControlChars(text.String())
+	if r := []rune(saved); len(r) > reviewNoticeBodyLimit {
+		saved = string(r[:reviewNoticeBodyLimit]) + fmt.Sprintf("…\n\nThe text is cut here. Read all of it with `ao review ls %s --json`.", run.SessionID)
+	}
+	return "\nGitHub post: " + outcome + saved
 }
 
 func reviewDoneVerdict(run domain.ReviewRun) string {

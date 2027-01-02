@@ -745,6 +745,68 @@ func TestReviewCompletionGoesToRequesterEvenAfterFeedback(t *testing.T) {
 	}
 }
 
+func TestReviewDoneWaitsForACorrectedPost(t *testing.T) {
+	m, st, msg := newNoticeManager(t)
+	ended := time.Now()
+	m.clock = func() time.Time { return ended }
+	run := doneRun("run", domain.ReviewRunCompleted, domain.VerdictChangesRequested, "", "summary")
+	run.EndedAt, run.PublishState = &ended, domain.ReviewPublishFailed
+	st.runs = []domain.ReviewRun{run}
+	m.SweepReviewDoneNotices(ctx)
+	if len(msg.msgs) != 0 {
+		t.Fatalf("announced a refused post before its correction: %v", msg.msgs)
+	}
+	st.runs[0].PublishState, st.runs[0].GithubReviewID = domain.ReviewPublishPublished, "777"
+	st.reviews[donePR] = []domain.PullRequestReview{observedReview("777")}
+	m.SweepReviewDoneNotices(ctx)
+	if len(msg.msgs) != 1 {
+		t.Fatalf("messages = %v, want one", msg.msgs)
+	}
+	assertContains(t, msg.msgs[0], donePR+"#pullrequestreview-777")
+}
+
+func TestReviewDoneCarriesTheFindingsOfAnUnpostedReview(t *testing.T) {
+	for _, tc := range []struct {
+		state domain.ReviewPublishState
+		want  string
+	}{
+		{domain.ReviewPublishPending, "GitHub post: failed"},
+		{domain.ReviewPublishFailed, "GitHub post: failed"},
+		{domain.ReviewPublishPublishing, "GitHub post: unknown"},
+		{domain.ReviewPublishUncertain, "GitHub post: unknown"},
+	} {
+		t.Run(string(tc.state), func(t *testing.T) {
+			m, st, msg := newNoticeManager(t)
+			run := doneRun("run", domain.ReviewRunCompleted, domain.VerdictChangesRequested, "", "Median is wrong.")
+			run.PublishState, run.PublishError = tc.state, "line 99 is not\nin the diff"
+			run.Findings = []domain.ReviewFinding{
+				{Path: "calc.py", Line: 10, Side: "RIGHT", Body: "[P2] off by one"},
+				{Path: "old.py", Line: 4, Side: "LEFT", Body: "[P1] keep this check"},
+			}
+			st.runs = []domain.ReviewRun{run}
+			m.SweepReviewDoneNotices(ctx)
+			if len(msg.msgs) != 1 {
+				t.Fatalf("messages = %v, want one", msg.msgs)
+			}
+			assertContains(t, msg.msgs[0], "AO review done: changes requested", tc.want, "line 99 is not in the diff",
+				"- calc.py:10: [P2] off by one", "- old.py:4 (deleted line): [P1] keep this check", "Median is wrong.")
+		})
+	}
+}
+
+func TestReviewDoneCapsAnUnpostedReview(t *testing.T) {
+	m, st, msg := newNoticeManager(t)
+	run := doneRun("run", domain.ReviewRunCompleted, domain.VerdictChangesRequested, "", strings.Repeat("x", 2*reviewNoticeBodyLimit))
+	run.PublishState = domain.ReviewPublishFailed
+	run.Findings = []domain.ReviewFinding{{Path: "calc.py", Line: 10, Body: "[P2] off by one"}}
+	st.runs = []domain.ReviewRun{run}
+	m.SweepReviewDoneNotices(ctx)
+	if len(msg.msgs) != 1 || len([]rune(msg.msgs[0])) > reviewNoticeBodyLimit+1000 {
+		t.Fatalf("messages = %d, want one capped message", len(msg.msgs))
+	}
+	assertContains(t, msg.msgs[0], "- calc.py:10: [P2] off by one", "ao review ls w-1 --json")
+}
+
 func TestReviewDoneChangesRequestedBeforeSCMObservation(t *testing.T) {
 	for _, observed := range []bool{true, false} {
 		t.Run(fmt.Sprintf("observed_%t", observed), func(t *testing.T) {

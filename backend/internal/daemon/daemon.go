@@ -357,6 +357,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if _, err := store.RequeueClaimedReports(context.Background()); err != nil {
 		return errors.Errorf("recover report delivery claims: %w", err)
 	}
+	if _, err := store.RecoverInterruptedReviewPublications(context.Background()); err != nil {
+		log.Warn("recover interrupted review posts", "err", err)
+	}
 	steps.done(stepStoreOpen)
 	// Warm the first session list's pages while the rest of boot runs. Stopped
 	// and waited for before the store closes (defers run in reverse order).
