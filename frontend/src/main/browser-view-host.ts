@@ -168,6 +168,7 @@ import { wireJavaScriptDialogs } from "./browser-host/js-dialogs";
 import { createElementPicker } from "./browser-host/element-picker";
 import { watchPersonInput } from "./browser-host/person-input";
 import {
+  CHROME_MAX_PINCH_ZOOM,
   DESKTOP_FIT_MIN_PANEL_WIDTH,
   initAgentTabZoom,
   markUserZoomOverride,
@@ -827,6 +828,9 @@ export function createBrowserViewHost(
       webPreferences,
       ...(nativePopup ? { webContents: nativePopup.webContents } : {}),
     });
+    void view.webContents
+      .setVisualZoomLevelLimits?.(1, CHROME_MAX_PINCH_ZOOM)
+      .catch(() => undefined);
     applyBrowserViewBounds(view, OFFSCREEN_BOUNDS, false);
     options.mainWindow.contentView.addChildView(view);
     options.onNativeViewAdded?.();

@@ -232,6 +232,9 @@ ipcRenderer.on("browser:annotation:cursor", (_event, cursor: string) => {
 	const corner = ensureOverlay().querySelector<HTMLElement>(".cursor-corner")!;
 	corner.hidden = !cursor;
 	corner.style.cursor = cursor;
+	const { left, top } = pinchViewport();
+	corner.style.left = `${left}px`;
+	corner.style.top = `${top}px`;
 	// Read here, the image loads under this world's policy and not the page's.
 	void getComputedStyle(corner).cursor;
 });
@@ -655,9 +658,10 @@ function follow(): void {
 /** What a click would pick right now. */
 function hoveredRect(): DOMRect | null {
 	if (!pointer || session.draft) return null;
-	const zoom = webFrame.getZoomFactor();
-	let x = pointer.x / zoom;
-	let y = pointer.y / zoom;
+	const pinch = pinchViewport();
+	const zoom = webFrame.getZoomFactor() * pinch.scale;
+	let x = pinch.left + pointer.x / zoom;
+	let y = pinch.top + pointer.y / zoom;
 	let root: Document | ShadowRoot | null = document;
 	let element: Element | null = null;
 	while (root) {
@@ -1079,6 +1083,11 @@ function viewportSize(): { width: number; height: number } {
 		width: Math.min(window.innerWidth, document.documentElement.clientWidth || window.innerWidth),
 		height: Math.min(window.innerHeight, document.documentElement.clientHeight || window.innerHeight),
 	};
+}
+
+function pinchViewport(): { left: number; top: number; scale: number } {
+	const visual = window.visualViewport;
+	return { left: visual?.offsetLeft ?? 0, top: visual?.offsetTop ?? 0, scale: visual?.scale ?? 1 };
 }
 
 function composerWidth(adjusting: boolean): number {

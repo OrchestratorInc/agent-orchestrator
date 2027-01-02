@@ -1,8 +1,10 @@
+import { ensureDebugger } from "./network-capture";
 import type { BrowserEntry, BrowserSessionEntry } from "./types";
 
 export const DESKTOP_FIT_MIN_PANEL_WIDTH = 960;
 export const DESKTOP_FIT_TARGET_WIDTH = 1280;
 export const DESKTOP_FIT_MIN_ZOOM = 0.25;
+export const CHROME_MAX_PINCH_ZOOM = process.platform === "darwin" ? 3 : 4;
 
 // Tracks WebContents currently being updated by reconcileTabZoom so Electron's
 // synchronous zoom-changed events are not misclassified as user overrides.
@@ -36,8 +38,15 @@ export function initAgentTabZoom(entry: BrowserEntry): void {
   }
 }
 
+/** A drag locates both ends first; scrolling to the second pans a pinch-zoomed page off the first. */
+export async function resetPinchZoom(entry: BrowserEntry): Promise<void> {
+  await ensureDebugger(entry)
+    .then(() => entry.view.webContents.debugger?.sendCommand("Emulation.setPageScaleFactor", { pageScaleFactor: 1 }))
+    .catch(() => undefined);
+}
+
 /**
- * Record a manual user zoom action (shortcut or pinch/zoom-changed event).
+ * Record a manual user zoom action (shortcut or zoom-changed event).
  * Once set, reconcileTabZoom leaves the tab's zoom factor under user control.
  */
 export function markUserZoomOverride(entry: BrowserEntry): void {
