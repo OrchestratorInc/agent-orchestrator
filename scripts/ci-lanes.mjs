@@ -5,11 +5,20 @@ import { buildGoGraph, pickGoTargets } from './ci-go-affected.mjs';
 const FRONTEND = /^(frontend\/(?!src\/docs\/|native\/)|packages\/(product-ui|shared|cloud-client)\/)/;
 const DOCS_REFERENCE = /^backend\/(cmd\/docsref\/|internal\/(cli\/|skillassets\/|adapters\/(agent\/|chatdriver\/|reviewer\/|registry\.go$)|domain\/(harness|reviewerharness)\.go$)|go\.(mod|sum)$)/;
 
+// Files outside frontend/ that a frontend test reads directly. No frontend/ path
+// matches them, so without this map a change to one of them picks no lane and the
+// test it can break never ran. docs/telemetry.md is read by
+// frontend/src/renderer/lib/ui-usage-registry.test.ts, which fails when the doc
+// stops naming a UI event, surface, control or shortcut id.
+export const OUTSIDE_FRONTEND_TEST_FILES = {
+  'docs/telemetry.md': 'src/renderer/lib/ui-usage-registry.test.ts',
+};
+
 export const LANES = {
   // The daemon's notification kinds have a parity test that reads the apps' list.
   go: [/^backend\//, /^packages\/shared\/notifications\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/, /^frontend\/src\/renderer\/components\/projectbots\/orchestrator-objectives\.ts$/],
   'cli-e2e': [/^backend\//, /^test\/cli\//],
-  frontend: [FRONTEND],
+  frontend: [FRONTEND, /^docs\/telemetry\.md$/],
   docs: [/^frontend\/src\/docs\//, DOCS_REFERENCE],
   boundary: [FRONTEND, /^backend\/internal\/httpd\//],
   cloud: [/^packages\/cloud-client\//, /^contracts\/cloud\//],
@@ -58,11 +67,18 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
 
 function vitestTarget(lanes, all, files) {
   if (!lanes.includes('frontend')) return '';
+  const paths = files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+  // A renamed or removed mapped file still runs its test: the test fails without it.
+  const required = paths.filter(path => Object.hasOwn(OUTSIDE_FRONTEND_TEST_FILES, path)).map(path => OUTSIDE_FRONTEND_TEST_FILES[path]);
   const related = files
     .filter(file => file.status !== 'removed' && file.filename.startsWith('frontend/'))
     .map(file => file.filename.slice('frontend/'.length));
-  if (all || related.length === 0 || related.some(path => /\s/.test(path))) return 'all';
-  return related.join(' ');
+  // Only a mapped file narrows the run to its test. Any other frontend-lane change
+  // with no frontend/ file left to relate runs the whole suite, as without the map.
+  const unrelated = related.length === 0 && paths.some(path => FRONTEND.test(path));
+  const targets = [...new Set([...required, ...related])];
+  if (all || unrelated || targets.length === 0 || targets.some(path => /\s/.test(path))) return 'all';
+  return targets.join(' ');
 }
 
 export function storageGroups(packages = '') {
