@@ -240,13 +240,7 @@ func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
 		t.Errorf("a second run while the sign-ins wait: %v\n%s", err, out)
 	}
 
-	m.set("approve-account", "\n")
-	m.set("approve-github", "\n")
-	for _, unit := range []string{"account", "github"} {
-		if out, err := exec.Command("tail", "--pid="+strings.TrimSpace(m.read("ao-setup-"+unit+".pid")), "-f", "/dev/null").CombinedOutput(); err != nil {
-			t.Fatalf("wait for %s: %v %s", unit, err, out)
-		}
-	}
+	m.approve("account", "github")
 	out, err = m.setup()
 	if err != nil {
 		t.Fatalf("after the sign-ins: %v\n%s", err, out)
@@ -269,6 +263,18 @@ func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
 	}
 }
 
+// approve finishes the sign-ins that wait on the machine, and returns when their
+// commands have ended: until then they write to its folder.
+func (m *remoteMachine) approve(units ...string) {
+	m.t.Helper()
+	for _, unit := range units {
+		m.set("approve-"+unit, "\n")
+		if out, err := exec.Command("tail", "--pid="+strings.TrimSpace(m.read("ao-setup-"+unit+".pid")), "-f", "/dev/null").CombinedOutput(); err != nil {
+			m.t.Fatalf("wait for %s: %v %s", unit, err, out)
+		}
+	}
+}
+
 func TestRemoteSetupShowsOnlyKnownSignInPages(t *testing.T) {
 	for step, page := range map[string]string{"account": "https://example.com.login.test/device", "github": "https://github.com/login/oauth/authorize"} {
 		t.Run(step, func(t *testing.T) {
@@ -284,7 +290,7 @@ func TestRemoteSetupShowsOnlyKnownSignInPages(t *testing.T) {
 			if ExitCode(err) != 1 || !strings.Contains(out, "Do not sign in there") || strings.Contains(out, "to sign in dev@machine") {
 				t.Errorf("a sign-in at %s: %v\n%s", page, err, out)
 			}
-			m.set("approve-"+step, "\n")
+			m.approve(step)
 		})
 	}
 }
