@@ -164,19 +164,19 @@ func TestExtensionMethodReaderRoutesOnlyConfiguredLegacyMethodsThroughSDK(t *tes
 
 	// JSON-RPC cancellation must unblock the provider request and return Cursor's
 	// cancelled outcome instead of leaving the agent parked indefinitely.
-	if _, err := agentToClientW.Write([]byte(`{"jsonrpc":"2.0","id":3,"method":"cursor/create_plan","params":{}}` + "\n")); err != nil {
+	if _, err := agentToClientW.Write([]byte(`{"jsonrpc":"2.0","id":4,"method":"cursor/create_plan","params":{}}` + "\n")); err != nil {
 		t.Fatalf("write cancellable plan request: %v", err)
 	}
 	_ = nextEvent(t, conv.Events()) // plan.updated
 	cancellable := nextEvent(t, conv.Events())
-	if _, err := agentToClientW.Write([]byte(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":3}}` + "\n")); err != nil {
+	if _, err := agentToClientW.Write([]byte(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":4}}` + "\n")); err != nil {
 		t.Fatalf("write cancel notification: %v", err)
 	}
 	resolved = nextEvent(t, conv.Events())
 	if resolved.Kind != ports.ChatEventApprovalResolved || resolved.RequestID != cancellable.RequestID {
 		t.Fatalf("cancelled approval event = %#v", resolved)
 	}
-	if response := readWireResponse(t, reader); response.ID != 3 || response.Outcome != "cancelled" {
+	if response := readWireResponse(t, reader); response.ID != 4 || response.Outcome != "cancelled" {
 		t.Fatalf("cancelled plan wire response = %#v", response)
 	}
 }
