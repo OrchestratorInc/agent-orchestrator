@@ -60,6 +60,26 @@ func NewSpawnRequestContext(parent context.Context, base time.Duration) (ctx con
 	return WithSpawnRequestBudget(budget, base, extend), timedOut, release
 }
 
+// NewSharedSpawnRequestContext starts a budget for work that several requests
+// wait on. It keeps ctx's values but not its cancellation, and lasts at least
+// minimum or ctx's own budget. When the work extends the budget, onExtend gets
+// the time added to base, so each waiting request can extend its own.
+func NewSharedSpawnRequestContext(ctx context.Context, minimum time.Duration, onExtend func(time.Duration)) (context.Context, func()) {
+	base := minimum
+	if request, ok := ctx.Value(spawnRequestBudgetKey{}).(spawnRequestBudget); ok {
+		base = max(base, request.base)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		base = max(base, time.Until(deadline))
+	}
+	shared, _, release := NewSpawnRequestContext(context.WithoutCancel(ctx), base)
+	own, _ := shared.Value(spawnRequestBudgetKey{}).(spawnRequestBudget)
+	return WithSpawnRequestBudget(shared, base, func(total time.Duration) {
+		own.extend(total)
+		onExtend(total - base)
+	}), release
+}
+
 // budgetContext is a request context its budget can stop with
 // context.DeadlineExceeded. A context.WithCancelCause would report
 // context.Canceled from Err, whatever the cause, and so would every context

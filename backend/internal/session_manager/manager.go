@@ -5195,6 +5195,17 @@ func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID
 func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) error {
 	waitCtx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
+	return m.wakeChat(ctx, waitCtx, id, false)
+}
+
+// JoinOrResumeChat is WakeHibernatedChat for a caller with its own resume
+// budget. It waits for a running resume within that budget, extended by the
+// project's Setup limits because the resume it joins may be running Setup.
+func (m *Manager) JoinOrResumeChat(ctx context.Context, id domain.SessionID) error {
+	return m.wakeChat(ctx, ctx, id, true)
+}
+
+func (m *Manager) wakeChat(ctx, waitCtx context.Context, id domain.SessionID, extendForSetup bool) error {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -5202,6 +5213,12 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 		operation := m.agentOperations[id]
 		m.agentOpMu.Unlock()
 		if operation == agentOperationHibernate || operation == agentOperationResume {
+			if extendForSetup && operation == agentOperationResume {
+				extendForSetup = false
+				if err := m.extendBudgetForJoinedResume(ctx, id); err != nil {
+					return err
+				}
+			}
 			select {
 			case <-waitCtx.Done():
 				return waitCtx.Err()
@@ -5230,6 +5247,20 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 		}
 		return err
 	}
+}
+
+func (m *Manager) extendBudgetForJoinedResume(ctx context.Context, id domain.SessionID) error {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	project, err := m.loadProject(ctx, rec.ProjectID)
+	if err != nil {
+		return err
+	}
+	_, cancel := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, m.setupSteps(ctx, m.sessionSetupView(ctx, project, rec))))
+	cancel()
+	return nil
 }
 
 // ResumeAgentWithMode replaces an exited agent inside its still-live session.

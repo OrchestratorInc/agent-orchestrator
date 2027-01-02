@@ -428,6 +428,8 @@ func setupRoute(req *http.Request) bool {
 	case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/orchestrators", "/api/v1/sessions/{sessionId}/restore",
 		// The first open of an imported chat runs Setup in its new workspace.
 		"/api/v1/sessions/{sessionId}/resume-agent",
+		// An authentication retry may resume into a reclaimed workspace, which runs Setup.
+		"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/retry",
 		// A fork spawns a session, whose Setup runs in its new worktree.
 		"/api/v1/sessions/{sessionId}/fork",
 		// A session moved from AO Cloud is spawned, which runs Setup.
@@ -569,18 +571,17 @@ func (a *API) Register(root chi.Router) {
 					// Setup steps' limits once it knows its project.
 					if setupRoute(req) {
 						budget := max(timeout, setupRequestBudget)
-						// Resuming an agent reads its whole native history, which takes
-						// over a minute for a large imported Codex thread. A move from
-						// AO Cloud fetches its branch from origin before the spawn.
-						if attachmentUploadRoute(req) ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
+						if attachmentUploadRoute(req) {
 							budget = max(timeout, 10*time.Minute)
 						}
+						// A move from AO Cloud fetches its branch from origin before the spawn.
 						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
 							budget = max(timeout, 30*time.Minute)
 						}
-						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
-							budget = max(budget, 3*ports.ChatStartLimit+time.Minute)
+						if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/resume-agent" ||
+							pattern == "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/retry" {
+							// Resuming a large imported Codex thread can take over a minute.
+							budget = max(budget, ports.AgentResumeRequestBudget)
 						}
 						serveWithSetupBudget(next, w, req, budget)
 						return

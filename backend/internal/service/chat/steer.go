@@ -814,7 +814,9 @@ func (c *Controller) SteerOrSend(
 	msg ports.ChatUserMessage,
 	recoverOnly bool,
 ) (SteerOrSendResult, error) {
-	c.sendMu.Lock()
+	if err := lockContext(ctx, &c.sendMu); err != nil {
+		return SteerOrSendResult{}, err
+	}
 	defer c.sendMu.Unlock()
 
 	if result, done, err := steerOrSendReceipt(ctx, c.store, c.conversation.ID, msg, recoverOnly); done {

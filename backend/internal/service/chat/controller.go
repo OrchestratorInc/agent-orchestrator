@@ -1978,7 +1978,9 @@ func (c *Controller) Capabilities() ports.ChatCapabilities {
 // concurrent turn is not a thing it can run, and a queued row is a promise AO can
 // keep across a restart, which a message dropped into a busy provider is not.
 func (c *Controller) Send(ctx context.Context, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
-	c.sendMu.Lock()
+	if err := lockContext(ctx, &c.sendMu); err != nil {
+		return domain.ConversationTurn{}, err
+	}
 	defer c.sendMu.Unlock()
 	if c.goesFirst(ctx, msg) {
 		turn, _, err := c.sendUserFirstLocked(ctx, msg)
@@ -2153,6 +2155,10 @@ func (c *Controller) sendLocked(
 	return turn, err
 }
 
+// retryDispatchLimit bounds how long a retry holds sendMu. Its request's budget
+// covers a resume, which is far longer than a provider takes to accept a turn.
+var retryDispatchLimit = time.Minute
+
 // RetryTurn re-dispatches a failed turn's durable prompt as a new turn.
 //
 // The content is loaded from AO's own rows, never from the caller, so the daemon
@@ -2167,8 +2173,12 @@ func (c *Controller) sendLocked(
 // the chain A -> B -> C is built from distinct sources, never by re-sending A.
 // The current next-turn settings apply.
 func (c *Controller) RetryTurn(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
-	c.sendMu.Lock()
+	if err := lockContext(ctx, &c.sendMu); err != nil {
+		return domain.ConversationTurn{}, err
+	}
 	defer c.sendMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, retryDispatchLimit)
+	defer cancel()
 	return c.retryTurnLocked(ctx, turnID, nil, LimitResolvedRetried)
 }
 
@@ -2259,14 +2269,10 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 
 	// The replay check comes before the busy check on purpose: returning an
 	// already-recorded attempt must stay true even while that attempt runs.
-	if existingID, found, lookupErr := c.store.RetryTurnIDForSource(ctx, c.conversation.ID, turnID); lookupErr != nil {
+	if existing, lookupErr := recordedRetryTurn(ctx, c.store, c.conversation.ID, turnID); lookupErr != nil {
 		return domain.ConversationTurn{}, lookupErr
-	} else if found {
-		existing, existingErr := c.store.TurnByID(ctx, existingID)
-		if existingErr != nil {
-			return domain.ConversationTurn{}, existingErr
-		}
-		return existing, nil
+	} else if existing != nil {
+		return *existing, nil
 	}
 
 	if c.busy() {
@@ -2325,10 +2331,10 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 	if !created {
 		// Lost a race with a concurrent identical click. Report the turn it
 		// created rather than opening a second one.
-		if existingID, found, lookupErr := c.store.RetryTurnIDForSource(ctx, c.conversation.ID, turnID); lookupErr == nil && found {
-			if existing, existingErr := c.store.TurnByID(ctx, existingID); existingErr == nil {
-				return existing, nil
-			}
+		if existing, lookupErr := recordedRetryTurn(ctx, c.store, c.conversation.ID, turnID); lookupErr != nil {
+			return domain.ConversationTurn{}, lookupErr
+		} else if existing != nil {
+			return *existing, nil
 		}
 		return domain.ConversationTurn{}, ErrTurnNotRetryable
 	}
@@ -2344,6 +2350,18 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 		c.reportLimitResolved(source, resolution)
 	}
 	return turn, err
+}
+
+func recordedRetryTurn(ctx context.Context, store Store, conversationID, sourceTurnID string) (*domain.ConversationTurn, error) {
+	retryID, found, err := store.RetryTurnIDForSource(ctx, conversationID, sourceTurnID)
+	if err != nil || !found {
+		return nil, err
+	}
+	turn, err := store.TurnByID(ctx, retryID)
+	if err != nil {
+		return nil, err
+	}
+	return &turn, nil
 }
 
 // retryPromptContent reconstructs provider-neutral durable prompt blocks and
@@ -3655,6 +3673,28 @@ func (c *Controller) beginForcedBranchHandoff(ctx context.Context, expectedTurnI
 
 var forcedHandoffInterruptLimit = 5 * time.Second
 
+// lockContext waits for mu in arrival order, giving up when ctx ends.
+func lockContext(ctx context.Context, mu *sync.Mutex) error {
+	if mu.TryLock() {
+		return nil
+	}
+	locked := make(chan struct{})
+	go func() {
+		mu.Lock()
+		select {
+		case locked <- struct{}{}:
+		case <-ctx.Done():
+			mu.Unlock()
+		}
+	}()
+	select {
+	case <-locked:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func lockWithin(ctx context.Context, mu *sync.Mutex, limit time.Duration) bool {
 	deadline := time.Now().Add(limit)
 	for !mu.TryLock() {
@@ -4035,7 +4075,10 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 	// Stop's linearization point is the dispatch lock. A Send that acquired the
 	// lock first is existing work Stop should cancel; a Send that arrives after
 	// this point waits and is therefore post-Stop work that must survive.
-	c.sendMu.Lock()
+	if err := lockContext(ctx, &c.sendMu); err != nil {
+		restoreSteering()
+		return err
+	}
 	var target domain.ConversationTurn
 	if expectedTurnID != "" {
 		// Read again now that dispatch is complete: no turn can start while sendMu
@@ -4147,7 +4190,11 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 		if errors.Is(err, ports.ErrChatNoActiveTurn) {
 			// Serialize durable settlement, memory cleanup, and queue promotion so
 			// a message arriving after Stop cannot slip between those steps.
-			c.sendMu.Lock()
+			if err := lockContext(ctx, &c.sendMu); err != nil {
+				c.removeQueueStop(stop)
+				restoreSteering()
+				return err
+			}
 			defer c.sendMu.Unlock()
 
 			// A committed completion may have won the sendMu race after the
