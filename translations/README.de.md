@@ -31,6 +31,8 @@
 
 <br />
 
+Orchestrator.inc (früher Agent Orchestrator) ist eine Open-Source-Desktop-App mit CLI (Apache-2.0), die viele Coding-Agenten parallel ausführt, jeden in einem eigenen Git-Worktree und Branch, und CI-Fehler, Review-Kommentare und Merge-Konflikte an den Agenten zurückgibt, dem der jeweilige Pull Request gehört. Sie unterstützt 45 Coding-Agenten, darunter Claude Code, Codex und Cursor, läuft unter macOS, Windows und Linux und hat Apps für iPhone, iPad und Android.
+
 ## Warum Orchestrator.inc
 
 Ein Coding-Agent kann eine Aufgabe erledigen. Mehrere parallel zu betreiben heißt: die Arbeit aufteilen, Branch-Konflikte vermeiden und jede Änderung durch CI, Review und Merge begleiten. Orchestrator.inc ist ein lokaler Desktop-Workspace genau dafür: Jede Aufgabe erhält einen eigenen Agenten, Branch und Worktree, und dein Code bleibt auf deinem Rechner.
@@ -190,6 +192,45 @@ Lade die App von [orchestrator.inc/download](https://orchestrator.inc/download/)
 | [docs/cli/README.md](../docs/cli/README.md) | CLI-Verhalten und Zuordnung der Daemon-Routen. |
 | [docs/development.md](../docs/development.md) | Voraussetzungen, Build-Schritte, Testausführung und Fehlerbehebung für lokale Entwicklung. |
 | [docs/STATUS.md](../docs/STATUS.md) | Was aktuell auf `main` ausgeliefert wird und woran noch gearbeitet wird. |
+| [orchestrator.inc/llms.txt](https://orchestrator.inc/llms.txt) | Eine Produktübersicht als reiner Text für KI-Assistenten und Antwortmaschinen. |
+| [docs.orchestrator.inc/llms.txt](https://docs.orchestrator.inc/llms.txt) | Ein Index der Produktdokumentation als reiner Text für KI-Assistenten. |
+
+## FAQ
+
+<details>
+<summary>Was ist Orchestrator.inc?</summary>
+
+Orchestrator.inc ist eine Open-Source-Desktop-App mit CLI, mit der du eine ganze Flotte von KI-Coding-Agenten auf einem Repository einsetzt. Ein Orchestrator-Agent des Projekts plant die Arbeit und startet Worker-Agenten, jeden in einem eigenen Git-Worktree und Branch. Danach begleitet er jeden Pull Request durch CI, Review und Merge, und alle Sessions stehen auf einem Board.
+
+</details>
+
+<details>
+<summary>Ist Orchestrator.inc dasselbe wie Agent Orchestrator?</summary>
+
+Ja. Orchestrator.inc ist der neue Name von Agent Orchestrator (AO): dasselbe Projekt, dasselbe Repository und dieselbe Apache-2.0-Lizenz. Nur der Name hat sich geändert. Der CLI-Befehl `ao` und einige Release-Dateinamen wie `agent-orchestrator-win32-x64.exe` verwenden weiter den früheren Namen, sodass bestehende Installationen und `ao`-Skripte weiter funktionieren.
+
+</details>
+
+<details>
+<summary>Welche Coding-Agenten werden unterstützt?</summary>
+
+Orchestrator.inc unterstützt 45 Coding-Agenten, darunter Claude Code, Codex, Cursor, opencode, Aider, GitHub Copilot, Gemini CLI, Goose und Cline. Jedes Projekt wählt seine eigenen Worker-, Orchestrator- und Reviewer-Agenten, und du wählst Agent und Modell pro Aufgabe. Die Unterstützung unterscheidet sich je nach Agent; die aktuelle Übersicht steht in den [Einrichtungsanleitungen für Agenten](https://docs.orchestrator.inc/plugins/agents).
+
+</details>
+
+<details>
+<summary>Sendet Orchestrator.inc meinen Code irgendwohin?</summary>
+
+Standardmäßig nicht. Auf dem Desktop bleiben dein Code, deine Worktrees und deine Agenten auf deinem Rechner, und Orchestrator.inc leitet die Modell-API-Aufrufe deiner Agenten nicht über einen Proxy. Die Telemetrie umfasst nur begrenzte Nutzungs- und Zuverlässigkeitsdaten mit einer Installations-ID und deinem GitHub-Benutzernamen sowie, wenn du dich bei AO Cloud anmeldest, deine Benutzer-ID und E-Mail-Adresse. Sie enthält niemals deinen Code, deine Prompts, Agenten-Konversationen oder Zugangsdaten, und du kannst sie in den Einstellungen abschalten. Dein Code geht an die Modellanbieter deiner Agenten und an deinen Git-Host, wenn du sie nutzt, und nur dann an einen Remote-Host oder Cloud Agents, wenn du dich dafür entscheidest.
+
+</details>
+
+<details>
+<summary>Was unterscheidet es von einem einzelnen Coding-Agenten?</summary>
+
+Ein Coding-Agent schreibt Code für eine Aufgabe in einer Session. Orchestrator.inc ist selbst kein Coding-Agent, sondern der Workspace, in dem die Agenten laufen. Es verteilt größere Arbeit auf mehrere parallel laufende Agenten, hält ihre Branches mit Git-Worktrees getrennt und gibt CI-Fehler, Review-Kommentare und Merge-Konflikte an den Agenten zurück, dem der jeweilige PR gehört.
+
+</details>
 
 ## Mitwirken
 
