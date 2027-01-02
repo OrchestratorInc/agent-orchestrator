@@ -17,8 +17,8 @@ describe("routineScheduleText", () => {
 		["Every day at 9:00 am (Europe/London)", "Europe/London", "Every day at 9:00 am (Europe/London)"],
 		["Every day at 9:00 am (Asia/Kolkata)", "Asia/Kolkata", "Every day at 9:00 am"],
 		["Every day at 9:00 am", "Mars/Base", "Every day at 9:00 am (Mars/Base)"],
-		["Every day at 9:00 am (Asia/Kolkata)", undefined, "Every day at 9:00 am (Asia/Kolkata)"],
-		["*/15 9-17 * * 1-5", undefined, "*/15 9-17 * * 1-5"],
+		["Every day at 9:00 am (Asia/Kolkata)", undefined, "Every day at 9:00 am"],
+		["*/15 9-17 * * 1-5", undefined, "Custom schedule"],
 	])("shows %j in %s as %j to someone in India", (scheduleText, timezone, want) => {
 		expect(routineScheduleText({ scheduleText, timezone }, "Asia/Calcutta")).toBe(want);
 	});
@@ -31,9 +31,9 @@ describe("routineScheduleText", () => {
 });
 
 describe("an orchestrator's routines", () => {
-	afterEach(() => vi.restoreAllMocks());
+	afterEach(() => vi.unstubAllEnvs());
 	it("name their zone the same from a paired computer and from Cloud", async () => {
-		vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: "Asia/Calcutta" } as Intl.ResolvedDateTimeFormatOptions);
+		vi.stubEnv("TZ", "Asia/Calcutta");
 		const routine = { id: "r", name: "Standup", scheduleText: "Every day at 3:30 am", timezone: "UTC", paused: false };
 		api.routines.mockResolvedValue([routine]);
 		const client = { listProjectRoutines: vi.fn(async () => ({ routines: [routine] })) } as unknown as CloudClient;

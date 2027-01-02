@@ -1,11 +1,9 @@
-/** The zone a schedule's words can end with. */
-const ZONE_SUFFIX = / \([^()]+\)$/;
+import { routineScheduleText as inWords } from "../../../shared/orchestrator/routine-schedule";
 
-/** When a routine runs, and its time zone when that is not the phone's. An older computer sends no `timezone`, and its words show as they are. */
+/** Desktop's words for when a routine runs. Zones are compared by their clock, since a phone need not know a zone's other name. */
 export function routineScheduleText({ scheduleText, timezone }: { scheduleText: string; timezone?: string }, here = Intl.DateTimeFormat().resolvedOptions().timeZone): string {
-	if (!timezone) return scheduleText;
-	const words = scheduleText.replace(ZONE_SUFFIX, "");
-	return sameTimeZone(timezone, here) ? words : `${words} (${timezone})`;
+	const zone = timezone || / \(([^()]+)\)$/.exec(scheduleText)?.[1];
+	return inWords({ scheduleText, timezone: zone && sameTimeZone(zone, here) ? here : zone }, undefined, here);
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
