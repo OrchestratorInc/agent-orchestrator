@@ -3801,6 +3801,7 @@
 	"shell.orchestratorSettings": "Orchestrator settings",
 	"shell.provisioning": "Setting up the project — starting the orchestrator…",
 	"shell.provisioningDots": "Setting up...",
+	"shell.duplicateOrchestrators": "This project has multiple orchestrators. Check which session to keep before sending more work.",
 	"shell.restart": "Restart",
 	"shell.remove": "Remove",
 	"shell.removeProjectBody": "This stops its live sessions and removes it from the sidebar, but keeps the repository folder and stored history on disk.",

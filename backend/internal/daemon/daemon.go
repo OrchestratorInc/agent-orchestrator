@@ -878,7 +878,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if err := wiredSessMgr.NoteInterruptedWork(ctx); err != nil {
 		log.Warn("recording the work the last run left could not finish", "err", err)
 	}
-	lcStack.StartActivityObserver(wiredSessMgr.SessionRuntimeEnv)
 	// The runtime reaper also observes reviewers serving an in-progress review
 	// run; the review engine reduces each pass into run transitions. Its first
 	// pass (ReconcileRuntime, after Chat reviewer recovery) settles runs a
@@ -1651,6 +1650,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}
 		return errors.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
+	// Keep terminal activity polling behind the same barrier as API input.
+	// Even on a slow boot it cannot race the idle check and controller stop.
+	lcStack.StartActivityObserver(wiredSessMgr.SessionRuntimeEnv)
 	steps.done(stepStartupReconcile)
 	go func() {
 		defer sentryobs.RecoverBackground()

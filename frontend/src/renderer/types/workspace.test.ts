@@ -383,8 +383,6 @@ describe("orchestratorHealth", () => {
 		const newest = orchestratorWith({ id: "skills-2", provider: "claude-code", roleAgent: "codex" });
 		expect(orchestratorHealth(project([older, newest]))).toEqual({
 			state: "duplicates",
-			message:
-				"Multiple orchestrators are active. The newest one is used; stale ones will be cleaned up on daemon reconcile.",
 		});
 	});
 

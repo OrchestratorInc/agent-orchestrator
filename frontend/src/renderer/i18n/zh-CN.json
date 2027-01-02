@@ -3148,6 +3148,7 @@
 	"shell.orchestratorSettings": "编排器设置",
 	"shell.provisioning": "正在设置项目 — 正在启动编排器…",
 	"shell.provisioningDots": "设置中...",
+	"shell.duplicateOrchestrators": "此项目有多个编排器。请先确认要保留哪个会话，再发送更多任务。",
 	"shell.restart": "重启",
 	"shell.remove": "移除",
 	"shell.removeProjectBody": "会停止其活跃会话并从侧边栏移除，但保留磁盘上的仓库文件夹与历史记录。",

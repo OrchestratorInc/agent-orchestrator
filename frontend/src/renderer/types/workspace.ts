@@ -867,7 +867,7 @@ export type OrchestratorHealth =
 	| { state: "restarting"; message: string }
 	| { state: "agent_setting_changed"; message: string }
 	| { state: "missing"; message: string }
-	| { state: "duplicates"; message: string };
+	| { state: "duplicates" };
 
 export function orchestratorHealth(workspace: WorkspaceSummary, restarting = false): OrchestratorHealth {
 	if (restarting) {
@@ -878,11 +878,7 @@ export function orchestratorHealth(workspace: WorkspaceSummary, restarting = fal
 	}
 	const active = workspace.sessions.filter((session) => isOrchestratorSession(session) && sessionIsActive(session));
 	if (active.length > 1) {
-		return {
-			state: "duplicates",
-			message:
-				"Multiple orchestrators are active. The newest one is used; stale ones will be cleaned up on daemon reconcile.",
-		};
+		return { state: "duplicates" };
 	}
 	const orchestrator = newestActiveOrchestrator(workspace.sessions);
 	if (!orchestrator) {

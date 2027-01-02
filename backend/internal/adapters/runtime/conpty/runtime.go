@@ -88,7 +88,7 @@ type Options struct {
 // Runtime is the conpty runtime adapter.
 type Runtime struct {
 	spawner        hostSpawner
-	killHost       func(string) error
+	killHost       func(context.Context, string) error
 	pidIsAlive     func(int) bool
 	processFinder  func(int) (processKiller, error)
 	registerHost   func(context.Context, ptyregistry.Entry) error
@@ -292,7 +292,7 @@ func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error
 	// proceed directly to the force-kill path.
 	var gracefulErr error
 	if sess.addr != unresolvedHostAddress {
-		gracefulErr = r.killHost(sess.addr)
+		gracefulErr = r.killHost(ctx, sess.addr)
 	}
 	exited, waitErr := r.waitForPIDExit(ctx, sess.pid)
 	if waitErr != nil {

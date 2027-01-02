@@ -270,6 +270,9 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 	}
 	switch rec.Activity.State {
 	case domain.ActivityExited:
+		if rec.Kind == domain.KindOrchestrator && !m.canRestartOrchestrator(ctx, rec) {
+			return nil
+		}
 		// A move to AO Cloud that is still pending is a person's to finish or
 		// roll back; resuming here would end it.
 		if rec.MoveStarted != "" {
@@ -389,6 +392,9 @@ func (m *Manager) startOrchestratorAfterRestart(ctx context.Context, id domain.S
 	case rec.HibernatedAt != nil:
 		m.logResume("skipped: orchestrator asleep; a message wakes it", "sessionID", id)
 		m.clearStartAfterRestart(id)
+		return nil
+	}
+	if !m.canRestartOrchestrator(ctx, rec) {
 		return nil
 	}
 	if _, err := m.resumeAgentWithMode(ctx, id, true, nil); err != nil {

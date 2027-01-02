@@ -4330,6 +4330,11 @@ func (m *Manager) kill(
 			}
 			rec = fresh
 		}
+	} else if rec.Kind == domain.KindOrchestrator && rec.IsTerminated {
+		inUse, err := m.isWorkspaceInUse(ctx, rec.ProjectID, rec.Metadata.WorkspacePath, id)
+		if err != nil || inUse {
+			return KillResult{}, err
+		}
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: end subagents: %w", id, err)
@@ -6339,6 +6344,16 @@ func (m *Manager) reconcileReap(ctx context.Context, rec domain.SessionRecord) e
 	if handle.ID == "" {
 		return nil
 	}
+	if rec.Kind == domain.KindOrchestrator {
+		if err := m.beginAgentOperation(ctx, rec.ID, agentOperationReconcile); err != nil {
+			return err
+		}
+		defer m.endAgentOperation(rec.ID, agentOperationReconcile)
+		current, found, err := m.store.GetSession(ctx, rec.ID)
+		if err != nil || !found || !current.IsTerminated || current.ControllerOwner() != rec.ControllerOwner() || current.Metadata.RuntimeHandleID != rec.Metadata.RuntimeHandleID {
+			return err
+		}
+	}
 	alive, err := m.runtime.IsAlive(ctx, handle)
 	if err != nil {
 		return errors.Errorf("reconcile reap %s: probe: %w", rec.ID, err)
@@ -6384,6 +6399,7 @@ func (m *Manager) ReconcileStartupSafety(ctx context.Context) error {
 	if err != nil {
 		m.logger.Warn("reconcile: interrupted startup work could not be listed", "error", err)
 	} else {
+		m.reconcileDuplicateOrchestrators(ctx, recs)
 		for _, rec := range recs {
 			if rec.IsTaskPreparation {
 				m.startupTaskPreparations = append(m.startupTaskPreparations, rec)

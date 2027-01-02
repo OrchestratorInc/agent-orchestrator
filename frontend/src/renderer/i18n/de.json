@@ -3162,6 +3162,7 @@
 	"shell.orchestratorSettings": "Orchestrator-Einstellungen",
 	"shell.provisioning": "Projekt wird eingerichtet — Orchestrator-Agent wird gestartet…",
 	"shell.provisioningDots": "Wird eingerichtet...",
+	"shell.duplicateOrchestrators": "Dieses Projekt hat mehrere Orchestratoren. Prüfe vor weiteren Aufträgen, welche Sitzung du behalten möchtest.",
 	"shell.restart": "Neu starten",
 	"shell.remove": "Entfernen",
 	"shell.removeProjectBody": "Dadurch werden live laufende Sitzungen gestoppt und das Projekt aus der Seitenleiste entfernt, der Repository-Ordner und der gespeicherte Verlauf bleiben jedoch auf dem Datenträger.",

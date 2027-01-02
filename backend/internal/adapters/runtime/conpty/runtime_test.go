@@ -98,7 +98,14 @@ func TestCreateAndDestroyPassCallerContextToRegistryMutations(t *testing.T) {
 	rt := New(Options{Spawner: func(context.Context, string, string, []string, map[string]string, HostOptions) (string, int, error) {
 		return "127.0.0.1:1", livePID(), nil
 	}})
-	rt.killHost = func(string) error { return nil }
+	killCalls := 0
+	rt.killHost = func(got context.Context, _ string) error {
+		killCalls++
+		if got.Value(contextKey{}) != "registry-mutation" {
+			t.Fatalf("killHost context value = %v, want caller context", got.Value(contextKey{}))
+		}
+		return nil
+	}
 	rt.pidIsAlive = func(int) bool { return false }
 	registerCalls := 0
 	rt.registerHost = func(got context.Context, _ ptyregistry.Entry) error {
@@ -128,6 +135,9 @@ func TestCreateAndDestroyPassCallerContextToRegistryMutations(t *testing.T) {
 	if err := rt.Destroy(ctx, handle); err != nil {
 		t.Fatalf("Destroy: %v", err)
 	}
+	if killCalls != 1 {
+		t.Fatalf("killHost calls = %d, want one", killCalls)
+	}
 }
 
 func TestProbeFencedRuntimeGenerationMismatchIsUnknown(t *testing.T) {
@@ -149,7 +159,7 @@ func TestPartialCreateCleanupFailureReturnsRuntimeEffectEvidence(t *testing.T) {
 	rt := New(Options{Spawner: func(context.Context, string, string, []string, map[string]string, HostOptions) (string, int, error) {
 		return "127.0.0.1:1", livePID(), createErr
 	}})
-	rt.killHost = func(string) error { return errors.New("cleanup denied") }
+	rt.killHost = func(context.Context, string) error { return errors.New("cleanup denied") }
 	rt.pidIsAlive = func(int) bool { return true }
 	rt.processFinder = func(int) (processKiller, error) { return nil, errors.New("permission denied") }
 	rt.destroyWait = 0
@@ -955,7 +965,7 @@ func TestDestroyRetainsSessionWhenPIDCannotBeStopped(t *testing.T) {
 	isolateRegistry(t)
 	rt := New(Options{})
 	rt.sessions["sess-stuck"] = &hostSession{addr: "127.0.0.1:1", pid: 424242}
-	rt.killHost = func(string) error { return errors.New("graceful transport failed") }
+	rt.killHost = func(context.Context, string) error { return errors.New("graceful transport failed") }
 	rt.pidIsAlive = func(int) bool { return true }
 	rt.processFinder = func(int) (processKiller, error) {
 		return processKillerFunc(func() error { return errors.New("access denied") }), nil
@@ -1263,10 +1273,18 @@ func TestIsAlive_RefusedIsGone_TimeoutIsTransient(t *testing.T) {
 
 // TestClientKill_Idempotent verifies clientKill on a dead address returns nil.
 func TestClientKill_Idempotent(t *testing.T) {
-	if err := clientKill("127.0.0.1:1"); err != nil {
+	if err := clientKill(context.Background(), "127.0.0.1:1"); err != nil {
 		t.Fatalf("clientKill on unreachable addr: %v", err)
 	}
 }
 
 // Ensure the packages compile (import check).
 var _ = io.Discard
+
+func TestClientKillRespectsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := clientKill(ctx, "127.0.0.1:1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("clientKill after cancellation: %v", err)
+	}
+}

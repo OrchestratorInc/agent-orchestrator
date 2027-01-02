@@ -3226,6 +3226,7 @@
 	"shell.orchestratorSettings": "Configurações do orquestrador",
 	"shell.provisioning": "Configurando o projeto — iniciando o orquestrador…",
 	"shell.provisioningDots": "Configurando...",
+	"shell.duplicateOrchestrators": "Este projeto tem vários orquestradores. Confira qual sessão manter antes de enviar mais trabalho.",
 	"shell.restart": "Reiniciar",
 	"shell.remove": "Remover",
 	"shell.removeProjectBody": "Isso interrompe as sessões ativas e remove o projeto da barra lateral, mas mantém a pasta do repositório e o histórico armazenado em disco.",

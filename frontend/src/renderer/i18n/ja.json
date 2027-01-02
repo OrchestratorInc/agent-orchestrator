@@ -3162,6 +3162,7 @@
 	"shell.orchestratorSettings": "オーケストレーター設定",
 	"shell.provisioning": "プロジェクトをセットアップしています — オーケストレーターを起動中…",
 	"shell.provisioningDots": "セットアップ中...",
+	"shell.duplicateOrchestrators": "このプロジェクトには複数のオーケストレーターがあります。次の作業を依頼する前に、残すセッションを確認してください。",
 	"shell.restart": "再起動",
 	"shell.remove": "削除",
 	"shell.removeProjectBody": "稼働中のセッションを停止し、サイドバーから削除しますが、リポジトリフォルダーと保存済み履歴はディスクに残ります。",

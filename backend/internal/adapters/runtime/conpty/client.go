@@ -326,8 +326,8 @@ func isConnRefused(err error) bool {
 // clientKill sends MsgKillReq. Connection refused is idempotent success because
 // the host is already absent; other transport failures are preserved so
 // Destroy can combine them with its final PID evidence.
-func clientKill(addr string) error {
-	conn, err := dialHost(addr, isAliveTimeout)
+func clientKill(ctx context.Context, addr string) error {
+	conn, err := dialHostContext(ctx, addr, isAliveTimeout)
 	if err != nil {
 		if isConnRefused(err) {
 			return nil
@@ -335,7 +335,8 @@ func clientKill(addr string) error {
 		return errors.Errorf("dial pty-host for kill: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(isAliveTimeout))
+	stopCancellation := armClientDeadline(ctx, conn, isAliveTimeout)
+	defer stopCancellation()
 	killFrame, _ := EncodeMessage(MsgKillReq, nil) // nil payload, never overflows
 	if _, err := conn.Write(withControl(killFrame)); err != nil {
 		return errors.Errorf("write pty-host kill request: %w", err)

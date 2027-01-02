@@ -387,3 +387,309 @@ func TestStartupHealthCleansOnlyUncommittedSetup(t *testing.T) {
 		})
 	}
 }
+
+type startupConversationStore struct {
+	*fakeStore
+	owner domain.SessionID
+	err   error
+}
+
+func (s *startupConversationStore) ProjectConversation(context.Context, domain.ProjectID) (domain.ConversationRecord, error) {
+	return domain.ConversationRecord{ID: "history", Scope: domain.ConversationScopeProject, ProjectID: "mer", SessionID: s.owner}, s.err
+}
+
+func TestStartupDuplicateOrchestrators(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		owner                domain.SessionID
+		readErr, stopErr     error
+		park, unknownRuntime bool
+	}{
+		{name: "older Chat owns project", owner: "chat", park: true},
+		{name: "missing owner", owner: "archived"},
+		{name: "ownership unavailable", owner: "chat", readErr: errors.New("read failed")},
+		{name: "runtime ownership unknown", owner: "chat", unknownRuntime: true},
+		{name: "stop failed", owner: "chat", stopErr: errors.New("stop failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			m, st, rt, ws := newLifecycleManager()
+			m.dataDir = t.TempDir()
+			m.store = &startupConversationStore{st, tc.owner, tc.readErr}
+			m.agents = singleAgent{agent: startupSurfaceAgent{}}
+			m.runtime = startupSurfaceRuntime{workloadRuntime{fakeRuntime: rt}, idleTerminalOutput}
+			launcher := &recordingLauncher{live: true}
+			m.chat = launcher
+			rt.aliveByHandle = map[string]bool{"pane": true}
+			rt.destroyErr = tc.stopErr
+			if tc.unknownRuntime {
+				rt.fencedResult.Liveness = ports.FencedUnknown
+			}
+			path := t.TempDir()
+			chat := domain.SessionRecord{ID: "chat", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+				Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now().Add(-time.Hour),
+				Metadata: domain.SessionMetadata{Branch: "main", WorkspacePath: path, ProviderConversationID: "original"}}
+			tui := chat
+			tui.ID, tui.Mode, tui.CreatedAt = "tui", domain.SessionModeTUI, time.Now().Add(-time.Minute)
+			tui.Metadata = domain.SessionMetadata{Branch: "main", WorkspacePath: path, RuntimeHandleID: "pane", RuntimeLaunchID: "generation", AgentSessionID: "replacement"}
+			st.sessions[chat.ID], st.sessions[tui.ID] = chat, tui
+			st.worktrees[tui.ID] = []domain.SessionWorktreeRecord{{SessionID: tui.ID, RepoName: "repo", WorktreePath: path, State: "active"}}
+			for pass := 1; pass <= 2; pass++ {
+				if err := m.NoteInterruptedWork(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Reconcile(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.ResumeAfterQuit(ctx); err != nil {
+					t.Fatal(err)
+				}
+				got, other := st.sessions[chat.ID], st.sessions[tui.ID]
+				t.Logf("pass %d: Chat archived=%t, TUI archived=%t, rows=%d, workspace restores=%d", pass, got.IsTerminated, other.IsTerminated, len(st.sessions), len(ws.restoreConfigs))
+				if got.IsTerminated || other.IsTerminated != tc.park || rt.aliveByHandle["pane"] == tc.park || len(launcher.stopped) != 0 || len(st.sessions) != 2 {
+					t.Fatal("unexpected project ownership or controller stop")
+				}
+				if got.Metadata.ProviderConversationID != "original" || other.Metadata.AgentSessionID != "replacement" || other.Metadata.WorkspacePath != path || len(st.worktrees[tui.ID]) != 1 || len(ws.calls) != 0 || len(ws.restoreConfigs) != 0 || rt.created != 0 || len(launcher.started) != 0 {
+					t.Fatal("startup changed identity, workspace or launched a controller")
+				}
+			}
+			if tc.park {
+				if freed, err := m.Kill(ctx, tui.ID); err != nil || freed || len(ws.calls) != 0 || len(st.worktrees[tui.ID]) != 1 {
+					t.Fatalf("repeated kill touched parked workspace: freed=%t err=%v", freed, err)
+				}
+			}
+			if tc.park && rt.destroyed != 1 {
+				t.Fatalf("controller stops = %d, want one", rt.destroyed)
+			}
+		})
+	}
+}
+
+func TestRestartLeavesUnresolvedOrchestratorsStopped(t *testing.T) {
+	for _, state := range []domain.ActivityState{domain.ActivityIdle, domain.ActivityActive} {
+		m, st, _ := crashedResumeManager(t, func(rec *domain.SessionRecord) {
+			rec.Kind = domain.KindOrchestrator
+			rec.Activity = domain.Activity{State: state, LastActivityAt: time.Now()}
+		})
+		other := st.sessions["mer-1"]
+		other.ID = "mer-2"
+		other.Activity.State = domain.ActivityExited
+		st.sessions[other.ID] = other
+		if err := m.NoteInterruptedWork(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		agentsFoundGone(st)
+		if err := m.ResumeAfterQuit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if st.sessions["mer-1"].Activity.State != domain.ActivityExited {
+			t.Fatalf("restarted %s orchestrator despite unresolved ownership", state)
+		}
+	}
+}
+
+func TestStartupPreservesUnfinishedOrDetachedOrchestrators(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		state                 domain.ActivityState
+		detached, interrupted bool
+	}{
+		{name: "active turn", state: domain.ActivityActive},
+		{name: "approval pending", state: domain.ActivityBlocked},
+		{name: "interrupted at quit", state: domain.ActivityExited, interrupted: true},
+		{name: "detached native controller", state: domain.ActivityIdle, detached: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newLifecycleManager()
+			m.dataDir = t.TempDir()
+			rec := mkLive("mer-1")
+			rec.Kind = domain.KindOrchestrator
+			rec.Metadata.RuntimeLaunchID = "launch"
+			rec.Activity.State = tc.state
+			st.sessions[rec.ID] = rec
+			native := &nativeTerminatingAgent{err: errors.New("cannot stop native session")}
+			if tc.detached {
+				m.agents = singleAgent{agent: native}
+			}
+			if tc.interrupted {
+				if err := m.noteResumeAfterQuit(rec.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.parkIdleOrchestrator(t.Context(), rec); err == nil || rt.destroyed != 0 || st.sessions[rec.ID].IsTerminated || native.calls != 0 {
+				t.Fatalf("unsafe retirement: err=%v runtime stops=%d native stops=%d", err, rt.destroyed, native.calls)
+			}
+		})
+	}
+}
+
+func TestStartupRecordsTerminationWhenStopUsesRemainingBudget(t *testing.T) {
+	m, st, rt, _ := newLifecycleManager()
+	m.dataDir = t.TempDir()
+	rec := mkLive("mer-1")
+	rec.Kind = domain.KindOrchestrator
+	rec.Metadata.RuntimeLaunchID = "launch"
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rt.onDestroy = func(int, ports.RuntimeHandle) { cancel() }
+	if err := m.parkIdleOrchestrator(ctx, rec); err != nil || !st.sessions[rec.ID].IsTerminated || rt.destroyed != 1 {
+		t.Fatalf("stop completion: err=%v terminated=%t stops=%d", err, st.sessions[rec.ID].IsTerminated, rt.destroyed)
+	}
+}
+
+func TestStartupReapLeavesRestoredOrchestratorRunning(t *testing.T) {
+	m, st, rt, _ := newLifecycleManager()
+	rec := mkLive("mer-1")
+	rec.Kind = domain.KindOrchestrator
+	rt.aliveByHandle = map[string]bool{rec.Metadata.RuntimeHandleID: true}
+	st.sessions[rec.ID] = rec
+	rec.IsTerminated = true
+	if err := m.reconcileReap(t.Context(), rec); err != nil || rt.destroyed != 0 {
+		t.Fatalf("reap after restore: err=%v stops=%d", err, rt.destroyed)
+	}
+}
+
+func TestKillRetriesCleanupForUnsharedArchivedOrchestrator(t *testing.T) {
+	m, st, _, ws := newLifecycleManager()
+	m.dataDir = t.TempDir()
+	rec := mkLive("mer-1")
+	rec.Kind = domain.KindOrchestrator
+	rec.IsTerminated = true
+	rec.Metadata.WorkspacePath = t.TempDir()
+	st.sessions[rec.ID] = rec
+	if _, err := m.Kill(t.Context(), rec.ID); err != nil || ws.destroyed != 1 {
+		t.Fatalf("retry unshared cleanup: err=%v destroys=%d", err, ws.destroyed)
+	}
+}
+
+func TestStartupPreservesOrchestratorWithLiveSubagent(t *testing.T) {
+	m, st, rt, _ := newLifecycleManager()
+	m.dataDir = t.TempDir()
+	m.store = &startupConversationStore{fakeStore: st, owner: "mer-1"}
+	for _, id := range []domain.SessionID{"mer-1", "mer-2"} {
+		rec := mkLive(id)
+		rec.Kind = domain.KindOrchestrator
+		rec.Activity.State = domain.ActivityIdle
+		rec.Metadata.WorkspacePath = m.dataDir
+		rec.Metadata.Branch = "main"
+		rec.Metadata.RuntimeLaunchID = "launch"
+		st.sessions[id] = rec
+	}
+	child := domain.SessionRecord{ID: "child", Kind: domain.KindSubagent, ProjectID: "mer", ParentSessionID: "mer-2"}
+	st.sessions[child.ID] = child
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if ws, err := m.sessionWorkspace(t.Context(), child); err != nil || ws.Path != m.dataDir || rt.destroyed != 0 {
+		t.Fatalf("borrowed workspace: path=%q err=%v stops=%d", ws.Path, err, rt.destroyed)
+	}
+}
+
+func TestStartupPreservesOrchestratorThatBecameActive(t *testing.T) {
+	m, st, rt, _ := newLifecycleManager()
+	m.dataDir = t.TempDir()
+	rec := mkLive("mer-1")
+	rec.Kind = domain.KindOrchestrator
+	rec.Metadata.RuntimeLaunchID = "launch"
+	rec.Activity.State = domain.ActivityIdle
+	current := rec
+	current.Revision++
+	current.Activity.State = domain.ActivityActive
+	st.sessions[rec.ID] = current
+	if err := m.parkIdleOrchestrator(t.Context(), rec); err == nil || rt.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+		t.Fatalf("changed session: err=%v stops=%d", err, rt.destroyed)
+	}
+}
+
+type startupTerminalAgent struct{ fakeAgent }
+
+func (startupTerminalAgent) ComposerIsEmpty(output string) bool { return output == "ready" }
+
+func (startupTerminalAgent) ContinuouslyDetectTerminalActivity() bool { return true }
+
+func (startupTerminalAgent) DetectTerminalActivity(output string) (domain.ActivityState, bool) {
+	switch output {
+	case "working":
+		return domain.ActivityActive, true
+	case "ready", "draft":
+		return domain.ActivityIdle, true
+	default:
+		return "", false
+	}
+}
+
+func TestStartupChecksLiveActivityForContinuouslyObservedTerminals(t *testing.T) {
+	for _, output := range []string{"working", "unknown", "draft", "ready"} {
+		t.Run(output, func(t *testing.T) {
+			m, st, rt, _ := newLifecycleManager()
+			m.dataDir = t.TempDir()
+			m.agents = singleAgent{agent: startupTerminalAgent{}}
+			rec := mkLive("mer-1")
+			rec.Kind = domain.KindOrchestrator
+			rec.Metadata.RuntimeLaunchID = "launch"
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[rec.ID] = rec
+			rt.fencedResult.Liveness = ports.FencedAlive
+			rt.outputs = []string{output}
+			err := m.parkIdleOrchestrator(t.Context(), rec)
+			park := output == "ready"
+			if (err == nil) != park || (rt.destroyed == 1) != park || st.sessions[rec.ID].IsTerminated != park {
+				t.Fatalf("output=%q err=%v stops=%d", output, err, rt.destroyed)
+			}
+		})
+	}
+}
+
+type startupSurfaceAgent struct{ transitionSurfaceAgent }
+
+func (startupSurfaceAgent) ExitDetectionMode() ports.AgentExitDetectionMode {
+	return ports.AgentExitDetectionSupervisor
+}
+
+type startupSurfaceRuntime struct {
+	workloadRuntime
+	screen string
+}
+
+func (r startupSurfaceRuntime) GetStyledOutput(context.Context, ports.RuntimeHandle, int) (string, error) {
+	return r.screen, nil
+}
+
+func TestStartupPreservesTerminalDraftsAndCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name, screen string
+		commands     int
+		err          error
+		park         bool
+	}{
+		{name: "draft", screen: draftTerminalOutput},
+		{name: "busy", screen: activeTerminalOutput},
+		{name: "ambiguous", screen: ambiguousTerminalOutput},
+		{name: "shell running", screen: idleTerminalOutput, commands: 1},
+		{name: "no composer detector", screen: "unsupported"},
+		{name: "unknown workload", screen: idleTerminalOutput, err: errors.New("unavailable")},
+		{name: "empty and idle", screen: idleTerminalOutput, park: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newLifecycleManager()
+			m.dataDir = t.TempDir()
+			m.agents = singleAgent{agent: startupSurfaceAgent{}}
+			if tc.screen == "unsupported" {
+				m.agents = singleAgent{agent: supervisedLaunchAgent{}}
+			}
+			rec := mkLive("mer-1")
+			rec.Kind = domain.KindOrchestrator
+			rec.Metadata.RuntimeLaunchID = "launch"
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[rec.ID] = rec
+			rt.fencedResult.Liveness = ports.FencedAlive
+			m.runtime = startupSurfaceRuntime{workloadRuntime{rt, tc.commands, tc.err}, tc.screen}
+			err := m.parkIdleOrchestrator(t.Context(), rec)
+			if (err == nil) != tc.park || (rt.destroyed == 1) != tc.park || st.sessions[rec.ID].IsTerminated != tc.park {
+				t.Fatalf("err=%v stops=%d", err, rt.destroyed)
+			}
+		})
+	}
+}

@@ -169,11 +169,15 @@ func TestAppUpdateRestartsOrchestratorsOneAtATime(t *testing.T) {
 	seedV2Orchestrator(store, domain.ActivityIdle)
 	second := store.sessions["mer-orchestrator"]
 	second.ID = "mer-second"
+	second.ProjectID = "second"
+	project := store.projects["mer"]
+	project.ID = string(second.ProjectID)
+	store.projects[string(second.ProjectID)] = project
 	store.sessions[second.ID] = second
 	mode := domain.OrchestratorModeV2
 	mgr.SetOrchestratorMode(modeSetting(&mode))
 	restarter.onRestart = func(id domain.SessionID) {
-		key, err := mgr.currentOrchestratorPromptKey(context.Background(), chatTestProject)
+		key, err := mgr.currentOrchestratorPromptKey(context.Background(), store.sessions[id].ProjectID)
 		if err != nil {
 			t.Error(err)
 		}

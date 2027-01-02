@@ -3721,6 +3721,7 @@
 	"shell.orchestratorSettings": "Orkestratör ayarları",
 	"shell.provisioning": "Proje kuruluyor — düzenleyici başlatılıyor…",
 	"shell.provisioningDots": "Kuruluyor...",
+	"shell.duplicateOrchestrators": "Bu projede birden fazla orkestratör var. Yeni iş göndermeden önce hangi oturumu tutacağınızı kontrol edin.",
 	"shell.restart": "Yeniden başlat",
 	"shell.remove": "Kaldır",
 	"shell.removeProjectBody": "Bu, canlı oturumlarını durdurur ve onu kenar çubuğundan kaldırır, ancak depo klasörünü ve saklanan geçmişi diskte tutar.",

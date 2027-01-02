@@ -265,8 +265,13 @@ func (m *Manager) MoveTerminalOrchestratorsToChat(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	projects := projectOrchestrators(recs)
 	for _, rec := range recs {
-		m.moveTerminalOrchestratorToChat(ctx, rec)
+		if len(projects[rec.ProjectID]) == 1 {
+			m.moveTerminalOrchestratorToChat(ctx, rec)
+		} else if !rec.IsTerminated && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+			m.logger.Warn("V2 Chat conversion deferred until the next startup after resolving duplicate orchestrators", "project", rec.ProjectID, "session", rec.ID)
+		}
 	}
 	return nil
 }
@@ -341,9 +346,10 @@ func (m *Manager) RefreshOrchestratorPromptsAfterStart(ctx context.Context) erro
 	if err != nil {
 		return err
 	}
+	projects := projectOrchestrators(recs)
 	var errs []error
 	for _, rec := range recs {
-		if !liveOrchestratorChat(rec) {
+		if !liveOrchestratorChat(rec) || len(projects[rec.ProjectID]) != 1 {
 			continue
 		}
 		if err := m.refreshOrchestratorPrompt(ctx, rec.ID, true); err != nil {
