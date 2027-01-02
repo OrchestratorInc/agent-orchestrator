@@ -605,7 +605,7 @@ const config: ForgeConfig = {
 					requires: ["libasound.so.2()(64bit)"],
 					// rpmbuild rejects a spec with an empty License field.
 					// The installer has no spec option, so the build-id macro rides on the License line.
-					license: "MIT\n%define _build_id_links none",
+					license: "Apache-2.0\n%define _build_id_links none",
 					homepage: "https://github.com/aoagents/agent-orchestrator",
 					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},

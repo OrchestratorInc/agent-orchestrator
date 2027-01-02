@@ -620,7 +620,7 @@ describe.skipIf(process.platform === "win32")("Linux package metadata", () => {
 		await installer.createSpec();
 		const spec = readFileSync(installer.specPath, "utf8").split("\n");
 		expect(spec).toContain("Requires: gtk3, libasound.so.2()(64bit)");
-		expect(spec).toContain("License: MIT");
+		expect(spec).toContain("License: Apache-2.0");
 		expect(spec).toContain("%define _build_id_links none");
 	});
 
