@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useCreateArtifactSession } from "./useCreateArtifactSession";
 
-const cloud = vi.hoisted(() => ({ getProject: vi.fn(), createSession: vi.fn() }));
+const cloud = vi.hoisted(() => ({ getProject: vi.fn(), createSession: vi.fn(), me: vi.fn() }));
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, ready: true, baseUrl: "https://cp.test" }) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigate }));
@@ -41,6 +41,18 @@ describe("useCreateArtifactSession for a cloud project", () => {
 		const { result } = renderHook(() => useCreateArtifactSession(), { wrapper });
 		await act(() => result.current.create("p-1", "org-1"));
 		expect(cloud.createSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ harness: "claude-code" }));
+	});
+
+	it("starts Perplexity only while the control plane offers its sign-in", async () => {
+		cloud.getProject.mockResolvedValue({ project: { config: { worker: { agent: "perplexity" } } } });
+		const me = (features: string[]) => ({ agentAccounts: true, organizations: [{ id: "org-1", offering: { features } }] });
+		const { result } = renderHook(() => useCreateArtifactSession(), { wrapper });
+		cloud.me.mockResolvedValue(me([]));
+		await act(() => result.current.create("p-1", "org-1"));
+		expect(cloud.createSession).not.toHaveBeenCalled();
+		cloud.me.mockResolvedValue(me(["session-sign-in"]));
+		await act(() => result.current.create("p-1", "org-1"));
+		expect(cloud.createSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ harness: "perplexity" }));
 	});
 
 	it("shows the control plane's refusal and opens nothing", async () => {

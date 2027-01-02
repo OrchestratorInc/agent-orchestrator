@@ -1,6 +1,7 @@
 import { agentLabel } from "./agent-options";
 import type { AgentInfo } from "./agent-select-options";
-import type { CloudCpProviderConnection } from "./cloud-cp";
+import type { CloudCpMeResponse, CloudCpProviderConnection } from "./cloud-cp";
+import { resolveCloudOffering } from "./cloud-offering";
 import { CLOUD_AGENTS, cloudAgentOffered } from "../../../../packages/shared/cloud/agents";
 
 export { cloudAgentOffered };
@@ -23,6 +24,10 @@ export type CloudAgentOffering = { chatHarnesses?: readonly string[]; agentAccou
 export function cloudAgentAvailable(agent: string, { chatHarnesses, agentAccounts, features }: CloudAgentOffering): boolean {
 	return cloudAgentOffered(agent, chatHarnesses)
 		&& (agent !== SESSION_SIGN_IN_AGENT || Boolean(agentAccounts && features?.includes(SESSION_SIGN_IN_FEATURE)));
+}
+
+export function cloudAgentOffering(me: CloudCpMeResponse, orgId: string): CloudAgentOffering {
+	return { chatHarnesses: me.chatHarnesses, agentAccounts: me.agentAccounts, features: resolveCloudOffering(me, undefined, false, orgId)?.features };
 }
 
 export function offeredCloudAgentProviders(offering: CloudAgentOffering): (typeof CLOUD_AGENT_PROVIDERS)[number][] {

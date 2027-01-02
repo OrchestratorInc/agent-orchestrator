@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
@@ -5,6 +6,8 @@ import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } from "../lib/agent-select-options";
+import { agentLabel } from "../lib/agent-options";
+import { cloudAgentAvailable, cloudAgentOffering } from "../lib/cloud-agents";
 import { cloudDefaultInterfaceMode, createCloudSession } from "../lib/cloud-session-create";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -51,13 +54,17 @@ export function useCreateArtifactSession() {
 			try {
 				if (cloudOrgId && projectId) {
 					const { project } = await cloudClient.getProject(cloudOrgId, projectId);
+					const harness = project.config?.worker?.agent || "claude-code";
+					if (!cloudAgentAvailable(harness, {}) && !cloudAgentAvailable(harness, cloudAgentOffering(await cloudClient.me(), cloudOrgId))) {
+						throw new AoError("CLOUD_AGENT_UNSUPPORTED", t("move.cloudAgentUnsupported", { agent: agentLabel(harness) }));
+					}
 					// Started like a task: in the user's default session interface,
 					// through createCloudSession, which retries without it for a
 					// control plane that predates the field.
 					const { session } = await createCloudSession(cloudClient, cloudOrgId, {
 						projectId,
 						kind: "worker",
-						harness: project.config?.worker?.agent || "claude-code",
+						harness,
 						displayName: t("artifacts.newSessionName"),
 						prompt: "",
 						requestedOutput: "artifact",
