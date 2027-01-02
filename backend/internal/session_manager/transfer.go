@@ -1288,14 +1288,18 @@ func (m *Manager) transferState(ctx context.Context, id domain.SessionID) (domai
 // refuseMoved keeps a session that continues elsewhere from running here again.
 func (m *Manager) refuseMoved(ctx context.Context, id domain.SessionID) error {
 	state, ok, err := m.transferState(ctx, id)
-	switch {
-	case err != nil || !ok:
+	if err != nil || !ok {
 		return err
-	case state.Pending():
-		return errors.Errorf("%w: the move to %s is not finished; use Finish move or Keep it here on the session", ErrTransferPending, state.Label)
-	default:
-		return errors.Errorf("%w: continues on %s as %s", ErrSessionMovedToHost, state.Label, state.SessionID)
 	}
+	return TransferRefusal(state)
+}
+
+// TransferRefusal explains why a session with a recorded transfer cannot run on the source host.
+func TransferRefusal(state domain.SessionMovedTo) error {
+	if state.Pending() {
+		return errors.Errorf("%w: the move to %s is not finished; use Finish move or Keep it here on the session", ErrTransferPending, state.Label)
+	}
+	return errors.Errorf("%w: continues on %s as %s", ErrSessionMovedToHost, state.Label, state.SessionID)
 }
 
 // transferRequestHash binds a receive retry to the same transfer content.

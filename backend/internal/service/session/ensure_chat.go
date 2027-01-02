@@ -559,7 +559,7 @@ func (s *Service) restoreEndedOrchestrator(ctx context.Context, project domain.P
 			return domain.Session{}, false
 		}
 	}
-	outcome, err := s.Restore(ctx, last.ID)
+	outcome, err := s.restoreAdmitted(ctx, last.ID, RestoreSettings{})
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warn("restore the ended orchestrator", "project", project.ID, "session", last.ID, "err", err)
