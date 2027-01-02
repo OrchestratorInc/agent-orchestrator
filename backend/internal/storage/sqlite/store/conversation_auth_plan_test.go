@@ -14,7 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
-// planRecorder explains every single-row query before running it. A test can
+// planRecorder explains single-row queries and writes before running them. A test can
 // then assert on the plan of the statement sqlc compiled in, instead of on a
 // hand-copied duplicate of its text that keeps passing after the real query
 // drifts.
@@ -22,6 +22,12 @@ type planRecorder struct {
 	gen.DBTX
 	t     *testing.T
 	plans []string
+}
+
+func (r *planRecorder) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	r.t.Helper()
+	r.plans = append(r.plans, r.explain(ctx, query, args)...)
+	return r.DBTX.ExecContext(ctx, query, args...)
 }
 
 func (r *planRecorder) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {

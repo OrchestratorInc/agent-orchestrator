@@ -9,8 +9,11 @@ import (
 	"log/slog"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/sync/semaphore"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -28,6 +31,8 @@ type Store struct {
 	stopCheckpoints       func() error
 	writeDB               *sql.DB
 	readDB                *sql.DB
+	archiveScanOnce       sync.Once
+	archiveScan           *semaphore.Weighted
 	qw                    *gen.Queries // bound to the single writer connection
 	qr                    *gen.Queries // bound to the reader pool
 	writeMu               *contextMutex
@@ -188,6 +193,11 @@ func (m *contextMutex) holder() string {
 		}
 	}
 	return strings.Join(stack, " | ")
+}
+
+func (s *Store) acquireArchiveScan(ctx context.Context) error {
+	s.archiveScanOnce.Do(func() { s.archiveScan = semaphore.NewWeighted(1) })
+	return s.archiveScan.Acquire(ctx, 1)
 }
 
 type conversationProjectionTxKey struct{}

@@ -533,16 +533,7 @@ func (m *Manager) EndSubagents(ctx context.Context, id domain.SessionID) error {
 }
 
 func (m *Manager) subagentsOf(ctx context.Context, rec domain.SessionRecord) ([]domain.SessionRecord, error) {
-	var recs []domain.SessionRecord
-	var err error
-	if rec.ProjectID == "" {
-		recs, err = m.store.ListAllSessions(ctx)
-	} else {
-		recs, err = m.store.ListSessions(ctx, rec.ProjectID)
-	}
-	return slices.DeleteFunc(recs, func(child domain.SessionRecord) bool {
-		return child.Kind != domain.KindSubagent || child.ParentSessionID != rec.ID
-	}), err
+	return m.store.ListSubagentSessions(ctx, rec.ID)
 }
 
 func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecord) (domain.ConversationSettings, error) {

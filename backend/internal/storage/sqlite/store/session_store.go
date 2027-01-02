@@ -1368,7 +1368,11 @@ func (s *Store) GetSessionByAutomationRunID(ctx context.Context, id domain.Autom
 
 // ListSessions returns every session in a project, ordered by num.
 func (s *Store) ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error) {
+	if err := s.acquireArchiveScan(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := s.qr.ListSessionsByProject(ctx, optionalProjectID(project))
+	s.archiveScan.Release(1)
 	if err != nil {
 		return nil, errors.Errorf("list sessions for %s: %w", project, err)
 	}
@@ -1394,7 +1398,11 @@ func (s *Store) ListHarnessSessionUsage(ctx context.Context, harnesses []domain.
 
 // ListAllSessions returns every session across all projects.
 func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	if err := s.acquireArchiveScan(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := s.qr.ListAllSessions(ctx)
+	s.archiveScan.Release(1)
 	if err != nil {
 		return nil, errors.Errorf("list all sessions: %w", err)
 	}
@@ -1475,6 +1483,19 @@ func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.Ses
 	return ids, nil
 }
 
+// ListSubagentSessions returns every subagent parent started, terminated ones included.
+func (s *Store) ListSubagentSessions(ctx context.Context, parent domain.SessionID) ([]domain.SessionRecord, error) {
+	rows, err := s.qr.ListSubagentSessions(ctx, &parent)
+	if err != nil {
+		return nil, errors.Errorf("list subagents of %s: %w", parent, err)
+	}
+	out := make([]domain.SessionRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, rowToRecord(gen.GetSessionRow(r)))
+	}
+	return out, nil
+}
+
 // ListLiveSubagents returns every unarchived subagent, without the chats a user opened in a tab.
 func (s *Store) ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error) {
 	rows, err := s.qr.ListLiveSubagents(ctx)
@@ -1493,7 +1514,11 @@ func (s *Store) ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, e
 // ListReleasedArchivedSessions returns the archived sessions retention may
 // delete, each with when it was archived.
 func (s *Store) ListReleasedArchivedSessions(ctx context.Context) ([]domain.ArchivedSession, error) {
+	if err := s.acquireArchiveScan(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := s.qr.ListReleasedArchivedSessions(ctx)
+	s.archiveScan.Release(1)
 	if err != nil {
 		return nil, errors.Errorf("list released archived sessions: %w", err)
 	}

@@ -15,8 +15,7 @@ import (
 )
 
 type memorySessionStore interface {
-	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
-	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(context.Context) ([]domain.SessionRecord, error)
 }
 
 // memoryReviewerStore names live reviewer panes independent of session rows:
@@ -100,15 +99,7 @@ func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectI
 	if r == nil || r.deps.Store == nil || r.deps.Runtime == nil {
 		return nil, errors.Errorf("session memory reader is unavailable")
 	}
-	var (
-		recs []domain.SessionRecord
-		err  error
-	)
-	if projectID == "" {
-		recs, err = r.deps.Store.ListAllSessions(ctx)
-	} else {
-		recs, err = r.deps.Store.ListSessions(ctx, projectID)
-	}
+	recs, err := r.deps.Store.ListLiveSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +111,7 @@ func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectI
 	gpu := r.gpuSample(ctx)
 	out := make([]domain.SessionMemory, 0, len(recs))
 	for _, rec := range recs {
-		if rec.IsTerminated {
+		if projectID != "" && rec.ProjectID != projectID {
 			continue
 		}
 		roots := r.rootPIDs(ctx, rec)
@@ -311,7 +302,7 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 	if r == nil || r.deps.Store == nil || r.deps.Runtime == nil {
 		return domain.AppMemory{}, errors.Errorf("session memory reader is unavailable")
 	}
-	recs, err := r.deps.Store.ListAllSessions(ctx)
+	recs, err := r.deps.Store.ListLiveSessions(ctx)
 	if err != nil {
 		return domain.AppMemory{}, err
 	}
@@ -327,9 +318,6 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 	roots := append([]int(nil), own...)
 	inSession := map[int]bool{}
 	for _, rec := range recs {
-		if rec.IsTerminated {
-			continue
-		}
 		sessionRoots := r.rootPIDs(ctx, rec)
 		roots = append(roots, sessionRoots...)
 		for _, p := range table.Tree(sessionRoots...).Processes {

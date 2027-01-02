@@ -824,10 +824,13 @@ func (q *Queries) DropQueuedConversationTurns(ctx context.Context, arg DropQueue
 const failDetachedSubagentActivities = `-- name: FailDetachedSubagentActivities :exec
 UPDATE conversation_activities
 SET status = 'failed', revision = revision + 1, updated_at = ?1
-WHERE conversation_activities.conversation_id = ?2
-  AND status = 'running'
+WHERE rowid IN (
+      SELECT candidate.rowid FROM conversation_activities AS candidate
+      WHERE candidate.conversation_id = ?2
+        AND candidate.status = 'running'
+        AND candidate.kind <> 'ao_action'
+  )
   AND turn_id IS NULL
-  AND kind <> 'ao_action'
   AND json_valid(detail_json)
   AND COALESCE(json_extract(detail_json, '$.parentProviderItemId'), '') <> ''
   AND EXISTS (
@@ -4061,7 +4064,7 @@ func (q *Queries) SelectConversationActivityByProviderItem(ctx context.Context, 
 
 const selectConversationActivityByRequest = `-- name: SelectConversationActivityByRequest :one
 SELECT id, conversation_id, turn_id, sequence, revision, kind, status, summary, detail_json, request_id, provider_item_id, created_at, updated_at, command_output, command_output_truncated, streamed_text, streamed_text_truncated, branch_id FROM conversation_activities
-WHERE conversation_id = ? AND request_id = ?
+WHERE conversation_id = ? AND request_id = ? AND request_id <> ''
 LIMIT 1
 `
 
@@ -7547,7 +7550,7 @@ func (q *Queries) SettleConversationActivity(ctx context.Context, arg SettleConv
 const settleConversationActivityByRequest = `-- name: SettleConversationActivityByRequest :exec
 UPDATE conversation_activities
 SET status = ?, summary = ?, detail_json = ?, revision = revision + 1, updated_at = ?
-WHERE conversation_id = ? AND request_id = ? AND status IN ('pending', 'running')
+WHERE conversation_id = ? AND request_id = ? AND request_id <> '' AND status IN ('pending', 'running')
 `
 
 type SettleConversationActivityByRequestParams struct {
@@ -7781,17 +7784,21 @@ SET status = CASE WHEN turn_id IS NULL THEN 'failed'
         ELSE detail_json END,
     revision = revision + 1,
     updated_at = ?1
-WHERE conversation_activities.conversation_id = ?2
-  AND status = 'running'
-  -- An AO action runs on the daemon's clock, not the turn's: one recorded after
-  -- its turn settled is still in flight, and its terminal update skips a row that
-  -- is no longer running, so settling it here would lose the real outcome.
-  AND kind <> 'ao_action'
-  AND (turn_id IN (
+WHERE rowid IN (
+      SELECT candidate.rowid FROM conversation_activities AS candidate
+      WHERE candidate.conversation_id = ?2
+        AND candidate.status = 'running'
+        -- An AO action runs on the daemon's clock, not the turn's: one recorded after
+        -- its turn settled is still in flight, and its terminal update skips a row that
+        -- is no longer running, so settling it here would lose the real outcome.
+        AND candidate.kind <> 'ao_action'
+  )
+  AND (EXISTS (
       -- Every settled turn in the conversation, including turns an earlier
       -- session handled before a handoff kept them in this timeline.
-      SELECT owner.id FROM conversation_turns AS owner
-      WHERE owner.conversation_id = ?2
+      SELECT 1 FROM conversation_turns AS owner
+      WHERE owner.id = conversation_activities.turn_id
+        AND owner.conversation_id = conversation_activities.conversation_id
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
   ) OR (
       turn_id IS NULL AND kind = 'system'
