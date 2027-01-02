@@ -1,7 +1,7 @@
 /**
  * Mermaid diagrams for ```mermaid fences in agent-authored markdown.
  *
- * Shared by `chat/ChatMarkdown.tsx` and `markdown/MarkdownFileView.tsx`, for
+ * Shared by `chat/ChatMarkdown.tsx`, `markdown/MarkdownFileView.tsx` and `PRMarkdown.tsx`, for
  * the same reason `markdown-fence.ts` is shared: one place for the render
  * policy to drift from.
  *
@@ -39,6 +39,35 @@ export type DiagramTheme = "light" | "dark";
 // synchronously on the render thread, and a pasted 100KB "diagram" is really a
 // log file with the wrong label. Shared with the mobile app's diagram viewer.
 export { isRenderableDiagram, MAX_DIAGRAM_CHARS };
+
+const KNOWN_DIAGRAM = /^(?:\s*%%(?!\{).*\n)*\s*(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|journey|gitGraph|mindmap|timeline|quadrantChart|xychart)\b/;
+
+const UNSAFE_SYNTAX = [
+	/%%\{|@\s*\{/, // settings, and shape data with its images
+	/<(?!\/?(?!style)[a-z]\w*\s*\/?>)[a-z!?/]/i, // any tag but a bare one
+	/#(?!(?:quot|apos|nbsp|gt);)\w+;|&(?!(?:quot|apos|nbsp|gt);)(?:#|lt|\w+;)/i, // characters in disguise
+	/\\(?!n)|\$\$|!\[/, // escapes, TeX and Markdown images
+	/(?:url|image|image-set|src)\s*\(|@import|(?:style|classDef)\b.*[(@]/i, // CSS that loads
+];
+
+// A sequence actor's properties can hold an icon. Words after a colon are a message, until a semicolon.
+const ACTOR_PROPERTIES = /(?:^|;)[^:;\n]*(?:properties|details)/im;
+
+/**
+ * Whether a diagram's source could fetch something while it is drawn. Mermaid lays
+ * out in the live document, so those requests leave before its SVG is sanitized.
+ * Fails closed: only known diagrams in plain syntax pass.
+ */
+export function mayLoadOutsideContent(code: string): boolean {
+	if (!isRenderableDiagram(code)) return true;
+	const source = code
+		.replace(/\r\n?/g, "\n")
+		.replace(/\b(?:rgb|hsl)a?\([\d\s.,%]*\)/gi, "")
+		.replace(/^([ \t]*(?:style|linkStyle|classDef)[ \t].*#[\da-f]{3,8});[ \t]*$/gim, "$1");
+	return !KNOWN_DIAGRAM.test(source)
+		|| UNSAFE_SYNTAX.some((syntax) => syntax.test(source))
+		|| (source.includes("sequenceDiagram") && ACTOR_PROPERTIES.test(source));
+}
 
 /* -------------------------------------------------------------------------- */
 /* cache                                                                      */
@@ -177,6 +206,8 @@ export async function renderMermaidDiagram(code: string, theme: DiagramTheme): P
 	if (!clean || !clean.includes("<svg")) {
 		throw new Error("mermaid produced no diagram");
 	}
-	store(key, clean);
-	return clean;
+	// Mermaid writes flowchart links as `xlink:href`, which the `a[href]` click policies cannot see.
+	const linked = clean.replace(/(<a(?: [^\s=">]+="[^"]*")*?) xlink:href=/g, "$1 href=");
+	store(key, linked);
+	return linked;
 }

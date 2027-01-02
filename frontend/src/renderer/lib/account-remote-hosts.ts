@@ -28,13 +28,13 @@ async function request(baseUrl: string, method: string, path: string, body?: unk
 /** The account's machines, whether this AO Cloud gives machines fixed addresses, and whether it takes their host keys. */
 export type AccountHostDirectory = { hosts: AccountRemoteHost[]; fixedAddresses: boolean; hostKeys: boolean };
 
-export async function readAccountHostDirectory(baseUrl: string): Promise<AccountHostDirectory> {
-	const body = await (await request(baseUrl, "GET", "")).json() as Partial<AccountHostDirectory>;
+export async function readAccountHostDirectory(baseUrl: string, account?: string): Promise<AccountHostDirectory> {
+	const body = await (await request(baseUrl, "GET", "", undefined, undefined, account)).json() as Partial<AccountHostDirectory>;
 	return { hosts: body.hosts ?? [], fixedAddresses: body.fixedAddresses === true, hostKeys: body.hostKeys === true };
 }
 
-export async function listAccountRemoteHosts(baseUrl: string): Promise<AccountRemoteHost[]> {
-	return (await readAccountHostDirectory(baseUrl)).hosts;
+export async function listAccountRemoteHosts(baseUrl: string, account?: string): Promise<AccountRemoteHost[]> {
+	return (await readAccountHostDirectory(baseUrl, account)).hosts;
 }
 
 /** A host saved without a url is listed at its fixed address: AO Cloud knows it from the host id. */

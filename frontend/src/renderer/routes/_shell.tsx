@@ -23,11 +23,13 @@ import { NotificationRuntime } from "../components/NotificationCenter";
 import { HarnessUpdateNotice } from "../components/HarnessUpdateNotice";
 import { TrayRuntime } from "../components/TrayRuntime";
 import { BrowserTurnRuntime } from "../components/BrowserTurnRuntime";
+import { CloudBotMentionRuntime } from "../components/chat/CloudBotMentionRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
 import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
+import { OrchestratorV2IntroHost } from "../components/projectbots/OrchestratorV2IntroHost";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
@@ -37,6 +39,7 @@ import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
+import { SlackConnectHost } from "../components/SlackConnectHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
 import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks, getWindowChatDraftRisks, hasWindowChatDraftHolds, windowChatDraftHoldsSettled } from "../lib/chat-draft-boundary";
@@ -80,7 +83,7 @@ import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
-import { ShownWorkspacesProvider, useSidebarLists } from "../hooks/useSidebarLists";
+import { ShownRemoteWorkspacesProvider, ShownWorkspacesProvider, useSidebarLists } from "../hooks/useSidebarLists";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -145,7 +148,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { buildSidebarSessionOrder, orderedSidebarProjects, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
-import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
+import { isSettingsPageOpen, onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-management-telemetry";
 import { markLaunchUsable } from "../lib/launch-telemetry";
 import { useSessionOpenTiming } from "../lib/performance-telemetry";
@@ -284,6 +287,7 @@ function ShellLayoutWithSettings() {
 			{/* Outside ShellLayout, so a running move stays in its dialog while the daemon restarts. */}
 			<MoveSessionDialog />
 			<MoveSessionsDialog />
+			<SlackConnectHost />
 		</SettingsProvider>
 	);
 }
@@ -1689,7 +1693,7 @@ function ShellLayout() {
 	useEffect(
 		() =>
 			onDedicatedShortcut("new-shell-terminal", (handler) => aoBridge.app.onNewShellTerminalShortcut(handler), () => {
-				if (!routeParams.sessionId) return;
+				if (!routeParams.sessionId || isSettingsPageOpen()) return;
 				beginTerminalTypeAhead();
 				requestNewShellTerminal();
 			}),
@@ -1744,9 +1748,11 @@ function ShellLayout() {
 	// self-serve org; any other org has no plans and lands on general settings.
 	useEffect(
 		() => aoBridge.app.onOpenSettingsShortcut((section) => {
+			// Reopening Settings remounts its page and would drop what is typed in Add host.
+			if (section === "remoteHosts" && useUiStore.getState().remoteHostsPageOpen) return;
 			const billing = section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve";
 			if (billing) noteUpgradeSource("checkout_return");
-			useUiStore.getState().openGlobalSettings(billing ? "billing" : undefined);
+			useUiStore.getState().openGlobalSettings(billing ? "billing" : section === "remoteHosts" ? "remoteHosts" : undefined);
 		}),
 		[queryClient],
 	);
@@ -2153,6 +2159,7 @@ function ShellLayout() {
 				{firstRunOnboardingOpen || skipIntroScreens ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime workspaces={workspaces} remoteWorkspaces={remoteWorkspaces} remoteHosts={remoteHosts} />
 				<BrowserTurnRuntime />
+				<CloudBotMentionRuntime />
 				<SharedWithYouNotifier />
 				{/* Logged-in Cloud harnesses' model lists, ready before any picker or the Models tab asks. */}
 				<CloudModelCatalogWarmer />
@@ -2187,6 +2194,7 @@ function ShellLayout() {
 				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
 				<ArchiveOnMergeNotice />
+				<OrchestratorV2IntroHost />
 				{skipIntroScreens ? null : <FirstTaskFunnel />}
 				<ArchiveModalHost />
 				<CloudAccessPrompt />
@@ -2317,7 +2325,7 @@ function ShellLayout() {
 					projectId={replacementErrorProjectId}
 					workspaces={workspaces}
 				/>
-					{shellReady ? <CommandPalette /> : null}
+					{shellReady ? <ShownRemoteWorkspacesProvider value={sidebarLists.remoteWorkspaces}><CommandPalette /></ShownRemoteWorkspacesProvider> : null}
 				</div>
 				</TerminalCacheProvider>
 				</>) : quitConfirmDialog}

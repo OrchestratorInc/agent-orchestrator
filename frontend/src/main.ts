@@ -2,6 +2,7 @@ import { desktopPostHogEnabled } from "./main/posthog-policy";
 import { createWrappedStatsCache, wrappedDatabasePath } from "./main/wrapped-cache";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
+import { classifyRemoteHostLink, type RemoteHostAddLink } from "./main/remote-host-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
 import { installShellDownloadGuard } from "./main/shell-downloads";
@@ -152,7 +153,7 @@ import {
 	type AppShortcutId,
 	type KeybindingOverrides,
 } from "./shared/shortcuts";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, parseSlackReturnLink, type SlackReturn } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
@@ -550,9 +551,11 @@ let pendingFolderPath: string | null = null;
 // mounted (cold-start argv or early open-url). Flushed on the same
 // TRAY_RENDERER_READY_CHANNEL handshake as pendingFolderPath.
 let pendingSessionDeepLink: string | null = null;
-// Billing return (ao-app://billing) that arrived with no shell to take it —
-// flushed on the TRAY_RENDERER_READY handshake like pendingSessionDeepLink.
-let pendingBillingSection: string | null = null;
+// Settings section a link opens (ao-app://billing, ao-app://remote-hosts) that
+// arrived with no shell to take it — flushed on the TRAY_RENDERER_READY
+// handshake like pendingSessionDeepLink.
+let pendingSettingsSection: string | null = null;
+let pendingRemoteHostAddLink: RemoteHostAddLink | null = null;
 let daemonProcess: ChildProcess | null = null;
 let daemonProcessKeepAlive = false;
 // Set once this instance owns the single-instance lock; a no-op before that.
@@ -5336,9 +5339,9 @@ ipcMain.on(TRAY_RENDERER_READY_CHANNEL, (event) => {
 		pendingSessionDeepLink = null;
 	}
 
-	if (pendingBillingSection && event.sender === getShellWebContents()) {
-		event.sender.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, pendingBillingSection);
-		pendingBillingSection = null;
+	if (pendingSettingsSection && event.sender === getShellWebContents()) {
+		event.sender.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, pendingSettingsSection);
+		pendingSettingsSection = null;
 	}
 });
 
@@ -5529,6 +5532,12 @@ function focusCloudWindow(): void {
 // the window was ready waits here. The renderer parses and checks it.
 let pendingShareLink: string | undefined;
 
+ipcMain.handle("remotes:takePendingAddLink", () => {
+	const link = pendingRemoteHostAddLink;
+	pendingRemoteHostAddLink = null;
+	return link;
+});
+
 ipcMain.handle("cloud:takePendingShareLink", () => {
 	const link = pendingShareLink;
 	pendingShareLink = undefined;
@@ -5549,6 +5558,14 @@ ipcMain.handle("cloud:takePendingSharedArtifact", () => pendingSharedArtifacts.s
 ipcMain.handle("cloud:openSharedArtifactWindow", (_event, viewerUrl: unknown) => {
 	if (typeof viewerUrl === "string") openSharedArtifact(viewerUrl);
 });
+
+// Slack's answer to connecting a workspace (ao-app://slack), held until the
+// renderer takes it. Any page can open that link, so one does not replace
+// another, and only the renderer knows which was asked for.
+const MAX_PENDING_SLACK_RETURNS = 5;
+const pendingSlackReturns: SlackReturn[] = [];
+
+ipcMain.handle("cloud:takePendingSlackReturn", () => pendingSlackReturns.shift() ?? null);
 
 function isShareDeepLink(raw: string): boolean {
 	try {
@@ -5621,6 +5638,11 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) contents.send("cloud:openSharedArtifact", artifact);
 		return;
 	}
+	const remoteHost = classifyRemoteHostLink(url);
+	if (remoteHost && !remoteHost.ok) {
+		console.warn("AO: ignored a malformed remote-hosts link");
+		return;
+	}
 	// macOS keeps the app (and tray) alive after the close button —
 	// window-all-closed does not quit — and a link clicked then fires open-url
 	// without activate, so nothing else recreates the shell. Hidden utility
@@ -5637,16 +5659,39 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		else pendingShareLink = url;
 		return;
 	}
+	if (isSlackDeepLink(url)) {
+		const answer = parseSlackReturnLink(url);
+		if (!answer) return;
+		pendingSlackReturns.push(answer);
+		if (pendingSlackReturns.length > MAX_PENDING_SLACK_RETURNS) pendingSlackReturns.shift();
+		const contents = getShellWebContents();
+		if (contents && !contents.isDestroyed()) contents.send("cloud:slackReturn");
+		return;
+	}
 	// Stripe Checkout and the Customer Portal return here (via the control
 	// plane's /billing/return page): open Settings on Billing, which re-reads
 	// the plan when it mounts. Queue while the shell is missing or still
 	// loading — flushed on renderer ready like the other pending links.
 	if (isBillingDeepLink(url)) {
+		pendingRemoteHostAddLink = null;
 		const contents = getShellWebContents();
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
+			pendingSettingsSection = null;
 			contents.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, "billing");
 		} else {
-			pendingBillingSection = "billing";
+			pendingSettingsSection = "billing";
+		}
+		return;
+	}
+	if (remoteHost) {
+		pendingRemoteHostAddLink = remoteHost.link;
+		const contents = getShellWebContents();
+		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
+			pendingSettingsSection = null;
+			contents.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, "remoteHosts");
+			contents.send("remotes:addLink");
+		} else {
+			pendingSettingsSection = "remoteHosts";
 		}
 		return;
 	}

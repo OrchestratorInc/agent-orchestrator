@@ -700,6 +700,9 @@ describe("telemetry sanitizers", () => {
 			await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "v2", to: "v1", source: "settings", project_id: "secret" }),
 		).toEqual({ from: "v2", to: "v1", source: "settings" });
 		expect(await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "x", to: 2, source: "cmdk" })).toEqual({});
+		expect(
+			await sanitizeRendererProperties("ao.orchestrators.v2_intro_action", { action: "turn_on", opened_from: "offer", project_id: "secret" }),
+		).toEqual({ action: "turn_on", opened_from: "offer" });
 	});
 
 	it("keeps only bounded session-state fallback diagnostics", async () => {
@@ -862,7 +865,8 @@ describe("telemetry sanitizers", () => {
 			.toEqual({ already_published: false, signed_in: true });
 		expect(await sanitizeRendererProperties("ao.artifacts.sign_in_prompt_shown", { ...leaks, reason: "session_expired" })).toEqual({ reason: "session_expired" });
 		expect(await sanitizeRendererProperties("ao.artifacts.sign_in_clicked", leaks)).toEqual({});
-		expect(await sanitizeRendererProperties("ao.artifacts.published", { ...leaks, is_republish: true })).toEqual({ is_republish: true });
+		expect(await sanitizeRendererProperties("ao.artifacts.published", { ...leaks, is_republish: true, video_size: "500mb_1gb" })).toEqual({ is_republish: true, video_size: "500mb_1gb" });
+		expect(await sanitizeRendererProperties("ao.artifacts.published", { video_size: "524288001" })).toEqual({});
 		expect(await sanitizeRendererProperties("ao.artifacts.publish_failed", { ...leaks, is_republish: false, reason: "too_large" }))
 			.toEqual({ is_republish: false, reason: "too_large" });
 		expect(await sanitizeRendererProperties("ao.artifacts.publish_cancelled", { ...leaks, is_republish: true })).toEqual({ is_republish: true });

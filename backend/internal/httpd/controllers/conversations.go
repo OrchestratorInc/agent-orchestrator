@@ -173,6 +173,8 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/conversation/output", c.activityOutput)
 	r.Get("/sessions/{sessionId}/task", c.taskStatus)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
+	r.Get("/cloud-bot-mentions", c.listCloudBotMentions)
+	r.Post("/cloud-bot-mentions", c.recordCloudBotMention)
 	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
@@ -1282,6 +1284,7 @@ func (c *ConversationsController) readPage(ctx context.Context, session domain.S
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
 	response.SupportsSteerExcerpts = true
+	response.KeepsSlackChannelsApart = true
 	return response, nil
 }
 

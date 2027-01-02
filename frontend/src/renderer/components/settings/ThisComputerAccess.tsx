@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useSettings } from "../../hooks/useSettings";
+import { accountHostsQuery } from "../../lib/account-hosts-query";
 import { deleteAccountRemoteHost, listAccountRemoteHosts, setAccountHostCloudAccess, type CloudAccessLevel } from "../../lib/account-remote-hosts";
 import { apiClient } from "../../lib/api-client";
 import { useCloudSession, watchSignedInAccount } from "../../lib/cloud-session";
@@ -69,9 +70,7 @@ export function ThisComputerAccess() {
 		refetchInterval: (query) => mobileStatusRefetchInterval(query.state.data),
 	});
 	const accountHosts = useQuery({
-		queryKey: accountHostsKey,
-		// Only what this row shows: the cache never holds other hosts' tokens.
-		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudAccess }) => ({ hostId, label, cloudAccess })),
+		...accountHostsQuery(cloudBaseUrl, accountId),
 		enabled: usable,
 		refetchOnMount: "always",
 		refetchInterval: 30_000,
@@ -139,7 +138,7 @@ export function ThisComputerAccess() {
 	const turnOff = async (hostId: string) => {
 		// Cut access first: the account record only tells devices where to look.
 		await disableRemoteAccess();
-		const listed = await listAccountRemoteHosts(cloudBaseUrl).catch(() => []);
+		const listed = await listAccountRemoteHosts(cloudBaseUrl, accountId).catch(() => []);
 		const label = listed.find((host) => host.hostId === hostId)?.label ?? record?.label;
 		if (label) rememberComputerLabel(cloudBaseUrl, accountId, hostId, label);
 		await deleteAccountRemoteHost(cloudBaseUrl, hostId);

@@ -219,6 +219,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSessionAgentAccountsResponse":              "SessionAgentAccountsResponse",
 	"ControllersResumeUsageLimitRequest":                   "ResumeUsageLimitRequest",
 	"ControllersSwitchSessionAgentAccountRequest":          "SwitchSessionAgentAccountRequest",
+	"ControllersSetNextAgentAccountRequest":                "SetNextAgentAccountRequest",
 	"DomainAgentAccountLimits":                             "AgentAccountLimits",
 	"DomainAgentAccountLimitWindow":                        "AgentAccountLimitWindow",
 	"DomainAgentAccountExtraUsage":                         "AgentAccountExtraUsage",
@@ -284,6 +285,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationActivityResponse":              "ConversationActivityResponse",
 	"ControllersSendConversationMessageRequest":            "SendConversationMessageRequest",
 	"ControllersConversationBotMentionRequest":             "ConversationBotMentionRequest",
+	"ControllersListCloudBotMentionsResponse":              "ListCloudBotMentionsResponse",
+	"ControllersCloudBotMentionView":                       "CloudBotMentionView",
+	"ControllersRecordCloudBotMentionRequest":              "RecordCloudBotMentionRequest",
 	"ControllersSetChatViewRequest":                        "SetChatViewRequest",
 	"ControllersConversationPromptSuggestionRequest":       "ConversationPromptSuggestionRequest",
 	"ControllersConversationPromptSuggestionResponse":      "ConversationPromptSuggestionResponse",
@@ -725,6 +729,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainAgentInstallationObservation":                  "AgentInstallationObservation",
 	"DomainAgentAuthDiagnostic":                           "AgentAuthDiagnostic",
 	"DomainAgentAccountIdentity":                          "AgentAccountIdentity",
+	"DomainAgentAccountBalance":                           "AgentAccountBalance",
+	"DomainAgentIncludedUsage":                            "AgentIncludedUsage",
+	"DomainAgentCreditAllowance":                          "AgentCreditAllowance",
+	"DomainAgentCreditPool":                               "AgentCreditPool",
 	"DomainAgentAuthenticationObservation":                "AgentAuthenticationObservation",
 	// service/systemcheck: "SystemcheckReport" is a generic default name that
 	// reads like an internal type, not a wire response — rename to match the
@@ -814,6 +822,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersReportOutputRequest":              "ReportOutputRequest",
 	"ControllersCreateReportResponse":             "CreateReportResponse",
 	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
+	"ControllersSendSlackMessageRequest":          "SendSlackMessageRequest",
+	"ControllersSendSlackMessageResponse":         "SendSlackMessageResponse",
 	"ControllersFollowUpResponse":                 "FollowUpResponse",
 	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
 	"ControllersNeedsYouItemResponse":             "NeedsYouItem",
@@ -1213,6 +1223,7 @@ func operations() []operation {
 	ops = append(ops, notificationOperations()...)
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, followUpOperations()...)
+	ops = append(ops, slackSendOperations()...)
 	ops = append(ops, routineOperations()...)
 	ops = append(ops, sessionFolderOperations()...)
 	ops = append(ops, usageOperations()...)
@@ -1558,6 +1569,25 @@ func routineOperations() []operation {
 			{http.StatusConflict, envelope.APIError{}},
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}}
+}
+
+func slackSendOperations() []operation {
+	return []operation{{
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/slack-messages", id: "sendSlackMessage", tag: "sessions",
+		summary:    "Send a message in Slack as the orchestrator's bot, when its user asked for it (V2)",
+		pathParams: []any{controllers.SessionIDParam{}},
+		reqBody:    controllers.SendSlackMessageRequest{},
+		resps: []respUnit{
+			{http.StatusOK, controllers.SendSlackMessageResponse{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusForbidden, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusConflict, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+			{http.StatusServiceUnavailable, envelope.APIError{}},
 		},
 	}}
 }
@@ -2752,6 +2782,27 @@ func shellTerminalOperations() []operation {
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/cloud-bot-mentions", id: "listCloudBotMentions", tag: "conversations",
+			summary: "List messages to orchestrators in Cloud that still wait for an answer",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ListCloudBotMentionsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/cloud-bot-mentions", id: "recordCloudBotMention", tag: "conversations",
+			summary: "Record what became of a message sent to an orchestrator in Cloud",
+			reqBody: controllers.RecordCloudBotMentionRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
 		{
@@ -4180,6 +4231,12 @@ func agentOperations() []operation {
 			summary: "Start moving a session to another account through the durable controller handoff", pathParams: []any{controllers.AgentAccountSessionIDParam{}},
 			reqBody: controllers.SwitchSessionAgentAccountRequest{},
 			resps:   []respUnit{{http.StatusAccepted, controllers.StartSessionInterfaceTransitionResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/agents/accounts/sessions/{sessionId}/next", id: "setNextAgentAccount", tag: "agents",
+			summary: "Pick the account a session uses once it switches to another agent", pathParams: []any{controllers.AgentAccountSessionIDParam{}},
+			reqBody: controllers.SetNextAgentAccountRequest{},
+			resps:   []respUnit{{http.StatusOK, controllers.SessionAgentAccountsResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/agents/accounts/{accountId}/login", id: "signInAgentAccountAgain", tag: "agents",
