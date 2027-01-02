@@ -38,6 +38,14 @@ export function watchPersonInput(
     const ready = onAgent?.(method);
     return ready ? ready.then(send) : send();
   };
+  return withSendCommand(real, sendCommand);
+}
+
+/** `real` with another sendCommand. */
+export function withSendCommand(
+  real: AgentBrowserDebugger,
+  sendCommand: AgentBrowserDebugger["sendCommand"],
+): AgentBrowserDebugger {
   return new Proxy(real, {
     get: (target, key) => {
       if (key === "sendCommand") return sendCommand;

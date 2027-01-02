@@ -20,6 +20,7 @@ import type {
 import type { KeybindingOverrides } from "../../shared/shortcuts";
 import type { RemoteTabReport } from "../../shared/remote-tab";
 import type { ElementPicker } from "./element-picker";
+import type { AgentCursor } from "./agent-cursor";
 import type { AgentBrowserDebugger, BrowserAutomationRuntime } from "./engine-contract";
 import type { CredentialFiller } from "../browser-vault-fill";
 import type { BrowserProfileStore } from "../browser-profile-store";
@@ -496,8 +497,9 @@ export type BrowserEntry = {
   tabId: string;
   view: BrowserViewLike;
   picker?: ElementPicker;
-  // What the agent drives this tab through (watchPersonInput).
+  // What the agent drives this tab through (watchPersonInput, createAgentCursor).
   agentDebugger?: AgentBrowserDebugger;
+  agentCursor?: AgentCursor;
   // This tab's driver (tabDriver), picked on each call: a tab is bound to an
   // agent page after it is made.
   driver: () => TabDriver;
