@@ -52,14 +52,14 @@ Theme & viewport:
   --theme <dark|light>    Appearance mode (default: dark)
   --style <id>            Color palette id (default: rose-pine)
   --viewport <WxH>        Fixed viewport (default: 1440x900)
-  --dpr <n>               Device pixel ratio (default: 2 for PNG, 1 for GIF-only)
+  --dpr <n>               Device pixel ratio for PNG and GIF (default: 2)
   --browser <path>        Explicit Chromium/Chrome binary path
 
 Capture & steps:
   --out <path>            Output .png screenshot or .gif recording
   --screenshot <path>     Output .png screenshot
   --gif <path>            Output .gif recording (CDP screencast + ffmpeg)
-  --gif-width <px>        Max GIF output width (default: 1280)
+  --gif-width <px>        Max GIF output width (default: 2880)
   --fps <n>               Max GIF frames per second (default: 10)
   --duration <ms>         Idle recording time for GIFs without steps (default: 1200)
   --full-page             Capture full scrollable page for PNG screenshots
@@ -160,11 +160,11 @@ export function parseCliArgs(argv) {
 		theme: "dark",
 		style: "rose-pine",
 		viewport: { width: 1440, height: 900 },
-		dpr: null,
+		dpr: 2,
 		browser: null,
 		screenshot: null,
 		gif: null,
-		gifWidth: 1280,
+		gifWidth: 2880,
 		fps: 10,
 		duration: 1200,
 		fullPage: false,
@@ -305,9 +305,6 @@ export function parseCliArgs(argv) {
 		}
 	}
 
-	if (options.dpr === null) {
-		options.dpr = options.gif && !options.screenshot ? 1 : 2;
-	}
 	if (options.sample === "v2") {
 		if (options.daemon || options.url) {
 			throw new Error("--sample v2 cannot be combined with --daemon or --url; pass it when starting web:preview instead.");
@@ -337,8 +334,10 @@ function assertFfmpegAvailable() {
 	}
 }
 
-async function launchChromium(chromium, { headless, executablePath, viewport }) {
+async function launchChromium(chromium, { headless, executablePath, viewport, dpr }) {
 	const args = viewport ? [`--window-size=${viewport.width},${viewport.height}`] : [];
+	// The screencast ignores the page's deviceScaleFactor and records at the browser's own scale.
+	if (dpr) args.push(`--force-device-scale-factor=${dpr}`);
 	const attempts = [];
 	if (executablePath) {
 		attempts.push({ headless, executablePath, args });
@@ -465,7 +464,7 @@ async function runStep(page, step) {
 	}
 }
 
-function encodeGifFromFrames(frames, outputPath, { fps, gifWidth, viewportWidth, viewportHeight }) {
+function encodeGifFromFrames(frames, outputPath, { fps, gifWidth, frameWidth, frameHeight }) {
 	const workDir = mkdtempSync(path.join(tmpdir(), "ao-web-gif-"));
 	try {
 		const minStepMs = Math.round(1000 / fps);
@@ -480,8 +479,8 @@ function encodeGifFromFrames(frames, outputPath, { fps, gifWidth, viewportWidth,
 		if (last && sampled[sampled.length - 1] !== last) sampled.push(last);
 		if (sampled.length === 0) throw new Error("No frames captured for GIF.");
 
-		const targetWidth = Math.min(gifWidth, viewportWidth);
-		const targetHeight = Math.round((targetWidth * viewportHeight) / viewportWidth);
+		const targetWidth = Math.min(gifWidth, frameWidth);
+		const targetHeight = Math.round((targetWidth * frameHeight) / frameWidth);
 		const normalizeFilter = `scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=decrease,pad=${targetWidth}:${targetHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
 
 		const concatLines = ["ffconcat version 1.0"];
@@ -917,6 +916,7 @@ async function main() {
 					headless: !options.open,
 					executablePath: options.browser,
 					viewport: options.viewport,
+					dpr: options.gif ? options.dpr : undefined,
 				}).then((res) => {
 					browser = res;
 					trace("browser launched");
@@ -1002,6 +1002,8 @@ async function main() {
 		if (options.gif) {
 			const cdp = await context.newCDPSession(page);
 			const frames = [];
+			const frameWidth = Math.round(options.viewport.width * options.dpr);
+			const frameHeight = Math.round(options.viewport.height * options.dpr);
 			const captureStart = Date.now();
 			const recordFrame = (buffer) => {
 				frames.push({ timeMs: Date.now() - captureStart, buffer });
@@ -1012,12 +1014,12 @@ async function main() {
 				void cdp.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => undefined);
 			});
 
-			recordFrame(await page.screenshot({ type: "png", scale: "css" }));
+			recordFrame(await page.screenshot({ type: "png" }));
 			await cdp.send("Page.startScreencast", {
 				format: "png",
 				everyNthFrame: 1,
-				maxWidth: options.viewport.width,
-				maxHeight: options.viewport.height,
+				maxWidth: frameWidth,
+				maxHeight: frameHeight,
 			});
 
 			if (options.steps.length > 0) {
@@ -1031,15 +1033,15 @@ async function main() {
 
 			await page.waitForTimeout(250);
 			await cdp.send("Page.stopScreencast").catch(() => undefined);
-			recordFrame(await page.screenshot({ type: "png", scale: "css" }));
+			recordFrame(await page.screenshot({ type: "png" }));
 			sampleMemory();
 			trace(`encoding gif from ${frames.length} frames`);
 
 			encodeGifFromFrames(frames, options.gif, {
 				fps: options.fps,
 				gifWidth: options.gifWidth,
-				viewportWidth: options.viewport.width,
-				viewportHeight: options.viewport.height,
+				frameWidth,
+				frameHeight,
 			});
 			trace("gif encoded");
 		} else {

@@ -951,7 +951,9 @@ queue. The head check and provider enforcement still apply.
 PR actions are available through `ao pr merge` and
 `ao pr resolve-comments`. Review actions are available through `ao review ls`,
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
-`stop`), and `ao review submit`.
+`stop`), and `ao review submit`. `ao review ls --unsubmitted` adds the full last
+message of each Chat review that ended without submitting; it is not a review
+result.
 
 ## Configuration
 

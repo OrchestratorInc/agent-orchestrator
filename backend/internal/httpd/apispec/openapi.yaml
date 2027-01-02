@@ -21726,6 +21726,14 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Include what reviewers last wrote in Chat passes that ended without
+          a submit.
+        in: query
+        name: unsubmittedMessages
+        schema:
+          description: Include what reviewers last wrote in Chat passes that ended
+            without a submit.
+          type: boolean
       responses:
         "200":
           content:
@@ -36690,6 +36698,15 @@ components:
           items:
             $ref: '#/components/schemas/ReviewRun'
           type: array
+        unsubmittedMessages:
+          description: What reviewers last wrote in Chat passes that ended without
+            a submit. These are not review results. Present only when the request
+            asks for them.
+          items:
+            $ref: '#/components/schemas/UnsubmittedReviewMessage'
+          type:
+          - "null"
+          - array
       required:
       - reviewerHandleId
       - reviews
@@ -44641,6 +44658,29 @@ components:
       required:
       - token
       - deleted
+      type: object
+    UnsubmittedReviewMessage:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        harness:
+          type: string
+        message:
+          type: string
+        prUrl:
+          type: string
+        runId:
+          type: string
+        targetSha:
+          type: string
+      required:
+      - runId
+      - prUrl
+      - targetSha
+      - harness
+      - createdAt
+      - message
       type: object
     UpdateAccountHandoffRequest:
       properties:
