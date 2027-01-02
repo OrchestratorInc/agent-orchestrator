@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown } from "@codemirror/lang-markdown";
 import { indentUnit, syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Transaction } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { Bold, Heading1, Heading2, Heading3, Heading4, Heading5, Image, Italic, Link, List, ListChecks, ListOrdered, MoreHorizontal, Pilcrow, Quote, Strikethrough } from "@/components/app-icons";
 import { useCallback, useEffect, useRef } from "react";
@@ -27,11 +27,18 @@ const editorTheme = EditorView.theme({
 	".cm-selectionBackground, ::selection": { backgroundColor: "var(--color-interactive-active) !important" },
 }, { dark: false });
 
+const UTF8_BOM = "\uFEFF";
+
+function splitBom(value: string): { bom: string; body: string } {
+	return value.startsWith(UTF8_BOM) ? { bom: UTF8_BOM, body: value.slice(1) } : { bom: "", body: value };
+}
+
 export function MarkdownEditor({ value, onChange, filePath }: { value: string; onChange: (value: string) => void; filePath: string }) {
 	const { t } = useTranslation();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const viewRef = useRef<EditorView | null>(null);
 	const onChangeRef = useRef(onChange);
+	const bomRef = useRef(splitBom(value).bom);
 	const userEditedRef = useRef(false);
 	const applyingExternalValueRef = useRef(false);
 	onChangeRef.current = onChange;
@@ -39,9 +46,11 @@ export function MarkdownEditor({ value, onChange, filePath }: { value: string; o
 	useEffect(() => {
 		if (!containerRef.current) return;
 		userEditedRef.current = false;
-		const lineSeparator = value.includes("\r\n") ? "\r\n" : "\n";
+		const { bom, body } = splitBom(value);
+		bomRef.current = bom;
+		const lineSeparator = body.includes("\r\n") ? "\r\n" : "\n";
 		const state = EditorState.create({
-			doc: value,
+			doc: body,
 			extensions: [
 				EditorState.lineSeparator.of(lineSeparator),
 				lineNumbers(),
@@ -57,7 +66,8 @@ export function MarkdownEditor({ value, onChange, filePath }: { value: string; o
 				EditorView.updateListener.of((update) => {
 					if (!update.docChanged || applyingExternalValueRef.current) return;
 					userEditedRef.current = true;
-					onChangeRef.current(update.state.sliceDoc());
+					const doc = update.state.sliceDoc();
+					onChangeRef.current(doc.length > 0 ? `${bomRef.current}${doc}` : "");
 				}),
 			],
 		});
@@ -75,9 +85,16 @@ export function MarkdownEditor({ value, onChange, filePath }: { value: string; o
 
 	useEffect(() => {
 		const view = viewRef.current;
-		if (!view || userEditedRef.current || view.state.sliceDoc() === value) return;
+		if (!view || userEditedRef.current) return;
+		const { bom, body } = splitBom(value);
+		if (bomRef.current === bom && view.state.sliceDoc() === body) return;
+		bomRef.current = bom;
+		if (view.state.sliceDoc() === body) return;
 		applyingExternalValueRef.current = true;
-		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+		view.dispatch({
+			changes: { from: 0, to: view.state.doc.length, insert: body },
+			annotations: Transaction.addToHistory.of(false),
+		});
 		applyingExternalValueRef.current = false;
 	}, [value]);
 
