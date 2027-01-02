@@ -369,6 +369,39 @@ func TestSearchWorkspaceFilesReturnsPaginatedPathMatches(t *testing.T) {
 	}
 }
 
+func TestSearchWorkspaceFilesPreservesCanonicallyEquivalentPaths(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	const decomposed = "docs/cafe\u0301.md"
+	const composed = "docs/caf\u00e9.md"
+	writeWorkspaceFile(t, repo, decomposed, "decomposed\n")
+	if _, err := os.Stat(filepath.Join(repo, composed)); err == nil {
+		t.Skip("filesystem does not distinguish canonically equivalent names")
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, repo, composed, "composed\n")
+	svc := workspaceReviewService(t, repo)
+
+	for _, query := range []string{"CAFE\u0301", "CAF\u00c9"} {
+		result, err := svc.SearchWorkspaceFiles(context.Background(), "ao-1", query, "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Query != query || len(result.Results) != 2 || result.Results[0].Path != decomposed || result.Results[1].Path != composed {
+			t.Errorf("search %q = %#v, want both original paths", query, result)
+		}
+	}
+}
+
+func TestWorkspaceSearchKeyKeepsTheDotOfCapitalI(t *testing.T) {
+	want := workspaceSearchKey("i\u0307stanbul.txt")
+	for _, name := range []string{"I\u0307stanbul.txt", "\u0130stanbul.txt"} {
+		if got := workspaceSearchKey(name); got != want {
+			t.Errorf("workspaceSearchKey(%+q) = %+q, want %+q", name, got, want)
+		}
+	}
+}
+
 func TestSearchWorkspaceFilesIgnoresLeadingDotSlash(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	writeWorkspaceFile(t, repo, "src/app.ts", "a\n")

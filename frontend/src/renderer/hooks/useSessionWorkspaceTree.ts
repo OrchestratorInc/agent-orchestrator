@@ -58,6 +58,7 @@ export function sessionWorkspaceTreeQueryOptions(
 export type TreeNode = {
 	name: string;
 	path: string;
+	previousPath?: string;
 	type: "file" | "dir";
 	status?: WorkspaceTreeEntry["status"];
 	hasChanges?: boolean;
@@ -75,7 +76,7 @@ export function buildChangedOnlyTree(files: WorkspaceFileSummary[]): TreeNode[] 
 }
 
 /** Builds a compact nested tree from a flat, already-filtered file result set. */
-export function buildWorkspaceFileTree(files: Array<Pick<WorkspaceFileSummary, "path" | "status" | "binary">>): TreeNode[] {
+export function buildWorkspaceFileTree(files: Array<Pick<WorkspaceFileSummary, "path" | "previousPath" | "status" | "binary">>): TreeNode[] {
 	const root: TreeNode[] = [];
 	const dirs = new Map<string, TreeNode>();
 
@@ -97,7 +98,7 @@ export function buildWorkspaceFileTree(files: Array<Pick<WorkspaceFileSummary, "
 		const segments = file.path.split("/");
 		const name = segments[segments.length - 1];
 		const parentPath = segments.slice(0, -1).join("/");
-		const fileNode: TreeNode = { name, path: file.path, type: "file", status: file.status, binary: file.binary };
+		const fileNode: TreeNode = { name, path: file.path, previousPath: file.previousPath, type: "file", status: file.status, binary: file.binary };
 		if (parentPath) ensureDir(parentPath).children!.push(fileNode);
 		else root.push(fileNode);
 	}

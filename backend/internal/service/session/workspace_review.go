@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -631,6 +633,13 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 	return result.Data, result.Size, result.Exists, result.Truncated, nil
 }
 
+// workspaceSearchKey decomposes before lowercasing, because strings.ToLower
+// drops the dot of a composed İ, then recomposes. The key is only used for
+// comparison, never as a path.
+func workspaceSearchKey(value string) string {
+	return norm.NFC.String(strings.ToLower(norm.NFD.String(value)))
+}
+
 type gitEntry struct{ kind, object, size string }
 
 func readGitEntry(ctx context.Context, root, spec string) (gitEntry, bool, error) {
@@ -733,8 +742,11 @@ func (s *Service) SearchWorkspaceFiles(ctx context.Context, id domain.SessionID,
 	if err != nil {
 		return WorkspaceFileSearch{}, err
 	}
-	needle := strings.ToLower(query)
-	var paths []string
+	needle := workspaceSearchKey(query)
+	matchesPath := func(path string) bool {
+		return strings.Contains(workspaceSearchKey(path), needle)
+	}
+	var matches []string
 	var truncated bool
 	var scratchFiles map[string]WorkspaceFileSummary
 	if scratch {
@@ -744,20 +756,14 @@ func (s *Service) SearchWorkspaceFiles(ctx context.Context, id domain.SessionID,
 		}
 		scratchFiles = make(map[string]WorkspaceFileSummary, len(files))
 		for _, file := range finalizeWorkspaceFiles(WorkspaceFiles{Files: files}).Files {
-			scratchFiles[file.Path] = file
-			paths = append(paths, file.Path)
+			if matchesPath(file.Path) {
+				scratchFiles[file.Path] = file
+				matches = append(matches, file.Path)
+			}
 		}
 		truncated = scratchTruncated
-	} else if paths, truncated, err = s.workspaceSourcePaths(ctx, id, sources, math.MaxInt, true, func(path string) bool {
-		return strings.Contains(strings.ToLower(path), needle)
-	}); err != nil {
+	} else if matches, truncated, err = s.workspaceSourcePaths(ctx, id, sources, math.MaxInt, true, matchesPath); err != nil {
 		return WorkspaceFileSearch{}, err
-	}
-	matches := make([]string, 0)
-	for _, path := range paths {
-		if strings.Contains(strings.ToLower(path), needle) {
-			matches = append(matches, path)
-		}
 	}
 	if offset > len(matches) {
 		offset = len(matches)

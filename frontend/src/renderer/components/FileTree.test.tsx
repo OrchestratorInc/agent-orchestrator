@@ -217,6 +217,18 @@ describe("FileTree", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
+	it("keeps a renamed file in the changed tree when the filter names its old path", async () => {
+		const data = buildWorkspaceFileTree([
+			{ path: "report.md", previousPath: "cafe\u0301.md", status: "renamed", binary: false },
+			{ path: "notes.md", status: "modified", binary: false },
+		]);
+		renderWithQuery(<FileTree changedOnly changedOnlyData={data} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText={"caf\u00e9"} />);
+
+		const tree = await screen.findByTestId("changed-file-tree");
+		await waitFor(() => expect(tree.shadowRoot?.querySelector('[data-item-path="report.md"]')).not.toBeNull());
+		expect(tree.shadowRoot?.querySelector('[data-item-path="notes.md"]')).toBeNull();
+	});
+
 	it("lists a sibling repository's files in a folder of its own, beside the main repository's", () => {
 		const tree = buildWorkspaceFileTree(["src/b.ts", "../lib/src/a.ts", "../lib/readme.md"].map((path) => ({ path, status: "modified", binary: false })));
 		expect(tree.map(({ name, path }) => [name, path])).toEqual([["../lib", "../lib"], ["src", "src"]]);
