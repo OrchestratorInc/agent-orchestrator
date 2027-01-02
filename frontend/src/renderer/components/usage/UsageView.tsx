@@ -6,12 +6,15 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { useNow } from "../../hooks/useNow";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
 import { cloudDailyUsageQueryKey, useCloudPlanUsageAvailable } from "../../hooks/useCloudDailyUsage";
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
 import { useUsageReport } from "../../hooks/useUsageReport";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { labelForHost } from "../../lib/host-clients";
+import { LOCAL_HOST, type HostId } from "../../lib/hosts";
 import { formatRange } from "../../lib/usage-format";
 import type { UsageUnit } from "../../lib/usage-report";
 import { cn } from "../../lib/utils";
@@ -42,7 +45,7 @@ import { UsageSpend } from "./UsageSpend";
 /** Limits and Spend in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
 export type UsageTab = "limits" | "spend" | "aoCloud";
 const LOCAL_VIEWS: UsageTab[] = ["limits", "spend"];
-/** Where the sessions ran: this computer (the daemon's report) or AO Cloud. */
+/** Where the sessions ran: this computer or a connected one (the daemon's report), or AO Cloud. */
 export type UsageScope = "local" | "cloud";
 const SCOPES: UsageScope[] = ["local", "cloud"];
 const ALL_PROJECTS = "all";
@@ -54,10 +57,11 @@ const PERIODS = [
 ] as const;
 const DEFAULT_DAYS = 7;
 
-export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
+export function UsageView({ initialHostId = LOCAL_HOST, initialScope, initialView = "limits" }: { initialHostId?: HostId; initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
 	const [tab, setTab] = useState<UsageTab>(initialView);
 	const [selectedScope, setScope] = useState<UsageScope>(initialScope ?? (initialView === "aoCloud" ? "cloud" : "local"));
+	const [selectedHostId, setSelectedHostId] = useState<HostId>(initialHostId);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
 	const [days, setDays] = useState(DEFAULT_DAYS);
@@ -85,10 +89,21 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudPlan = isCloud && view === "aoCloud";
 	const cloudUsage = useCloudTokenUsage(days, offset, cloudSpend, now);
 
-	const workspaces = useWorkspaceQuery({ includeCloud: false }).data;
+	const connectedHosts = useConnectedHosts();
+	const hostId = selectedHostId === LOCAL_HOST ? undefined : selectedHostId;
+	const hostOffline = !isCloud && hostId !== undefined && !connectedHosts.includes(hostId);
+	const hostLabel = hostId ? labelForHost(hostId) ?? t("remote.hostLabel", { hostId }) : undefined;
+	const computers = [
+		{ value: LOCAL_HOST, label: t("settings.harness.thisComputer") },
+		...connectedHosts.map((id) => ({ value: id, label: labelForHost(id) ?? id, group: t("remote.hosts") })),
+		...(hostOffline ? [{ value: hostId, label: hostLabel ?? hostId, group: t("remote.hosts") }] : []),
+	];
+
+	const localWorkspaces = useWorkspaceQuery({ includeCloud: false }).data;
+	const remoteWorkspaces = useRemoteWorkspaces({ enabled: !isCloud && hostId !== undefined }).data;
 	const projects = useMemo(
-		() => (workspaces ?? []).filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND),
-		[workspaces],
+		() => (hostId ? remoteWorkspaces : localWorkspaces ?? []).filter((workspace) => (workspace.hostId || undefined) === hostId && workspace.kind !== CLOUD_PROJECT_KIND),
+		[hostId, localWorkspaces, remoteWorkspaces],
 	);
 	const projectNames = useMemo(
 		() => new Map(projects.map((project) => [project.id, project.id === STANDALONE_WORKSPACE_ID ? t("standalone.workspaceName") : project.name])),
@@ -96,9 +111,9 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	);
 	const filterProjects = useMemo(() => projects.filter((project) => project.id !== STANDALONE_WORKSPACE_ID), [projects]);
 	const localSpend = !isCloud && view === "spend";
-	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter, localSpend);
-	const accounts = useAgentAccounts(!isCloud && view === "limits");
-	const accountActions = useAgentAccountActions();
+	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter, localSpend && !hostOffline, hostId);
+	const accounts = useAgentAccounts(!isCloud && view === "limits" && !hostOffline, hostId);
+	const accountActions = useAgentAccountActions(hostId);
 	const isLimits = !isCloud && view === "limits";
 	const showPeriod = view === "spend";
 	const periodChosen = days !== DEFAULT_DAYS || offset !== 0;
@@ -178,7 +193,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 							))}
 						</div>
 						<div className="ms-auto flex shrink-0 items-center gap-0.5">
-							{!isCloud && view === "spend" && filterProjects.length > 0 ? (
+							{!isCloud && !hostOffline && view === "spend" && filterProjects.length > 0 ? (
 								<DropdownMenu>
 									<Tooltip>
 										<TooltipTrigger asChild>
@@ -228,12 +243,26 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 							) : null}
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} loading={refreshing} onClick={() => void refresh()}>
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} loading={refreshing} disabled={hostOffline} onClick={() => void refresh()}>
 										<RefreshCw aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</TooltipTrigger>
 								<TooltipContent side="bottom">{t("usage.refresh")}</TooltipContent>
 							</Tooltip>
+							{!isCloud && computers.length > 1 ? (
+								<SettingsOptionMenu
+									aria-label={t("usage.computer")}
+									value={selectedHostId}
+									options={computers}
+									onChange={(value) => {
+										setSelectedHostId(value);
+										setProjectFilter(ALL_PROJECTS);
+									}}
+									menuAlign="end"
+									triggerClassName="h-(--size-control-md)! max-w-60"
+									renderTrigger={(selected) => <span className="min-w-0 truncate text-xs">{selected?.label}</span>}
+								/>
+							) : null}
 							{cloudAvailable ? (
 								<div role="group" aria-label={t("usage.scope")} className="ms-1.5 flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5">
 									{SCOPES.map((value) => (
@@ -278,24 +307,26 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 										loading
 									)}
 								</>
+							) : hostOffline ? (
+								<p role="alert" className="py-16 text-center text-sm text-destructive">{t("remote.hostOffline")}</p>
 							) : isLimits ? (
 								accounts.data ? (
 									<>
 										{staleError(accounts.error)}
-										<UsageLimits accounts={accounts.data} illustration={!accounts.error} now={now} />
+										<UsageLimits accounts={accounts.data} illustration={!accounts.error} now={now} hostId={hostId} hostLabel={hostLabel} />
 									</>
 								) : accounts.isLoading ? (
 									loading
 								) : accounts.error ? (
 									failed(accounts.error)
 								) : (
-									<UsageLimits accounts={[]} now={now} />
+									<UsageLimits accounts={[]} now={now} hostId={hostId} />
 								)
 							) : report.data && report.data.rows.length > 0 ? (
 								<>
 									{staleError(report.error)}
 									<div className={cn("transition-opacity", report.isPlaceholderData && "opacity-60")}>
-										<UsageSpend report={report.data} unit={unit} onUnitChange={setUnit} projectNames={projectNames} />
+										<UsageSpend report={report.data} unit={unit} onUnitChange={setUnit} projectNames={projectNames} hostId={hostId} />
 									</div>
 								</>
 							) : report.isLoading ? (

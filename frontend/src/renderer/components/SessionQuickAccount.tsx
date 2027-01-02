@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronsUpDown, LoaderCircle } from "@/components/app-icons";
 import { agentAccountProviderFor, useAgentAccounts } from "../hooks/useAgentAccounts";
 import { useCloudAgentAccountLimits } from "../hooks/useCloudAgentAccounts";
-import { LOCAL_HOST } from "../lib/hosts";
+import { cloudHostOrg, LOCAL_HOST } from "../lib/hosts";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { AccountBadge } from "./AccountBadge";
@@ -151,10 +151,10 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 					>
 						{t("settings.codexAccounts.add")}
 					</DropdownMenuItem>
-					{remoteHost ? null : (
+					{cloudHostOrg(sessionHostId) ? null : (
 						<DropdownMenuItem
 							data-testid="quick-details-view-usage"
-							onSelect={() => void navigate({ to: "/usage", search: { scope: session.cloud ? "cloud" : "local", view: "limits" } })}
+							onSelect={() => void navigate({ to: "/usage", search: { ...(remoteHost ? { host: sessionHostId } : {}), scope: session.cloud ? "cloud" : "local", view: "limits" } })}
 						>
 							{t("quickDetails.viewUsage")}
 						</DropdownMenuItem>

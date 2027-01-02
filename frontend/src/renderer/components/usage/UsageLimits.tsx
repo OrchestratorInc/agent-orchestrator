@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
+import type { HostId } from "../../lib/hosts";
 import { formatCountdown, groupAccounts, limitWindowPace, usedPercent, type LimitPace } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
@@ -18,7 +19,7 @@ export function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
 }
 
-export function UsageLimits({ accounts, now, illustration = true }: { accounts: readonly AgentAccount[]; now: Date; illustration?: boolean }) {
+export function UsageLimits({ accounts, now, illustration = true, hostId, hostLabel }: { accounts: readonly AgentAccount[]; now: Date; illustration?: boolean; hostId?: HostId; hostLabel?: string }) {
 	const { t } = useTranslation();
 	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
@@ -30,7 +31,7 @@ export function UsageLimits({ accounts, now, illustration = true }: { accounts: 
 				scene={illustration ? "usage" : undefined}
 				title={t("usage.limits.empty")}
 				description={t("usage.limits.emptyBody")}
-				actions={<Button variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>}
+				actions={<Button variant="primary" size="sm" onClick={() => openGlobalSettings("harness", hostId ? { hostId } : undefined)}>{t("usage.limits.openSettings")}</Button>}
 			/>
 		);
 	}
@@ -40,7 +41,7 @@ export function UsageLimits({ accounts, now, illustration = true }: { accounts: 
 			{providers.map((entry) => (
 				<LimitProviderSection key={entry.provider} id={`usage-limits-${entry.provider}`} heading="h2" agent={agentAccountProviderHarness[entry.provider]} name={agentAccountProviderNames[entry.provider]} count={entry.accounts.length} checkedAt={entry.checkedAt} now={now}>
 					{entry.accounts.map((account, index) => (
-						<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={agentAccountProviderHarness[entry.provider]} first={index === 0} now={now} />
+						<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={agentAccountProviderHarness[entry.provider]} first={index === 0} now={now} hostLabel={hostLabel} />
 					))}
 				</LimitProviderSection>
 			))}
@@ -76,13 +77,13 @@ export function LimitProviderSection({ id, heading: Heading, agent, name, count,
 	);
 }
 
-function AccountLimitRows({ account, peers, harness, first, now }: { account: AgentAccount; peers: readonly AgentAccount[]; harness: string; first: boolean; now: Date }) {
+function AccountLimitRows({ account, peers, harness, first, now, hostLabel }: { account: AgentAccount; peers: readonly AgentAccount[]; harness: string; first: boolean; now: Date; hostLabel?: string }) {
 	const { t, i18n } = useTranslation();
 	const windows = account.limits?.windows ?? [];
 	const plan = formatPlanName(account.plan);
 	const resetCredits = account.limits?.resetCredits ?? 0;
 	const meta = [
-		account.device ? t("usage.limits.thisComputer") : null,
+		account.device ? hostLabel ? t("usage.limits.hostLogin", { computer: hostLabel }) : t("usage.limits.thisComputer") : null,
 		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
 		account.default ? t("settings.agentAccounts.default") : null,
 		resetCredits > 0 ? t("usage.limits.resetCredits", { value: resetCredits }) : null,
