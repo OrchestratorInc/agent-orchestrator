@@ -14,6 +14,7 @@ var spawnFailureCauses = map[string]struct{}{
 	// Agent and Chat controller starts.
 	"not_logged_in": {}, "binary_missing": {}, "agent_error": {}, "host_failed": {},
 	"exited": {}, "no_response": {}, "incompatible": {}, "invalid_settings": {},
+	"option_unavailable": {},
 }
 
 // IsSpawnFailureCause reports whether value is a spawn failure cause.

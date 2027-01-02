@@ -2196,12 +2196,19 @@ func TestGlobalModelDiscoveryUsesAODirectoryWithoutProject(t *testing.T) {
 	discoveryDir := filepath.Join(t.TempDir(), "model-discovery")
 	svc := NewWithDeps(Deps{ModelDiscoveryDir: discoveryDir})
 
-	request, err := svc.modelDiscoveryRequest(context.Background(), "deepseek-harness", "", "/usr/local/bin/dsh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if request.WorkingDir != discoveryDir {
-		t.Fatalf("working directory = %q, want %q", request.WorkingDir, discoveryDir)
+	// Agents run a folder's MCP servers and hooks, so a listing opened from a
+	// project must not start there.
+	for _, tc := range []struct{ agent, projectID string }{
+		{"deepseek-harness", ""},
+		{"copilot", "proj-1"},
+	} {
+		request, err := svc.modelDiscoveryRequest(context.Background(), tc.agent, tc.projectID, "/usr/local/bin/agent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if request.WorkingDir != discoveryDir {
+			t.Fatalf("%s working directory = %q, want %q", tc.agent, request.WorkingDir, discoveryDir)
+		}
 	}
 	info, err := os.Stat(discoveryDir)
 	if err != nil {
@@ -2641,6 +2648,51 @@ func TestModelsUsesGlobalCacheWhenDiscoveryFails(t *testing.T) {
 	stored, exists, err := cache.GetAgentModelCatalog(context.Background(), "cursor", "")
 	if err != nil || !exists || stored.RefreshState != "error" {
 		t.Fatalf("global fallback = (%#v, %v, %v), want durable retryable stale cache", stored, exists, err)
+	}
+}
+
+func TestCopilotSessionWithoutModelChoiceReplacesTheCachedList(t *testing.T) {
+	allowAll := ports.ChatConfigOption{ID: "allow_all", Category: "permissions", Type: ports.ChatConfigOptionSelect}
+	model := ports.ChatConfigOption{
+		ID: "model", Category: "model", Type: ports.ChatConfigOptionSelect,
+		Choices: []ports.ChatConfigOptionChoice{{Value: "claude-sonnet-5.5"}},
+	}
+	for _, tc := range []struct {
+		name       string
+		options    []ports.ChatConfigOption
+		err        error
+		wantModels int
+		wantStale  bool
+	}{
+		{name: "no model choice", options: []ports.ChatConfigOption{allowAll}},
+		{name: "failed probe", err: errors.New("agent exited"), wantModels: 1, wantStale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("COPILOT_HOME", t.TempDir())
+			t.Setenv("GH_CONFIG_DIR", t.TempDir())
+			options, probeErr := []ports.ChatConfigOption{allowAll, model}, error(nil)
+			svc := newService([]agentregistry.HarnessAgent{harnessAgent("copilot", "GitHub Copilot", nil)}, &fakeModelCache{},
+				modelcatalog.Discoverer{ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
+					"copilot": func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+						return options, probeErr
+					},
+				}})
+			first, err := svc.Models(context.Background(), "copilot", "", true)
+			if err != nil || len(first.Models) != 1 {
+				t.Fatalf("first listing = %#v, err = %v; want one model", first, err)
+			}
+
+			options, probeErr = tc.options, tc.err
+			for _, refresh := range []bool{true, false} {
+				got, err := svc.Models(context.Background(), "copilot", "", refresh)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got.Models) != tc.wantModels || got.Stale != tc.wantStale {
+					t.Fatalf("refresh=%v: models = %#v, stale = %v; want %d models, stale %v", refresh, got.Models, got.Stale, tc.wantModels, tc.wantStale)
+				}
+			}
+		})
 	}
 }
 

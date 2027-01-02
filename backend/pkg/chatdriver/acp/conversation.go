@@ -1380,6 +1380,10 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 		// An agent that acknowledges an option it never offered may simply drop
 		// it, which would leave the user believing a choice took effect.
 		offered, known := c.configOptionOffers(option.ID, option.Value)
+		if option.ID == "model" && !offered {
+			return errors.Errorf("%w: the agent does not offer model %q in this session; choose another model or the agent's default",
+				ports.ErrChatConfigOptionInvalid, option.Value)
+		}
 		if !known {
 			return errors.Errorf("%w: ACP session does not advertise option %q",
 				ports.ErrChatConfigOptionInvalid, option.ID)

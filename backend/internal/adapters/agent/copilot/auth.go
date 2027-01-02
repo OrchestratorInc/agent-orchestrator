@@ -167,7 +167,7 @@ func copilotGHAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 			}
 		}
 		evidence := domain.CommandSource("gh", "auth", "token").WithMethod(domain.AgentAccountMethodAccount)
-		evidence.Name = gitHubCLIUser(ctx)
+		evidence.Name = GitHubCLIUser(ctx)
 		ports.RecordAuthEvidence(ctx, evidence)
 		return ports.AgentAuthStatusAuthorized, true, nil
 	}
@@ -176,10 +176,10 @@ func copilotGHAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	return ports.AgentAuthStatusUnknown, false, nil
 }
 
-// gitHubCLIUser returns the github.com login the GitHub CLI is signed in as,
+// GitHubCLIUser returns the github.com login the GitHub CLI is signed in as,
 // read from its hosts.yml (GH_CONFIG_DIR, then XDG_CONFIG_HOME, then
 // ~/.config/gh). Tokens in the file are never read.
-func gitHubCLIUser(ctx context.Context) string {
+func GitHubCLIUser(ctx context.Context) string {
 	if ctx.Err() != nil {
 		return ""
 	}
