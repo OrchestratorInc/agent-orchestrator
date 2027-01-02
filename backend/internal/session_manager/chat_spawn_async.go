@@ -17,6 +17,7 @@ type asyncChatSpawn struct {
 	cfg               ports.SpawnConfig
 	project           domain.ProjectRecord
 	projectKind       domain.ProjectKind
+	setupSteps        []string
 	record            domain.SessionRecord
 	branch            string
 	prompt            string
@@ -110,7 +111,8 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	}
 	in.record = rec
 	// Each Setup step has its own limit; the start budget leaves room for all of them.
-	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, m.setupSteps(ctx, in.project)))
+	in.setupSteps = m.setupSteps(ctx, in.project)
+	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, in.setupSteps))
 	// The outcome event reads this start's steps from the request's trace.
 	bg = carrySpawnTrace(ctx, bg)
 	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
@@ -494,7 +496,7 @@ func provisionPlan(in asyncChatSpawn, reusePublishedWorkspace bool) []domain.Ses
 			plan = append(plan, domain.SessionProvisionStepFetch)
 		}
 		plan = append(plan, domain.SessionProvisionStepWorktree)
-		if slices.ContainsFunc(in.project.Config.PostCreate, func(command string) bool {
+		if slices.ContainsFunc(in.setupSteps, func(command string) bool {
 			return strings.TrimSpace(command) != ""
 		}) {
 			plan = append(plan, domain.SessionProvisionStepSetup)

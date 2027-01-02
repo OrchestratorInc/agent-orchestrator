@@ -978,8 +978,6 @@ export interface ChatWorkspaceProps {
 	welcomeLead?: ReactNode;
 	/** Off where the empty chat should offer no sample prompts, such as a bot's first page. */
 	welcomePrompts?: boolean;
-	/** The project has a setup script, so the start-up checklist lists that step. */
-	showSetupStep?: boolean;
 	/** Keep files the workspace cannot take yet in the composer, sent with the message. */
 	holdAttachments?: boolean;
 	onHeldAttachmentsChange?: ComponentProps<typeof ChatComposer>["onHeldAttachmentsChange"];
@@ -1311,7 +1309,6 @@ function ChatWorkspaceContent({
 	welcomeHeading,
 	welcomeLead,
 	welcomePrompts = true,
-	showSetupStep = true,
 	holdAttachments,
 	onHeldAttachmentsChange,
 	attachmentsRefusal,
@@ -1427,14 +1424,7 @@ function ChatWorkspaceContent({
 			: undefined;
 	// While a session starts, its opening brief reads as sent: the setup checklist
 	// under it explains why nothing has answered yet. Later messages still queue.
-	const plannedSteps = session?.provisionSteps ?? startingSteps;
-	// Named tasks keep a setup checkpoint even when the project has no setup script;
-	// the checklist names that step only when there is a script to run, or it failed
-	// (the step still running when the start failed).
-	const provisionSteps = useMemo(
-		() => plannedSteps?.filter((step) => step.id !== "setup" || showSetupStep || (startupState === "failed" && step.status === "running")),
-		[plannedSteps, showSetupStep, startupState],
-	);
+	const provisionSteps = session?.provisionSteps ?? startingSteps;
 	// Ready can arrive before the first turn does. Keep its setup slot through
 	// that gap; selecting the first turn also never promotes a queued follow-up.
 	const hasStartup = Boolean(

@@ -1404,6 +1404,37 @@ func TestSpawnAsyncChat_PublishesStartChecklist(t *testing.T) {
 	}
 }
 
+func TestSpawnAsyncChat_RepoSetupFailureKeepsAgentPending(t *testing.T) {
+	m, st, _ := newChatManager(t, &recordingLauncher{})
+	m.browserCapabilities = browsersvc.NewAuthority()
+	deferred := deferredBackground(m)
+	project := st.projects[string(chatTestProject)]
+	project.Kind = domain.ProjectKindWorkspace
+	st.projects[project.ID] = project
+	st.workspaceRepo[project.ID] = []domain.WorkspaceRepoRecord{{
+		Name: "api", RelativePath: "api", Setup: domain.WorkspaceRepoSetup{PostCreate: []string{"exit 3"}},
+	}}
+	ws := m.workspace.(*fakeWorkspace)
+	ws.path = t.TempDir()
+	if err := os.Mkdir(filepath.Join(ws.path, "api"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, _, _, err := m.Spawn(t.Context(), asyncChatSpawnConfig("do the thing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[0]()
+
+	stored := st.sessions[rec.ID]
+	if stored.ProvisionState != domain.SessionProvisionFailed || runningProvisionStep(stored.ProvisionSteps) != domain.SessionProvisionStepSetup {
+		t.Fatalf("want failure at Setup, got %s: %+v", stored.ProvisionState, stored.ProvisionSteps)
+	}
+	if agent := stored.ProvisionSteps[len(stored.ProvisionSteps)-1]; agent.ID != domain.SessionProvisionStepAgent || agent.Status != domain.SessionProvisionStepPending {
+		t.Fatalf("agent step = %+v, want pending", agent)
+	}
+}
+
 // A failed start leaves the stage it stopped in running; the session's failed
 // state is what marks that stage as the one that failed.
 func TestSpawnAsyncChat_FailedStartLeavesItsStageRunning(t *testing.T) {
