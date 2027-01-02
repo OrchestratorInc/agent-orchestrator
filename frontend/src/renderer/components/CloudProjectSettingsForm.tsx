@@ -1,4 +1,4 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProjectSettingsRow, ProjectSettingsSection as SettingsGroup, ProjectSettingsValueRow } from "@aoagents/product-ui";
 import { TriangleAlert } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +17,7 @@ import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope, offeredCloudAgentProviders } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, ORCHESTRATOR_ON_CODER_FEATURE, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, ORCHESTRATOR_ON_CODER_FEATURE, PULL_REQUEST_APPROVAL_FEATURE, canManageBilling, cloudMeQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
 import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName, MAX_PROJECT_RULES_BYTES, utf8Bytes } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
@@ -166,6 +166,8 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		]}
 		workspaceRepos={workspace ? projectRepositoryUrls(project).map((url) => ({ name: repoDirName(url), relativePath: repoDirName(url), repo: url })) : undefined}
 		generalExtra={extra} orchestratorExtra={extra}
+		pullRequestExtra={hasRepository && offering.features.includes(PULL_REQUEST_APPROVAL_FEATURE)
+			? <PullRequestApprovalSwitch project={project} locked={offering.role !== "owner" && offering.role !== "admin"} /> : undefined}
 		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} look={project.identity?.color}
 			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
 		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={project.id} target={{ cloudOrgId: project.orgId }} identity={project.identity}
@@ -190,6 +192,59 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		// The control plane takes only issues from the repository's owners, members and collaborators, and labelled ones agents opened.
 		intakeDescription={t("settings.cloudProject.intakeDescription")} renderAgent={(props) => <CloudAgentPicker {...props} />}
 		save={save} onSaveState={onSaveState} />;
+}
+
+const APPROVAL_READ_TIMEOUT_MS = 15_000;
+
+// Cached apart from the project, which a late answer to another save can put back to an older one.
+function PullRequestApprovalSwitch({ project, locked }: { project: CloudCpProject; locked: boolean }) {
+	const { t } = useTranslation();
+	const { client, baseUrl } = useCloudCp();
+	const queryClient = useQueryClient();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const approvals = {
+		queryKey: ["cloud-project-approvals", baseUrl, project.orgId, project.id],
+		// Takes no signal: leaving the page would end the read below with the placeholder as its answer.
+		queryFn: async () => {
+			const response = await client.getProject(project.orgId, project.id, { signal: AbortSignal.timeout(APPROVAL_READ_TIMEOUT_MS) });
+			return response.project.config?.allowPullRequestApprovalAndMerge ?? false;
+		},
+		staleTime: 0,
+		gcTime: Infinity,
+		retry: false,
+	};
+	const allowed = useQuery({ ...approvals, initialData: project.config?.allowPullRequestApprovalAndMerge ?? false });
+	const mutationKey = ["cloud-project-approvals-save", baseUrl, project.orgId, project.id];
+	const saving = useMutationState({ filters: { mutationKey, status: "pending" }, select: (mutation) => mutation.state.variables === true });
+	const save = useMutation({
+		mutationKey,
+		mutationFn: (allowPullRequestApprovalAndMerge: boolean) => client.updateProjectSettings(project.orgId, project.id, { config: { allowPullRequestApprovalAndMerge } }),
+		onSuccess: async (response) => {
+			await queryClient.cancelQueries({ queryKey: approvals.queryKey });
+			const allowPullRequestApprovalAndMerge = response.project.config?.allowPullRequestApprovalAndMerge ?? false;
+			queryClient.setQueryData(approvals.queryKey, allowPullRequestApprovalAndMerge);
+			queryClient.setQueryData<CloudCpProject>(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), (current) =>
+				current && { ...current, config: { ...current.config, allowPullRequestApprovalAndMerge } });
+		},
+		onError: async (error, wanted) => {
+			const forbidden = error instanceof CloudCpError && error.status === 403 && error.code === "forbidden";
+			const refused = error instanceof CloudCpError && error.status >= 400 && error.status < 500;
+			if (forbidden) void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
+			await queryClient.cancelQueries({ queryKey: approvals.queryKey });
+			if (!refused) queryClient.setQueryData(approvals.queryKey, true);
+			void queryClient.fetchQuery(approvals).catch(() => undefined).then((current) => {
+				if (current === wanted) return;
+				showGlobalToast(t(forbidden ? "settings.cloudProject.pullRequestApprovalForbidden" : current !== undefined || refused ? "settings.project.saveFailed" : "settings.cloudProject.pullRequestApprovalUnconfirmed"),
+					!forbidden && error instanceof Error ? error.message : undefined, "error");
+			});
+		},
+	});
+	const label = t("settings.project.pullRequestApproval");
+	return <SettingsRow label={label} description={t("settings.project.pullRequestApprovalDescription")}>
+		<Switch id="project-pull-request-approval" aria-label={label} disabled={locked || saving.length > 0 || allowed.isFetching}
+			checked={saving.includes(true) || allowed.data || (allowed.isError && project.config?.allowPullRequestApprovalAndMerge === true)}
+			onCheckedChange={(checked) => save.mutate(checked)} />
+	</SettingsRow>;
 }
 
 /**
