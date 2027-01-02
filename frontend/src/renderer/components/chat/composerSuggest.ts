@@ -78,6 +78,20 @@ export function findActiveTrigger(text: string, caret: number): ActiveTrigger | 
 	return undefined;
 }
 
+export function triggerWordEnd(text: string, caret: number): number {
+	const space = text.slice(caret).search(/\s/);
+	let end = space < 0 ? text.length : caret + space;
+	while (end > caret && `.,;:!?)]}"'`.includes(text[end - 1]!)) end -= 1;
+	return end;
+}
+
+export function pickedWordEnd(text: string, trigger: ActiveTrigger & { end: number }, picked: string): number {
+	const end = triggerWordEnd(text, trigger.end);
+	const typed = text.slice(trigger.start + 1, end).toLowerCase();
+	const matches = score(picked, typed, 0) !== null || (trigger.kind === "skill" && looseScore(picked, typed, 0) === 0);
+	return trigger.query && matches ? end : trigger.end;
+}
+
 /**
  * Score a candidate against a query. Lower is better; `null` means no match.
  *

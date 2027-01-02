@@ -3077,7 +3077,8 @@ export const ChatComposer = memo(function ChatComposer({
 			const name = skill.name.toLowerCase();
 			return name.length > query.length && name.startsWith(query);
 		});
-		if (!hasLongerPrefix && editor.current?.getSnapshot().trigger?.query.toLowerCase() === query) pick(exact.name);
+		const live = editor.current?.getSnapshot().trigger;
+		if (!hasLongerPrefix && live?.query.toLowerCase() === query && live.wordEnd === live.end) pick(exact.name);
 	}, [dismissedKey, features, isComposing, offersClearCommand, offersModelCommand, pick, slashCommands, trigger]);
 
 	useLayoutEffect(() => {

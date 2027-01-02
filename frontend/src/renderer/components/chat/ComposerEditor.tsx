@@ -91,7 +91,7 @@ import {
 	splitComposerLinks,
 } from "./composerLinks";
 import { FEATURE_CHIP_PREFIX, type ComposerFeature } from "./composerFeatures";
-import { findActiveTrigger, skillCommandName, type ComposerReference, type TriggerKind } from "./composerSuggest";
+import { findActiveTrigger, pickedWordEnd, skillCommandName, triggerWordEnd, type ComposerReference, type TriggerKind } from "./composerSuggest";
 import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
 import { splitInlineImagePaths } from "./messageAttachments";
 import type { ComposerSentToken } from "./sentComposerTokens";
@@ -102,6 +102,7 @@ export type ComposerTrigger = {
 	nodeKey: string;
 	start: number;
 	end: number;
+	wordEnd: number;
 	query: string;
 };
 
@@ -649,8 +650,8 @@ function $insertComposerToken(trigger: ComposerTrigger, value: ComposerTokenValu
 	if (text.slice(trigger.start, trigger.end) !== expected) return false;
 
 	const before = text.slice(0, trigger.start);
-	const after = text.slice(trigger.end);
 	const token = $createTokenNode(trigger.kind, value);
+	const after = text.slice(pickedWordEnd(text, trigger, typeof value === "string" ? value : token.__display));
 	const tail = $createTextNode(/^\s/.test(after) ? after : ` ${after}`);
 	if (before) {
 		const head = $createTextNode(before);
@@ -1195,6 +1196,7 @@ function editorSnapshot(): ComposerEditorSnapshot {
 			key: `${node.getKey()}:${active.start}`,
 			nodeKey: node.getKey(),
 			end: anchor.offset,
+			wordEnd: triggerWordEnd(node.getTextContent(), anchor.offset),
 		},
 	};
 }
