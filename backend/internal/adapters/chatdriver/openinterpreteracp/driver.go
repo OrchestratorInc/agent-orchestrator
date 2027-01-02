@@ -17,17 +17,25 @@ import (
 // launch refuses text-only background calls (task naming): Open Interpreter has no
 // verified way to switch off its native tools, so naming falls back at once
 // instead of running the provider with its tools on.
-var launch = nativeacp.RefuseDisabledTools("Open Interpreter ACP", configure)
+func launch(homes *nativeHomes) nativeacp.Configure {
+	return nativeacp.RefuseDisabledTools("Open Interpreter ACP", func(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+		homes.add(cfg.Env)
+		return configure(ctx, cfg)
+	})
+}
 
 // New launches `interpreter acp`.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
+	homes := &nativeHomes{}
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:          domain.HarnessOpenInterpreter,
-		Configure:        launch,
+		Configure:        launch(homes),
 		SessionOptions:   acpdriver.ModelOption,
 		SessionPreamble:  acpdriver.StandingPreamble,
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 		RewriteUpdates:   dropRepeatedReply,
+
+		SessionPromptResponseFailure: homes.promptFailure,
 	}, log)
 }
 
