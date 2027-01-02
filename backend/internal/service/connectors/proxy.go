@@ -23,8 +23,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
-	"golang.org/x/oauth2"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -222,8 +220,7 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request, sessionID, 
 	if err == nil {
 		err = s.authorize(signed, rec)
 	}
-	var refused *oauth2.RetrieveError
-	if err != nil && (!errors.As(err, &refused) || refused.ErrorCode != "invalid_grant") {
+	if err != nil && !needsNewSignIn(err) {
 		s.observe(rec.ID, StatusUnavailable, "reach", safeError(err, rec.URL))
 		fail(rec.Name + " did not answer: its sign-in could not be renewed now. Try again.")
 		return

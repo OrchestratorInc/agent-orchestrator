@@ -12,7 +12,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"golang.org/x/oauth2"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -111,8 +110,7 @@ type probeTransport struct {
 func (t *probeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	if err := t.service.authorize(req, t.rec); err != nil {
-		var renewal *oauth2.RetrieveError
-		if errors.As(err, &renewal) && renewal.ErrorCode == "invalid_grant" {
+		if needsNewSignIn(err) {
 			t.refused.Store(true)
 		}
 		return nil, err
