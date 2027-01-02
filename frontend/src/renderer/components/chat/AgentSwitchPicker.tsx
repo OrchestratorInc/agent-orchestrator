@@ -7,7 +7,7 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { ArrowRight, Brain, Check, ChevronRight, Loader2, Settings2, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
-import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEventHandler, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
@@ -1459,7 +1459,7 @@ function isUltraEffort(value: string | undefined): boolean {
 	return Boolean(value?.toLowerCase().startsWith("ultra"));
 }
 
-export function DismissButton({ label, onClick, disabled, className }: { label: string; onClick: () => void; disabled?: boolean; className?: string }) {
+export function DismissButton({ label, onClick, disabled, className }: { label: string; onClick: MouseEventHandler<HTMLButtonElement>; disabled?: boolean; className?: string }) {
 	return (
 		<CloseButton size="icon-xs" aria-label={label} title={label} disabled={disabled} onClick={onClick} className={cn("-my-1", className)} />
 	);
@@ -1467,7 +1467,7 @@ export function DismissButton({ label, onClick, disabled, className }: { label: 
 
 /** An error from a switch, shown as a strip on top of the chat box. */
 export function ComposerErrorNotice(
-	{ title, message, action, onDismiss, dismissLabel }: { title: string; message: ReactNode; action?: ReactNode; onDismiss: () => void; dismissLabel?: string },
+	{ title, message, action, onDismiss, dismissLabel }: { title: string; message: ReactNode; action?: ReactNode; onDismiss: MouseEventHandler<HTMLButtonElement>; dismissLabel?: string },
 ) {
 	const { t } = useTranslation();
 	return (
@@ -1502,7 +1502,7 @@ export function PendingModelSwitchNotice({
 	queuedCount: number;
 	pending?: boolean;
 	blockedReason?: string;
-	onSwitchAndContinue: () => void;
+	onSwitchAndContinue: MouseEventHandler<HTMLButtonElement>;
 	onCancelPending: () => void;
 }) {
 	const { t } = useTranslation();

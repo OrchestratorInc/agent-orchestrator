@@ -1,7 +1,7 @@
 import type { PreparedSend } from "../../lib/cloud-sent-messages";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -3032,7 +3032,7 @@ describe("selection side-chat operation ownership", () => {
 });
 
 describe("SessionChatSurface switch and continue", () => {
-	it("renders switch & continue notice when model changes mid-turn, reuses idempotency key, blocks on pending approval, and cancels cleanly", async () => {
+	it("ignores a second click on Dismiss, preserves deliberate switch retries, blocks pending approval and cancels cleanly", async () => {
 		conversationState.models = [
 			{ id: "gpt-5.3", displayName: "GPT-5.3", default: true, efforts: ["medium"] },
 			{ id: "gpt-5.4", displayName: "GPT-5.4", default: false, efforts: ["high"] },
@@ -3048,6 +3048,7 @@ describe("SessionChatSurface switch and continue", () => {
 			],
 			capabilities: ["approvals"],
 		};
+		conversationCommandState.switchAndContinueError = "Switch failed";
 		const user = userEvent.setup();
 		const client = new QueryClient();
 		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
@@ -3055,8 +3056,18 @@ describe("SessionChatSurface switch and continue", () => {
 		expect(screen.getByText("Running on GPT-5.3 · Next: GPT-5.4")).toBeInTheDocument();
 		expect(screen.getByText("Preserves 1 queued messages")).toBeInTheDocument();
 
+		const click = { detail: 1, clientX: 480, clientY: 220 };
+		fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Dismiss" }), click);
+		expect(conversationCommandState.resetSwitchAndContinueError).toHaveBeenCalledOnce();
+		conversationCommandState.switchAndContinueError = undefined;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		expect(screen.queryByText("Couldn't switch agent")).toBeNull();
+
 		const switchBtn = screen.getByRole("button", { name: "Switch & continue" });
-		await user.click(switchBtn);
+		fireEvent.click(switchBtn, click);
+		expect(conversationCommandState.switchAndContinue).not.toHaveBeenCalled();
+
+		fireEvent.click(switchBtn, click);
 		await user.click(switchBtn);
 		expect(conversationCommandState.switchAndContinue).toHaveBeenCalledTimes(2);
 		const firstCall = conversationCommandState.switchAndContinue.mock.calls[0]?.[0];
