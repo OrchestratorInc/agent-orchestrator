@@ -10,7 +10,7 @@ import { docsTree } from "@/lib/docs-tree";
 import { githubStars } from "@/lib/github-stars";
 import { OG_IMAGE_SIZE, ogImagePath, SITE_NAME } from "@/lib/seo";
 import { source } from "@/lib/source";
-import { translations } from "@/lib/translations";
+import { translatedLocales, translations } from "@/lib/translations";
 import { DocsShell } from "./docs-shell";
 import { Providers } from "./providers";
 import "../app/global.css";
@@ -38,6 +38,7 @@ export function siteLayout(locale: SupportedLocale) {
   return async function Layout({ children }: { children: ReactNode }) {
     const translated = translations();
     const stars = await githubStars();
+    const served = [DEFAULT_LOCALE, ...translatedLocales()];
     const isEnglish = locale === DEFAULT_LOCALE;
     return (
       <html
@@ -46,10 +47,10 @@ export function siteLayout(locale: SupportedLocale) {
         suppressHydrationWarning
       >
         <head>
-          {isEnglish && <script dangerouslySetInnerHTML={{ __html: savedLocaleScript(translated) }} />}
+          {isEnglish && <script dangerouslySetInnerHTML={{ __html: savedLocaleScript(translated, served) }} />}
         </head>
         <body className="min-h-screen bg-background text-foreground antialiased">
-          <Providers urlLocale={isEnglish ? undefined : locale} translations={translated}>
+          <Providers urlLocale={isEnglish ? undefined : locale} translations={translated} servedLocales={served}>
             <DocsShell
               tree={docsTree(locale)}
               stars={stars}
