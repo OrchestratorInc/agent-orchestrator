@@ -18,7 +18,15 @@ vi.mock("../../lib/api-client", () => ({
 	apiErrorMessage: (error: unknown, fallback = "Request failed") =>
 		typeof error === "object" && error && "message" in error ? String((error as { message: unknown }).message) : fallback,
 }));
-vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes: bridgeMocks } }));
+const lendMocks = vi.hoisted(() => ({
+	view: { screen: false, signedIn: true, state: "off" } as Record<string, unknown>,
+	status: vi.fn(),
+	setScreen: vi.fn(),
+	onChanged: vi.fn(() => () => undefined),
+}));
+const offering = vi.hoisted(() => ({ features: ["local_hands"] }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => offering }));
+vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes: bridgeMocks, cloudLend: lendMocks } }));
 
 import { OtherComputersSection } from "./OtherComputersSection";
 
@@ -34,6 +42,10 @@ function renderSection(kind: "browser" | "screen") {
 }
 
 beforeEach(() => {
+	offering.features = ["local_hands"];
+	lendMocks.view = { screen: false, signedIn: true, state: "off" };
+	lendMocks.status.mockReset().mockImplementation(async () => lendMocks.view);
+	lendMocks.setScreen.mockReset();
 	devices = [];
 	bridgeMocks.hosts = [{ hostId: "h1", label: "MacBook Air", url: "https://air.example" }];
 	bridgeMocks.list.mockReset().mockImplementation(async () => bridgeMocks.hosts);
@@ -115,5 +127,45 @@ describe("OtherComputersSection", () => {
 		expect(screen.getByRole("switch", { name: "MacBook Air" })).toBeDisabled();
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(screen.getByRole("switch", { name: "MacBook Air" })).toBeEnabled());
+	});
+
+	it("lends the screen to the person's own Cloud sessions from its own row", async () => {
+		lendMocks.setScreen.mockImplementation(async (on: boolean) => ({ screen: on, signedIn: true, state: on ? "connected" : "off" }));
+		renderSection("screen");
+		const row = await screen.findByRole("switch", { name: "My Cloud sessions" });
+		await waitFor(() => expect(row).toBeEnabled());
+		expect(row).not.toBeChecked();
+		expect(screen.getByText(/Each one asks you here first/)).toBeInTheDocument();
+		await userEvent.click(row);
+		expect(lendMocks.setScreen).toHaveBeenCalledWith(true);
+		await waitFor(() => expect(row).toBeChecked());
+		expect(screen.getByText("Connected")).toBeInTheDocument();
+	});
+
+	it("says why the Cloud row didn't switch on, and is off signed out", async () => {
+		lendMocks.setScreen.mockResolvedValue({ screen: false, signedIn: true, state: "off", error: { code: "CLOUD_LEND_NO_KEYCHAIN", message: "x" } });
+		renderSection("screen");
+		const row = await screen.findByRole("switch", { name: "My Cloud sessions" });
+		await waitFor(() => expect(row).toBeEnabled());
+		await userEvent.click(row);
+		expect(await screen.findByRole("alert")).toHaveTextContent("This computer can't store the lending key securely.");
+	});
+
+	it("shows the Cloud row only where the organization offers it, or while it is on", async () => {
+		offering.features = [];
+		const { unmount } = renderSection("screen");
+		await screen.findByRole("switch", { name: "MacBook Air" });
+		await waitFor(() => expect(lendMocks.status).toHaveBeenCalled());
+		expect(screen.queryByRole("switch", { name: "My Cloud sessions" })).toBeNull();
+		unmount();
+		lendMocks.view = { screen: true, signedIn: true, state: "unreachable" };
+		renderSection("screen");
+		expect(await screen.findByRole("switch", { name: "My Cloud sessions" })).toBeChecked();
+	});
+
+	it("shows no Cloud row for the browser", async () => {
+		renderSection("browser");
+		await screen.findByRole("switch", { name: "MacBook Air" });
+		expect(screen.queryByRole("switch", { name: "My Cloud sessions" })).toBeNull();
 	});
 });

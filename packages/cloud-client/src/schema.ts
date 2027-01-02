@@ -4932,6 +4932,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/lend/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The person's computers this session may use for local steps, for
+         *     `ao local hosts` and the session prompt. When the session can't use
+         *     any (`available` false), `unavailableReason` says why and `hosts` is
+         *     empty. Needs the `worker:lend` scope.
+         *      */
+        get: operations["listWorkerLendHosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/lend/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Runs one step on the person's computer (`ao computer --on`). AO Cloud
+         *     checks, in order: it offers `local_hands` (`501` otherwise); the session
+         *     is attended (`LOCAL_REQUIRES_PERSON`); the turn is the session
+         *     owner's (`LOCAL_OWNER_ONLY`); `why` is given (`LOCAL_WHY_REQUIRED`);
+         *     the computer is the owner's and online (`LOCAL_OFFLINE`); its row for
+         *     the capability is on (`LOCAL_ROW_OFF`); at most two calls run on it
+         *     (`LOCAL_BUSY`). It then forwards the call. The computer checks its own
+         *     row and grant again, and asks the person when there is no live grant
+         *     or the step is in an always-confirm class.
+         *
+         *     Answers `200` with the result when the computer answers within about
+         *     25 seconds, otherwise `202` with the call's `callId`, which
+         *     `getWorkerLendCall` waits on. The same `requestId` again answers the
+         *     same call and never runs it twice. A step the person interrupted
+         *     answers `200` with `status: paused`; it is not an error.
+         *     A call no request has waited for in about a minute is withdrawn, sooner
+         *     when it keeps the computer busy.
+         *
+         *     A call the person allowed, or a live grant covers, still runs only after
+         *     `confirmWorkerLendCall`, so an answer given after its agent is gone
+         *     runs nothing. Needs the `worker:lend` scope.
+         *      */
+        post: operations["createWorkerLendCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/lend/calls/{callId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                callId: components["parameters"]["LendCallId"];
+            };
+            cookie?: never;
+        };
+        /** @description Waits up to about 25 seconds for a call `createWorkerLendCall`
+         *     answered with `202`, then answers its result, or `202` again while it
+         *     still waits. It answers `202` at once when the call is `approved`. A finished call is remembered for 15 minutes. Its result
+         *     can be read for about a minute after it was first read, and goes sooner
+         *     when the person has too many: it then answers `LOCAL_RESULT_GONE`, and
+         *     the step is not run again. Needs the `worker:lend` scope.
+         *      */
+        get: operations["getWorkerLendCall"];
+        put?: never;
+        post?: never;
+        /** @description Withdraws a call the agent stopped waiting for: its question closes and
+         *     it does not run later. `callId` may also be the `requestId` the call was
+         *     started with. A finished call is left as it is. Needs the `worker:lend`
+         *     scope.
+         *      */
+        delete: operations["cancelWorkerLendCall"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/lend/calls/{callId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                callId: components["parameters"]["LendCallId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Confirms that the agent still waits for an `approved` call, with the
+         *     `proof` that came with it. The code works once, for that call, within
+         *     10 seconds. AO Cloud then checks again that the call's turn still runs,
+         *     is the owner's, and that the computer is still registered, and only
+         *     then tells the computer to act. A call that fails a check or isn't
+         *     confirmed in time is withdrawn and never runs. Answers like
+         *     `getWorkerLendCall`. Needs the `worker:lend` scope.
+         *      */
+        post: operations["confirmWorkerLendCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/bootstrap": {
         parameters: {
             query?: never;
@@ -6039,6 +6154,172 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/lend/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the person's computers registered to lend to Cloud sessions.
+         * @description Computers that registered with `registerLendDevice`, newest first.
+         *     Tokens are never listed. Offered when the caller's organization lists
+         *     `local_hands` in offering.features; otherwise `not_implemented`.
+         *
+         */
+        get: operations["listLendDevices"];
+        put?: never;
+        /**
+         * Register this computer to lend its screen and browser to Cloud sessions.
+         * @description Issues a lend device token (`aold_…`) for one computer, answered once
+         *     and never again. Registering a `deviceId` that is already registered
+         *     replaces its token: the old token stops working and an open lend
+         *     socket that used it is closed. Service keys are refused
+         *     (`SERVICE_KEY_FORBIDDEN`). See ADR 0010.
+         *
+         */
+        post: operations["registerLendDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/lend/devices/{deviceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The lending computer's stable ID. */
+                deviceId: components["parameters"]["LendDeviceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one computer's lend device token.
+         * @description Revokes the token, closes that computer's lend socket, and fails its
+         *     calls in flight with `LOCAL_STOPPED`. Other computers are untouched.
+         *
+         */
+        delete: operations["deleteLendDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/lend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Upgrade to the lend WebSocket a computer holds open for Cloud sessions.
+         * @description The lending computer's desktop app dials this socket out and keeps it
+         *     open. It carries newline-delimited JSON (`LendClientMessage` from the
+         *     computer, `LendServerMessage` from AO Cloud), the browser runtime link
+         *     protocol of ADR 0009 with call metadata and grants added (ADR 0010).
+         *
+         *     The first message must be `hello`. AO Cloud answers `hello-ok`, or
+         *     `hello-rejected` and closes. A second socket for the same device
+         *     replaces the first, which is closed with code 4001 and reason
+         *     `replaced`. Revoking the device closes the socket with code 4003.
+         *
+         *     Only a lend device token is accepted. Account tokens, agent tokens,
+         *     worker tokens and service keys answer 401.
+         *
+         */
+        get: operations["connectLendSocket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/computer-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the exact tasks Cloud sessions ask to run on the person's machines.
+         * @description Tasks (`ao spawn --host`, `ao send --host`) waiting for the caller's
+         *     answer, and those they allowed that have not run yet, oldest first.
+         *     Only the owner of the session and the machine sees them. A deployment
+         *     without local hands has no such route and answers 404.
+         *
+         */
+        get: operations["listComputerRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/computer-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read one request, and whether its machine is reachable and signed in now. */
+        get: operations["getComputerRequest"];
+        put?: never;
+        /**
+         * Allow or refuse exactly the task shown.
+         * @description An allowed task must start within 15 minutes, once. Refusing also
+         *     withdraws an Allow that was not used yet. AO Cloud then tells the
+         *     session, as a message from the caller. Service keys are refused.
+         *
+         */
+        post: operations["answerComputerRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/computer-requests/{requestId}/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Have the request's signed-out machine start a sign-in, and get its link.
+         * @description The machine asks the sign-in provider for a new link and code, which
+         *     go to this answer only. They are not stored, and no session can read
+         *     them. Asked again while a link still works, the machine gives the same
+         *     one, so two devices can show it. The machine keeps the sign-in
+         *     only if it is the account the machine is already linked to.
+         *
+         */
+        post: operations["signInComputer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/hosts": {
         parameters: {
             query?: never;
@@ -6356,6 +6637,373 @@ export interface components {
          * @enum {string}
          */
         RemoteHostCloudAccess: "off" | "start" | "full";
+        /**
+         * @description What a step uses on the lending computer. `browser` is reserved for a later release; v1 lends `screen` only.
+         * @enum {string}
+         */
+        LendCapability: "screen" | "browser";
+        /** @description The lending computer's switches. Both are off by default and only the computer can turn them on. */
+        LendRows: {
+            screen: boolean;
+            browser: boolean;
+        };
+        LendDeviceRegistration: {
+            /**
+             * Format: uuid
+             * @description The computer's own stable ID, generated once and kept under ~/.ao.
+             */
+            deviceId: string;
+            /** @description The name shown to the agent and the person, for example "Work MacBook". */
+            name: string;
+            /** @enum {string} */
+            platform: "macos" | "windows" | "linux";
+        };
+        LendDeviceToken: {
+            /** Format: uuid */
+            deviceId: string;
+            /** @description The lend device token. Answered once; store it under ~/.ao with mode 0600. */
+            token: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        LendDevice: {
+            /** Format: uuid */
+            deviceId: string;
+            name: string;
+            /** @enum {string} */
+            platform: "macos" | "windows" | "linux";
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When its lend socket last said hello. Absent if it never connected.
+             */
+            lastSeenAt?: string;
+            /** @description Its lend socket is open now. */
+            online: boolean;
+            rows: components["schemas"]["LendRows"];
+        };
+        LendDeviceList: {
+            devices: components["schemas"]["LendDevice"][];
+        };
+        /** @description A grant the person gave on the lending computer. Grants live on the
+         *     computer, which alone decides whether a step runs; it reports them
+         *     only so a session can list them. AO Cloud never creates, widens or
+         *     enforces one.
+         *      */
+        LendGrant: {
+            /** Format: uuid */
+            grantId: string;
+            /** Format: uuid */
+            sessionId: string;
+            /**
+             * Format: uuid
+             * @description The one turn the grant covers. A step of any other turn needs a new grant.
+             */
+            turnId: string;
+            capability: components["schemas"]["LendCapability"];
+            /**
+             * @description `paused` after a tripwire or the step budget, until the person continues or stops it.
+             * @enum {string}
+             */
+            state: "active" | "paused" | "ended";
+            scope: {
+                /** @description Bundle IDs (macOS) or executable names the grant covers on the screen tier. */
+                apps: string[];
+                /** @description Sites the grant covers on the browser tier (later). */
+                domains?: string[];
+            };
+            /** @description The grant covers one step only ("Allow once"). */
+            once?: boolean;
+            /**
+             * Format: date-time
+             * @description Absent for a grant that lasts for the task.
+             */
+            expiresAt?: string;
+            /** @description The grant ends when the person's turn that started it ends. Always true in v1. */
+            endsWithTurn: boolean;
+            /** @description Actions the grant allows before it pauses. Default 30. */
+            stepBudget: number;
+            stepsUsed: number;
+            /** @description The task the grant is for, as shown on its card. */
+            task: string;
+        };
+        LendGrantSummary: {
+            capability: components["schemas"]["LendCapability"];
+            /** @enum {string} */
+            state: "active" | "paused";
+            apps?: string[];
+            /** Format: date-time */
+            expiresAt?: string;
+            stepBudget: number;
+            stepsUsed: number;
+        };
+        LendHost: {
+            /** Format: uuid */
+            deviceId: string;
+            name: string;
+            online: boolean;
+            rows: components["schemas"]["LendRows"];
+            /** @description This session's live grant on the computer, if any. */
+            grant?: components["schemas"]["LendGrantSummary"];
+        };
+        /** @description One exact task a Cloud session asked to run on its owner's machine. */
+        ComputerRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            orgId: string;
+            /**
+             * Format: uuid
+             * @description The Cloud session that asks.
+             */
+            sessionId: string;
+            /** @description The machine, by the ID it proved when it was linked. */
+            hostId: string;
+            /** @enum {string} */
+            action: "start" | "message";
+            /** @description Names every field that will run. Send it back with the answer. */
+            digest: string;
+            /** @enum {string} */
+            state: "waiting" | "allowed" | "denied";
+            /** @description The machine's own Orchestrator is signed out, so nothing runs before a sign-in. */
+            signedOut: boolean;
+            /** @description The machine can't be reached now. Only on one request. Nothing runs by itself when it comes back; the session has to ask again. */
+            offline?: boolean;
+            /**
+             * @description How the newest sign-in link went. Only on one request.
+             * @enum {string}
+             */
+            signIn?: "pending" | "done" | "wrong_account" | "expired" | "failed";
+            /** @description Someone else commented on the session's pull requests. */
+            outsideFeedback: boolean;
+            /** Format: date-time */
+            askedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description The machine's name. */
+            computer: string;
+            sessionName: string;
+            projectName: string;
+            /** @description The repository of a start, or the session a message goes to. */
+            target: string;
+            harness?: string;
+            model?: string;
+            effort?: string;
+            branch?: string;
+            displayName?: string;
+            /** @description The whole prompt or message. */
+            text: string;
+        };
+        ComputerRequestList: {
+            requests: components["schemas"]["ComputerRequest"][];
+        };
+        ComputerRequestAnswer: {
+            allow: boolean;
+            /** @description The digest of the request the person was shown. */
+            digest: string;
+        };
+        ComputerRequestAnswered: {
+            /** @enum {string} */
+            state: "allowed" | "denied";
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description The session got a message with the answer. */
+            told: boolean;
+        };
+        ComputerSignInLink: {
+            /** Format: uri */
+            url: string;
+            /** @description The page at url must show this code. */
+            code: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        LendHostList: {
+            available: boolean;
+            /**
+             * @description Why this session can't use any computer. Absent when available.
+             * @enum {string}
+             */
+            unavailableReason?: "feature_off" | "unattended" | "shared" | "no_devices";
+            hosts: components["schemas"]["LendHost"][];
+            /** @description Machines on the owner's account that take AO tasks (`ao spawn --host`), with or without a screen. Absent on an older AO Cloud. */
+            machines?: {
+                hostId: string;
+                name: string;
+                online: boolean;
+                /** @description The owner answers each task first. */
+                asksOwner: boolean;
+            }[];
+            /** @description Why this session can use none of them, or empty. */
+            machinesRefused?: string;
+        };
+        LendCallRequest: {
+            /**
+             * Format: uuid
+             * @description Idempotency key. The same requestId answers the same call.
+             */
+            requestId: string;
+            /** @description The computer, by deviceId or by name. */
+            device: string;
+            capability: components["schemas"]["LendCapability"];
+            /** @description The step's tool, for example `screenshot`, `click` or `run_steps`. `tools` lists the computer's tools. */
+            tool: string;
+            /** @description The tool's arguments. Local file paths are refused; results come back by content. */
+            arguments?: {
+                [key: string]: unknown;
+            };
+            /** @description Why the agent needs this computer rather than the sandbox. Shown to the person on the grant card. */
+            why: string;
+        };
+        LendCallPending: {
+            /** Format: uuid */
+            callId: string;
+            /**
+             * @description `approved` until the agent confirms with `proof` that it still waits (`confirmWorkerLendCall`).
+             * @enum {string}
+             */
+            state: "waiting_for_person" | "approved" | "running";
+            /** @description The computer's one-time code for this call. Only with `approved`. */
+            proof?: string;
+        };
+        LendRanOn: {
+            /** Format: uuid */
+            deviceId: string;
+            name: string;
+            /** @description The app whose window the step drove, when there was one. */
+            app?: string;
+        };
+        LendImage: {
+            /** @enum {string} */
+            mediaType: "image/png" | "image/jpeg" | "image/webp";
+            /** @description At most 10 MB decoded. Secure fields are blanked. */
+            data: string;
+            width?: number;
+            height?: number;
+        };
+        LendCallError: {
+            /** @description `LOCAL_GRANT_DENIED`, `LOCAL_OUT_OF_SCOPE`, `LOCAL_CONFIRMATION_DENIED`, `LOCAL_SECRET_FIELD`, `LOCAL_BUDGET_EXHAUSTED`, `LOCAL_STOPPED`, `LOCAL_OFFLINE`, `LOCAL_RESULT_GONE`, or a tool error from the computer. */
+            code: string;
+            message: string;
+        };
+        LendCallResult: {
+            /** Format: uuid */
+            callId: string;
+            /**
+             * @description `paused`: the person touched the window the agent was driving;
+             *     observe again and continue. `denied`: the person said no, or a
+             *     defence refused the step (see `error`). `failed`: the step ran and
+             *     failed, or the computer went away.
+             *
+             * @enum {string}
+             */
+            status: "ok" | "paused" | "denied" | "failed";
+            ranOn: components["schemas"]["LendRanOn"];
+            /** @description The tool's output, at most 1 MiB. */
+            result?: {
+                [key: string]: unknown;
+            };
+            images?: components["schemas"]["LendImage"][];
+            error?: components["schemas"]["LendCallError"];
+        };
+        /** @description A line the lending computer sends on the lend socket. */
+        LendClientMessage: {
+            /** @constant */
+            type: "hello";
+            /**
+             * @description Any other version is answered with `hello-rejected`.
+             * @constant
+             */
+            version: 2;
+            /** Format: uuid */
+            deviceId: string;
+            name: string;
+            appVersion?: string;
+            rows: components["schemas"]["LendRows"];
+            grants: components["schemas"]["LendGrant"][];
+        } | {
+            /** @constant */
+            type: "rows";
+            rows: components["schemas"]["LendRows"];
+        } | {
+            /** @constant */
+            type: "grant";
+            grant: components["schemas"]["LendGrant"];
+        } | {
+            /** @constant */
+            type: "result";
+            result: components["schemas"]["LendCallResult"];
+        } | {
+            /** @constant */
+            type: "progress";
+            /** Format: uuid */
+            callId: string;
+            /** @enum {string} */
+            state: "waiting_for_person" | "running";
+        } | {
+            /** @constant */
+            type: "ready";
+            /** Format: uuid */
+            callId: string;
+            proof: string;
+        } | {
+            /** @constant */
+            type: "pong";
+        };
+        /** @description A line AO Cloud sends on the lend socket. */
+        LendServerMessage: {
+            /** @constant */
+            type: "hello-ok";
+        } | {
+            /** @constant */
+            type: "hello-rejected";
+            error: components["schemas"]["LendCallError"];
+        } | {
+            /** @constant */
+            type: "call";
+            /** Format: uuid */
+            callId: string;
+            /**
+             * Format: uuid
+             * @description The turn that asks. A call of a new turn ends the session's earlier grants and steps; one without it is refused.
+             */
+            turnId: string;
+            session: {
+                /** Format: uuid */
+                id: string;
+                title: string;
+            };
+            /** @description The session owner's message that started this turn, shortened. */
+            task: string;
+            capability: components["schemas"]["LendCapability"];
+            tool: string;
+            arguments: {
+                [key: string]: unknown;
+            };
+            why: string;
+        } | {
+            /** @constant */
+            type: "cancel";
+            /** Format: uuid */
+            callId: string;
+        } | {
+            /** @constant */
+            type: "go";
+            /** Format: uuid */
+            callId: string;
+            proof: string;
+        } | {
+            /** @constant */
+            type: "turn-ended";
+            /** Format: uuid */
+            sessionId: string;
+            /** Format: uuid */
+            turnId?: string;
+        } | {
+            /** @constant */
+            type: "ping";
+        };
         RemoteHostList: {
             hosts: components["schemas"]["RemoteHost"][];
             /** @description Whether this deployment gives machines fixed addresses; absent means false. Only then may a registration omit `url`. */
@@ -13281,6 +13929,10 @@ export interface components {
         SideChatId: string;
         SubagentId: string;
         ReviewRunId: string;
+        ComputerRequestId: string;
+        /** @description The lending computer's stable ID. */
+        LendDeviceId: string;
+        LendCallId: string;
         /** @description The machine's stable identity, `h_` followed by a UUID. */
         RemoteHostId: string;
         /** @description The app install's stable identifier. */
@@ -22896,6 +23548,170 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listWorkerLendHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Computers available to this session. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendHostList"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createWorkerLendCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LendCallRequest"];
+            };
+        };
+        responses: {
+            /** @description The call finished. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendCallResult"];
+                };
+            };
+            /** @description The call is waiting for the person or for `confirmWorkerLendCall`, or still running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendCallPending"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            /** @description `LOCAL_REQUIRES_PERSON`, `LOCAL_OWNER_ONLY`, or the token lacks `worker:lend` (`SCOPE_REQUIRED`). */
+            403: components["responses"]["Error"];
+            /** @description `LOCAL_OFFLINE`, `LOCAL_ROW_OFF`, `LOCAL_BUSY`, or `LOCAL_AMBIGUOUS_DEVICE` when more than one computer has the name. */
+            409: components["responses"]["Error"];
+            /** @description `LOCAL_WHY_REQUIRED`, or an invalid tool, capability or arguments. */
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerLendCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                callId: components["parameters"]["LendCallId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The call finished. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendCallResult"];
+                };
+            };
+            /** @description Still waiting for the person or for `confirmWorkerLendCall`, or running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendCallPending"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelWorkerLendCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                callId: components["parameters"]["LendCallId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The call is withdrawn, or had already finished. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    confirmWorkerLendCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                callId: components["parameters"]["LendCallId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    proof: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The call finished, or was withdrawn. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendCallResult"];
+                };
+            };
+            /** @description The call is running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendCallPending"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            404: components["responses"]["Error"];
+            /** @description `LOCAL_NOT_CONFIRMED`: the code is wrong, used or too late, or the call has nothing to confirm. */
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
     bootstrapWorker: {
         parameters: {
             query?: never;
@@ -24281,6 +25097,8 @@ export interface operations {
         parameters: {
             query?: {
                 after?: number;
+                /** @description 1 has a live stream also send a computer_requests.changed event, without an id, when what listComputerRequests answers the caller may have changed, in any organization, and once when it connects. Its data names only the event. A control plane that doesn't offer computer requests, and a JSON answer, ignore it. */
+                computerRequests?: "1";
             };
             header?: never;
             path: {
@@ -24384,6 +25202,8 @@ export interface operations {
         parameters: {
             query?: {
                 after?: number;
+                /** @description 1 has a live stream also send a computer_requests.changed event, without an id, when what listComputerRequests answers the caller may have changed, in any organization, and once when it connects. Its data names only the event. A control plane that doesn't offer computer requests, and a JSON answer, ignore it. */
+                computerRequests?: "1";
             };
             header?: never;
             path?: never;
@@ -24542,6 +25362,209 @@ export interface operations {
             };
             /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
             501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listLendDevices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person's lend devices. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendDeviceList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    registerLendDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LendDeviceRegistration"];
+            };
+        };
+        responses: {
+            /** @description Registered. The token is in this answer only. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LendDeviceToken"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteLendDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The lending computer's stable ID. */
+                deviceId: components["parameters"]["LendDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked, or there was nothing to revoke. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    connectLendSocket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket protocol upgrade accepted. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`: no lend device token, or a revoked one. */
+            401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listComputerRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's open requests. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerRequestList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getComputerRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerRequest"];
+                };
+            };
+            /** @description `not_found`: it isn't the caller's, ran out, or was used. */
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    answerComputerRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputerRequestAnswer"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerRequestAnswered"];
+                };
+            };
+            /** @description `not_found`: it isn't the caller's, or ran out. */
+            404: components["responses"]["Error"];
+            /** @description `COMPUTER_REQUEST_CHANGED`: another task than the one shown, or already answered. `SESSION_ENDED`: the session that asked has ended, so nothing can run. `HOST_SIGNED_OUT`: sign in on the machine first. `HOST_REFUSED`: another machine answers at its address. */
+            409: components["responses"]["Error"];
+            /** @description `HOST_OFFLINE`: the machine was signed out when it was asked, and is offline now, so it can't be allowed yet. */
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    signInComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["ComputerRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's page and the code it must show. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerSignInLink"];
+                };
+            };
+            /** @description `CLOUD_SIGNED_IN`: already signed in. `CLOUD_SIGNED_IN_OTHER`: signed in to another account. */
+            409: components["responses"]["Error"];
+            /** @description `rate_limited`: too many links in the last hour. */
+            429: components["responses"]["Error"];
+            /** @description `HOST_OFFLINE`: the machine is offline. */
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

@@ -495,7 +495,21 @@ func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	origin, ok := cloudOrigin(w, r, in.Origin)
-	if !ok || in.Walled && !cloudAccessAllowed(w, r, c.CloudAccess, origin, in.Origin, in.Prompt) {
+	if !ok {
+		return
+	}
+	if in.Approval != nil {
+		if r.Header.Get("X-AO-Attachment-Upload") != "" {
+			envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "CLOUD_APPROVAL_CHANGED", "The owner allowed a task without attachments.", nil)
+			return
+		}
+		task := domain.CloudTask{Action: domain.CloudTaskStart, HostID: c.HostID, CloudSessionID: origin.SessionID, Target: string(in.ProjectID),
+			Kind: string(in.Kind), Harness: string(in.Harness), Mode: string(in.Mode), Model: in.Model, Effort: in.Effort, Branch: in.Branch,
+			DisplayName: in.DisplayName, Text: in.Prompt}
+		if _, ok := cloudTaskApproved(w, r, c.CloudAccess, *in.Approval, task, in.ClientRequestID); !ok {
+			return
+		}
+	} else if in.Walled && !cloudAccessAllowed(w, r, c.CloudAccess, origin, in.Origin, in.Prompt) {
 		return
 	}
 	origin.Walled = in.Walled
@@ -2942,6 +2956,21 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if len(in.Message) > maxMessageLen {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "MESSAGE_TOO_LONG", "Message is too long", nil)
 		return
+	}
+	if approval := in.CloudApproval; approval != nil {
+		if in.Attachment != nil || r.Header.Get("X-AO-Attachment-Upload") != "" {
+			envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "CLOUD_APPROVAL_CHANGED", "The owner allowed a message without attachments.", nil)
+			return
+		}
+		task := domain.CloudTask{Action: domain.CloudTaskMessage, HostID: c.HostID, CloudSessionID: approval.CloudSessionID, Target: string(sessionID(r)), Text: in.Message}
+		repeat, ok := cloudTaskApproved(w, r, c.CloudAccess, approval.CloudTaskApproval, task, in.ClientMessageID)
+		if !ok {
+			return
+		}
+		if repeat {
+			envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CLOUD_MESSAGE_REPEATED", "This computer already tried to deliver this message once and won't try again. It may not have arrived, so check the session first. Sending it again asks the owner again.", nil)
+			return
+		}
 	}
 	if text, token := relayed(r, in.Message); token {
 		in.Message, in.SenderSessionID = text, ""

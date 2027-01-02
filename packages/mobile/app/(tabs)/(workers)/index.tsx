@@ -19,6 +19,7 @@ import { useBoardFailure, useBoardFailureKind } from "../../../lib/useBoardFailu
 import { useErrorShown } from "../../../lib/telemetry/useErrorShown";
 import { UnpairedState } from "../../../lib/UnpairedState";
 import { AccountExpiredBanner } from "../../../lib/AccountExpiredBanner";
+import { ComputerRequestBanner } from "../../../lib/cloud/ComputerRequestBanner";
 import type { Theme } from "../../../lib/theme";
 import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
 import { useHeaderOverlap } from "../../../lib/useHeaderOverlap";
@@ -411,12 +412,13 @@ export default function FleetScreen() {
 	const searchPinTop = Platform.OS === "ios" ? (SYSTEM_GLASS_HEADER ? headerOverlap : 0) : largeTitle.topInset;
 	// The expired-session banner shows on the unpaired board too: an account
 	// that only used Cloud has no machine left to keep the board paired.
-	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /></> : (
+	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /><ComputerRequestBanner /></> : (
 		<>
 			{largeTitle.header}
 			<WorkerSearchSpacer search={search} onShown={revealSearch} />
 			{largeTitle.accessory}
 			<AccountExpiredBanner />
+			<ComputerRequestBanner />
 			{showsEnvironmentFilter(environments) ? (
 				<WorkerEnvironmentFilter
 					environments={environments}

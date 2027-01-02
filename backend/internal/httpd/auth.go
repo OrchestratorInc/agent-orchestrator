@@ -1,6 +1,7 @@
 package httpd
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"net/http"
@@ -28,9 +29,10 @@ type authState struct {
 	viewOnly    atomic.Bool
 }
 type authHashes struct {
-	current string
-	account string
-	retired []string
+	current  string
+	account  string
+	unlinked string
+	retired  []string
 }
 
 // maxRetiredHashes bounds how many rotated passwords stay exempt from lockout.
@@ -45,6 +47,7 @@ func (a *authState) setHash(h string) {
 		next := &authHashes{current: h}
 		if previous != nil {
 			next.account = previous.account
+			next.unlinked = previous.unlinked
 			next.retired = append(next.retired, previous.retired...)
 			if previous.current != "" {
 				next.retired = append(next.retired, previous.current)
@@ -65,6 +68,9 @@ func (a *authState) setAccountHash(h string) {
 		if previous != nil {
 			next.current = previous.current
 			next.retired = previous.retired
+			if h == "" {
+				next.unlinked = cmp.Or(previous.account, previous.unlinked)
+			}
 		}
 		if a.hashes.CompareAndSwap(previous, next) {
 			return
@@ -138,6 +144,11 @@ func (a *authState) retiredPasswordMatches(token string) bool {
 		}
 	}
 	return false
+}
+
+func (a *authState) unlinkedAccountMatches(token string) bool {
+	hashes := a.hashes.Load()
+	return hashes != nil && hashes.unlinked != "" && mobilebridge.PasswordMatches(hashes.unlinked, token)
 }
 
 // lockout throttles password guessing per source address.
@@ -441,6 +452,12 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 				// and a 256-bit token is not a guess, so it does not count toward the lockout.
 				envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "DEVICE_REVOKED",
 					"this device was removed from the host; pair it again", nil)
+				return
+			}
+			if state.unlinkedAccountMatches(tok) {
+				// It was this account's credential until the computer was unlinked, so it is no guess either.
+				envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "ACCOUNT_UNLINKED",
+					"this computer was signed out or unlinked from your account; sign in to the Orchestrator app on it, or run `ao remote on` there", nil)
 				return
 			}
 			// Only a presented password is a guess. A request with none (a

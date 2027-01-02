@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -1029,17 +1030,19 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 	accountTokenHash := prevSt.AccountTokenHash
 	accountToken := prevSt.AccountToken
 	accountTokenOwner := prevSt.AccountTokenOwner
+	unlinkedAccountTokenHash := prevSt.UnlinkedAccountTokenHash
 	if prevSt.Password != "" && prevSt.Password != pw {
 		// ponytail: retain only one revoked password across daemon restarts;
 		// keep more history only if multi-rotation stale clients are observed.
 		retired = mobilebridge.HashPassword(prevSt.Password)
 		// Password rotation is the user's credential-revocation action. A
 		// previously synced account token must not bypass it.
+		unlinkedAccountTokenHash = cmp.Or(accountTokenHash, unlinkedAccountTokenHash)
 		accountTokenHash = ""
 		accountToken = ""
 		accountTokenOwner = ""
 	}
-	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, ViewOnly: prevSt.ViewOnly, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, ServePort: prevSt.ServePort, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, TailscaleOnly: prevSt.TailscaleOnly, LoopbackOnly: loopbackOnly}
+	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, UnlinkedAccountTokenHash: unlinkedAccountTokenHash, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, ViewOnly: prevSt.ViewOnly, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, ServePort: prevSt.ServePort, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, TailscaleOnly: prevSt.TailscaleOnly, LoopbackOnly: loopbackOnly}
 	if err := mobilebridge.Save(b.ConfigPath, nextSt); err != nil {
 		// Persist failed after the listener came up. A running listener still
 		// serves the old hash; a fresh enable must tear the listener back down.
@@ -1139,6 +1142,9 @@ func (b *BridgeService) RestoreOnBoot(state mobilebridge.State) error {
 	}
 	b.LAN.SetPasswordHash(mobilebridge.HashPassword(state.Password))
 	if setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) }); ok {
+		if state.AccountTokenHash == "" && state.UnlinkedAccountTokenHash != "" {
+			setter.SetAccountTokenHash(state.UnlinkedAccountTokenHash)
+		}
 		setter.SetAccountTokenHash(state.AccountTokenHash)
 	}
 	b.applyPasswordLogin(state)
@@ -1224,6 +1230,7 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 	state.AccountTokenHash = mobilebridge.HashPassword(token)
 	state.AccountToken = token
 	state.AccountTokenOwner = accountID
+	state.UnlinkedAccountTokenHash = ""
 	if err := mobilebridge.Save(b.ConfigPath, state); err != nil {
 		return RemoteHostAccountTokenResponse{}, err
 	}
@@ -1400,6 +1407,7 @@ func (b *BridgeService) UnlinkAccount() error {
 	if st.AccountTokenHash == "" {
 		return nil
 	}
+	st.UnlinkedAccountTokenHash = st.AccountTokenHash
 	st.AccountTokenHash, st.AccountToken, st.AccountTokenOwner = "", "", ""
 	if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
 		return err

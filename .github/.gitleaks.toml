@@ -39,6 +39,14 @@ title = "gitleaks config"
     description = "Github Personal Access Token"
     regex = '''ghp_[0-9a-zA-Z]{36}'''
     tags = ["key", "Github"]
+    [rules.allowlist]
+        description = "Synthetic token fixture lines"
+        regexes = [
+            # cloud-lend.test.ts (commit 07a9e876b0): a made-up token-shaped
+            # string for the secret-looking-text check. The test now builds it
+            # at runtime; the [8] keeps this line from matching itself.
+            '''^\s*expect\(looksLikeBlob\("type_text", \{ text: "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r[8]" \}\)\)\.toBe\(true\);$''',
+        ]
 [[rules]]
     description = "Github OAuth Access Token"
     regex = '''gho_[0-9a-zA-Z]{36}'''

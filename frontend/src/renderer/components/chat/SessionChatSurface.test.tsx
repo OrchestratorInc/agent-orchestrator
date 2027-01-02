@@ -1614,7 +1614,7 @@ describe("SessionChatSurface startup check", () => {
 		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({ continuation: true }), expect.any(Promise));
 	});
 
-	it.each(["BAD_PASSWORD", "DEVICE_REVOKED"])("hands the message back when the remote host refuses this device with %s", async (code) => {
+	it.each(["BAD_PASSWORD", "ACCOUNT_UNLINKED", "DEVICE_REVOKED"])("hands the message back when the remote host refuses this device with %s", async (code) => {
 		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 		try {
 			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };

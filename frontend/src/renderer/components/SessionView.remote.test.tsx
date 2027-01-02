@@ -701,6 +701,7 @@ it("locks the last saved chat when the upstream daemon fails but its proxy remai
 
 it.each([
 	[401, { error: "unauthorized", code: "BAD_PASSWORD" }, "The host rejected this device"],
+	[401, { error: "unauthorized", code: "ACCOUNT_UNLINKED" }, "This computer was signed out of your account"],
 	[426, { error: "incompatible", code: "HOST_API_INCOMPATIBLE" }, "Orchestrator versions are incompatible"],
 	[502, { error: "unavailable", code: "HOST_IDENTITY_UNVERIFIED", message: "Host identity changed" }, "Can't reach this host"],
 ])("explains remote session HTTP %i failures while its proxy is still connected", async (status, body, message) => {

@@ -35,6 +35,7 @@ import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
 import { SidebarToastProvider } from "../components/SidebarToastSlot";
 import { CloudAccessPrompt } from "../components/CloudAccessPrompt";
+import { ComputerRequestPrompt } from "../components/ComputerRequestPrompt";
 import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
@@ -2198,6 +2199,7 @@ function ShellLayout() {
 				{skipIntroScreens ? null : <FirstTaskFunnel />}
 				<ArchiveModalHost />
 				<CloudAccessPrompt />
+				<ComputerRequestPrompt />
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<NewOrchestratorDialog />

@@ -29,8 +29,12 @@ function isLocalNotReady(error: unknown): boolean {
 	return error instanceof Error && error.message.endsWith(LOCAL_NOT_READY_MESSAGE);
 }
 
+function isUnlinked(error: unknown): boolean {
+	return error instanceof Error && error.message.endsWith(" is unlinked");
+}
+
 function failureReasonOf(error: unknown): RemoteHost["failureReason"] {
-	if (error instanceof Error && error.message.endsWith(" is unauthorized")) return "unauthorized";
+	if (isUnlinked(error) || (error instanceof Error && error.message.endsWith(" is unauthorized"))) return "unauthorized";
 	if (error instanceof Error && error.message.endsWith(" is incompatible")) return "incompatible";
 	return undefined;
 }
@@ -50,7 +54,7 @@ export function connectErrorMessage(error: unknown): string {
 }
 
 function sameHost(a: RemoteHost, b: RemoteHost): boolean {
-	return a.hostId === b.hostId && a.label === b.label && a.url === b.url && a.status === b.status && a.failureReason === b.failureReason
+	return a.hostId === b.hostId && a.label === b.label && a.url === b.url && a.status === b.status && a.failureReason === b.failureReason && a.unlinked === b.unlinked
 		&& a.unreachable === b.unreachable && a.error === b.error && a.missedCheck === b.missedCheck
 		&& a.cantReach === b.cantReach && a.wasConnected === b.wasConnected && a.localNotReady === b.localNotReady;
 }
@@ -160,6 +164,8 @@ export type RemoteHost = {
 	url: string;
 	status: "connecting" | "connected" | "offline";
 	failureReason?: "unauthorized" | "incompatible";
+	/** Refused because it was signed out of this account, or unlinked from it. */
+	unlinked?: true;
 	/** The last connect found nothing answering at the host's address. */
 	unreachable?: boolean;
 	/** Why the last connect failed, when it failed for another reason. */
@@ -237,7 +243,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		const settle = (change: Partial<RemoteHost>) => setHosts((list) => keepUnchangedHosts(list, list.map((host) => {
 			if (host.hostId !== saved.hostId || host.url !== saved.url) return host;
 			// The last attempt's reasons go; only this attempt's stay.
-			const { failureReason: _reason, unreachable: _unreachable, error: _error, missedCheck: _missed, cantReach: _cantReach, wasConnected: _was, localNotReady: _local, ...rest } = host;
+			const { failureReason: _reason, unlinked: _unlinked, unreachable: _unreachable, error: _error, missedCheck: _missed, cantReach: _cantReach, wasConnected: _was, localNotReady: _local, ...rest } = host;
 			return { ...rest, ...change };
 		})));
 		const live = () => hostsRef.current.some((host) => host.hostId === saved.hostId && host.url === saved.url && host.status === "connected")
@@ -308,6 +314,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 				status: "offline",
 				...(everConnected.current.has(saved.hostId) ? { wasConnected: true } : {}),
 				...(failureReason ? { failureReason } : {}),
+				...(isUnlinked(error) ? { unlinked: true } : {}),
 				...(offline ? { unreachable: true } : {}),
 				...(cantReach ? { cantReach: true } : {}),
 				...(localNotReady ? { localNotReady: true } : {}),
@@ -355,6 +362,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 						...(before.cantReach ? { cantReach: true } : {}),
 						...(before.localNotReady ? { localNotReady: true } : {}),
 						...(before.failureReason ? { failureReason: before.failureReason } : {}),
+						...(before.unlinked ? { unlinked: true } : {}),
 						...(before.unreachable ? { unreachable: true } : {}),
 						...(before.error ? { error: before.error } : {}),
 					};

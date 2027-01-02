@@ -40,6 +40,8 @@ export type TrayController = {
 	setLocale(locale: AppLocale): void;
 	setAwakeState(active: boolean | null): void;
 	setAwakeToggle(state: AwakeToggleState | null): void;
+	/** Cloud sessions using this computer's screen now, with Stop (ADR 0010). */
+	setLendInUse(sessions: { title: string }[], stop: () => void): void;
 	refreshMenu(): void;
 	clear(): void;
 	dispose(): void;
@@ -75,6 +77,8 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 	let awake: boolean | null = false;
 	let awakeToggle: AwakeToggleState | null = null;
 	let stayAwakeIcons: TrayStayAwakeIcons | undefined;
+	let lendInUse: { title: string }[] = [];
+	let stopLend: () => void = () => undefined;
 	let lastAwake = false;
 	let locale = options.locale;
 	let catalog = catalogFor(locale);
@@ -126,6 +130,12 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		tray.setToolTip([count > 0 ? tPlural("tray.attentionTooltip", count) : "Orchestrator", awakeLabel].filter(Boolean).join(" — "));
 
 		const items: MenuItemConstructorOptions[] = [];
+		if (lendInUse.length > 0) {
+			for (const session of lendInUse) {
+				items.push({ label: t("cloudLend.inUse", { session: session.title }).replaceAll("&", "&&"), enabled: false });
+			}
+			items.push({ label: t("cloudLend.stop"), click: () => stopLend() }, { type: "separator" });
+		}
 		if (orchestrators.length > 0) {
 			items.push(...orchestrators.map(orchestratorItem), { type: "separator" });
 		}
@@ -188,6 +198,11 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		},
 		setAwakeToggle(state) {
 			awakeToggle = state;
+			render();
+		},
+		setLendInUse(next, stop) {
+			lendInUse = next;
+			stopLend = stop;
 			render();
 		},
 		refreshMenu() {

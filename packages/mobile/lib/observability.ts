@@ -92,6 +92,7 @@ const CODE: Record<string, Partial<Base>> = {
 	PROJECT_NOT_RESOLVABLE: { severity: "P2", owner: "user" },
 	// pairing auth — user
 	BAD_PASSWORD: { severity: "P2", owner: "user" },
+	ACCOUNT_UNLINKED: { severity: "P2", owner: "user" },
 	LOCKED_OUT: { severity: "P2", owner: "user" },
 	// external SCM
 	SCM_UNAVAILABLE: { severity: "P1", owner: "external" },

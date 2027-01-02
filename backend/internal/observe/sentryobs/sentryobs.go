@@ -208,6 +208,7 @@ var safeErrorCodes = map[string]struct{}{
 	"AUTOMATION_RUN_LIST_FAILED":                {},
 	"AUTOMATION_UPDATE_FAILED":                  {},
 	"CLONE_PREPARATION_FAILED":                  {},
+	"CLOUD_SIGN_IN_FAILED":                      {},
 	"CODEX_ACCOUNT_LOGOUT_UNSUPPORTED":          {},
 	"CODEX_ACCOUNT_MANAGEMENT_UNSUPPORTED":      {},
 	"CODEX_GLOBAL_CREDENTIAL_STORE_UNSUPPORTED": {},

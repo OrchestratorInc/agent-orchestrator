@@ -874,6 +874,8 @@ type CloudSpawnRequest struct {
 	// Walled means the owner must allow the Cloud session first. AO Cloud named it for the sandbox it replaced.
 	Walled bool             `json:"walled"`
 	Origin CloudSpawnOrigin `json:"origin"`
+	// Approval is the owner's answer to exactly this task. With it, this computer checks the task and doesn't ask again.
+	Approval *domain.CloudTaskApproval `json:"approval,omitempty"`
 }
 
 // CheckCloudAccessRequest is the body of POST /api/v1/cloud-access, sent through the relay.
@@ -881,6 +883,21 @@ type CheckCloudAccessRequest struct {
 	Origin CloudSpawnOrigin `json:"origin"`
 	// Request is what the Cloud session wants to do, shown to the owner.
 	Request string `json:"request"`
+}
+
+// CloudHostResponse is the body of GET /api/v1/cloud-access/host: which machine answered, and its sign-in.
+type CloudHostResponse struct {
+	HostID string `json:"hostId"`
+	// Account is whether this machine is signed in to the account it is linked to.
+	Account domain.CloudSignInState `json:"account" enum:"signed_in,signed_out,other_account,unknown"`
+	// SignIn is how the newest sign-in asked for from another device went, or "".
+	SignIn domain.CloudSignInOutcome `json:"signIn"`
+}
+
+// CloudMessageApproval is the owner's answer to exactly this message from a Cloud session.
+type CloudMessageApproval struct {
+	domain.CloudTaskApproval
+	CloudSessionID string `json:"cloudSessionId" minLength:"1" maxLength:"128"`
 }
 
 // CloudAccessRequestsResponse lists the Cloud sessions waiting for the owner's answer, oldest first.
@@ -1860,6 +1877,8 @@ type SendSessionMessageRequest struct {
 	// snapshot) delivered alongside the message. The daemon writes it into the
 	// session worktree and appends a path reference to the message.
 	Attachment *AttachmentInput `json:"attachment,omitempty"`
+	// CloudApproval is set when AO Cloud relays a message its owner allowed.
+	CloudApproval *CloudMessageApproval `json:"cloudApproval,omitempty"`
 }
 
 // SendSessionMessageResponse is the body of POST /api/v1/sessions/{sessionId}/send.

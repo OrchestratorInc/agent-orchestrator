@@ -1,3 +1,4 @@
+import type { ComputerRequest, ComputerSignInLink } from "../../../shared/cloud/computer-requests";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
@@ -251,6 +252,37 @@ export function createCloudClient(options: CloudClientOptions) {
 		return token;
 	}
 
+	async function openStream(path: string, query: Query, signal: AbortSignal): Promise<Response> {
+		const token = await bearer();
+		const nativeFetch = options.nativeFetch ?? doFetch;
+		let answered = false;
+		let answer: Response | undefined;
+		const url = buildUrl(baseUrl, path, query);
+		try {
+			// Bounded until the stream opens, a refusal's body included; an
+			// accepted stream's body then runs until `signal` aborts.
+			return await request(url, {
+				method: "GET",
+				headers: { ...clientHeaders, Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+				signal,
+				timeoutMs: STREAM_OPEN_TIMEOUT_MS,
+				stream: true,
+				fetch: nativeFetch,
+			}, async (response) => {
+				answered = true;
+				answer = response;
+				if (!response.ok) throw await refusal(response, url);
+				return response;
+			});
+		} catch (cause) {
+			if (signal.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+			if (answered && !isTimeoutError(cause)) throw cause;
+			// A refusal's headers settle what it was, whatever became of its body.
+			if (answer && !answer.ok) throw refusalWithoutBody(answer);
+			throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
+		}
+	}
+
 	// Bounded by lib/request.ts, reading the answer included when `read` reads it.
 	async function send<T = Response>(method: string, path: string, init: SendOptions = {}, read?: (response: Response) => Promise<T>): Promise<T> {
 		const token = await bearer();
@@ -314,6 +346,15 @@ export function createCloudClient(options: CloudClientOptions) {
 		getMe: (signal?: AbortSignal) => json<CloudMe>("GET", "/me", { signal }),
 		createOrganization: (displayName: string) =>
 			json<{ organization: CloudOrganization }>("POST", "/orgs", { body: { displayName } }),
+		/** Exact tasks Cloud sessions ask to run on the person's own machines. */
+		listComputerRequests: (signal?: AbortSignal) =>
+			json<{ requests: ComputerRequest[] }>("GET", "/me/computer-requests", { signal }),
+		getComputerRequest: (id: string, signal?: AbortSignal) =>
+			json<ComputerRequest>("GET", `/me/computer-requests/${seg(id)}`, { signal, timeoutMs: WORKER_TIMEOUT_MS }),
+		answerComputerRequest: (id: string, digest: string, allow: boolean) =>
+			json<{ told: boolean }>("POST", `/me/computer-requests/${seg(id)}`, { body: { allow, digest }, timeoutMs: WORKER_TIMEOUT_MS, resourceForbidden: true }),
+		computerSignInLink: (id: string) =>
+			json<ComputerSignInLink>("POST", `/me/computer-requests/${seg(id)}/sign-in`, { body: {}, timeoutMs: WORKER_TIMEOUT_MS, resourceForbidden: true }),
 
 		// ---- Projects
 		/**
@@ -485,36 +526,15 @@ export function createCloudClient(options: CloudClientOptions) {
 		 * streams until `signal` aborts or the control plane ends it.
 		 */
 		/** With `live`, the stream also carries session.live frames and lists the reader as present. */
-		openEventStream: async (orgId: string, sessionId: string, input: { after: number; signal: AbortSignal; live?: boolean }): Promise<Response> => {
-			const token = await bearer();
-			const nativeFetch = options.nativeFetch ?? doFetch;
-			let answered = false;
-			let answer: Response | undefined;
-			const url = buildUrl(baseUrl, `${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after), ...(input.live ? { live: "1" } : {}) });
-			try {
-				// Bounded until the stream opens, a refusal's body included; an
-				// accepted stream's body then runs until `signal` aborts.
-				return await request(url, {
-					method: "GET",
-					headers: { ...clientHeaders, Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
-					signal: input.signal,
-					timeoutMs: STREAM_OPEN_TIMEOUT_MS,
-					stream: true,
-					fetch: nativeFetch,
-				}, async (response) => {
-					answered = true;
-					answer = response;
-					if (!response.ok) throw await refusal(response, url);
-					return response;
-				});
-			} catch (cause) {
-				if (input.signal.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
-				if (answered && !isTimeoutError(cause)) throw cause;
-				// A refusal's headers settle what it was, whatever became of its body.
-				if (answer && !answer.ok) throw refusalWithoutBody(answer);
-				throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
-			}
-		},
+		openEventStream: (orgId: string, sessionId: string, input: { after: number; signal: AbortSignal; live?: boolean }): Promise<Response> =>
+			openStream(`${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after), ...(input.live ? { live: "1" } : {}) }, input.signal),
+		/**
+		 * The organization's notification stream, for its computer_requests.changed
+		 * events alone: those cover every organization, and starting after the last
+		 * possible sequence leaves the notifications out.
+		 */
+		openComputerRequestStream: (orgId: string, signal: AbortSignal): Promise<Response> =>
+			openStream(`${org(orgId)}/notification-events`, { after: Number.MAX_SAFE_INTEGER, computerRequests: "1" }, signal),
 		/**
 		 * Uploads a file for a message to carry: its bytes, its plain file name,
 		 * and their SHA-256, which the control plane checks before keeping it.

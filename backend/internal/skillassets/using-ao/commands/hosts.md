@@ -46,6 +46,12 @@ On a machine where `ao remote --help` fails, use those names; there
 
 ## Rules
 
+- In an Orchestrator Cloud session, `spawn` and `send` with `--host NAME` may
+  answer that the owner has been asked. The user then sees the exact task on
+  their desktop and phone, and signs the machine in there first if it is signed
+  out. Stop and say what you are waiting for. When they allow it, run exactly
+  the same command again; a changed one is a new request. Never ask for a
+  password or a code.
 - Never write anywhere the `Pairing code:` line from `remote on`, `pair` or the
   installer, or a `Password:` line from an older release. Give a pairing code
   only to the user who asked to pair a device. `status` does not print the

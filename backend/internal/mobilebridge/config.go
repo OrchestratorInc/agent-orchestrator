@@ -42,6 +42,8 @@ type State struct {
 	// AccountTokenOwner makes issuance idempotent for retries by the same AO
 	// account while still allowing an intentional re-link by another account.
 	AccountTokenOwner string `json:"accountTokenOwner,omitempty"`
+	// The last unlinked account credential stays recognizable after restart.
+	UnlinkedAccountTokenHash string `json:"unlinkedAccountTokenHash,omitempty"`
 	// RequireDeviceCredentials makes the remote listener refuse the pairing password.
 	RequireDeviceCredentials bool `json:"requireDeviceCredentials,omitempty"`
 	// ViewOnly lets the account's devices read this machine but not change it.

@@ -403,6 +403,13 @@ func TestRotatedPasswordStaysOutOfLockoutAfterDaemonRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	bridge := &controllers.BridgeService{LAN: first, ConfigPath: configPath, DefaultPort: first.BoundPort()}
+	account, err := bridge.IssueAccountToken("secret12", "user-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.UnlinkAccount(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := bridge.Enable(); err != nil {
 		t.Fatal(err)
 	}
@@ -435,6 +442,11 @@ func TestRotatedPasswordStaysOutOfLockoutAfterDaemonRestart(t *testing.T) {
 		second.handler.ServeHTTP(w, req("Bearer secret12"))
 		if w.Code != http.StatusUnauthorized {
 			t.Fatalf("retired credential after restart: got %d want 401", w.Code)
+		}
+		w = httptest.NewRecorder()
+		second.handler.ServeHTTP(w, req("Bearer "+account.Token))
+		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "ACCOUNT_UNLINKED") {
+			t.Fatalf("unlinked account credential after restart: got %d %s", w.Code, w.Body)
 		}
 	}
 	w := httptest.NewRecorder()

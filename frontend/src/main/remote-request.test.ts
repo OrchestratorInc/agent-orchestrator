@@ -138,6 +138,8 @@ describe("probeRemote", () => {
 
 	it("distinguishes a bad password from an unreachable host", async () => {
 		await expect(probeRemote(entry, fakeFetch(401))).resolves.toBe("unauthorized");
+		for (const [code, known] of [["ACCOUNT_UNLINKED", { code: "ACCOUNT_UNLINKED" }], ["BAD_PASSWORD", {}]] as const)
+			await expect(checkRemote(entry, async () => Response.json({ code }, { status: 401 }))).resolves.toEqual({ health: "unauthorized", ...known });
 		const refused = vi.fn(async () => {
 			throw new TypeError("fetch failed");
 		});

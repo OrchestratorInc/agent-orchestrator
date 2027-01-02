@@ -69,6 +69,7 @@ const sheetRoutes = [
 	"sheets/agent.tsx",
 	"sheets/artifact-history.tsx",
 	"sheets/cloud-plan.tsx",
+	"sheets/computer-request.tsx",
 	"sheets/conversation-usage.tsx",
 	"sheets/files-branch.tsx",
 	"sheets/files-changes.tsx",

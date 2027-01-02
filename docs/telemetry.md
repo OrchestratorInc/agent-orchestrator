@@ -1826,6 +1826,7 @@ screenshot. There is no session replay.
   Cloud session of one's own), `cloud_new_team` (a team made from its people
   field), `cloud_new_project`, `new_orchestrator` (New orchestrator on an
   Orchestrator V2 machine), `orchestrator_details`, `orchestrator_intro`, `cloud_plan`,
+  `computer_request` (one task a Cloud session asks to run on a machine),
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `machines`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_notifications`, `settings_experimental`,

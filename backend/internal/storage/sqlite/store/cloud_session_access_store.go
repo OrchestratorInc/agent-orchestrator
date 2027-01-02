@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -46,4 +47,27 @@ func (s *Store) AnswerCloudAccess(ctx context.Context, sessionID, outsideFeedbac
 		return false, errors.Errorf("answer Cloud session access: %w", err)
 	}
 	return rows == 1, nil
+}
+
+// UseCloudTaskApproval spends an approval. first is whether this call spent it; same is whether it was spent on this very request.
+func (s *Store) UseCloudTaskApproval(ctx context.Context, approval domain.CloudTaskApproval, now time.Time) (first, same bool, err error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.PruneCloudTaskApprovals(ctx, now.Add(-24*time.Hour)); err != nil {
+		return false, false, errors.Errorf("prune Cloud task approvals: %w", err)
+	}
+	rows, err := s.qw.UseCloudTaskApproval(ctx, gen.UseCloudTaskApprovalParams{
+		ID: approval.ID, Digest: approval.Digest, RequestID: approval.RequestID, ExpiresAt: approval.ExpiresAt.UTC(),
+	})
+	if err != nil {
+		return false, false, errors.Errorf("use Cloud task approval: %w", err)
+	}
+	if rows == 1 {
+		return true, true, nil
+	}
+	used, err := s.qw.GetCloudTaskApproval(ctx, approval.ID)
+	if err != nil {
+		return false, false, errors.Errorf("read Cloud task approval: %w", err)
+	}
+	return false, used.Digest == approval.Digest && used.RequestID == approval.RequestID, nil
 }

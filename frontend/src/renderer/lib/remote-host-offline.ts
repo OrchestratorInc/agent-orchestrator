@@ -8,12 +8,13 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
  */
 export const RETRY_FEEDBACK_MS = 700;
 
-/** connecting: not connected since the app started. reconnecting: it was. unreachable: checks kept failing. failed: refused for another reason. */
-export type HostConnectionState = "connected" | "connecting" | "reconnecting" | "unreachable" | "unauthorized" | "incompatible" | "localNotReady" | "failed";
+/** connecting: not connected since the app started. reconnecting: it was. unreachable: checks kept failing. unlinked: signed out of this account. failed: refused for another reason. */
+export type HostConnectionState = "connected" | "connecting" | "reconnecting" | "unreachable" | "unauthorized" | "unlinked" | "incompatible" | "localNotReady" | "failed";
 
 export function hostConnectionState(host: RemoteHost | undefined, listSettled: boolean): HostConnectionState {
 	if (!host) return listSettled ? "failed" : "connecting";
 	if (host.status === "connected") return host.missedCheck ? "reconnecting" : "connected";
+	if (host.unlinked) return "unlinked";
 	if (host.failureReason) return host.failureReason;
 	if (host.localNotReady) return "localNotReady";
 	if (host.error) return "failed";
@@ -33,6 +34,7 @@ export function hostStatusText(state: HostConnectionState, label: string, t: TFu
 		case "reconnecting": return label ? t("remote.reconnecting", { label }) : t("remote.reconnectingUnnamed");
 		case "unreachable": return label ? t("remote.cantReach", { label }) : t("remote.cantReachUnnamed");
 		case "unauthorized": return t("remote.passwordRejected");
+		case "unlinked": return t("remote.signedOut");
 		case "incompatible": return t("remote.updateAO");
 		case "localNotReady": return label ? t("remote.localNotReady") : t("remote.connectingUnnamed");
 		case "failed": return t("remote.notConnected");
@@ -41,7 +43,8 @@ export function hostStatusText(state: HostConnectionState, label: string, t: TFu
 }
 
 /** Why a host is not connected, in words the UI can show. */
-export function offlineReason(host: Pick<RemoteHost, "failureReason" | "unreachable" | "missedCheck" | "error" | "localNotReady"> | undefined, t: TFunction): string {
+export function offlineReason(host: Pick<RemoteHost, "failureReason" | "unlinked" | "unreachable" | "missedCheck" | "error" | "localNotReady"> | undefined, t: TFunction): string {
+	if (host?.unlinked) return t("remote.hostUnlinked");
 	if (host?.failureReason === "unauthorized") return t("remote.hostUnauthorized");
 	if (host?.failureReason === "incompatible") return t("remote.hostIncompatible");
 	if (host?.localNotReady) return t("remote.localNotReadyDetail");

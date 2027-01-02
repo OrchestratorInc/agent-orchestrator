@@ -5,12 +5,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { activeCloudNotification, cloudInboxQueryKey, resetCloudInboxSupport, subscribeLiveCloudNotificationEvents } from "../lib/cloud-notifications";
+import { useComputerRequestsLive } from "../lib/computer-request-events";
 import { isCleared, readCloudSessionMentions, useCloudNotifications } from "./useCloudNotifications";
 
 const { cloudCpMock, subscribeNotificationsMock, subscribeMyNotificationsMock } = vi.hoisted(() => ({
 	cloudCpMock: vi.fn(),
-	subscribeNotificationsMock: vi.fn(async (_options?: { onEvent: (event: { sequence: number }) => void; after?: number }): Promise<void> => undefined),
-	subscribeMyNotificationsMock: vi.fn(async (_options?: { onEvent: (event: unknown) => void; after?: number; signal?: AbortSignal }): Promise<void> => undefined),
+	subscribeNotificationsMock: vi.fn(async (_options?: { onEvent: (event: { sequence: number }) => void; onComputerRequests?: () => void; after?: number; signal?: AbortSignal }): Promise<void> => undefined),
+	subscribeMyNotificationsMock: vi.fn(async (_options?: { onEvent: (event: unknown) => void; onComputerRequests?: () => void; after?: number; signal?: AbortSignal }): Promise<void> => undefined),
 }));
 
 /** A control plane from before mentions: it has no /me inbox route. */
@@ -233,6 +234,42 @@ it("reconnects the notification stream after it closes and resumes after the las
 	await waitFor(() => expect(subscribeNotificationsMock).toHaveBeenCalledTimes(2), { timeout: 2500 });
 	expect(subscribeNotificationsMock.mock.calls[1]?.[0]).toMatchObject({ after: 42 });
 	hook.unmount();
+});
+
+it.each(["the organization's stream", "the personal inbox's stream"])("tells of waiting computer tasks for as long as %s is connected", async (stream) => {
+	resetCloudInboxSupport();
+	const inbox = stream !== "the organization's stream";
+	const page = async () => ({ items: [], unreadCount: 0, page: { hasMore: false }, latestSequence: 0 });
+	cloudCpMock.mockReturnValue({ client: { listNotifications: vi.fn(page), listMyNotifications: inbox ? vi.fn(page) : noInbox() }, ready: true, baseUrl: "https://cloud.test", userId: "user-1" });
+	let end = () => {};
+	let frame = () => {};
+	const subscribe = async (options?: { onComputerRequests?: () => void; signal?: AbortSignal }) => {
+		frame = () => options?.onComputerRequests?.();
+		await new Promise<void>((resolve) => { end = resolve; options?.signal?.addEventListener("abort", () => resolve()); });
+	};
+	const mock = inbox ? subscribeMyNotificationsMock : subscribeNotificationsMock;
+	mock.mockReset().mockImplementation(subscribe);
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const refetch = vi.spyOn(queryClient, "invalidateQueries");
+	const told = () => refetch.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "computer-requests").map(([filters]) => filters?.queryKey);
+	const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children);
+	const live = renderHook(() => [useComputerRequestsLive("https://cloud.test/", "user-1"), useComputerRequestsLive("https://cloud.test", "user-2")]);
+	const hook = renderHook(() => useCloudNotifications("all"), { wrapper });
+	await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
+	expect(live.result.current).toEqual([false, false]);
+	act(() => frame());
+	expect(live.result.current).toEqual([true, false]);
+	expect(told()).toEqual([["computer-requests", "https://cloud.test", "user-1"]]);
+
+	await act(async () => end());
+	expect(live.result.current).toEqual([false, false]);
+	await waitFor(() => expect(mock).toHaveBeenCalledTimes(2), { timeout: 2_500 });
+	act(() => frame());
+	expect(live.result.current).toEqual([true, false]);
+	expect(told()).toHaveLength(2);
+
+	hook.unmount();
+	await waitFor(() => expect(live.result.current).toEqual([false, false]));
 });
 
 describe("the personal inbox (/me)", () => {

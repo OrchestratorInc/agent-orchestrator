@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
 	"strings"
 	"time"
@@ -10,8 +11,11 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudsignin"
 )
 
 // maxCloudBodyBytes fits a 100 KiB request with every character escaped.
@@ -22,14 +26,27 @@ type CloudAccessStore interface {
 	AskCloudAccess(ctx context.Context, ask domain.CloudAccessRequest) (domain.CloudAccessState, error)
 	WaitingCloudAccess(ctx context.Context) ([]domain.CloudAccessRequest, error)
 	AnswerCloudAccess(ctx context.Context, sessionID, outsideFeedback string, state domain.CloudAccessState) (bool, error)
+	UseCloudTaskApproval(ctx context.Context, approval domain.CloudTaskApproval, now time.Time) (first, same bool, err error)
+}
+
+// CloudSignIn signs this machine's ao back in to the account it is linked to.
+type CloudSignIn interface {
+	State() (domain.CloudSignInState, domain.CloudSignInOutcome)
+	Start(ctx context.Context) (domain.CloudSignInLink, error)
 }
 
 // CloudAccessController asks the owner of this computer before a Cloud session uses it.
-type CloudAccessController struct{ Store CloudAccessStore }
+type CloudAccessController struct {
+	Store  CloudAccessStore
+	HostID string
+	SignIn CloudSignIn
+}
 
 // Register mounts the routes. The LAN listener blocks /cloud-access-requests, so only this computer answers.
 func (c *CloudAccessController) Register(r chi.Router) {
 	r.Post("/cloud-access", c.check)
+	r.Get("/cloud-access/host", c.host)
+	r.Post("/cloud-access/sign-in", c.signIn)
 	r.Get("/cloud-access-requests", c.list)
 	r.Post("/cloud-access-requests/{cloudSessionId}", c.answer)
 }
@@ -89,6 +106,69 @@ func (c *CloudAccessController) answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *CloudAccessController) host(w http.ResponseWriter, r *http.Request) {
+	if c.SignIn == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/cloud-access/host")
+		return
+	}
+	state, outcome := c.SignIn.State()
+	w.Header().Set("Cache-Control", "no-store")
+	envelope.WriteJSON(w, http.StatusOK, CloudHostResponse{HostID: c.HostID, Account: state, SignIn: outcome})
+}
+
+// signIn answers only the linked account's own credential, so no session on this machine can read the code.
+func (c *CloudAccessController) signIn(w http.ResponseWriter, r *http.Request) {
+	if c.SignIn == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/cloud-access/sign-in")
+		return
+	}
+	if requestscope.CredentialFrom(r.Context()).Kind != requestscope.CredentialAccount {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "CLOUD_SIGN_IN_FORBIDDEN", "Only the account this machine is linked to can ask for a sign-in link. On this machine, run `ao login`.", nil)
+		return
+	}
+	link, err := c.SignIn.Start(r.Context())
+	w.Header().Set("Cache-Control", "no-store")
+	switch {
+	case errors.Is(err, cloudsignin.ErrSignedIn):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CLOUD_SIGNED_IN", "This machine is already signed in.", nil)
+	case errors.Is(err, cloudsignin.ErrOtherAccount):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CLOUD_SIGNED_IN_OTHER", "This machine is signed in to another account. Its owner can run `ao logout` there first.", nil)
+	case errors.Is(err, cloudsignin.ErrUnknownOwner):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CLOUD_OWNER_UNKNOWN", "This machine doesn't know which account it is linked to. Run `ao remote on` there.", nil)
+	case err != nil:
+		envelope.WriteAPIError(w, r, http.StatusBadGateway, "bad_gateway", "CLOUD_SIGN_IN_FAILED", "The sign-in provider gave this machine no link. Try again.", nil)
+	default:
+		envelope.WriteJSON(w, http.StatusOK, link)
+	}
+}
+
+// cloudTaskApproved spends the owner's approval of exactly this task and writes the refusal when it doesn't fit.
+// repeat is whether the same request already spent it.
+func cloudTaskApproved(w http.ResponseWriter, r *http.Request, store CloudAccessStore, approval domain.CloudTaskApproval, task domain.CloudTask, requestID string) (repeat, ok bool) {
+	refuse := func(code, message string) (bool, bool) {
+		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", code, message, nil)
+		return false, false
+	}
+	now := time.Now().UTC()
+	switch {
+	case store == nil || task.HostID == "" || approval.HostID != task.HostID:
+		return refuse("CLOUD_APPROVAL_WRONG_HOST", "The owner allowed this task on another computer.")
+	case approval.ID == "" || approval.RequestID == "" || approval.RequestID != requestID || subtle.ConstantTimeCompare([]byte(approval.Digest), []byte(task.Digest())) != 1:
+		return refuse("CLOUD_APPROVAL_CHANGED", "This isn't the task the owner allowed.")
+	case !now.Before(approval.ExpiresAt):
+		return refuse("CLOUD_APPROVAL_EXPIRED", "The owner's answer expired before this computer got the task.")
+	}
+	first, same, err := store.UseCloudTaskApproval(r.Context(), approval, now)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return false, false
+	}
+	if !same {
+		return refuse("CLOUD_APPROVAL_USED", "The owner's answer was already used.")
+	}
+	return !first, true
 }
 
 func cloudOrigin(w http.ResponseWriter, r *http.Request, in CloudSpawnOrigin) (domain.CloudOrigin, bool) {

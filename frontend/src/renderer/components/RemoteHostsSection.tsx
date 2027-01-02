@@ -113,7 +113,7 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 				const connecting = attempting || host.missedCheck !== undefined;
 				const offline = !connecting;
 				const reason = offline ? offlineReason(host, t) : undefined;
-				const showReason = offline && (state === "unreachable" || retried.has(host.hostId));
+				const showReason = offline && (state === "unreachable" || state === "unlinked" || retried.has(host.hostId));
 				return <Fragment key={host.url}>
 					<SidebarMenuItem data-host-id={host.hostId}>
 						<SidebarMenuButton

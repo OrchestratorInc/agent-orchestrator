@@ -41,6 +41,7 @@ import { useBackendChangeSummary } from "../files/useChangeSummary";
 import { Frost, FROST_TAIL, frostStops } from "../frost";
 import { haptics } from "../haptics";
 import { InlineBanner } from "../InlineBanner";
+import { ComputerRequestBanner } from "./ComputerRequestBanner";
 import { openGitHub } from "../openGitHub";
 import { useOpenPage } from "../pageNavigation";
 import { reviewRouteForPR } from "../reviewView";
@@ -1035,6 +1036,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 
 	const banners = (
 		<>
+			{isShared ? null : <ComputerRequestBanner sessionId={sessionId} />}
 			{sessionNotice?.kind === "archived" && isShared ? (
 				// Only the sharer's organization can restore it, as the composer says.
 				<InlineBanner tone="muted" icon="archive" title="This session is archived" />

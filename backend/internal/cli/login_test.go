@@ -318,6 +318,38 @@ func TestRemoteOnListsATailscaleMachineAtItsTailnetAddress(t *testing.T) {
 	}
 }
 
+func TestLoginForAccountKeepsOnlyThatAccountsSignIn(t *testing.T) {
+	for account, want := range map[string]string{"user_1": `{"event":"done"}`, "user_2": `{"event":"failed","reason":"wrong_account"}`} {
+		f := &linkFixture{polls: []string{"authorization_pending", "ok"}}
+		f.start(t)
+		out, err := f.exec(t, "login", "--events", "--for-account", account)
+		if (err == nil) != (account == "user_1") {
+			t.Fatalf("%s: err = %v", account, err)
+		}
+		if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 2 || lines[1] != want ||
+			lines[0] != `{"event":"link","link":"https://auth.example/device?user_code=ABCD-EFGH","code":"ABCD-EFGH","expiresInSeconds":60}` {
+			t.Fatalf("%s: output = %q", account, out)
+		}
+		if login, err := readCLILogin(); err != nil || (login != nil) != (account == "user_1") {
+			t.Fatalf("%s: saved %+v, %v", account, login, err)
+		}
+	}
+}
+
+func TestLoginForAccountNeverReplacesAnotherAccountsSignIn(t *testing.T) {
+	f := &linkFixture{polls: []string{"ok"}}
+	f.start(t)
+	if err := writeCLILogin(&cliLogin{UserID: "user_2", RefreshToken: "theirs"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.exec(t, "login", "--events", "--for-account", "user_1"); err == nil || !strings.Contains(out, `"reason":"failed"`) {
+		t.Fatalf("output = %q, err = %v", out, err)
+	}
+	if login, err := readCLILogin(); err != nil || login == nil || login.UserID != "user_2" || login.RefreshToken != "theirs" {
+		t.Fatalf("saved %+v, %v", login, err)
+	}
+}
+
 func TestLoginOnlySignsIn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		f      *linkFixture
@@ -473,6 +505,9 @@ func TestHostsSaysWhenNotSignedInOrTheSignInExpired(t *testing.T) {
 	f.refresh = "revoked"
 	if _, err := f.exec(t, "hosts"); !errors.Is(err, errSignInExpired) {
 		t.Fatalf("err = %v, want %v", err, errSignInExpired)
+	}
+	if login, err := readCLILogin(); err != nil || login.RefreshToken != "" || login.UserID == "" {
+		t.Fatalf("saved sign-in = %+v, %v; want the account without its token", login, err)
 	}
 }
 

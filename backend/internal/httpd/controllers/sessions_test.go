@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -47,6 +48,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 type fakeSessionService struct {
@@ -2222,6 +2224,149 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
 	if body, status, started := spawn("c4", false); status != http.StatusCreated || !started {
 		t.Fatalf("Always allow start = %d: %s", status, body)
+	}
+}
+
+func TestSessionsAPI_CloudTaskRunsOnlyAsTheOwnerApprovedIt(t *testing.T) {
+	const host = "h_11111111-1111-1111-1111-111111111111"
+	svc := newFakeSessionService()
+	store := sqlitetest.MustOpen(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{DataDir: t.TempDir()}, log, nil, httpd.APIDeps{Sessions: svc, CloudAccess: store, HostID: host}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	start := domain.CloudTask{Action: domain.CloudTaskStart, HostID: host, CloudSessionID: "c1", Target: "ao", Kind: "worker", Text: "test PR 7"}
+	if got := start.Digest(); got != "2ced8818534ed9bf5f26c165a6c09f0ad165fb8c7485231cd6519d3fb6992cd5" {
+		t.Fatalf("digest = %s; AO Cloud computes the same one, so it can't change", got)
+	}
+	approve := func(id string, task domain.CloudTask, requestID string) domain.CloudTaskApproval {
+		return domain.CloudTaskApproval{ID: id, HostID: host, Digest: task.Digest(), RequestID: requestID, ExpiresAt: time.Now().Add(time.Minute)}
+	}
+	spawn := func(prompt, requestID string, approval domain.CloudTaskApproval) ([]byte, int) {
+		t.Helper()
+		svc.lastSpawn = ports.SpawnConfig{}
+		raw, err := json.Marshal(map[string]any{"projectId": "ao", "kind": "worker", "prompt": prompt, "clientRequestId": requestID, "walled": true,
+			"origin": map[string]string{"sessionId": "c1"}, "approval": approval})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/cloud-spawns", string(raw))
+		if started := svc.lastSpawn.CloudOrigin != nil; started != (status == http.StatusCreated) {
+			t.Fatalf("status %d, started %t: %s", status, started, body)
+		}
+		return body, status
+	}
+	elsewhere := start
+	elsewhere.HostID = "h_22222222-2222-2222-2222-222222222222"
+	otherHost := approve("a-host", elsewhere, "r1")
+	otherHost.HostID = elsewhere.HostID
+	misaddressed := approve("a-host", elsewhere, "r1")
+	otherSession := start
+	otherSession.CloudSessionID = "c2"
+	expired := approve("a-late", start, "r1")
+	expired.ExpiresAt = time.Now().Add(-time.Second)
+	for _, refused := range []struct {
+		name, prompt, requestID, code string
+		approval                      domain.CloudTaskApproval
+	}{
+		{"another host", "test PR 7", "r1", "CLOUD_APPROVAL_WRONG_HOST", otherHost},
+		{"another host's task sent here", "test PR 7", "r1", "CLOUD_APPROVAL_CHANGED", misaddressed},
+		{"another session's", "test PR 7", "r1", "CLOUD_APPROVAL_CHANGED", approve("a-session", otherSession, "r1")},
+		{"changed task", "delete PR 7", "r1", "CLOUD_APPROVAL_CHANGED", approve("a-text", start, "r1")},
+		{"another request", "test PR 7", "r2", "CLOUD_APPROVAL_CHANGED", approve("a-request", start, "r1")},
+		{"expired", "test PR 7", "r1", "CLOUD_APPROVAL_EXPIRED", expired},
+	} {
+		body, status := spawn(refused.prompt, refused.requestID, refused.approval)
+		if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), refused.code) {
+			t.Errorf("%s = %d %s, want %s", refused.name, status, body, refused.code)
+		}
+	}
+	allowed := approve("a1", start, "r1")
+	withFile := func(path string, request map[string]any) {
+		t.Helper()
+		svc.lastSpawn = ports.SpawnConfig{}
+		raw, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		upload, contentType, _, err := messagefiles.Encode(raw, []messagefiles.File{{Name: "notes.txt", Size: 1, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("a")))}}, []io.Reader{strings.NewReader("a")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, upload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("X-AO-Attachment-Upload", "1")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertErrorCode(t, body, resp.StatusCode, http.StatusUnprocessableEntity, "CLOUD_APPROVAL_CHANGED")
+		if svc.lastSpawn.CloudOrigin != nil {
+			t.Fatalf("%s started a task with a file its owner didn't see", path)
+		}
+	}
+	withFile("/api/v1/cloud-spawns", map[string]any{"projectId": "ao", "kind": "worker", "prompt": "test PR 7", "clientRequestId": "r1", "walled": true,
+		"origin": map[string]string{"sessionId": "c1"}, "approval": allowed})
+	for range 2 {
+		if body, status := spawn("test PR 7", "r1", allowed); status != http.StatusCreated {
+			t.Fatalf("allowed start = %d: %s", status, body)
+		}
+	}
+	reused := allowed
+	reused.RequestID = "r9"
+	body, status := spawn("test PR 7", "r9", reused)
+	assertErrorCode(t, body, status, http.StatusUnprocessableEntity, "CLOUD_APPROVAL_USED")
+	body, _, _ = doRequest(t, srv, http.MethodGet, "/api/v1/cloud-access-requests", "")
+	if !strings.Contains(string(body), `"requests":[]`) {
+		t.Fatalf("an approved task still asked on this computer: %s", body)
+	}
+
+	message := domain.CloudTask{Action: domain.CloudTaskMessage, HostID: host, CloudSessionID: "c1", Target: "ao-1", Text: "now rebase"}
+	if got := message.Digest(); got != "643c52d5e65be6385b89dec0f5b6ae3d1dbfd8fef67afbe68c610d697000b99c" {
+		t.Fatalf("message digest = %s", got)
+	}
+	sendWith := func(id, text string) ([]byte, int) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"message": text, "clientMessageId": "m1",
+			"cloudApproval": controllers.CloudMessageApproval{CloudTaskApproval: approve(id, message, "m1"), CloudSessionID: "c1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/send", string(raw))
+		return body, status
+	}
+	send := func(text string) ([]byte, int) {
+		t.Helper()
+		return sendWith("a2", text)
+	}
+	withFile("/api/v1/sessions/ao-1/send", map[string]any{"message": "now rebase", "clientMessageId": "m1",
+		"cloudApproval": controllers.CloudMessageApproval{CloudTaskApproval: approve("a2", message, "m1"), CloudSessionID: "c1"}})
+	body, status = send("now force-push")
+	assertErrorCode(t, body, status, http.StatusUnprocessableEntity, "CLOUD_APPROVAL_CHANGED")
+	if body, status := send("now rebase"); status != http.StatusOK {
+		t.Fatalf("allowed message = %d: %s", status, body)
+	}
+	body, status = send("now rebase")
+	assertErrorCode(t, body, status, http.StatusConflict, "CLOUD_MESSAGE_REPEATED")
+
+	svc.sendErr = apierr.Conflict("AGENT_EXITED", "The agent process exited; relaunch it before sending another message", nil)
+	body, status = sendWith("a3", "now rebase")
+	assertErrorCode(t, body, status, http.StatusConflict, "AGENT_EXITED")
+	svc.sendErr, svc.sent = nil, ""
+	body, status = sendWith("a3", "now rebase")
+	assertErrorCode(t, body, status, http.StatusConflict, "CLOUD_MESSAGE_REPEATED")
+	if svc.sent != "" || !strings.Contains(string(body), "may not have arrived") {
+		t.Fatalf("a spent answer sent %q and says %s", svc.sent, body)
+	}
+	if body, status := sendWith("a4", "now rebase"); status != http.StatusOK || svc.sent != "now rebase" {
+		t.Fatalf("a new answer = %d, sent %q: %s", status, svc.sent, body)
 	}
 }
 

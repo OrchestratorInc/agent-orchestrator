@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { computerRequestsStream } from "../lib/computer-request-events";
 import { subscribeCloudNotificationHints } from "../lib/cloud-notification-hints";
 import {
 	activeCloudNotification,
@@ -313,6 +314,7 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 		// source rather than being patched into the cache.
 		const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
 		const stopHints = subscribeCloudNotificationHints(refresh);
+		const computerRequests = computerRequestsStream(queryClient, base, userId);
 		const run = async () => {
 			let delay = STREAM_RETRY_MS;
 			while (!controller.signal.aborted) {
@@ -343,8 +345,10 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 							void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
 							publishLiveCloudNotificationEvent(event);
 						},
+						onComputerRequests: computerRequests.changed,
 						onError: () => { failed = true; },
 					});
+					computerRequests.ended();
 				}
 				if (controller.signal.aborted) return;
 				refresh();
@@ -372,6 +376,7 @@ function useLegacyStream(enabled: boolean, base: string, orgId: string, userId: 
 		// remain the recovery source after a reconnect.
 		const refresh = () => { void queryClient.invalidateQueries({ queryKey: notificationsKey }); };
 		const stopHints = subscribeCloudNotificationHints(refresh);
+		const computerRequests = computerRequestsStream(queryClient, base, userId);
 		let after: number | undefined;
 		const reconnect = async () => {
 			while (!controller.signal.aborted) {
@@ -380,7 +385,8 @@ function useLegacyStream(enabled: boolean, base: string, orgId: string, userId: 
 					refresh();
 					void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 					void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
-				}, onError: refresh });
+				}, onComputerRequests: computerRequests.changed, onError: refresh });
+				computerRequests.ended();
 				if (controller.signal.aborted) return;
 				refresh();
 				await pause(STREAM_RETRY_MS, controller.signal);
