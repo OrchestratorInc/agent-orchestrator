@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import { createDesktopAttention, IDLE_POLL_MS, IDLE_THRESHOLD_SECONDS, type AttentionWindow } from "./desktop-attention";

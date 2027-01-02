@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { Blob as NodeBlob } from "node:buffer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

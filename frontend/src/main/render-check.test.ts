@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONTENT_HEIGHT_SCRIPT, checkRender, measureRender } from "./render-check";
 import { allowRenderPage, startRenderCheckProxy } from "./render-check-proxy";

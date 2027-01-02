@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { fileMediaKind } from "./file-media";
 import { officeKind } from "./office-files";

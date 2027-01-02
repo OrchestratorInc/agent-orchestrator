@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { CookiesSetDetails } from "electron";
 import { createCloudSignins, groupBySite, registerCloudSigninsIpc, type CloudSigninsDeps } from "./cloud-browser-signins";

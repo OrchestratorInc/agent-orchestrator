@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 
 type Rep = { scaleFactor: number; width: number; height: number; buffer: Buffer };

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { ArtifactSnapshotJob } from "../shared/artifact-snapshot";
 import { createArtifactSnapshotRenderer } from "./artifact-snapshot-window";
