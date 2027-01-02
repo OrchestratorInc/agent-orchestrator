@@ -33,7 +33,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudPlanUsage } from "./CloudPlanUsage";
 import { CloudTokenUsage } from "./CloudTokenUsage";
-import { CloudUsageLimits } from "./CloudUsageLimits";
+import { cloudRefreshMessage, CloudUsageLimits } from "./CloudUsageLimits";
 import { UsageLimits } from "./UsageLimits";
 import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
@@ -65,6 +65,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const [projectFilter, setProjectFilter] = useState(ALL_PROJECTS);
 	// A refresh in flight: a vendor read (Codex limits) can outlast every query's fetch.
 	const [refreshPending, setRefreshPending] = useState(false);
+	const [feedback, setFeedback] = useState<{ readings: unknown; message?: string }>();
 	const now = useNow(30_000);
 	const queryClient = useQueryClient();
 	// Cloud has the views Local has, Spend (token usage) and Limits (the plan
@@ -112,8 +113,11 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			setRefreshPending(true);
 			try {
 				if (cloudSpend) await cloudUsage.refetch();
-				else if (cloudLimitsView) await cloudActions.refreshLimits();
-				else if (cloudPlan) {
+				else if (cloudLimitsView) {
+					setFeedback(undefined);
+					const readings = await cloudActions.refreshLimits();
+					if (readings) setFeedback({ readings, message: cloudRefreshMessage(cloudAccounts.data ?? [], cloudLimits.data, readings, t) });
+				} else if (cloudPlan) {
 					await Promise.all([
 						queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey }),
 						queryClient.invalidateQueries({ queryKey: cloudDailyUsageQueryKey }),
@@ -152,7 +156,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
 			<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
 		</div>
-	) : cloudAccounts.data ? (
+	) : cloudLimits.data === undefined && cloudLimits.isLoading ? loading : cloudAccounts.data ? (
 		<>
 			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
 			<CloudUsageLimits accounts={cloudAccounts.data} illustration={!cloudLimitsError} limits={cloudLimits.data ?? []} now={now} />
@@ -263,6 +267,9 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none [&>div]:flex! [&>div]:min-h-full [&>div]:flex-col">
 						<div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pt-5 pb-6">
 							<UsageNudge className="mb-5" />
+							{cloudLimitsView ? <div role="status" className="text-xs text-muted-foreground">
+								{refreshPending ? t("settings.codexPlugins.refreshing") : feedback?.readings === cloudLimits.data ? feedback?.message : null}
+							</div> : null}
 							{isCloud ? (
 								<>
 									{cloudPlan ? <CloudPlanUsage now={now} /> : cloudLimitsView ? cloudLimitsBody : cloudUsage.data ? (

@@ -5439,7 +5439,7 @@ function notifyRenderersOfCloudSession(
 // Telemetry's Cloud binding is retired as part of sign-out itself, not only when
 // the renderer later hands the sign-out to the daemon: the app can quit first,
 // and a CLI-started daemon would then restore the departed account.
-installCloudIPC(cloudDataDir, notifyRenderersOfCloudSession, async () => {
+installCloudIPC(cloudDataDir, notifyRenderersOfCloudSession, cloudControlPlaneUrl, async () => {
 	// Cloud artifact previews cached on disk go with the account, before the app can quit.
 	await artifactSnapshotStore.clearCloud().catch((error) => {
 		console.warn("AO: could not delete the cached Cloud artifact previews", error);

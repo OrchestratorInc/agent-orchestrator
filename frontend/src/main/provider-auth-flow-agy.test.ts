@@ -17,7 +17,7 @@ describe("Cloud browser authentication lifecycle", () => {
 	let browserUrl: Promise<string>;
 	let browserLaunch: Promise<void>;
 	let exchangeRequested: Promise<void>;
-	const cloud = { apiBase: "https://cp.example/api/cloud/v1", token: "cloud-token" };
+	const cloud = { resolveApiBase: async () => "https://cp.example/api/cloud/v1", token: "cloud-token" };
 	const signIn = JSON.stringify({ token: { access_token: "ya29.access", refresh_token: "1//refresh" }, auth_method: "consumer", id_token_email: "person@example.com" });
 
 	beforeEach(() => {
@@ -90,6 +90,24 @@ describe("Cloud browser authentication lifecycle", () => {
 		expect(duplicate.writeHead).toHaveBeenCalledWith(409, expect.any(Object));
 		expect(first.writeHead).toHaveBeenCalledExactlyOnceWith(400, expect.any(Object));
 		expect(server.close).toHaveBeenCalledTimes(1);
+	});
+
+	const accountUuid = "11111111-1111-4111-8111-111111111111";
+	const organizationUuid = "22222222-2222-4222-8222-222222222222";
+	it.each([
+		[{ uuid: accountUuid, email_address: " demo@example.test ", extra: "unused" }, { uuid: organizationUuid }, { accountUuid, organizationUuid, email: "demo@example.test" }],
+		[{ uuid: accountUuid, email_address: "invalid" }, { uuid: "bad" }, { accountUuid }],
+		[{ email_address: "orphan@example.test" }, undefined, undefined],
+		[{ uuid: "bad", email_address: "orphan@example.test" }, { uuid: organizationUuid }, undefined],
+	] as const)("carries only the Claude exchange's well-formed login identity %j", async (account, organization, expected) => {
+		const login = providerAuthFlow("claude-code").authenticate("unused", cancellation.signal);
+		await callback();
+		const token = "sk-ant-oat01-fake-example";
+		finishExchange(Response.json({ access_token: token, account, organization, refresh_token: "unused" }));
+		await expect(login).resolves.toStrictEqual({
+			provider: "claude-code", credentialType: "oauth_token", secret: token, ...(expected && { account: expected }),
+		});
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps a new Claude exchange separate from two earlier abandoned attempts", async () => {
@@ -174,6 +192,18 @@ describe("Cloud browser authentication lifecycle", () => {
 		expect(server.close).toHaveBeenCalledTimes(1);
 		expect(response.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
 		expect(response.writeHead).not.toHaveBeenCalledWith(400, expect.any(Object));
+	});
+
+	it("rechecks the control plane on callback before sending the Google code", async () => {
+		const resolveApiBase = vi.fn().mockRejectedValue(new Error("Cloud control plane changed"));
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, { ...cloud, resolveApiBase });
+		const state = new URL(await browserUrl).searchParams.get("state")!;
+		expect(resolveApiBase).not.toHaveBeenCalled();
+		const response = await callback(state);
+		await expect(login).rejects.toThrow("Cloud control plane changed");
+		await response.ended;
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(response.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
 	});
 
 	it("has the control plane exchange the code and saves what it answers", async () => {

@@ -12860,9 +12860,19 @@ export interface components {
             endpointServiceName?: string;
             region?: string;
         };
+        /** @description Optional identity from the Claude Code OAuth exchange for an oauth_token login. Omit for a pasted token. This identifies the saved login for display and matching only and grants no access. */
+        AgentLoginAccount: {
+            /** Format: uuid */
+            accountUuid: string;
+            /** Format: uuid */
+            organizationUuid?: string;
+            /** Format: email */
+            email?: string;
+        };
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            account?: components["schemas"]["AgentLoginAccount"];
             secret: string;
         };
         WorkerCredentialResponse: {
@@ -12947,6 +12957,11 @@ export interface components {
             /** @description The window's display name, such as "Session (5h)" or "Weekly". */
             label: string;
             usedPercent: number;
+            /**
+             * Format: date-time
+             * @description When this percentage was measured. It can predate the account reading if a later response omitted the window. Only returned with windowObservations=true and absent for older data with unknown age.
+             */
+            observedAt?: string;
             /** Format: date-time */
             resetsAt?: string;
             /** @description The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say. */
@@ -12957,6 +12972,7 @@ export interface components {
             name?: string;
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            account?: components["schemas"]["AgentLoginAccount"];
             secret: string;
         };
         RenameAgentAccountInput: {
@@ -14035,6 +14051,8 @@ export interface operations {
             query?: {
                 /** @description Ask the vendor first for every account it can answer for (a Codex ChatGPT login), at most once a minute per account. A request the vendor fails, or one asked too soon, leaves the account's last reading. A Claude login is never asked: its readings come only from its sessions. */
                 refresh?: boolean;
+                /** @description Include measurement times for individual usage windows when known. */
+                windowObservations?: boolean;
             };
             header?: never;
             path?: never;

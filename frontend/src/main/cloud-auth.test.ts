@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   openExternal: vi.fn(),
   showMessageBox: vi.fn(),
   providerAuthenticate: vi.fn(),
+  controlPlaneUrl: vi.fn<() => Promise<string | null>>(),
   // Error codes the next reads of the login file fail with, one per read.
   storeReadFailures: [] as string[],
   storeReads: 0,
@@ -118,12 +119,13 @@ describe("native WorkOS authentication", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.controlPlaneUrl.mockReset().mockResolvedValue("https://cloud.example");
     mocks.storeReadFailures = [];
     mocks.storeReads = 0;
     mocks.encryptionAvailable = true;
     mocks.selectedStorageBackend = "gnome_libsecret";
     dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
-    installCloudIPC(() => dataDir, mocks.notifyRenderers);
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, mocks.controlPlaneUrl);
     mocks.getAuthorizationUrlWithPKCE.mockResolvedValue({
       url: "https://workos.example/authorize",
       state: "state_123",
@@ -550,6 +552,147 @@ describe("native WorkOS authentication", () => {
       return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", persistLocalClaudeToken: true, account });
     };
 
+    it("uses only the exchange identity for add, reauthentication and default saves", async () => {
+      const accountId = "33333333-3333-4333-8333-333333333333";
+      const identity = { accountUuid: "11111111-1111-4111-8111-111111111111", email: "demo@example.test" };
+      const save = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ agentAccount: { id: accountId } }));
+      const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:connectProviderAuth")![1];
+      for (const account of ["new", accountId, undefined]) {
+        const login = { credentialType: "oauth_token", secret: "test-token", account: identity };
+        mocks.providerAuthenticate.mockResolvedValueOnce({ provider: "claude-code", ...login });
+        const result = await handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", account, email: "other@example.test" });
+        expect(result).toStrictEqual(account ? { accountId } : undefined);
+        expect(JSON.parse(String(save.mock.calls.at(-1)?.[1]?.body))).toStrictEqual(account === "new" ? { agent: "claude-code", ...login } : login);
+      }
+      await connectAccount(accountId);
+      expect(JSON.parse(String(save.mock.calls.at(-1)?.[1]?.body))).not.toHaveProperty("account");
+    });
+
+    const namedClaudeLogin = {
+      provider: "claude-code", credentialType: "oauth_token", secret: "test-token",
+      account: { accountUuid: "11111111-1111-4111-8111-111111111111", email: "demo@example.test" },
+    };
+    const legacyRejection = { code: "invalid_request", message: "The request body is invalid." };
+
+    it.each([null, "https://other.example", "https://cloud.example:9443", "https://cloud.example/tenant"])(
+      "refuses a renderer destination outside the configured control plane (%s) before reading the session",
+      async (configured) => {
+        mocks.controlPlaneUrl.mockResolvedValue(configured);
+        const save = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+        const reads = mocks.storeReads;
+        await expect(connectAccount("new")).rejects.toThrow(/control plane/i);
+        expect(mocks.storeReads).toBe(reads);
+        expect(mocks.providerAuthenticate).not.toHaveBeenCalled();
+        expect(save).not.toHaveBeenCalled();
+      },
+    );
+
+    it("uses the daemon's normalized base path for the provider flow and the first identity write", async () => {
+      mocks.controlPlaneUrl.mockResolvedValue("https://CLOUD.example:443/tenant/");
+      const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:connectProviderAuth")![1];
+      const apiBase = "https://cloud.example/tenant/api/cloud/v1";
+      mocks.providerAuthenticate.mockImplementationOnce(async (_dir, _signal, cloud) => {
+        expect(cloud.token).toBe(ACCESS_TOKEN);
+        expect(await cloud.resolveApiBase()).toBe(apiBase);
+        return namedClaudeLogin;
+      });
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+      await handler({}, { baseUrl: "https://cloud.example/tenant", provider: "claude-code", account: "new" });
+      expect(save).toHaveBeenCalledTimes(1);
+      const [[target, request]] = save.mock.calls;
+      expect(String(target)).toBe(apiBase + "/me/agent-accounts");
+      expect(request?.redirect).toBe("error");
+      expect(JSON.parse(String(request?.body)).account).toEqual(namedClaudeLogin.account);
+    });
+
+    it.each(["new", "33333333-3333-4333-8333-333333333333", undefined])(
+      "stops before the first %s save when the daemon switches during browser login",
+      async (account) => {
+        mocks.providerAuthenticate.mockImplementationOnce(async () => {
+          mocks.controlPlaneUrl.mockResolvedValue("https://other.example");
+          return namedClaudeLogin;
+        });
+        const save = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+        await expect(account ? connectAccount(account) : connect()).rejects.toThrow(/control plane/i);
+        expect(mocks.providerAuthenticate).toHaveBeenCalledOnce();
+        expect(save).not.toHaveBeenCalled();
+        await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      },
+    );
+
+    it("honors cancellation while rechecking the destination before a save", async () => {
+      const pending = Promise.withResolvers<string>();
+      const checking = Promise.withResolvers<void>();
+      mocks.providerAuthenticate.mockImplementationOnce(async () => {
+        mocks.controlPlaneUrl.mockImplementationOnce(() => {
+          checking.resolve();
+          return pending.promise;
+        });
+        return namedClaudeLogin;
+      });
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+      const login = connect();
+      await checking.promise;
+      await cancelLogin();
+      pending.resolve("https://cloud.example");
+      await expect(login).rejects.toThrow("cancelled");
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it("does not retry a strict legacy save after the configured control plane changes", async () => {
+      mocks.providerAuthenticate.mockResolvedValueOnce(namedClaudeLogin);
+      const save = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        mocks.controlPlaneUrl.mockResolvedValue("https://other.example");
+        return Response.json(legacyRejection, { status: 400 });
+      });
+      await expect(connect()).rejects.toThrow(/control plane/i);
+      expect(save).toHaveBeenCalledTimes(1);
+      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it.each(["new", "33333333-3333-4333-8333-333333333333", undefined])("retries a strict older Cloud save without metadata for %s", async (account) => {
+      mocks.providerAuthenticate.mockResolvedValueOnce(namedClaudeLogin);
+      const save = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(Response.json(legacyRejection, { status: 400 }))
+        .mockResolvedValueOnce(Response.json({ agentAccount: { isDefault: false } }));
+      await (account ? connectAccount(account) : connect());
+      expect(save).toHaveBeenCalledTimes(2);
+      const [[target, first], [retryTarget, retry]] = save.mock.calls;
+      expect(retryTarget).toEqual(target);
+      expect(retry?.method).toEqual(first?.method);
+      const body = JSON.parse(String(retry?.body));
+      expect(body).not.toHaveProperty("account");
+      expect(body.secret).toBe(namedClaudeLogin.secret);
+      expect(JSON.parse(String(first?.body))).toStrictEqual({ ...body, account: namedClaudeLogin.account });
+      if (account) await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      else await expect(readFile(tokenFile(), "utf8")).resolves.toBe(namedClaudeLogin.secret);
+    });
+
+    it.each([
+      [400, { ...legacyRejection, message: "The coding agent or the account name is invalid." }],
+      [409, { code: "AGENT_ACCOUNT_MISMATCH", message: "Different account" }],
+      [422, { code: "validation_error", message: "Invalid identity" }],
+      [500, legacyRejection],
+    ] as const)("never drops identity to bypass a %i refusal", async (status, error) => {
+      mocks.providerAuthenticate.mockResolvedValueOnce(namedClaudeLogin);
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(error, { status }));
+      await expect(connect()).rejects.toThrow();
+      expect(save).toHaveBeenCalledTimes(1);
+      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("does not retry a cancelled login after an older Cloud server refuses metadata", async () => {
+      mocks.providerAuthenticate.mockResolvedValueOnce(namedClaudeLogin);
+      const response = Response.json(legacyRejection, { status: 400 });
+      vi.spyOn(response, "json").mockImplementation(async () => {
+        await cancelLogin();
+        return legacyRejection;
+      });
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response);
+      await expect(connect()).rejects.toThrow("cancelled");
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+
     it("keeps an added account's token only when the control plane made it the default", async () => {
       const answer = (isDefault: boolean) => new Response(JSON.stringify({ agentAccount: { id: "a", isDefault } }), { status: 201 });
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(false));
@@ -828,7 +971,7 @@ describe("native WorkOS authentication", () => {
     async function restart(): Promise<CloudAuth> {
       vi.resetModules();
       const auth = await import("./cloud-auth");
-      auth.installCloudIPC(() => dataDir, mocks.notifyRenderers);
+      auth.installCloudIPC(() => dataDir, mocks.notifyRenderers, mocks.controlPlaneUrl);
       return auth;
     }
 
@@ -1802,7 +1945,7 @@ describe("cloud:signOut", () => {
     const order: string[] = [];
     mocks.ipcHandle.mockClear();
     mocks.notifyRenderers.mockImplementation(() => order.push("notified"));
-    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => {
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, mocks.controlPlaneUrl, async () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       order.push("telemetry retired");
     });
@@ -1836,7 +1979,7 @@ describe("cloud:signOut with telemetry", () => {
     mocks.ipcHandle.mockClear();
     installCloudIPC(() => authDir, () => {
       bindingAtNotify.push(existsSync(path.join(telemetryDir, "telemetry_bound_user")));
-    }, () => ctl.signOut());
+    }, mocks.controlPlaneUrl, () => ctl.signOut());
     const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as () => Promise<void>;
     await handler();
 

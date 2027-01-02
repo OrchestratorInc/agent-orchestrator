@@ -3,7 +3,8 @@ import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
-import { formatCountdown, groupAccounts, limitWindowPace, usedPercent, type LimitPace } from "../../lib/usage-limits";
+import { formatCountdown, groupAccounts, limitWindowPace, limitWindowState, staleReading, usedPercent, type LimitPace } from "../../lib/usage-limits";
+import { observationLabel, type LimitObservation } from "../../lib/limit-observation";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -92,30 +93,31 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 	// A check that failed on its own clears by itself, and an API-key login has no limits to fix.
 	const needsUser = problem ? problem.actionable : Boolean(issue) && !account.loggedIn;
 	const fetchedAt = account.limits?.fetchedAt;
-	const staleFrom = issue && windows.length > 0 && fetchedAt ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
+	const staleFrom = windows.length > 0 && fetchedAt && (issue || staleReading(fetchedAt, now)) ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
 	return (
 		<>
 			<div className={cn("col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", !first && "mt-4")} data-usage-account={account.id}>
 				<span className="truncate text-control font-medium text-foreground">{agentAccountLabel(account, peers, t)}</span>
 				{meta ? <span className="text-xs text-muted-foreground">{meta}</span> : null}
-				{issue ? (
+				{issue || staleFrom ? (
 					<span className="inline-flex items-center gap-1 text-xs text-muted-foreground" data-account-problem={problem ? account.problemKind ?? "unavailable" : undefined}>
 						{needsUser ? <TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" /> : null}
-						{staleFrom ? `${issue} · ${staleFrom}` : issue}
+						{[issue, staleFrom].filter(Boolean).join(" · ")}
 						{problem?.detail ? <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip> : null}
 					</span>
 				) : null}
 			</div>
 			{windows.map((window) => {
 				const countdown = formatCountdown(window.resetsAt, now);
-				return <LimitWindowRow key={window.id} window={window} label={window.label} observedAt={fetchedAt} harness={harness} now={now} resets={countdown ? t("usage.limits.resetsIn", { value: countdown }) : ""} />;
+				return <LimitWindowRow key={window.id} window={window} label={window.label} observedAt={staleFrom ? undefined : fetchedAt} harness={harness} now={now} resets={countdown ? t("usage.limits.resetsIn", { value: countdown }) : ""} />;
 			})}
 			{windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
 		</>
 	);
 }
 
-export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
+export function LimitWindowBar({ label, percent, used, usedAtReset, harness, observation }: {
+	observation?: string;
 	label: string;
 	percent: string;
 	used: number;
@@ -127,6 +129,7 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	return (
 		<div
 			role="progressbar"
+			aria-description={observation}
 			aria-label={t("usage.limits.barLabel", { window: label, value: percent })}
 			aria-valuemin={0}
 			aria-valuemax={100}
@@ -156,7 +159,7 @@ function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; usedAtRe
 }
 
 export function LimitWindowRow({ window, label, observedAt, harness, now, resets, resetTitle }: {
-	window: Pick<AgentAccountLimitWindow, "usedPercent" | "resetsAt" | "durationMinutes">;
+	window: LimitObservation & Pick<AgentAccountLimitWindow, "usedPercent" | "resetsAt" | "durationMinutes">;
 	label: string;
 	observedAt?: string;
 	harness: string;
@@ -165,10 +168,14 @@ export function LimitWindowRow({ window, label, observedAt, harness, now, resets
 	resetTitle?: string;
 }) {
 	const { t, i18n } = useTranslation();
-	// A window that has reset since the reading starts again from nothing.
-	const hasReset = window.resetsAt ? Date.parse(window.resetsAt) <= now.getTime() : false;
-	const used = hasReset ? 0 : Math.round(usedPercent(window.usedPercent));
-	const pace = !hasReset && observedAt ? limitWindowPace(window, observedAt) : null;
+	const state = limitWindowState(window, now);
+	if (state !== "reported") return <>
+		<span className="truncate text-control text-foreground">{label}</span>
+		<span className="col-span-3 text-xs text-muted-foreground">{t(state === "reset" ? "usage.cloudLimits.resetSince" : "activity.unknown")}</span>
+	</>;
+	const used = Math.round(usedPercent(window.usedPercent));
+	const observation = observationLabel(window, now, t, i18n.language);
+	const pace = observedAt && !observation ? limitWindowPace(window, observedAt) : null;
 	const usedAtReset = pace ? Math.min(100, pace.atReset) : null;
 	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
 	return (
@@ -178,10 +185,11 @@ export function LimitWindowRow({ window, label, observedAt, harness, now, resets
 				<span className="text-heading-sm tabular-nums text-foreground">{percent}</span>
 				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
 			</span>
-			<LimitWindowBar label={label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
-			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground" title={hasReset ? undefined : resetTitle}>
-				{hasReset ? t("usage.cloudLimits.resetSince") : resets}
+			<LimitWindowBar observation={observation} label={label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
+			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground" title={resetTitle}>
+				{resets || t("usage.limits.unknownReset")}
 			</span>
+			{observation ? <span className="col-span-full -mt-2 text-xs text-warning">{observation}</span> : null}
 			{pace ? <LimitWindowPace pace={pace} usedAtReset={usedAtReset} now={now} /> : null}
 		</>
 	);

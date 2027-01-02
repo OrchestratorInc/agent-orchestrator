@@ -5,6 +5,16 @@ import { TooltipProvider } from "../ui/tooltip";
 import { UsageLimits } from "./UsageLimits";
 
 describe("UsageLimits", () => {
+	it("shows a measured Codex zero without a duration or reset", () => {
+		const now = new Date("2026-11-30T12:00:00Z");
+		render(<UsageLimits now={now} accounts={[{
+			id: "work", provider: "codex", kind: "subscription", device: false, default: true, signedIn: true, loggedIn: true,
+			limits: { fetchedAt: now.toISOString(), windows: [{ id: "codex:Limit", label: "Limit", usedPercent: 0 }] },
+		}]} />);
+		expect(screen.getByRole("progressbar", { name: "Limit: 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(screen.getByText("Reset time unknown")).toBeInTheDocument();
+	});
+
 	it("renders AGY quota windows alongside Codex and Claude Code", () => {
 		const now = new Date("2026-11-30T12:00:00Z");
 		const accounts: AgentAccount[] = [

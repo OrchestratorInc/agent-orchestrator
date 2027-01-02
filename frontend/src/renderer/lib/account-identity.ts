@@ -8,6 +8,10 @@ export type AccountColor = (typeof ACCOUNT_COLORS)[number];
 const PROVIDER_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex" };
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+export function accountNameWithEmail({ name, email }: { name?: string; email?: string }) {
+	return name && email && name !== email ? `${name} · ${email}` : email || name;
+}
+
 export function firstGraphemes(text: string, count: 1 | 2): string {
 	const [first, second] = graphemes.segment(text);
 	return (first?.segment ?? "") + (count === 2 ? second?.segment ?? "" : "");

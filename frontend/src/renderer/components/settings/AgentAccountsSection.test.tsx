@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import * as hostClients from "../../lib/host-clients";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { AgentAccountsPanel, type CliLoginControls } from "./AgentAccountsSection";
+import { renderLoadingAccounts } from "./harness/HarnessAccounts.test-utils";
 
 const { deleteMock, getMock, patchMock, postMock, putMock, terminalState } = vi.hoisted(() => ({
 	deleteMock: vi.fn(), getMock: vi.fn(), patchMock: vi.fn(), postMock: vi.fn(), putMock: vi.fn(),
@@ -89,6 +91,21 @@ it("names Windows Developer Mode, not Orchestrator's, when Windows refused an ac
 	expect(await screen.findByRole("tooltip")).toHaveTextContent("System > Advanced");
 });
 
+it("clears Windows Developer Mode help when a retry signs in to the wrong account", async () => {
+	postMock.mockResolvedValueOnce({ error: { code: "AGENT_ACCOUNT_UNSHARED", details: { windowsDeveloperMode: true } } });
+	const user = userEvent.setup();
+	renderPanel();
+	const signIn = await screen.findByRole("button", { name: "Sign in again" });
+	await user.click(signIn);
+	expect(await screen.findByRole("alert")).toHaveClass("text-warning");
+	await user.click(signIn);
+	await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
+	const alert = await screen.findByRole("alert");
+	expect(alert).toHaveTextContent("Sign in again with that login.");
+	expect(alert).toHaveClass("text-error");
+	expect(within(alert).queryByRole("button")).toBeNull();
+});
+
 it("keeps any other failed account link an error without the Developer Mode help", async () => {
 	postMock.mockImplementation(() => Promise.resolve({ error: { code: "AGENT_ACCOUNT_UNSHARED", message: "server text" } }));
 	const user = userEvent.setup();
@@ -156,6 +173,47 @@ it("shows a removal in progress until it finishes", async () => {
 	expect(within(dialog).getByRole("button", { name: "Removing", busy: true })).toBeDisabled();
 	finish({ data: { accounts: [device] } });
 	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it.each(["refresh", "verify"])("keeps account actions disabled when %s finishes first during terminal verification", async (first) => {
+	const user = userEvent.setup();
+	const refresh = Promise.withResolvers<unknown>();
+	const verify = Promise.withResolvers<unknown>();
+	const accounts = [device, saved, { ...saved, id: "other", email: "other@example.test", signedIn: true, loggedIn: true }];
+	getMock.mockImplementation((path: string, options) => {
+		if (path.endsWith("usage")) return Promise.resolve({ data: { usage: [] } });
+		if (options.params.query.refresh) return refresh.promise;
+		return Promise.resolve({ data: { accounts } });
+	});
+	renderPanel();
+	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await screen.findByTestId("agent-account-login-terminal");
+	const reload = screen.getByRole("button", { name: "Refresh limits" });
+	await user.click(reload);
+	postMock.mockReturnValueOnce(verify.promise);
+	act(() => terminalState.value?.("exited"));
+	expect(postMock).toHaveBeenLastCalledWith("/api/v1/agents/accounts/login/{operationId}/verify", expect.anything());
+
+	const finishRefresh = () => refresh.resolve({ data: { accounts } });
+	const finishVerify = () => verify.resolve({ data: { status: "mismatch", account: saved } });
+	const [finishFirst, finishLast] = first === "refresh" ? [finishRefresh, finishVerify] : [finishVerify, finishRefresh];
+	await act(async () => finishFirst());
+	const actions = screen.getAllByRole("button", { name: /^(Edit|Remove account|Make default)$/ });
+	for (const button of actions) expect(button).toBeDisabled();
+	expect(reload).toBeDisabled();
+	if (first === "refresh") {
+		expect(screen.getByText("No newer usage readings.")).toBeInTheDocument();
+		expect(within(screen.getByTestId("agent-account-login-terminal")).getByRole("button", { busy: true })).toBeDisabled();
+	} else {
+		expect(screen.getByRole("alert")).toHaveTextContent("Sign in again with that login.");
+		expect(reload).toHaveAttribute("aria-busy", "true");
+	}
+
+	await act(async () => finishLast());
+	for (const button of actions) expect(button).toBeEnabled();
+	expect(reload).toBeEnabled();
+	expect(screen.getByRole("alert")).toHaveTextContent("Sign in again with that login.");
+	expect(screen.getByRole("status")).toHaveTextContent("No newer usage readings.");
 });
 
 it("checks a sign-in once when the CLI exits during a check", async () => {
@@ -263,6 +321,80 @@ it("shows an API-key CLI login as logged in without a subscription and keeps its
 	expect(row).not.toHaveTextContent("Signed out");
 	await user.click(within(row).getByRole("button", { name: "Log out" }));
 	expect(cliLogin.onLogout).toHaveBeenCalledTimes(1);
+});
+
+it.each([undefined, "remote"])("announces initial account loading once and stays quiet on background reads (host %s)", async (hostId) => {
+	const initial = Promise.withResolvers<unknown>();
+	const poll = Promise.withResolvers<unknown>();
+	const list = vi.fn().mockReturnValueOnce(initial.promise).mockReturnValueOnce(poll.promise);
+	const get = hostId ? vi.fn() : getMock;
+	get.mockImplementation((path: string) => path.endsWith("usage") ? Promise.resolve({ data: { usage: [] } }) : list());
+	const original = hostClients.clientForSessionHost;
+	const host = vi.spyOn(hostClients, "clientForSessionHost").mockImplementation((id) => id === "remote" ? { ...original(), GET: get } : original(id));
+	try {
+		const client = renderLoadingAccounts(<AgentAccountsPanel provider="claude" hostId={hostId} />);
+
+		initial.resolve({ data: { accounts: [device] } });
+		await screen.findByText(device.email);
+		expect(screen.queryByRole("status")).toBeNull();
+		const background = client.refetchQueries();
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		expect(screen.queryByRole("status")).toBeNull();
+		expect(screen.queryByText("Loading accounts…")).toBeNull();
+		poll.resolve({ data: { accounts: [device] } });
+		await background;
+		expect(screen.queryByRole("status")).toBeNull();
+	} finally {
+		host.mockRestore();
+	}
+});
+
+it.each([undefined, "remote"])("keeps a Codex zero with no duration or reset on host %s", async (hostId) => {
+	const limits = { fetchedAt: new Date().toISOString(), windows: [{ id: "codex:Limit", label: "Limit", usedPercent: 0 }] };
+	const account = { ...device, id: "device-codex", provider: "codex", limits };
+	const get = hostId ? vi.fn() : getMock;
+	get.mockImplementation((path: string) => Promise.resolve({ data: path.endsWith("usage") ? { usage: [] } : { accounts: [account] } }));
+	const original = hostClients.clientForSessionHost;
+	const host = vi.spyOn(hostClients, "clientForSessionHost").mockImplementation((id) => id === "remote" ? { ...original(), GET: get } : original(id));
+	try {
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AgentAccountsPanel provider="codex" hostId={hostId} /></TooltipProvider></QueryClientProvider>);
+		expect(await screen.findByRole("progressbar", { name: "Limit, 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(screen.getByText("Reset time unknown")).toBeInTheDocument();
+	} finally {
+		host.mockRestore();
+	}
+});
+
+it("keeps a late remote refresh and an open edit dialog off the Local row with the same id", async () => {
+	const late = Promise.withResolvers<unknown>();
+	const get = vi.fn().mockImplementation((path: string, options: { params: { query: { refresh?: boolean } } }) => {
+		if (path.endsWith("usage")) return Promise.resolve({ data: { usage: [{ accountId: device.id, inputTokens: 4000, outputTokens: 0 }] } });
+		if (options.params.query.refresh) return late.promise;
+		return Promise.resolve({ data: { accounts: [{ ...device, name: "Work", email: "remote@example.test" }] } });
+	});
+	const original = hostClients.clientForSessionHost;
+	const host = vi.spyOn(hostClients, "clientForSessionHost").mockImplementation((id) => id === "remote" ? { ...original(), GET: get } : original(id));
+	try {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const panel = (hostId?: string) => <QueryClientProvider client={client}><TooltipProvider><AgentAccountsPanel provider="claude" hostId={hostId} /></TooltipProvider></QueryClientProvider>;
+		const { rerender } = render(panel("remote"));
+		const user = userEvent.setup();
+		await screen.findByText("Work · remote@example.test");
+		expect(await findCliLoginRow()).toHaveAccessibleName("Work · remote@example.test");
+		await screen.findByText(/4K tokens/);
+		await user.click(screen.getByRole("button", { name: "Edit" }));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		rerender(panel());
+		expect(screen.queryByRole("dialog")).toBeNull();
+		rerender(panel("remote"));
+		await user.click(await screen.findByRole("button", { name: "Refresh limits" }));
+		rerender(panel());
+		late.resolve({ data: { accounts: [{ ...device, email: "late@example.test" }] } });
+		expect(await screen.findByText(device.email)).toBeInTheDocument();
+		expect(screen.queryByText(/4K tokens|late@example.test|remote@example.test/)).toBeNull();
+	} finally {
+		host.mockRestore();
+	}
 });
 
 function renderWithAccounts(accounts: unknown[]) {
@@ -717,10 +849,11 @@ it("gives two accounts whose emails start alike different letters", async () => 
 });
 
 it("shows an account's name before its email, with a badge once there are two accounts", async () => {
-	renderForEdit([device, { ...saved, name: "Cristian Account", color: "teal" }]);
+	renderForEdit([device, { ...saved, name: "Work", email: "work@example.test", color: "teal" }]);
 	const row = await rowOf("acct-b");
-	expect(row).toHaveTextContent("Cristian Account · b@example.com");
-	expect(within(row).getByRole("img", { name: "Cristian Account" })).toHaveTextContent("CA");
+	expect(within(row).getByText("Work · work@example.test")).toBeInTheDocument();
+	expect(row).toHaveAccessibleName("WO · Work · work@example.test");
+	expect(within(row).getByRole("img", { name: "Work" })).toHaveTextContent("WO");
 });
 
 it("saves a new name and color with PATCH and refreshes the accounts", async () => {

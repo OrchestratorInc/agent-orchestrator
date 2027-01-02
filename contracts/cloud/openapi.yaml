@@ -772,6 +772,13 @@ paths:
             vendor fails, or one asked too soon, leaves the account's last
             reading. A Claude login is never asked: its readings come only
             from its sessions.
+        - name: windowObservations
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: Include measurement times for individual usage windows when known.
       responses:
         "200":
           description: The latest limits reading of each account that has one.
@@ -26743,6 +26750,25 @@ components:
           type: string
         region:
           type: string
+    AgentLoginAccount:
+      type: object
+      additionalProperties: false
+      description: >-
+        Optional identity from the Claude Code OAuth exchange for an oauth_token
+        login. Omit for a pasted token. This identifies the saved login for
+        display and matching only and grants no access.
+      required: [accountUuid]
+      properties:
+        accountUuid:
+          type: string
+          format: uuid
+        organizationUuid:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+          maxLength: 254
     PutAgentProviderConnectionInput:
       type: object
       additionalProperties: false
@@ -26751,6 +26777,8 @@ components:
         credentialType:
           type: string
           enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+        account:
+          $ref: "#/components/schemas/AgentLoginAccount"
         secret:
           type: string
           minLength: 1
@@ -26887,6 +26915,13 @@ components:
           type: number
           minimum: 0
           maximum: 100
+        observedAt:
+          type: string
+          format: date-time
+          description: >-
+            When this percentage was measured. It can predate the account reading
+            if a later response omitted the window. Only returned with
+            windowObservations=true and absent for older data with unknown age.
         resetsAt:
           type: string
           format: date-time
@@ -26907,6 +26942,8 @@ components:
         credentialType:
           type: string
           enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+        account:
+          $ref: "#/components/schemas/AgentLoginAccount"
         secret:
           type: string
           minLength: 1

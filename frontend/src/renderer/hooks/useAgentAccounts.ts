@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
+import { accountNameWithEmail } from "../lib/account-identity";
 import { agentAccountsQueryKeyFor, refreshAccountQueries, remoteHost } from "../lib/account-queries";
 import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import { agentReadinessQueryKeyForHost, cacheAgentReadiness, ensureAgentReadiness, type AgentReadiness, type AgentReadinessSnapshot } from "./useAgentReadinessQuery";
@@ -97,10 +98,8 @@ export function agentAccountUsable(account: Pick<AgentAccount, "signedIn" | "log
  * reports no identity. */
 export function agentAccountName(account: Pick<AgentAccount, "email" | "provider"> & { signedIn?: boolean; kind?: AgentAccount["kind"]; name?: string }, t: AccountNameT): string {
 	if (account.kind === "api_key") return account.name || t("settings.agentAccounts.apiKeyDefaultName");
-	// A name the user gave leads, so two logins of one provider tell apart at a glance.
-	if (account.email) return account.name && account.name !== account.email ? `${account.name} · ${account.email}` : account.email;
-	// A setup token or a metered sign-in can report no email; its label stands in.
-	if (account.name) return account.name;
+	const label = accountNameWithEmail(account);
+	if (label) return label;
 	return account.provider === "claude" && account.signedIn
 		? t("settings.agentAccounts.oauthToken")
 		: t("settings.agentAccounts.cliLoginOf", { provider: agentAccountProviderNames[account.provider] });

@@ -415,7 +415,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
 import type { AddAgentAccountInput, BillingNudgeSignals, RenameAgentAccountInput, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
 import type { SessionForkOptions } from "../../../../../packages/cloud-client/src/types";
-import type { components } from "../../../../../packages/cloud-client/src/schema";
+import type { components, operations } from "../../../../../packages/cloud-client/src/schema";
 import type { CreateCustomModelConnectionInput, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
 
@@ -1976,6 +1976,7 @@ export interface CloudCpAgentAccountsResponse {
 	agentAccounts: CloudCpAgentAccount[];
 }
 
+export type CloudCpAgentAccountTokenUsageResponse = operations["listAgentAccountTokenUsage"]["responses"][200]["content"]["application/json"];
 export type CloudCpTokenUsageHour = CloudTokenUsageHour;
 
 /** GET /me/token-usage/hours: every hourly row of the caller's accounts' usage in [since, until), per session and model. */
