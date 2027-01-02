@@ -23,6 +23,17 @@ func SetRenderMeasureTimeout(timeout time.Duration) (restore func()) {
 	return func() { renderMeasureTimeout = previous }
 }
 
+// SettleEvents waits until the projector finished every provider event it
+// already took, including the work it does after a projection commits.
+func (c *Controller) SettleEvents(ctx context.Context) { c.flushDeltas(ctx) }
+
+// ControllerBusy reports whether the session's controller still holds a turn,
+// which a stored turn state can read as finished before.
+func (s *Service) ControllerBusy(id domain.SessionID) bool {
+	c, err := s.Controller(id)
+	return err == nil && c.busy()
+}
+
 // WaitRenderMeasures waits for the background measures PublishRender started.
 func (s *Service) WaitRenderMeasures() { s.renderMeasures.Wait() }
 

@@ -105,6 +105,7 @@ type Service struct {
 	sideCleanupStartDelay time.Duration
 	wakeChat              func(context.Context, domain.SessionID) error
 	resumeAgent           func(context.Context, domain.SessionID) error
+	autoResumeAgent       func(context.Context, domain.SessionID) error
 	coldSwitchLaunch      ColdSwitchLauncher
 	hibernationEnabled    func() bool
 	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
@@ -140,6 +141,8 @@ type Service struct {
 	autoResumeRetry    map[string]usageLimitRetry
 	autoResumeInFlight map[string]bool
 	autoResumeScanning bool
+	// autoResumeLimited counts resumes a usage limit still refused, per armed turn.
+	autoResumeLimited map[string]int
 	// autoResumeIdle is set when the last scan found no armed turn; the daemon's
 	// resume loop then waits longer, and arming a turn wakes it (autoResumeWake).
 	autoResumeIdle bool

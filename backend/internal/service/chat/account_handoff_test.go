@@ -966,20 +966,34 @@ func TestAccountHandoffContinuesAnEventTurnOnce(t *testing.T) {
 			hh.accounts.target = handoffSource
 			hh.tick(t)
 			after, err := hh.st.TurnByID(ctx, retryID)
-			if err != nil || after.UsageLimit.AutoResume || len(hh.mover.moves()) != 1 || len(hh.conv.sentMessages()) != 2 {
+			if err != nil || !after.UsageLimit.AutoResume || len(hh.mover.moves()) != 1 || len(hh.conv.sentMessages()) != 2 {
 				t.Fatalf("refused continue: limit = %+v, moves = %d, dispatches = %d, err = %v", after.UsageLimit, len(hh.mover.moves()), len(hh.conv.sentMessages()), err)
 			}
 		})
 	}
 }
 
-func TestAccountHandoffEventTurnWithoutRoomKeepsConsentOff(t *testing.T) {
+func TestAccountHandoffFailedMoveSchedulesAnEventTurnAgain(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	source := failUsageLimitedEvent(t, hh.harness, "CI is failing on PR 12", usageLimitMessage(domain.HarnessClaudeCode, true, hh.now()))
+	hh.tick(t)
+	if during, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || during.UsageLimit.AutoResume {
+		t.Fatalf("limit during the move = %+v, %v, want the move to take over the schedule", during.UsageLimit, err)
+	}
+	hh.mover.finish(t, domain.SessionInterfaceTransitionFailed)
+	hh.tick(t)
+	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || !after.UsageLimit.AutoResume {
+		t.Fatalf("limit after the failed move = %+v, %v, want it scheduled again", after.UsageLimit, err)
+	}
+}
+
+func TestAccountHandoffEventTurnWithoutRoomResumesAtTheReset(t *testing.T) {
 	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
 	hh.accounts.target = ""
 	source := failUsageLimitedEvent(t, hh.harness, "CI is failing on PR 12", usageLimitMessage(domain.HarnessClaudeCode, true, hh.now()))
 	hh.tick(t)
-	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || after.UsageLimit.AutoResume || hh.accounts.calls != 1 {
-		t.Fatalf("source limit = %+v, lookups = %d, %v, want no consent the user did not give", after.UsageLimit, hh.accounts.calls, err)
+	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || !after.UsageLimit.AutoResume || hh.accounts.calls != 1 || len(hh.mover.moves()) != 0 {
+		t.Fatalf("source limit = %+v, lookups = %d, moves = %d, %v, want it to resume at the reset on its own account", after.UsageLimit, hh.accounts.calls, len(hh.mover.moves()), err)
 	}
 }
 

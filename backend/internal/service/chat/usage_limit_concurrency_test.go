@@ -209,7 +209,9 @@ func TestUsageLimitAutoResumeFindsNewDeadlineWhileAnotherWakeRuns(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if stored.State == domain.TurnStateFailed {
+		// The store reads failed before the controller lets the turn go; a
+		// resume sooner is refused as still running.
+		if stored.State == domain.TurnStateFailed && !f.svc.ControllerBusy(record.ID) {
 			break
 		}
 		if time.Now().After(deadline) {
