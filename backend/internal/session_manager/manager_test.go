@@ -1881,6 +1881,30 @@ func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 
 // A moved session's artifact files must be in place before its agent can look,
 // and a move cancelled by then must not leave a session here.
+func TestSpawn_StopsWaitingForTheProjectAtItsDeadline(t *testing.T) {
+	m, st, _, _ := newManager()
+	release := m.acquireWorkspaceGate("mer")
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Prompt: "check"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Spawn = %v, want its deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Spawn still waits for the project after its deadline")
+	}
+	if len(st.sessions) != 0 {
+		t.Fatalf("sessions = %+v, want the waiting start rolled back", st.sessions)
+	}
+}
+
 func TestSpawn_RunsBeforeStartAheadOfTheAgent(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}

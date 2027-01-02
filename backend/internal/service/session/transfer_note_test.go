@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -139,6 +140,54 @@ func TestOrchestratorReceiveWaitsForAnOrchestratorStart(t *testing.T) {
 	unlock()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A spawn waiting behind another orchestrator start must still end at its
+// deadline, or it holds an automation launch slot and blocks shutdown.
+func TestOrchestratorSpawnStopsWaitingAtItsDeadline(t *testing.T) {
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: newFakeStore()})
+	defer svc.lockOrchestratorProject("mer")()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := svc.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		var apiError *apierr.Error
+		if !errors.As(err, &apiError) || apiError.Code != "SPAWN_TIMEOUT" {
+			t.Fatalf("Spawn = %v, want SPAWN_TIMEOUT", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Spawn still waits for the project after its deadline")
+	}
+}
+
+// Admit must be asked after the wait for the project, not before it.
+func TestOrchestratorSpawnAsksAdmitOnceItHoldsTheProject(t *testing.T) {
+	spawns := 0
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{spawnHook: func(context.Context) { spawns++ }}, Store: newFakeStore()})
+	unlock := svc.lockOrchestratorProject("mer")
+	refused := errors.New("paused")
+	asked, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator, Admit: func(context.Context) error {
+			close(asked)
+			return refused
+		}})
+		done <- err
+	}()
+	select {
+	case <-asked:
+		t.Fatal("Admit was asked while another start held the project")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; !errors.Is(err, refused) || spawns != 0 {
+		t.Fatalf("Spawn = %v after %d starts, want the refusal and none", err, spawns)
 	}
 }
 

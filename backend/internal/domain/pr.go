@@ -136,8 +136,9 @@ type PullRequest struct {
 	ReviewObservedAt time.Time
 	// ReviewPartial records that the latest review-thread observation hit the
 	// provider's thread-window cap, so stored thread rows are a partial view.
-	ReviewPartial bool
-	AutoInjectCI  bool
+	ReviewPartial       bool
+	AutoInjectCI        bool
+	AutoInjectConflicts bool
 
 	// Details is the PR's description, labels, requested reviewers and commits
 	// from the latest observation. It is a write carrier: nil means the
