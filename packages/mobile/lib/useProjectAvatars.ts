@@ -16,6 +16,8 @@ import { useApp } from "./store";
 /** Project key -> its last picture URL. */
 const URLS_KEY = "ao.projectAvatarUrls";
 const DIRECTORY = "project-avatars";
+const RETRY_MS = 5_000;
+const MAX_RETRY_MS = 5 * 60_000;
 
 let stored: Record<string, string> | null = null;
 let storedLoad: Promise<void> | null = null;
@@ -25,6 +27,8 @@ const pendingDetails = new Set<string>();
 /** Picture URL -> its file's URI, once on disk. */
 const files = new Map<string, string>();
 const fetchedThisLaunch = new Set<string>();
+/** Picture URL -> how many mounted lists show it. */
+const shown = new Map<string, number>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
@@ -79,16 +83,20 @@ function keptFile(url: string): string | undefined {
 	}
 }
 
-/** Fetches the picture to disk, once per launch; a failure keeps the kept file. */
+/** Fetches the picture to disk, once per launch; a failure keeps the kept file, or tries again when there is none. */
 function fetchPicture(url: string) {
 	if (fetchedThisLaunch.has(url)) return;
 	fetchedThisLaunch.add(url);
+	download(url, RETRY_MS);
+}
+
+function download(url: string, retryMs: number) {
 	void (async () => {
 		const dir = directory();
 		const partial = new File(dir, `${avatarFileName(url)}.part`);
 		if (partial.exists) partial.delete();
 		const downloaded = await File.downloadFileAsync(url, partial, { idempotent: true });
-		if (!((downloaded.size ?? 0) > 0)) return downloaded.delete();
+		if (!((downloaded.size ?? 0) > 0)) throw new Error("empty picture");
 		const target = new File(dir, avatarFileName(url));
 		// The same picture as the kept one stays put: replacing it would pull the
 		// file from under a square drawing it. Same bytes, not same size: an
@@ -97,11 +105,16 @@ function fetchPicture(url: string) {
 			downloaded.delete();
 			return;
 		}
-		if (target.exists) target.delete();
-		downloaded.move(target);
+		downloaded.moveSync(target, { overwrite: true });
 		files.set(url, target.uri);
 		notify();
-	})().catch(() => {});
+	})().catch(() => {
+		if (keptFile(url)) return;
+		setTimeout(() => {
+			if (shown.has(url)) download(url, Math.min(retryMs * 2, MAX_RETRY_MS));
+			else fetchedThisLaunch.delete(url);
+		}, retryMs);
+	});
 }
 
 /**
@@ -190,7 +203,19 @@ export function useProjectAvatars(projects: readonly HostedProject[], size: numb
 	}
 	const urlsKey = [...urls].sort().join("\n");
 	useEffect(() => {
-		if (urlsKey) urlsKey.split("\n").forEach(fetchPicture);
+		if (!urlsKey) return;
+		const showing = urlsKey.split("\n");
+		for (const url of showing) {
+			shown.set(url, (shown.get(url) ?? 0) + 1);
+			fetchPicture(url);
+		}
+		return () => {
+			for (const url of showing) {
+				const left = (shown.get(url) ?? 1) - 1;
+				if (left > 0) shown.set(url, left);
+				else shown.delete(url);
+			}
+		};
 	}, [urlsKey]);
 	return pictures;
 }

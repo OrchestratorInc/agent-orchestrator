@@ -193,4 +193,53 @@ describe("experiments", () => {
 			expect(experiment.description.trim()).not.toBe("");
 		}
 	});
+
+	// #13724 kept the V2 switch under its own key; #13786 went back to this store.
+	it("carry over a V2 choice saved by a build with its own V2 setting, once, after an app update", async () => {
+		const phoneWith = (saved: Record<string, string>) => {
+			const storage = new Map(Object.entries(saved));
+			return async (unreadable?: string) => {
+				vi.resetModules();
+				vi.stubGlobal("__DEV__", true);
+				vi.doMock("@react-native-async-storage/async-storage", () => ({ default: {
+					getItem: async (key: string) => {
+						if (key === unreadable) throw new Error("disk");
+						return storage.get(key) ?? null;
+					},
+					setItem: async (key: string, value: string) => void storage.set(key, value),
+					removeItem: async (key: string) => void storage.delete(key),
+				} }));
+				vi.doMock("react-native", () => ({ NativeModules: {}, Platform: { OS: "android" } }));
+				vi.doMock("expo", () => ({ requireOptionalNativeModule: () => null }));
+				vi.doUnmock("./registry");
+				return import("./store");
+			};
+		};
+		const own = (enabled: boolean, on: boolean) => JSON.stringify({ enabled, chosen: { "orchestrator-v2": on } });
+		for (const [saved, expected] of [
+			[{ "ao.orchestratorV2": "1" }, true],
+			[{ "ao.orchestratorV2": "0" }, false],
+			[{ "ao.experiments": own(true, true) }, true],
+			[{ "ao.experiments": own(true, false) }, false],
+			[{ "ao.experiments": own(true, true), "ao.orchestratorV2": "1" }, true],
+			[{ "ao.experiments": own(true, false), "ao.orchestratorV2": "1" }, false],
+			[{}, false],
+		] as const) {
+			const launch = phoneWith(saved as Record<string, string>);
+			await expect((await launch()).experimentOnWhenLoaded("orchestrator-v2")).resolves.toBe(expected);
+			await expect((await launch()).experimentOnWhenLoaded("orchestrator-v2")).resolves.toBe(expected);
+		}
+		const launch = phoneWith({ "ao.orchestratorV2": "1" });
+		const store = await launch();
+		await store.loadExperiments();
+		store.setExperiment("orchestrator-v2", false);
+		await expect((await launch()).experimentOnWhenLoaded("orchestrator-v2")).resolves.toBe(false);
+
+		const unreadable = phoneWith({ "ao.experiments": own(true, true) });
+		await expect((await unreadable("ao.orchestratorV2")).experimentOnWhenLoaded("orchestrator-v2")).resolves.toBe(true);
+
+		const masterOff = await phoneWith({ "ao.experiments": JSON.stringify({ enabled: false, chosen: { sample: true } }), "ao.orchestratorV2": "1" })();
+		await masterOff.loadExperiments();
+		expect(masterOff.activeExperiments()).toEqual(["orchestrator-v2"]);
+	});
 });

@@ -36,7 +36,11 @@ vi.mock("expo-file-system", () => {
 		get size() { return 10; }
 		get md5() { return state.contents.get(this.uri) ?? "same"; }
 		delete() { state.files.delete(this.uri); state.contents.delete(this.uri); }
-		move(target: { uri: string }) {
+		async move(target: { uri: string }) {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			this.moveSync(target);
+		}
+		moveSync(target: { uri: string }) {
 			state.files.delete(this.uri);
 			state.files.add(target.uri);
 			const bytes = state.contents.get(this.uri);
@@ -80,12 +84,16 @@ beforeEach(async () => {
 const project = (id: string, extra: Record<string, string> = {}) => ({ id, name: id, hostId: "mac", hostName: "Mac", ...extra });
 
 async function render(projects: ReturnType<typeof project>[]) {
-	const seen: { current: ReadonlyMap<string, string> } = { current: new Map() };
+	const seen: { current: ReadonlyMap<string, string>; missing: string[]; unmount: () => void } = { current: new Map(), missing: [], unmount: () => {} };
 	function Probe() {
 		seen.current = hook.useProjectAvatars(projects as never, 156);
+		seen.missing.push(...[...seen.current.values()].filter((uri) => !state.files.has(uri)));
 		return null;
 	}
-	await act(async () => { create(createElement(Probe)); });
+	await act(async () => {
+		const probe = create(createElement(Probe));
+		seen.unmount = () => probe.unmount();
+	});
 	// Let the stored URLs, details and downloads settle.
 	for (let tick = 0; tick < 5; tick++) await act(async () => { await Promise.resolve(); });
 	return seen;
@@ -122,6 +130,56 @@ describe("useProjectAvatars", () => {
 			expect(seen.current.has(key)).toBe(false);
 		} finally {
 			(File as unknown as { downloadFileAsync: unknown }).downloadFileAsync = original;
+		}
+	});
+
+	it("never hands out a picture before its file is in place", async () => {
+		state.details.set("app", { repo: "https://github.com/acme/app.git" });
+		const seen = await render([project("app")]);
+		expect(seen.current.has(key)).toBe(true);
+		expect(seen.missing).toEqual([]);
+	});
+
+	it("tries a failed first download again in the same launch, until the picture is there", async () => {
+		vi.useFakeTimers();
+		const { File } = await import("expo-file-system");
+		const working = File.downloadFileAsync;
+		const failing = vi.fn(async () => { throw new Error("offline"); });
+		(File as unknown as { downloadFileAsync: unknown }).downloadFileAsync = failing;
+		try {
+			state.details.set("app", { repo: "https://github.com/acme/app.git" });
+			const seen = await render([project("app")]);
+			expect(seen.current.has(key)).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(failing).toHaveBeenCalledTimes(2);
+			(File as unknown as { downloadFileAsync: unknown }).downloadFileAsync = working;
+			await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+			expect(state.files).toContain(seen.current.get(key));
+			await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
+			expect(state.downloads).toHaveLength(1);
+		} finally {
+			(File as unknown as { downloadFileAsync: unknown }).downloadFileAsync = working;
+			vi.useRealTimers();
+		}
+	});
+
+	it("stops trying once nothing shows the picture, and starts again when something does", async () => {
+		vi.useFakeTimers();
+		const { File } = await import("expo-file-system");
+		const working = File.downloadFileAsync;
+		const failing = vi.fn(async () => { throw new Error("offline"); });
+		(File as unknown as { downloadFileAsync: unknown }).downloadFileAsync = failing;
+		try {
+			state.details.set("app", { repo: "https://github.com/acme/app.git" });
+			const seen = await render([project("app")]);
+			await act(async () => { seen.unmount(); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
+			expect(failing).toHaveBeenCalledTimes(1);
+			await render([project("app")]);
+			expect(failing).toHaveBeenCalledTimes(2);
+		} finally {
+			(File as unknown as { downloadFileAsync: unknown }).downloadFileAsync = working;
+			vi.useRealTimers();
 		}
 	});
 

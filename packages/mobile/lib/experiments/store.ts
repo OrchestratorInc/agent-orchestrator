@@ -21,6 +21,9 @@ import { EXPERIMENT_IDS, EXPERIMENTS, type ExperimentDefinition } from "./regist
 // effect at once, and is saved on top of the stored switches once they're read.
 
 const STORAGE_KEY = "ao.experiments";
+// Where builds between #13724 and its revert (#13786) kept the V2 switch.
+const MOVED_V2_KEY = "ao.orchestratorV2";
+const V2_ID = "orchestrator-v2";
 // Read this way so a test environment without the global still loads the module.
 const DEV = typeof __DEV__ !== "undefined" && __DEV__;
 
@@ -69,15 +72,29 @@ export function subscribeExperiments(listener: () => void): () => void {
 	return () => { listeners.delete(listener); };
 }
 
+/** The saved switches, with a V2 choice only a #13724 build saved brought back once. */
+async function readSaved(): Promise<ExperimentsState> {
+	const saved = parseExperimentsState(await AsyncStorage.getItem(STORAGE_KEY), EXPERIMENT_IDS);
+	if (!EXPERIMENT_IDS.includes(V2_ID)) return saved;
+	const moved = await AsyncStorage.getItem(MOVED_V2_KEY).catch(() => null);
+	if (moved === null) return saved;
+	const next = moved === "1" && !(V2_ID in saved.chosen) ? { enabled: true, chosen: { ...(saved.enabled ? saved.chosen : {}), [V2_ID]: true } } : saved;
+	try {
+		if (next !== saved) await AsyncStorage.setItem(STORAGE_KEY, serializeExperimentsState(next));
+		await AsyncStorage.removeItem(MOVED_V2_KEY);
+	} catch { /* Tried again next launch. */ }
+	return next;
+}
+
 /** Reads the saved switches once; later calls share the first read, unless it failed. */
 export function loadExperiments(): Promise<void> {
-	loading ??= AsyncStorage.getItem(STORAGE_KEY)
+	loading ??= readSaved()
 		.then(
-			(raw) => {
+			(saved) => {
 				loaded = true;
 				const edits = editsBeforeLoad;
 				editsBeforeLoad = [];
-				publish(edits.reduce((next, edit) => edit(next), parseExperimentsState(raw, EXPERIMENT_IDS)));
+				publish(edits.reduce((next, edit) => edit(next), saved));
 				if (edits.length > 0) persist();
 			},
 			() => {
