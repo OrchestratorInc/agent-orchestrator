@@ -295,7 +295,9 @@ describe("typed Markdown", () => {
 		["see [text](https://a.example/x_(y) \"T\") now", "see [text](<https://a.example/x_(y)> \"T\") now"],
 		["see https://a.example/x_y_z ok", "see https://a.example/x_y_z ok"],
 		["2*3*4 and my_var_name", "2\\*3\\*4 and my_var_name"],
-		["costs $5 and $6", "costs \\$5 and \\$6"],
+		["costs $5 and $6", "costs $5 and $6"],
+		["costs $5/$n", "costs \\$5/\\$n"],
+		["the $x$5 case", "the $x$&#53; case"],
 		["\\*not\\* it", "\\*not* it"],
 	])("reads %j as the file's parser does", (keys, markdown) => {
 		expect(typed(keys)).toBe(markdown);

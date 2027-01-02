@@ -157,7 +157,8 @@ function inlineText(content: Fragment, before: readonly Mark[], after: readonly 
 				const letters = Array.from(text);
 				const before = children[at - 1];
 				const next = children[at + 1];
-				const lead = style.references && blocksMarker(child, before, before?.text?.at(-1) ?? "") ? asReference(letters.shift()!) : "";
+				const breaksFormula = before?.attrs.kind === "inlineMath" && /^\d/.test(text);
+				const lead = style.references && (breaksFormula || blocksMarker(child, before, before?.text?.at(-1) ?? "")) ? asReference(letters.shift()!) : "";
 				const tail = style.references && letters.length && blocksMarker(child, next, next?.text?.[0] ?? "") ? asReference(letters.pop()!) : "";
 				out += lead + escapeText(letters.join(""), cell ? `${style.escape}|` : style.escape, !lead && (first || before?.type === nodes.hard_break)) + tail;
 			}
