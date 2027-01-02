@@ -12,6 +12,7 @@ import {
 	goToCommands,
 	menuEntryCommands,
 	buildWorkspaceFileCommands,
+	isExactWorkspaceFileMatch,
 	parseFileSearchQuery,
 	filterCommands,
 	matchScore,
@@ -174,6 +175,10 @@ describe("workspace file commands", () => {
 		expect(parseFileSearchQuery("pkg/mod.py:12:4")).toEqual({ path: "pkg/mod.py", line: 12 });
 		expect(parseFileSearchQuery("pkg/mod.py:0")).toEqual({ path: "pkg/mod.py:0" });
 		expect(parseFileSearchQuery("pkg/mod:1:12:0")).toEqual({ path: "pkg/mod:1", line: 12 });
+		expect(isExactWorkspaceFileMatch("pkg/foo:12", "./pkg/foo:12")).toBe(true);
+		expect(isExactWorkspaceFileMatch("pkg/foo:12", ".\\pkg/foo:12")).toBe(true);
+		expect(isExactWorkspaceFileMatch("pkg/foo:12", "foo:12")).toBe(true);
+		expect(isExactWorkspaceFileMatch("pkg/foo:120", "foo:12")).toBe(false);
 	});
 });
 
