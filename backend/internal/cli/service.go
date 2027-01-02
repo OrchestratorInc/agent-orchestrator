@@ -98,7 +98,9 @@ type serviceStatus struct {
 	// ConflictingUnit is set (systemd only) when the user manager loads a
 	// unit of this name from another file; Loaded and Enabled then describe
 	// no unit, since that one is not ours.
-	ConflictingUnit string        `json:"conflictingUnit,omitempty"`
+	ConflictingUnit string `json:"conflictingUnit,omitempty"`
+	// ReinstallReason is why install should be run again (systemd only).
+	ReinstallReason string        `json:"reinstallReason,omitempty"`
 	Linger          *bool         `json:"linger,omitempty"`
 	LingerFix       string        `json:"lingerFix,omitempty"`
 	Daemon          *daemonStatus `json:"daemon,omitempty"`
@@ -206,6 +208,9 @@ func writeServiceStatus(w io.Writer, st serviceStatus, asJSON bool, action strin
 	}
 	if st.ConflictingUnit != "" {
 		fmt.Fprintf(&b, "  conflict: the systemd user manager loads %s.service from %s, not from this file; its state is not shown here\n", st.Name, st.ConflictingUnit)
+	}
+	if st.ReinstallReason != "" {
+		fmt.Fprintf(&b, "  note: %s\n", st.ReinstallReason)
 	}
 	if st.SelfHostedService != "" {
 		fmt.Fprintf(&b, "  self-hosted host service: %s\n", st.SelfHostedService)
@@ -411,7 +416,9 @@ func renderSystemdUnit(spec serviceSpec) string {
 	}
 	// KillMode=process, as in scripts/setup-self-hosted.sh: a cgroup kill
 	// would stop sessions the next daemon must adopt.
-	b.WriteString("KillMode=process\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")
+	// OOMPolicy=continue: sessions share this cgroup, and the default stops the
+	// daemon when one of their processes is OOM-killed.
+	b.WriteString("KillMode=process\nOOMPolicy=continue\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")
 	return b.String()
 }
 
@@ -967,6 +974,22 @@ func (c *commandContext) systemdUnitFragment(ctx context.Context, spec serviceSp
 		return "", fmt.Errorf("systemctl --user show: %w: %s (is a systemd user session running?)", err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// systemdReinstallReason asks for the policy in effect: a drop-in may set it, and systemd before 243 has none.
+func (c *commandContext) systemdReinstallReason(ctx context.Context, spec serviceSpec) (string, error) {
+	data, err := os.ReadFile(spec.File)
+	if err != nil {
+		return "", err
+	}
+	if bytes.Contains(data, []byte("\nOOMPolicy=")) {
+		return "", nil
+	}
+	out, err := c.deps.CommandOutput(ctx, "systemctl", "--user", "show", "-p", "OOMPolicy", "--value", spec.Name+".service")
+	if err != nil || strings.TrimSpace(string(out)) != "stop" {
+		return "", nil
+	}
+	return "an older version wrote this service, so systemd stops the daemon when any one agent process runs out of memory; run `ao service install` again with the options you installed it with (this restarts the daemon)", nil
 }
 
 // waitServiceAttached waits until the service's serve has started running or
@@ -1529,6 +1552,9 @@ func (c *commandContext) serviceStatus(ctx context.Context) (serviceStatus, erro
 			st.Loaded = running
 			if spec.Manager == serviceManagerSystemd {
 				st.Enabled = &enabled
+				if st.ReinstallReason, err = c.systemdReinstallReason(ctx, spec); err != nil {
+					return serviceStatus{}, err
+				}
 			}
 			if spec.Manager == serviceManagerLaunchd {
 				st.Enabled = c.launchdJobEnabled(ctx, spec)
