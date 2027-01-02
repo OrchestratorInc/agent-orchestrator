@@ -238,6 +238,53 @@ func TestPagedSnapshotCarriesOnlyItsOwnBatches(t *testing.T) {
 	}
 }
 
+// Someone may move a late message ahead of an early one, so that the page holds
+// only the batch's leading message.
+func TestPageCarriesABatchWhoseEarlierMessageIsFarBack(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	appendQueued := func(id string, at time.Duration) {
+		t.Helper()
+		if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+			domain.ConversationMessage{ID: "message-" + id, Text: id, ClientMessageID: id, Origin: domain.MessageOriginHuman}, id, histClock.Add(at)); err != nil || !created {
+			t.Fatalf("append %s: created=%v err=%v", id, created, err)
+		}
+	}
+	appendQueued("early", time.Second)
+	const limit = 20
+	for i := range limit {
+		id := fmt.Sprintf("between-%d", i)
+		seedTurn(t, s, conversation, session, id, id, histClock.Add(2*time.Second))
+	}
+	appendQueued("late", 3*time.Second)
+	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"late", "early"}); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := s.ClaimQueuedBatch(ctx, conversation, true, 0, histClock.Add(time.Minute))
+	if err != nil || len(batch) != 2 || batch[0].TurnID != "late" {
+		t.Fatalf("claim = %+v, %v", batch, err)
+	}
+	if err := s.BindTurnToProvider(ctx, "late", "p-late", histClock.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteQueuedBatch(ctx, conversation, []string{"early"}, "p-late", "", histClock.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range page.Messages {
+		if message.TurnID == "early" {
+			t.Fatal("the early message is on the page too")
+		}
+	}
+	want := domain.ConversationBatchedDelivery{TurnID: "early", DeliveredWithTurnID: "late"}
+	if len(page.BatchedDeliveries) != 1 || page.BatchedDeliveries[0] != want {
+		t.Fatalf("deliveries = %+v, want %+v", page.BatchedDeliveries, want)
+	}
+}
+
 func TestQueuedBatchKeepsUserAuthoredAutomation(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()

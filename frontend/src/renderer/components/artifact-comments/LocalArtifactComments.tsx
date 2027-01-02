@@ -343,10 +343,12 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 				const range = comment.place.kind === "selection" ? findQuoteRange(container, comment.place.quote, index) : null;
 				return range ? [{ id: comment.id, number, range }] : [];
 			});
-			// Code view (a shadow tree this search does not read) and a sorted table (rows out of order) decide nothing.
-			if (container.querySelector("diffs-container, [data-table-sorted]")) {
+			// Code view (a shadow tree this search does not read), a sorted table (rows out of order) and a text drawn in part cannot tell that a quote is gone.
+			if (container.querySelector("diffs-container, [data-table-sorted], [data-drawn-in-part]")) {
 				window.clearTimeout(settle);
-				if (changedLines) setOutdated(queueKey, withLines(useArtifactCommentsStore.getState().outdated[queueKey] ?? [], changedLines));
+				const placed = new Set(found.map(({ id }) => id));
+				const before = useArtifactCommentsStore.getState().outdated[queueKey] ?? [];
+				setOutdated(queueKey, withLines(before.filter((id) => !placed.has(id)), changedLines));
 			}
 			// Once shown (not loading or an error), a quote the file no longer has makes its thread outdated.
 			else if (!container.querySelector("[data-file-panel-message]")) {

@@ -98,12 +98,20 @@ func findPaneSession(env map[string]string, match func(paneRecord) bool) (string
 	return found, found != "", nil
 }
 
-func runtimeFiles(env map[string]string, pattern ...string) ([]string, error) {
+func perplexityRuntimeDir(env map[string]string) (string, error) {
 	home, err := perplexityHome(env)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".perplexity", "computer", "runtime"), nil
+}
+
+func runtimeFiles(env map[string]string, pattern ...string) ([]string, error) {
+	dir, err := perplexityRuntimeDir(env)
 	if err != nil {
 		return nil, err
 	}
-	return filepath.Glob(filepath.Join(append([]string{home, ".perplexity", "computer", "runtime", "*"}, pattern...)...))
+	return filepath.Glob(filepath.Join(append([]string{dir, "*"}, pattern...)...))
 }
 
 func perplexityHome(env map[string]string) (string, error) {
@@ -125,9 +133,10 @@ func canonicalPath(path string) string {
 }
 
 type commandReply struct {
-	ID    string `json:"id"`
-	Error string `json:"error"`
-	Code  string `json:"code"`
+	ID      string          `json:"id"`
+	Error   string          `json:"error"`
+	Code    string          `json:"code"`
+	Pending json.RawMessage `json:"pending"`
 }
 
 func (r commandReply) missingSession() bool {
@@ -201,6 +210,15 @@ func (p *Plugin) TerminateNativeSession(ctx context.Context, ref ports.SessionRe
 		err = nil
 	}
 	return errors.Join(err, stopSessionCommands(ctx, id, ref.WorkspacePath))
+}
+
+// NothingPending reports that the session is known not to be waiting for an answer, so the next message is not one.
+func NothingPending(ctx context.Context, binary, id string) bool {
+	if !sessionIDPattern.MatchString(id) {
+		return false
+	}
+	reply, err := runJSON(ctx, binary, nil, "computer", "session", "pending", id)
+	return err == nil && reply.ID == id && string(reply.Pending) == "null"
 }
 
 // StopSession stops a session's turn, then the local commands that turn left running in workspace.

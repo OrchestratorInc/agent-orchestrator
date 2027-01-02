@@ -34,6 +34,16 @@ SET registered_at = COALESCE(registered_at, sqlc.arg(registered_at)),
     file_generation = sqlc.arg(file_generation), file_mtime = sqlc.arg(file_mtime)
 WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(path);
 
+-- name: MarkSessionArtifactSaved :exec
+UPDATE session_artifacts
+SET saved_at = COALESCE(saved_at, sqlc.arg(saved_at))
+WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(path);
+
+-- name: RegisterSavedSessionArtifacts :exec
+UPDATE session_artifacts
+SET registered_at = sqlc.arg(registered_at)
+WHERE session_id = sqlc.arg(session_id) AND saved_at IS NOT NULL AND registered_at IS NULL;
+
 -- name: GetSessionArtifactID :one
 SELECT id FROM session_artifacts
 WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(path);

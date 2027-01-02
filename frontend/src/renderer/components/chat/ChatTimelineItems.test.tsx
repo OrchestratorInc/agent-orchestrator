@@ -1,4 +1,5 @@
-import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, type ReactElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -12,6 +13,7 @@ import {
 	formatTime,
 	HumanMessage,
 	BubbleReplies,
+	classifyTurnError,
 	LiveResponseStatus,
 	SteerMessage,
 	liveTaskLabel,
@@ -26,7 +28,7 @@ import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
-import { orchestratorTellText, type ConversationMessage } from "../../types/conversation";
+import { orchestratorTellText, type ConversationActivity, type ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 
@@ -136,6 +138,25 @@ describe("SteerMessage in a bubbles chat", () => {
 	});
 });
 
+describe("Slack in the chat", () => {
+	const base = { turnId: "t", sequence: 1, revision: 1, createdAt: "2026-12-28T10:00:00Z" };
+
+	it("says where a message was sent, with its text", () => {
+		const row = (to: string) => ({ ...base, kind: "activity", id: to, activityKind: "system", status: "completed", summary: "x", detail: { event: "slack_sent", slackSent: { to, text: "It **works**" } } }) as const;
+		render(<><ActivityRow activity={row("#dev")} /><ActivityRow activity={row("me")} /></>);
+		expect(screen.getByText("Sent to #dev in Slack")).toBeInTheDocument();
+		expect(screen.getByText("Sent to you in Slack")).toBeInTheDocument();
+		expect(screen.getAllByText("works")).toHaveLength(2);
+	});
+
+	it("labels only what the user wrote in Slack, with where", () => {
+		const said = (id: string, clientMessageId: string, slackPlace?: string): ConversationMessage => ({ ...base, slackPlace, kind: "message", id, role: "user", origin: "human", text: id, streaming: false, delivery: "accepted", clientMessageId });
+		const steer = { ...base, kind: "activity", id: "steer", activityKind: "system", status: "completed", summary: "x", detail: { event: "steer", text: "and now?", clientMessageId: "slack-message:b:D1:2" } } as const;
+		render(<><HumanMessage message={said("slack", "slack-message:b:C1:1", "#dev")} sessionId="s" /><HumanMessage message={said("typed", "typed-1")} sessionId="s" /><SteerMessage activity={steer} sessionId="s" apiBaseUrl={null} /></>);
+		expect(screen.getAllByText(/answers go there too/).map((label) => label.textContent)).toEqual(["From #dev in Slack · answers go there too", "From a Slack direct message · answers go there too"]);
+	});
+});
+
 describe("TurnOutcome", () => {
 	it("keeps a recovered historical turn distinct from success", () => {
 		render(<TurnOutcome state="recovered" />);
@@ -207,23 +228,68 @@ describe("TurnOutcome", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
 	});
 
-	it("draws Retry as an icon button sized like copy and roll back beside it", () => {
+	it("gives a failed turn a labelled Retry in its notice, and keeps copy and undo on its row", () => {
 		render(<TurnOutcome state="failed" retry={{ onRetry: vi.fn() }} copyText="Edited the file" onRollback={vi.fn()} />);
 		const retry = screen.getByTestId("retry-turn");
-		const copy = screen.getByRole("button", { name: "Copy message as markdown" });
-		const rollback = screen.getByRole("button", { name: "Roll back to here" });
-		// No word beside the icon; its name is for screen readers and the tooltip.
-		expect(retry).toHaveTextContent(/^$/);
+		expect(retry).toHaveTextContent("Retry");
 		expect(retry).toHaveAccessibleName("Retry this turn");
-		expect(retry).not.toHaveAttribute("title");
-		for (const button of [retry, copy, rollback]) expect(button.className).toContain("size-control-md");
-		expect(retry.querySelector("svg")).toHaveClass("size-icon-sm");
+		expect(retry.closest("[data-testid=turn-error]")).toBeInTheDocument();
+		expect(retry.closest("[data-turn-actions]")).toBeNull();
+		const row = screen.getByRole("button", { name: "Copy message as markdown" }).closest("[data-turn-actions]");
+		expect(row).toContainElement(screen.getByRole("button", { name: "Roll back to here" }));
 	});
 
-	it("shows a refused login with no way to log in as the plain failure", () => {
+	it("shows a refused login with no way to log in as an auth failure", () => {
 		render(<TurnOutcome state="failed" failureCode="auth_required" error="Not logged in · Please run /login" />);
-		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("The AI service refused the agent's login")).toBeInTheDocument();
+		expect(screen.getByText("Not logged in · Please run /login").closest("details")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Log in" })).not.toBeInTheDocument();
+	});
+
+	it("titles the common failures in plain words and keeps the provider's text as a detail", () => {
+		const raw = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+		const onRetry = vi.fn();
+		render(<TurnOutcome state="failed" error={raw} retry={{ onRetry }} />);
+		expect(screen.getByTestId("turn-error")).toHaveAttribute("data-turn-error", "network");
+		expect(screen.getByText("Couldn't reach the AI service")).toBeInTheDocument();
+		expect(screen.getByText("Check your internet connection, then retry.")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Retry this turn" }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it("classifies network, rate limit, auth and overload errors from any agent", () => {
+		const cases = [
+			["API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", "network"],
+			["stream disconnected before completion: error sending request for url (https://api.openai.com/v1/responses)", "network"],
+			["fetch failed", "network"],
+			['API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}', "rate_limit"],
+			["exceeded retry limit, last status: 429 Too Many Requests", "rate_limit"],
+			['API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}}', "auth"],
+			["Invalid API key · Please run /login", "auth"],
+			['API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', "overloaded"],
+			["stream disconnected before completion: 503 Service Unavailable", "overloaded"],
+			["stream disconnected before completion: 429 Too Many Requests", "rate_limit"],
+			["stream disconnected before completion: 401 Unauthorized", "auth"],
+			["429 insufficient_quota: You exceeded your current quota, please check your plan and billing details", "other"],
+			["The model is not supported.", "other"],
+			[undefined, "other"],
+		] as const;
+		for (const [error, kind] of cases) expect(classifyTurnError(error), String(error)).toBe(kind);
+		expect(classifyTurnError("Something else", "auth_required")).toBe("auth");
+	});
+
+	it("draws a bubbles chat's failed turn as the same notice, not a bubble of the bot's", () => {
+		render(
+			<BubbleReplies.Provider value>
+				<TurnOutcome state="failed" error="API Error: 529 Overloaded" retry={{ onRetry: vi.fn() }} />
+			</BubbleReplies.Provider>,
+		);
+		const notice = screen.getByTestId("turn-error");
+		expect(notice).toHaveAttribute("data-turn-error", "overloaded");
+		expect(screen.getByText("The AI service is overloaded")).toBeInTheDocument();
+		expect(notice.closest(".chat-reply-bubble")).toBeNull();
+		expect(screen.getByRole("button", { name: "Retry this turn" })).toHaveTextContent("Retry");
 	});
 
 	it("leaves generic ACP failures without configuration guidance", () => {
@@ -295,7 +361,7 @@ describe("TurnOutcome", () => {
 		);
 	});
 
-	it("closes a failed turn on one action row: retry, copy, then undo", () => {
+	it("closes a failed turn with Retry in its notice, then copy and undo on one row", () => {
 		const onRetry = vi.fn();
 		const onRollback = vi.fn();
 		render(
@@ -308,8 +374,10 @@ describe("TurnOutcome", () => {
 			/>,
 		);
 
+		expect(screen.getByText("The AI service refused the agent's login")).toBeInTheDocument();
+		const retry = screen.getByRole("button", { name: "Retry this turn" });
+		expect(retry.closest("[data-testid=turn-error]")).toBeInTheDocument();
 		const actions = [
-			screen.getByRole("button", { name: "Retry this turn" }),
 			screen.getByRole("button", { name: "Copy message as markdown" }),
 			screen.getByRole("button", { name: "Roll back to here" }),
 		];
@@ -317,8 +385,8 @@ describe("TurnOutcome", () => {
 		expect(rows.size).toBe(1);
 		expect(rows.has(null)).toBe(false);
 
-		fireEvent.click(actions[0]!);
-		fireEvent.click(actions[2]!);
+		fireEvent.click(retry);
+		fireEvent.click(actions[1]!);
 		expect(onRetry).toHaveBeenCalledOnce();
 		expect(onRollback).toHaveBeenCalledOnce();
 	});
@@ -397,11 +465,11 @@ describe("TurnOutcome", () => {
 	});
 
 	it("extracts a readable summary from ACP JSON-RPC errors and tucks raw details behind a disclosure", () => {
-		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model is temporarily overloaded","data":{"error":"overloaded"}}';
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model returned an invalid tool call","data":{"error":"invalid_tool_call"}}';
 		render(<TurnOutcome state="failed" error={raw} />);
 
 		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
-		expect(screen.getByText("Model is temporarily overloaded")).toBeInTheDocument();
+		expect(screen.getByText("Model returned an invalid tool call")).toBeInTheDocument();
 		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
 	});
 
@@ -1576,6 +1644,58 @@ describe("ApprovalCard outside the composer", () => {
 		expect(screen.queryByText("Command")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
+	});
+
+	const commandApproval = (detail: ConversationActivity["detail"]): ConversationActivity => ({
+		kind: "activity",
+		id: "approval-command",
+		turnId: "turn-1",
+		sequence: 1,
+		revision: 0,
+		activityKind: "approval",
+		status: "pending",
+		summary: "cd build\nrm -rf out/*",
+		requestId: "command-request",
+		decisions: [
+			{ id: "allow-once", label: "Yes", kind: "allow_once" },
+			{ id: "reject", label: "No", kind: "reject_once" },
+		],
+		detail: { protocol: "acp", subjectKind: "command", ...detail },
+		createdAt: "2026-08-08T00:00:00Z",
+	});
+
+	it("shows an ACP agent's reason as plain text beside the question", () => {
+		const reason = "Dangerous rm on 'out/*' and [a link](https://example.com) *here*";
+		const { rerender } = render(<ApprovalCard embedded activity={commandApproval({ reason })} />);
+		const card = screen.getByRole("group", { name: "Do you want to run this command?" });
+		expect(within(card).getByText(reason)).toBeInTheDocument();
+		expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+		expect(card).toHaveAccessibleDescription(expect.stringContaining(reason));
+
+		rerender(<ApprovalCard embedded activity={commandApproval({})} />);
+		expect(screen.queryByText(reason)).not.toBeInTheDocument();
+		expect(screen.getByRole("group", { name: "Do you want to run this command?" })).toHaveAccessibleDescription(expect.stringMatching(/^cd build\s+rm -rf out/));
+	});
+
+	it.each([true, false])("says when a command continues past the card (embedded: %s)", async (embedded) => {
+		const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(300);
+		const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(160);
+		try {
+			const onDecide = vi.fn();
+			render(<ApprovalCard embedded={embedded} activity={commandApproval({})} onDecide={onDecide} />);
+			const toggle = screen.getByRole("button", { name: "Show more" });
+			expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")).toHaveTextContent("rm -rf out/*");
+			await userEvent.click(toggle);
+			expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+			await userEvent.keyboard("{Enter}");
+			expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
+			expect(onDecide).not.toHaveBeenCalled();
+			await userEvent.keyboard("{Escape}");
+			expect(onDecide).toHaveBeenCalledWith("command-request", "reject");
+		} finally {
+			scrollHeight.mockRestore();
+			clientHeight.mockRestore();
+		}
 	});
 });
 

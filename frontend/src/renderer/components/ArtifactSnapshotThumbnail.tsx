@@ -23,6 +23,8 @@ import type { ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST } from "../lib/hosts";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { WithArtifactView } from "./WithArtifactView";
+import type { ArtifactView } from "../lib/artifact-view";
 
 /**
  * How long a live card stays on screen with its preview drawn before its snapshot is taken.
@@ -86,15 +88,21 @@ function liveKey(job: ArtifactSnapshotJob): string {
  * main renders the snapshot in the background, and every card showing it swaps to the image.
  * Of an HTML page's cards only one draws live; the others show the file's icon until the image is ready.
  */
-export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panelVisible = true }: {
+export function ArtifactSnapshotThumbnail(props: SnapshotThumbnailProps) {
+	return <WithArtifactView row={props.row}>{(view) => <SnapshotThumbnail {...props} view={view} />}</WithArtifactView>;
+}
+
+type SnapshotThumbnailProps = {
 	row: ArtifactRow;
 	previewLive?: boolean;
 	/** The card's shape, which the snapshot is rendered in; 16:9 by default. */
 	size?: ArtifactSnapshotSize;
 	panelVisible?: boolean;
-}) {
+};
+
+function SnapshotThumbnail({ row, previewLive = true, size, panelVisible = true, view }: SnapshotThumbnailProps & { view?: ArtifactView }) {
 	const appearance = useSyncExternalStore(subscribeToSnapshotTheme, snapshotThemeKey);
-	const job = artifactSnapshotJob(row, appearance, size);
+	const job = artifactSnapshotJob(row, appearance, size, view);
 	const url = artifactSnapshotUrl(job);
 	const subscribe = useCallback((listener: () => void) => subscribeSnapshotStatus(url, listener), [url]);
 	const status = useSyncExternalStore(subscribe, () => getSnapshotStatus(url));
@@ -102,7 +110,7 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panel
 	const live = useLiveLease(liveKey(job), page && status === "missing" && previewLive);
 	const accountBound = isAccountBoundSnapshot(job);
 	const src = status === "ready" ? `${url}&r=1` : url;
-	if (status === "missing") return <PendingThumbnail job={job} live={!page || live} panelVisible={panelVisible} previewLive={previewLive} row={row} url={url} />;
+	if (status === "missing") return <PendingThumbnail job={job} live={!page || live} panelVisible={panelVisible} previewLive={previewLive} row={row} url={url} view={view} />;
 	return (
 		<span className="pointer-events-none absolute inset-0 block overflow-hidden bg-[var(--solid-muted,var(--muted))]" aria-hidden="true">
 			<img
@@ -123,7 +131,7 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panel
  * has been drawn on screen for a while, or, while another card draws the page live, the file's
  * icon, which asks once it has been on screen for a while.
  */
-function PendingThumbnail({ row, previewLive, live, job, url, panelVisible }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string; panelVisible: boolean }) {
+function PendingThumbnail({ row, previewLive, live, job, url, panelVisible, view }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string; panelVisible: boolean; view?: ArtifactView }) {
 	const container = useRef<HTMLSpanElement>(null);
 	// Counted for the card's whole mount, not per run of the effect: a card that becomes the live
 	// one restarts the effect, and must not get a fresh budget for the same snapshot.
@@ -180,7 +188,7 @@ function PendingThumbnail({ row, previewLive, live, job, url, panelVisible }: { 
 
 	return (
 		<span ref={container} className="pointer-events-none absolute inset-0 block">
-			{live ? <ArtifactThumbnail pageHeight={artifactSnapshotDimensions(job).pageHeight} panelVisible={panelVisible} row={row} previewLive={previewLive} /> : <ArtifactIconPlaceholder row={row} />}
+			{live ? <ArtifactThumbnail pageHeight={artifactSnapshotDimensions(job).pageHeight} panelVisible={panelVisible} row={row} previewLive={previewLive} view={view} /> : <ArtifactIconPlaceholder row={row} />}
 		</span>
 	);
 }
@@ -199,17 +207,17 @@ function ArtifactIconPlaceholder({ row }: { row: ArtifactRow }) {
 }
 
 export function ArtifactTileThumbnail({ row, previewLive = true, chat }: { row: ArtifactRow; previewLive?: boolean; chat?: boolean }) {
-	if (chat && previewLive && typeof aoBridge.artifactSnapshot?.paint === "function") return <ChatThumbnail row={row} />;
+	if (chat && previewLive && typeof aoBridge.artifactSnapshot?.paint === "function") return <WithArtifactView row={row}>{(view) => <ChatThumbnail row={row} view={view} />}</WithArtifactView>;
 	const local = !row.cloud && (!row.hostId || row.hostId === LOCAL_HOST);
 	if (row.kind === "html" && local) return <ArtifactSnapshotThumbnail previewLive={previewLive} row={row} size="5:4" />;
-	return <ArtifactThumbnail pageHeight={artifactSnapshotDimensions({ size: "5:4" }).pageHeight} previewLive={previewLive} row={row} />;
+	return <WithArtifactView row={row}>{(view) => <ArtifactThumbnail pageHeight={artifactSnapshotDimensions({ size: "5:4" }).pageHeight} previewLive={previewLive} row={row} view={view} />}</WithArtifactView>;
 }
 
 const tileSize = artifactSnapshotDimensions({ size: "5:4" });
 
-function ChatThumbnail({ row }: { row: ArtifactRow }) {
+function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView }) {
 	const appearance = useSyncExternalStore(subscribeToSnapshotTheme, snapshotThemeKey);
-	const job = artifactSnapshotJob(row, appearance, "5:4");
+	const job = artifactSnapshotJob(row, appearance, "5:4", view);
 	const bound = isAccountBoundSnapshot(job);
 	const { baseUrl, userId, ready } = useCloudCp(bound);
 	const client = useQueryClient();
@@ -285,7 +293,7 @@ function ChatThumbnail({ row }: { row: ArtifactRow }) {
 		<span ref={container} className="pointer-events-none absolute inset-0 block" aria-hidden="true">
 			{image ? <canvas ref={canvas} width={tileSize.width} height={tileSize.height} className="size-full" />
 				: signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
-				: <ArtifactThumbnail key={key} row={row} pageHeight={tileSize.pageHeight} />}
+				: <ArtifactThumbnail key={key} row={row} pageHeight={tileSize.pageHeight} view={view} />}
 		</span>
 	);
 }

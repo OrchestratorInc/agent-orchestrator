@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, type RefObject, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { parseBotLook } from "../../lib/bot-palette";
+import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { BotMascot } from "../bots/BotMascot";
 import { Button } from "../ui/button";
@@ -46,7 +47,7 @@ function usePreviewGlide() {
  * ✕, the step's question as its heading, the step and its footer. It keeps one
  * size on every step, and its preview glides when a step moves it.
  */
-export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, closeDisabled, keepOverSettings, children }: {
+export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, closeDisabled, keepOverSettings, compact, children }: {
 	step: OnboardingStep;
 	preview: ReactNode;
 	heading: string;
@@ -57,6 +58,8 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 	closeDisabled?: boolean;
 	/** While the step holds work a remount would lose: it stays up instead of stepping aside for Settings. */
 	keepOverSettings?: boolean;
+	/** A pop-up of one short page: it has no other step to keep its size for. */
+	compact?: boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -78,7 +81,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 				data-onboarding-dialog={step}
 			>
 				<DialogTitle className="sr-only">{t("projectBots.create.title")}</DialogTitle>
-				<div className="-m-1 flex h-135">
+				<div className={cn("-m-1 flex", compact ? "h-80" : "h-135")}>
 					<div className="flex w-70 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-6 py-6 text-center" data-onboarding-preview="">
 						<div ref={glide} className="flex w-full flex-col items-center">{preview}</div>
 					</div>

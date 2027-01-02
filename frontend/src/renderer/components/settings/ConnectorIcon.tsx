@@ -1,4 +1,5 @@
 import { useLinkPreview } from "../../hooks/useLinkPreview";
+import { isLocalOnly } from "../../lib/local-only";
 import { cn } from "@/lib/utils";
 import { LinkFavicon } from "../LinkPreviewCard";
 import { connectorIconPaths } from "./connectorIcons";
@@ -23,6 +24,6 @@ export function ConnectorIcon({ presetId, name, address, className }: { presetId
 	);
 	if (!website) return initial;
 	// A site that refuses the lookup usually still serves the conventional icon.
-	const faviconUrl = site.data?.faviconUrl ?? (site.isError ? `${website}favicon.ico` : undefined);
+	const faviconUrl = site.data?.faviconUrl ?? (site.isError && !isLocalOnly() ? `${website}favicon.ico` : undefined);
 	return <LinkFavicon faviconUrl={faviconUrl} faviconDarkUrl={site.data?.faviconDarkUrl} fallback={initial} className={cn("size-icon-md shrink-0", className)} />;
 }

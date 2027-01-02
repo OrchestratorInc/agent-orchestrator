@@ -880,6 +880,6 @@ describe("ChatWorkspace refused login", () => {
 
 		expect(screen.getByRole("button", { name: "Log in again" })).toBeInTheDocument();
 		expect(screen.queryByTestId("login-band")).toBeNull();
-		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("Couldn't reach the AI service")).toBeInTheDocument();
 	});
 });

@@ -1,5 +1,5 @@
 import { Feather } from "./icons";
-import { createContext, memo, useContext, useEffect, type ReactNode } from "react";
+import { createContext, isValidElement, memo, useContext, useEffect, type ReactNode } from "react";
 import {
 	Animated,
 	Image,
@@ -19,13 +19,16 @@ import { haptics } from "./haptics";
 import { BREATHE_MS, shouldBreathe } from "./motion";
 import { useEnterTransition } from "./motionHooks";
 import { usePressFeedback, type PressTone } from "./pressFeedback";
+import { retryDetail } from "./retryDetail";
 import { Spinner } from "./Spinner";
 import { useReducedMotion } from "./useReducedMotion";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "./tokens";
 import type { ConnStatus } from "./store";
 import type { Theme } from "./theme";
-import { useTheme, useThemedStyles } from "./ThemeProvider";
-// AO mascot glyph (transparent) shown beside each screen heading.
+import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
+import MASCOT_ON_DARK from "../assets/mascot-on-dark.png";
+import MASCOT_TIGHT_ON_DARK from "../assets/mascot-tight-on-dark.png";
+import MASCOT_TIGHT from "../assets/mascot-tight.png";
 import MASCOT from "../assets/mascot.png";
 
 /**
@@ -132,14 +135,22 @@ export const Dot = memo(function Dot({
 	);
 });
 
-// `mascot.png` is the flat Ruto from assets/brand/ruto.svg, the same artwork as
-// the desktop app's mascot, cropped by scripts/generate-brand-assets.swift. Its
-// dark pupils and edged baton keep it readable on light themes.
-// Its aspect ratio, as height / width.
+// The flat Ruto from assets/brand/ruto.svg, the same artwork as the desktop
+// app's mascot, from scripts/generate-brand-assets.swift. Only the baton
+// differs between a pair of files: Ink for light themes, white for dark.
+// A square with Ruto's body in the middle, to centre beside text or in a tile.
+export function useMascot() {
+	return useThemeState().scheme === "dark" ? MASCOT_ON_DARK : MASCOT;
+}
+// Cropped to Ruto, for a slot with text right under his feet.
+function useTightMascot() {
+	return useThemeState().scheme === "dark" ? MASCOT_TIGHT_ON_DARK : MASCOT_TIGHT;
+}
+// The tight crop's aspect ratio, as height / width.
 export const MASCOT_ASPECT = 200 / 256;
-// Where the wand tip sits in the artwork, as fractions of its width and height.
-const WAND_TIP_X = 0.942;
-const WAND_TIP_Y = 0.023;
+// Where the wand tip sits in the tight crop, as fractions of its width and height.
+const WAND_TIP_X = 0.941;
+const WAND_TIP_Y = 0.028;
 const LAMP_DOT = 7;
 const LAMP_HALO = 16;
 
@@ -148,6 +159,7 @@ const LAMP_HALO = 16;
 export function MascotLamp({ status, size = 40 }: { status?: ConnStatus; size?: number }) {
 	const t = useTheme();
 	const s = useThemedStyles(makeStyles);
+	const mascot = useTightMascot();
 	const color = status === "open" ? t.green : status === "connecting" ? t.amber : t.textFaint;
 	const lit = status === "open" || status === "connecting";
 	const label = status === "open" ? "Connected" : status === "connecting" ? "Connecting" : "Offline";
@@ -166,7 +178,7 @@ export function MascotLamp({ status, size = 40 }: { status?: ConnStatus; size?: 
 			accessibilityRole="image"
 			accessibilityLabel={status ? `Orchestrator mascot, ${label}` : "Orchestrator mascot"}
 		>
-			<Image source={MASCOT} style={{ width: size, height }} resizeMode="contain" />
+			<Image source={mascot} style={{ width: size, height }} resizeMode="contain" />
 			{status ? (
 				<>
 					{/* Halo first, dot on top: RN has no boxShadow, so the glow is a
@@ -282,6 +294,21 @@ function buttonColors(t: Theme, variant: ButtonVariant): { fill: string; ink: st
 	}
 }
 
+// Keep custom labels (including existing progress copy) as supplied.
+const progressTitles = new Map([
+	["Try again", "Trying again…"],
+	["Retry", "Retrying…"],
+	["Retry start", "Retrying start…"],
+	["Connect", "Connecting…"],
+	["Connect GitHub", "Connecting GitHub…"],
+	["Connect more repos", "Connecting more repos…"],
+	["Authorize GitHub", "Authorizing GitHub…"],
+	["Save", "Saving…"],
+	["Save objective", "Saving objective…"],
+	["Create", "Creating…"],
+	["Create project", "Creating project…"],
+]);
+
 /**
  * The app's text button: a capsule, as both platforms draw theirs. iOS dims it
  * while pressed; Android ripples inside the capsule and never scales.
@@ -295,7 +322,7 @@ export function Button({
 	title,
 	onPress,
 	variant: namedVariant,
-	loading = false,
+	loading: pending,
 	disabled = false,
 	icon,
 	style,
@@ -316,14 +343,14 @@ export function Button({
 	const variant = namedVariant ?? fallbackVariant;
 	const { fill, ink, ripple } = buttonColors(t, variant);
 	const feedback = usePressFeedback("button", { tone: ripple });
+	const loading = pending ?? false;
+	const progress = pending === undefined ? undefined : progressTitles.get(title);
+	const label = loading && progress ? progress : title;
 	const inactive = disabled || loading;
 	const button = (
 		<Pressable
 			accessibilityRole="button"
-			// The label is pinned to the visible title rather than left to the child
-			// text: while a request is in flight the text is replaced by a spinner,
-			// and the control would otherwise announce with no name at all.
-			accessibilityLabel={title}
+			accessibilityLabel={label}
 			accessibilityState={{ disabled: disabled || loading, busy: loading }}
 			android_ripple={feedback.android_ripple}
 			onPress={() => {
@@ -337,21 +364,21 @@ export function Button({
 				s.btn,
 				variant === "ghost" && s.btnGhost,
 				{ backgroundColor: fill },
-				inactive && s.btnInactive,
+				disabled && !loading && s.btnInactive,
 				pressed && feedback.pressed,
 				Platform.OS === "android" ? undefined : style,
 			]}
 		>
-			{loading ? (
-				<Spinner color={ink} />
-			) : (
-				<View style={s.btnInner}>
-					{icon ? <ChromeGlyph icon={icon} size={iconSize.md} color={ink} /> : null}
-					<Text maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, { color: ink }]}>
-						{title}
-					</Text>
-				</View>
-			)}
+			{/* Measure the longer label at the current text scale without adding a second announcement. */}
+			{progress && !loading ? (
+				<Text accessible={false} importantForAccessibility="no" maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, s.btnReserve]}>{progress}</Text>
+			) : null}
+			<View style={[s.btnInner, loading && !icon && !progress && s.btnBusy]}>
+				{loading ? <Spinner size={iconSize.md} color={ink} /> : icon ? <ChromeGlyph icon={icon} size={iconSize.md} color={ink} /> : null}
+				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, { color: ink }]}>
+					{label}
+				</Text>
+			</View>
 		</Pressable>
 	);
 	if (Platform.OS !== "android") return button;
@@ -521,6 +548,7 @@ export function EmptyState({
 	const t = useTheme();
 	const s = useThemedStyles(makeStyles);
 	const breathing = useBreathing(pulse);
+	const detail = retryDetail(title, message, isValidElement<{ title?: string }>(action) && action.type === Button ? action.props.title : undefined);
 	// An empty state appears once per screen and then sits still, so it can afford
 	// a quiet entrance. Lists and rows stay unstaggered.
 	const enter = useEnterTransition(space.xxs);
@@ -536,9 +564,9 @@ export function EmptyState({
 			<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.body} style={s.emptyTitle}>
 				{title}
 			</Text>
-			{message ? (
+			{detail ? (
 				<Text maxFontSizeMultiplier={fontScaleCap.body} style={s.emptyMsg}>
-					{message}
+					{detail}
 				</Text>
 			) : null}
 			{action ? (
@@ -613,9 +641,12 @@ const makeStyles = (t: Theme) =>
 		// Text only: just enough inset for the press state to frame the title.
 		btnGhost: { paddingHorizontal: space.md },
 		btnInactive: { opacity: stateOpacity.disabled },
+		btnReserve: { height: 0, opacity: 0, marginHorizontal: (iconSize.md + space.xs) / 2 },
+		// A text-only button without a longer progress label borrows the spinner's width from its insets.
+		btnBusy: { marginHorizontal: -(iconSize.md + space.xs) / 2 },
 		btnClip: { borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden" },
 		btnInner: { flexDirection: "row", alignItems: "center", gap: space.xs },
-		btnText: { fontFamily: "DMSans_600SemiBold", fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600", textAlign: "center" },
+		btnText: { flexShrink: 1, fontFamily: "DMSans_600SemiBold", fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600", textAlign: "center" },
 
 		step: {
 			flexDirection: "row",

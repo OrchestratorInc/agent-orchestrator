@@ -1,6 +1,8 @@
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, FilePlus, Maximize2 } from "@/components/app-icons";
+import { refreshSessionArtifacts } from "../../hooks/useWorkspaceQuery";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { localMediaSrc, requestVideoPoster, subscribeVideoPosters, videoPoster } from "../../lib/chat-media-warm";
 import { apiErrorException } from "../../lib/api-error-exception";
@@ -48,7 +50,7 @@ async function downloadMedia(url: string, fileName: string) {
 }
 
 /** Keeps the posted photo or video as a session artifact; resolves to the saved file name. */
-async function saveMediaAsArtifact(media: MediaRef, hostId?: string): Promise<string> {
+async function saveMediaAsArtifact(queryClient: QueryClient, media: MediaRef, hostId?: string): Promise<string> {
 	// readMediaRef only accepts /api/v1/sessions/{sessionId}/media/{mediaId}.
 	const sessionId = decodeURIComponent(media.path.split("/")[4] ?? "");
 	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/media/{mediaId}/artifact", {
@@ -56,6 +58,7 @@ async function saveMediaAsArtifact(media: MediaRef, hostId?: string): Promise<st
 		body: { title: media.title },
 	});
 	if (!data) throw apiErrorException(error, "save media as artifact failed");
+	void refreshSessionArtifacts(queryClient, sessionId, hostId);
 	return data.name;
 }
 
@@ -112,6 +115,7 @@ function videoBox(media: MediaRef): { frameMaxWidth?: string; aspectRatio: strin
  */
 export function InlineMedia({ media }: { media: MediaRef }) {
 	const { t } = useTranslation();
+	const queryClient = useQueryClient();
 	const remote = useChatRemoteSession();
 	const localBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
 	// Local media loads from its own loopback host so it never queues behind API
@@ -173,7 +177,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	const canSaveArtifact = !remote || Boolean(remote.hostId);
 	const saveArtifact = () => {
 		setSavingArtifact(true);
-		void saveMediaAsArtifact(media, remote?.hostId)
+		void saveMediaAsArtifact(queryClient, media, remote?.hostId)
 			.then((name) => showGlobalToast(t("chat.media.savedAsArtifact", { name })))
 			.catch((error: unknown) => {
 				console.error("save media as artifact", error);

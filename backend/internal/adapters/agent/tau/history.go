@@ -40,11 +40,18 @@ func validateRestoreHistory(ctx context.Context, id, workspace string, env map[s
 	if !filepath.IsAbs(home) {
 		return errors.Errorf("tau: native history home must be absolute")
 	}
-	indexes, err := filepath.Glob(filepath.Join(home, "sessions", "*", "index.jsonl"))
-	if err != nil {
+	sessions := filepath.Join(home, "sessions")
+	entries, err := os.ReadDir(sessions)
+	if err != nil && !os.IsNotExist(err) {
 		return errors.Errorf("tau: native history index: %w", err)
 	}
-	indexes = append(indexes, filepath.Join(home, "sessions", "index.jsonl"))
+	indexes := []string{filepath.Join(sessions, "index.jsonl")}
+	for _, entry := range entries {
+		index := filepath.Join(sessions, entry.Name(), "index.jsonl")
+		if _, err := os.Lstat(index); err == nil {
+			indexes = append(indexes, index)
+		}
+	}
 	var history string
 	for _, index := range indexes {
 		if err := ctx.Err(); err != nil {

@@ -4,6 +4,7 @@
  * Artifacts inspector (frontend SessionArtifactsView) for the phone.
  */
 
+import { artifactExtensionWord, artifactFileType, type ArtifactFileType } from "../../shared/artifacts/artifact-names";
 import { deliverableArtifacts, type ArtifactFacts } from "../../shared/artifacts/deliverables";
 import type { FileAnnotationTarget } from "../../shared/files/file-annotations";
 import { fileMediaKind, isDelimitedTextPath, isMermaidPath, isRasterImagePath, isSvgPath } from "../../shared/files/file-formats";
@@ -265,6 +266,30 @@ export function looksBinary(text: string): boolean {
 export function artifactLanguage(path: string): string | undefined {
 	const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase();
 	return ext || undefined;
+}
+
+export { artifactTitle } from "../../shared/artifacts/artifact-names";
+
+const TYPE_WORDS: Record<ArtifactFileType, string> = {
+	slide: "Slide",
+	page: "Page",
+	document: "Document",
+	image: "Image",
+	video: "Video",
+	audio: "Audio",
+	diagram: "Diagram",
+	spreadsheet: "Spreadsheet",
+	archive: "Archive",
+	data: "Data",
+	code: "Code",
+	pdf: "PDF",
+	file: "File",
+};
+
+/** What an artifact is, shown beside its name as on the desktop: "Image", "Slide", or "ICNS" for a type without a word. */
+export function artifactTypeWord(artifact: Pick<SessionArtifact, "path" | "kind">): string {
+	const type = artifactFileType(artifact);
+	return type === "file" ? artifactExtensionWord(artifact.path) ?? TYPE_WORDS.file : TYPE_WORDS[type];
 }
 
 /** "1.2 MB", "340 KB", "12 B". */

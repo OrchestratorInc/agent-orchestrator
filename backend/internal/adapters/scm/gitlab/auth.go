@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -172,9 +173,16 @@ func (s *GLabTokenSource) ttl() time.Duration {
 // reason, ErrNoToken is returned so the GitLab provider is silently disabled
 // rather than erroring on every poll.
 func glabAuthToken(ctx context.Context) (string, error) {
+	path, err := forgecli.LookPath(ctx, "glab")
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", ErrNoToken
+	}
 	// glab writes auth status output to stderr, not stdout — use CombinedOutput
 	// to capture both streams so the token is not lost.
-	out, err := aoprocess.CommandContext(ctx, "glab", "auth", "status", "--show-token").CombinedOutput()
+	out, err := aoprocess.CommandContext(ctx, path, "auth", "status", "--show-token").CombinedOutput()
 	if err != nil {
 		return "", ErrNoToken
 	}

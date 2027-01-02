@@ -676,7 +676,6 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	const sidebar = useSidebarToastTarget();
 	const dock = revamp && placement === "footer" && sidebar !== "rail" ? sidebar : null;
 	const Row = revamp ? NotificationItem : LegacyNotificationItem;
-	const CloudRow = revamp ? CloudNotificationItem : LegacyCloudNotificationItem;
 	const queryClient = useQueryClient();
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [markReadError, setMarkReadError] = useState<string | null>(null);
@@ -721,7 +720,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	);
 	const markAllRead = useMarkAllNotificationsReadMutation();
 	const clearAll = useClearAllNotificationsMutation();
-	const clearOne = useClearNotificationMutation();
+	const { mutateAsync: clearLocalOne } = useClearNotificationMutation();
 	const restoreSession = useRestoreSession();
 	const loadedNotifications = useMemo(() => getCachedNotifications(allQuery.data), [allQuery.data]);
 	const notifications = useMemo(
@@ -941,11 +940,27 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		setAckRetryNonce((nonce) => nonce + 1);
 	};
 
-	const openSessionAndDismiss = useCallback((notification: NotificationDTO, hostId: HostId) => {
+	// Cloud sessions live in the same workspace tree as local ones, keyed by
+	// their cloud project, so they open through the same session route.
+	const openCloudSession = useCallback((projectId: string, sessionId: string) => {
+		recordManualWorkerOpen(sessionId);
+		void captureRendererEvent("ao.notifications.opened", { target: "session" });
+		navigateToSession(projectId, sessionId);
+	}, [navigateToSession]);
+
+	// A mention or aside reply opens at its message, with the aside open, drawn
+	// from the cache its arrival filled.
+	const openMention = useOpenMention();
+	const openSessionAndDismiss = useCallback((notification: RowNotification, place: string) => {
 		markNotificationPick();
-		openSession(notification, hostId);
+		if ("target" in notification) {
+			openSession(notification, place);
+		} else {
+			const mention = mentionOpenTarget(notification);
+			if (!mention || !openMention(mention, place)) openCloudSession(place, notification.sessionId ?? "");
+		}
 		setPanelOpen(false);
-	}, [markNotificationPick, openSession, setPanelOpen]);
+	}, [markNotificationPick, openCloudSession, openMention, openSession, setPanelOpen]);
 
 	const restoreThenOpen = useCallback(async (
 		sessionId: string,
@@ -972,33 +987,17 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		}
 	}, [markNotificationPick, restoreSession, restoringSessionId, setPanelOpen, t]);
 
-	const restoreAndOpen = useCallback((notification: NotificationDTO, hostId: HostId) => {
-		const sessionId = notification.target.sessionId || notification.sessionId;
+	const restoreAndOpen = useCallback((notification: RowNotification, place: string) => {
+		if ("target" in notification) {
+			const sessionId = notification.target.sessionId || notification.sessionId;
+			if (!sessionId) return;
+			void restoreThenOpen(sessionId, place, sessionUiKey(sessionId, place), () => openSession(notification, place, "in_app", "restore"));
+			return;
+		}
+		const sessionId = notification.sessionId;
 		if (!sessionId) return;
-		void restoreThenOpen(sessionId, hostId, sessionUiKey(sessionId, hostId), () => openSession(notification, hostId, "in_app", "restore"));
-	}, [openSession, restoreThenOpen]);
-
-	// Cloud sessions live in the same workspace tree as local ones, keyed by
-	// their cloud project, so they open through the same session route.
-	const openCloudSession = useCallback((projectId: string, sessionId: string) => {
-		recordManualWorkerOpen(sessionId);
-		void captureRendererEvent("ao.notifications.opened", { target: "session" });
-		navigateToSession(projectId, sessionId);
-	}, [navigateToSession]);
-
-	// A mention or aside reply opens at its message, with the aside open, drawn
-	// from the cache its arrival filled.
-	const openMention = useOpenMention();
-	const openCloudSessionAndDismiss = useCallback((projectId: string, sessionId: string, notification: CloudCpNotification) => {
-		markNotificationPick();
-		const mention = mentionOpenTarget(notification);
-		if (!mention || !openMention(mention, projectId)) openCloudSession(projectId, sessionId);
-		setPanelOpen(false);
-	}, [markNotificationPick, openCloudSession, openMention, setPanelOpen]);
-
-	const restoreCloudAndOpen = useCallback((projectId: string, sessionId: string) => {
-		void restoreThenOpen(sessionId, undefined, cloudRowKey(sessionId), () => openCloudSession(projectId, sessionId));
-	}, [openCloudSession, restoreThenOpen]);
+		void restoreThenOpen(sessionId, undefined, cloudRowKey(sessionId), () => openCloudSession(place, sessionId));
+	}, [openCloudSession, openSession, restoreThenOpen]);
 
 	const clearCloud = cloudAll.clearAll;
 	const clearCloudOne = cloudAll.clearOne;
@@ -1032,23 +1031,24 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	}, [clearAll, clearCloud, clearLocal, clearingAll, queryClient, remoteAll.hosts, t]);
 
 	/** Resolves to whether the notification was cleared. */
-	const handleClear = useCallback((notification: NotificationDTO, hostId: HostId): Promise<boolean> => {
+	const handleClear = useCallback((notification: RowNotification, place: string): Promise<boolean> => {
 		setActionError(null);
-		const key = notificationKey(hostId, notification.id);
+		const cloud = !("target" in notification);
+		const key = cloud ? cloudRowKey(notification.id) : notificationKey(place, notification.id);
 		setClearingNotificationIds((current) => new Set(current).add(key));
-		return (hostId === LOCAL_HOST ? clearOne.mutateAsync(notification) : (async () => {
-			await clearRemoteNotification(hostId, notification.id, queryClient);
+		return (cloud ? clearCloudOne(notification) : place === LOCAL_HOST ? clearLocalOne(notification) : (async () => {
+			await clearRemoteNotification(place, notification.id, queryClient);
 			remoteHistoryGeneration.current += 1;
 			setRemoteLoadingEarlierHost(null);
 			setRemoteOlderPages((current) => ({
 				...current,
-				[hostId]: (current[hostId] ?? []).map((page) => ({
+				[place]: (current[place] ?? []).map((page) => ({
 					...page, notifications: page.notifications.filter((item) => item.id !== notification.id),
 				})),
 			}));
 		})())
 			.then(() => {
-				dismissNotificationToasts([hostId === LOCAL_HOST ? localNotificationToastKey(notification.id) : remoteNotificationToastKey(hostId, notification.id)]);
+				dismissNotificationToasts([cloud ? cloudNotificationToastKey(notification.id) : place === LOCAL_HOST ? localNotificationToastKey(notification.id) : remoteNotificationToastKey(place, notification.id)]);
 				return true;
 			}, (error: unknown) => {
 				setActionError(error instanceof Error ? error.message : t("notify.couldNotClearOne"));
@@ -1061,29 +1061,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 					return next;
 				});
 			});
-	}, [clearOne, queryClient, t]);
-
-	/** Resolves to whether the notification was cleared. */
-	const handleClearCloud = useCallback((notification: CloudCpNotification): Promise<boolean> => {
-		const clearingId = cloudRowKey(notification.id);
-		setActionError(null);
-		setClearingNotificationIds((current) => new Set(current).add(clearingId));
-		return clearCloudOne(notification)
-			.then(() => {
-				dismissNotificationToasts([cloudNotificationToastKey(notification.id)]);
-				return true;
-			}, (error: unknown) => {
-				setActionError(error instanceof Error ? error.message : t("notify.couldNotClearOne"));
-				return false;
-			})
-			.finally(() => {
-				setClearingNotificationIds((current) => {
-					const next = new Set(current);
-					next.delete(clearingId);
-					return next;
-				});
-			});
-	}, [clearCloudOne, t]);
+	}, [clearCloudOne, clearLocalOne, queryClient, t]);
 
 	const loadEarlierOnScroll = (event: React.UIEvent<HTMLDivElement>) => {
 		const list = event.currentTarget;
@@ -1345,23 +1323,23 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 								// A mention or aside reply names its own session and project, so it opens
 								// (and reads) before the session lists have it: a guest's session in another workspace.
 								const mention = sessionRowMetadata(cloud);
+								const projectId = cloudMeta?.projectId ?? (mention ? cloud.projectId : undefined);
 								return (
-									<CloudRow
+									<Row
 										highlighted={highlightedIds.has(clearingKey) || cloud.status === "unread"}
 										key={clearingKey}
 										notification={cloud}
-										onOpenSession={openCloudSessionAndDismiss}
-										onRestore={restoreCloudAndOpen}
-										onClear={handleClearCloud}
+										canOpenSession={Boolean(cloudSessionId && projectId) && (sessionsReady || Boolean(mention)) && !cloudOfferRestore}
+										place={projectId ?? ""}
+										onOpenSession={openSessionAndDismiss}
+										onRestore={restoreAndOpen}
+										onClear={handleClear}
 										clearing={clearingNotificationIds.has(clearingKey)}
 										clearDisabled={clearingNotificationIds.has(clearingKey) || clearingAll || clearAll.isPending}
 										restoring={Boolean(cloudSessionId) && restoringSessionId === cloudRowKey(cloudSessionId)}
 										restoreDisabled={restoringSessionId !== undefined}
-										projectId={cloudMeta?.projectId ?? (mention ? cloud.projectId : undefined)}
 										projectName={cloudMeta?.projectName ?? mention?.projectName}
 										sessionName={cloudMeta?.sessionName ?? mention?.sessionTitle}
-										sessionsReady={sessionsReady || Boolean(mention)}
-										terminated={cloudTerminated}
 										offerRestore={cloudOfferRestore}
 									/>
 								);
@@ -1384,20 +1362,19 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 									highlighted={highlightedIds.has(key) || notification.status === "unread"}
 									key={key}
 									notification={notification}
-									onOpenSession={() => openSessionAndDismiss(notification, hostId)}
-									onRestore={() => restoreAndOpen(notification, hostId)}
-									onClear={() => handleClear(notification, hostId)}
+									canOpenSession={Boolean(sessionId) && sessionReady && !offerRestore}
+									place={hostId}
+									onOpenSession={openSessionAndDismiss}
+									onRestore={restoreAndOpen}
+									onClear={handleClear}
 									clearing={clearingNotificationIds.has(key)}
 									clearDisabled={clearingNotificationIds.has(key) || clearingAll}
 									restoring={restoringSessionId === sessionKey}
 									restoreDisabled={restoringSessionId !== undefined}
 									hostLabel={label}
-									local={hostId === LOCAL_HOST}
 									fromCloud={notification.type === "orchestrator_message" && meta?.fromCloud}
 									projectName={revamp && meta?.projectId === STANDALONE_WORKSPACE_ID ? undefined : meta?.projectName}
 									sessionName={meta?.sessionName}
-									sessionsReady={sessionReady}
-									terminated={terminated}
 									offerRestore={offerRestore}
 								/>
 							);
@@ -1634,6 +1611,54 @@ function NotificationRowTrailing({
 	);
 }
 
+type RowNotification = NotificationDTO | CloudCpNotification;
+
+type NotificationRowProps = {
+	highlighted: boolean;
+	notification: RowNotification;
+	place: string;
+	offerRestore: boolean;
+	canOpenSession: boolean;
+	onOpenSession: (notification: RowNotification, place: string) => void;
+	onRestore: (notification: RowNotification, place: string) => void;
+	onClear: (notification: RowNotification, place: string) => Promise<boolean>;
+	hostLabel?: string;
+	fromCloud?: boolean;
+	projectName?: string;
+	clearing: boolean;
+	clearDisabled: boolean;
+	restoring: boolean;
+	restoreDisabled: boolean;
+	sessionName?: string;
+};
+
+function NotificationTitleText({ notification, title, place }: { notification: RowNotification; title: string; place: string }) {
+	const { t } = useTranslation();
+	if (!("target" in notification)) return title;
+	const titleLink = notificationPRTitleLink(notification, title);
+	if (!titleLink) return title;
+	return (
+		<>
+			{titleLink.before}
+			<AppLink
+				aria-label={t("inspector.openPR", { number: titleLink.number })}
+				className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+				href={titleLink.url}
+				onClick={(event) => {
+					event.stopPropagation();
+					void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", "in_app", place === LOCAL_HOST));
+				}}
+				rel="noopener noreferrer"
+				target="_blank"
+			>
+				{titleLink.label}
+				<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />
+			</AppLink>
+			{titleLink.after}
+		</>
+	);
+}
+
 /**
  * The whole row is the click target for live sessions. A terminated session
  * behind a `needs_input` notification is not navigable — restore is the only
@@ -1645,12 +1670,13 @@ function NotificationRowTrailing({
 const NotificationItem = memo(function NotificationItem({
 	highlighted,
 	notification,
+	place,
 	offerRestore,
+	canOpenSession,
 	onOpenSession,
 	onRestore,
 	onClear,
 	hostLabel,
-	local,
 	fromCloud,
 	projectName,
 	clearing,
@@ -1658,44 +1684,21 @@ const NotificationItem = memo(function NotificationItem({
 	restoring,
 	restoreDisabled,
 	sessionName,
-	sessionsReady,
-	terminated,
-}: {
-	highlighted: boolean;
-	notification: NotificationDTO;
-	offerRestore: boolean;
-	onOpenSession: (notification: NotificationDTO) => void;
-	onRestore: (notification: NotificationDTO) => void;
-	onClear: (notification: NotificationDTO) => Promise<boolean>;
-	hostLabel?: string;
-	/** This machine's notification (a remote host's opens carry no join keys). */
-	local?: boolean;
-	fromCloud?: boolean;
-	projectName?: string;
-	clearing: boolean;
-	clearDisabled: boolean;
-	restoring: boolean;
-	restoreDisabled: boolean;
-	sessionName?: string;
-	sessionsReady: boolean;
-	terminated: boolean;
-}) {
+}: NotificationRowProps) {
 	const { t } = useTranslation();
 	const Icon = fromCloud ? CloudFilled : notificationIcon(notification.type);
-	const sessionId = notification.target.sessionId || notification.sessionId;
-	const canOpenSession = Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore);
-	const title = notificationTitle(notification, sessionName);
-	const titleLink = notificationPRTitleLink(notification, title);
-	const detail = notificationDetail(notification, title, t);
-	const session = detail || notificationMentions({ title, body: detail }, sessionName ?? "") ? undefined : sessionName;
+	const cloud = !("target" in notification);
+	const title = cloud ? notification.title : notificationTitle(notification, sessionName);
+	const detail = cloud ? notification.body : notificationDetail(notification, title, t);
+	const session = (!cloud && detail) || notificationMentions({ title, body: detail }, sessionName ?? "") ? undefined : sessionName;
 	const line = [detail, hostLabel, projectName, session].filter(Boolean);
 	const openRow = () => {
-		if (canOpenSession) onOpenSession(notification);
+		if (canOpenSession) onOpenSession(notification, place);
 	};
 	const rowRef = useRef<HTMLDivElement>(null);
-	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled, { fade: false });
+	useSwipeToDismiss(rowRef, () => onClear(notification, place), !clearDisabled, { fade: false });
 	return (
-		<div ref={rowRef} className="touch-pan-y select-none" role="listitem">
+		<div ref={rowRef} className="touch-pan-y select-none" data-notification-source={cloud ? "cloud" : undefined} role="listitem">
 			<div
 				className={NOTIFICATION_ROW_CLASS}
 				data-marquee-ready=""
@@ -1720,37 +1723,17 @@ const NotificationItem = memo(function NotificationItem({
 					<Icon className="size-icon-sm" aria-hidden="true" />
 				</div>
 				<NotificationTitle title={title} highlighted={highlighted} details={line}>
-					{titleLink ? (
-						<>
-							{titleLink.before}
-							<AppLink
-								aria-label={t("inspector.openPR", { number: titleLink.number })}
-								className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-								href={titleLink.url}
-								onClick={(event) => {
-									event.stopPropagation();
-									void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", "in_app", local !== false));
-								}}
-								rel="noopener noreferrer"
-								target="_blank"
-							>
-								{titleLink.label}
-								<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />
-							</AppLink>
-							{titleLink.after}
-						</>
-					) : (
-						title
-					)}
+					<NotificationTitleText notification={notification} title={title} place={place} />
 				</NotificationTitle>
-				{offerRestore && sessionId ? (
-					<NotificationRestore loading={restoring} disabled={restoreDisabled} onRestore={() => onRestore(notification)} />
+				{cloud ? <CloudMark className="relative h-5" /> : null}
+				{offerRestore ? (
+					<NotificationRestore loading={restoring} disabled={restoreDisabled} onRestore={() => onRestore(notification, place)} />
 				) : null}
 				<NotificationRowTrailing
 					clearDisabled={clearDisabled}
 					clearing={clearing}
 					createdAt={notification.createdAt}
-					onClear={() => void onClear(notification)}
+					onClear={() => void onClear(notification, place)}
 					title={hostLabel ? `${hostLabel}: ${title}` : title}
 					unread={highlighted}
 				/>
@@ -1760,103 +1743,6 @@ const NotificationItem = memo(function NotificationItem({
 });
 
 const cloudRowKey = (id: string) => `cloud:${id}`;
-
-/**
- * Cloud rows mirror NotificationItem exactly (open, restore, clear, meta line,
- * motion), plus a small cloud mark. A cloud row opens only once its session is
- * in the workspace tree; otherwise the route would have nothing to render.
- */
-const CloudNotificationItem = memo(function CloudNotificationItem({
-	highlighted,
-	notification,
-	offerRestore,
-	onOpenSession,
-	onRestore,
-	onClear,
-	projectId,
-	projectName,
-	clearing,
-	clearDisabled,
-	restoring,
-	restoreDisabled,
-	sessionName,
-	sessionsReady,
-	terminated,
-}: {
-	highlighted: boolean;
-	notification: CloudCpNotification;
-	offerRestore: boolean;
-	onOpenSession: (projectId: string, sessionId: string, notification: CloudCpNotification) => void;
-	onRestore: (projectId: string, sessionId: string) => void;
-	onClear: (notification: CloudCpNotification) => Promise<boolean>;
-	projectId?: string;
-	projectName?: string;
-	clearing: boolean;
-	clearDisabled: boolean;
-	restoring: boolean;
-	restoreDisabled: boolean;
-	sessionName?: string;
-	sessionsReady: boolean;
-	terminated: boolean;
-}) {
-	const { t } = useTranslation();
-	const Icon = notificationIcon(notification.type);
-	const sessionId = notification.sessionId ?? "";
-	const canOpenSession = Boolean(sessionId && projectId) && sessionsReady && (!terminated || !offerRestore);
-	const showSessionMeta = Boolean(sessionName) && !notificationMentions(notification, sessionName ?? "");
-	const openRow = () => {
-		if (canOpenSession && projectId) onOpenSession(projectId, sessionId, notification);
-	};
-	const rowRef = useRef<HTMLDivElement>(null);
-	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled, { fade: false });
-	return (
-		<div ref={rowRef} className="touch-pan-y select-none" data-notification-source="cloud" role="listitem">
-			<div
-				className={NOTIFICATION_ROW_CLASS}
-				data-marquee-ready=""
-				onClick={openRow}
-				onKeyDown={(event) => {
-					if (!canOpenSession || event.target !== event.currentTarget) return;
-					if (event.key !== "Enter" && event.key !== " ") return;
-					event.preventDefault();
-					openRow();
-				}}
-				role={canOpenSession ? "button" : undefined}
-				tabIndex={canOpenSession ? 0 : undefined}
-				title={canOpenSession ? t("notify.openSessionTitle") : undefined}
-			>
-				<NavRowHighlight />
-				<div
-					className={cn(
-						"relative flex size-5 shrink-0 items-center justify-center",
-						notificationIconClass(notification.type),
-					)}
-				>
-					<Icon className="size-icon-sm" aria-hidden="true" />
-				</div>
-				<NotificationTitle
-					title={notification.title}
-					highlighted={highlighted}
-					details={[notification.body, projectName, showSessionMeta ? sessionName : undefined]}
-				>
-					{notification.title}
-				</NotificationTitle>
-				<CloudMark className="relative h-5" />
-				{offerRestore && sessionId && projectId ? (
-					<NotificationRestore loading={restoring} disabled={restoreDisabled} onRestore={() => onRestore(projectId, sessionId)} />
-				) : null}
-				<NotificationRowTrailing
-					clearDisabled={clearDisabled}
-					clearing={clearing}
-					createdAt={notification.createdAt}
-					onClear={() => void onClear(notification)}
-					title={notification.title}
-					unread={highlighted}
-				/>
-			</div>
-		</div>
-	);
-});
 
 // The rows as they were before the Notifications revamp (lib/notifications-revamp).
 
@@ -1871,12 +1757,13 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 const LegacyNotificationItem = memo(function LegacyNotificationItem({
 	highlighted,
 	notification,
+	place,
 	offerRestore,
+	canOpenSession,
 	onOpenSession,
 	onRestore,
 	onClear,
 	hostLabel,
-	local,
 	fromCloud,
 	projectName,
 	clearing,
@@ -1884,42 +1771,19 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 	restoring,
 	restoreDisabled,
 	sessionName,
-	sessionsReady,
-	terminated,
-}: {
-	highlighted: boolean;
-	notification: NotificationDTO;
-	offerRestore: boolean;
-	onOpenSession: (notification: NotificationDTO) => void;
-	onRestore: (notification: NotificationDTO) => void;
-	onClear: (notification: NotificationDTO) => Promise<boolean>;
-	hostLabel?: string;
-	/** This machine's notification (a remote host's opens carry no join keys). */
-	local?: boolean;
-	fromCloud?: boolean;
-	projectName?: string;
-	clearing: boolean;
-	clearDisabled: boolean;
-	restoring: boolean;
-	restoreDisabled: boolean;
-	sessionName?: string;
-	sessionsReady: boolean;
-	terminated: boolean;
-}) {
+}: NotificationRowProps) {
 	const { t } = useTranslation();
 	const Icon = fromCloud ? CloudFilled : notificationIcon(notification.type);
-	const sessionId = notification.target.sessionId || notification.sessionId;
-	const canOpenSession = Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore);
-	const copy = notificationCopy(notification, sessionName);
-	const titleLink = notificationPRTitleLink(notification, copy.title);
+	const cloud = !("target" in notification);
+	const copy = cloud ? notification : notificationCopy(notification, sessionName);
 	const showSessionMeta = Boolean(sessionName) && !notificationMentions(copy, sessionName ?? "");
 	const openRow = () => {
-		if (canOpenSession) onOpenSession(notification);
+		if (canOpenSession) onOpenSession(notification, place);
 	};
 	const rowRef = useRef<HTMLDivElement>(null);
-	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled);
+	useSwipeToDismiss(rowRef, () => onClear(notification, place), !clearDisabled);
 	return (
-		<div ref={rowRef} className="touch-pan-y select-none border-b border-border last:border-b-0" role="listitem">
+		<div ref={rowRef} className="touch-pan-y select-none border-b border-border last:border-b-0" data-notification-source={cloud ? "cloud" : undefined} role="listitem">
 			<div
 				className={cn(
 					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
@@ -1947,7 +1811,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 					<Icon className="size-icon-md" aria-hidden="true" />
 				</div>
 				<div className="min-w-0">
-					<div className="flex min-h-5 items-start">
+					<div className="flex min-h-5 items-start gap-1.5">
 						<span
 							aria-label={copy.title}
 							className={cn(
@@ -1955,36 +1819,16 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 								highlighted && "font-medium",
 							)}
 						>
-							{titleLink ? (
-								<>
-									{titleLink.before}
-									<AppLink
-										aria-label={t("inspector.openPR", { number: titleLink.number })}
-										className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-										href={titleLink.url}
-										onClick={(event) => {
-											event.stopPropagation();
-											void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", "in_app", local !== false));
-										}}
-										rel="noopener noreferrer"
-										target="_blank"
-									>
-										{titleLink.label}
-										<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />
-									</AppLink>
-									{titleLink.after}
-								</>
-							) : (
-								copy.title
-							)}
+							<NotificationTitleText notification={notification} title={copy.title} place={place} />
 						</span>
+						{cloud ? <CloudMark className="h-5" /> : null}
 					</div>
 					{copy.body ? (
 						<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
 							{copy.body}
 						</p>
 					) : null}
-					{hostLabel || projectName || showSessionMeta || (offerRestore && sessionId) ? (
+					{hostLabel || projectName || showSessionMeta || offerRestore ? (
 						<div className="mt-2 flex min-w-0 flex-col items-start gap-1.5">
 						{hostLabel || projectName || showSessionMeta ? (
 							<p className="flex min-w-0 max-w-full items-center gap-1.5 text-caption leading-4 text-muted-foreground">
@@ -1997,7 +1841,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 								{showSessionMeta ? <span className="truncate">{sessionName}</span> : null}
 							</p>
 						) : null}
-						{offerRestore && sessionId ? (
+						{offerRestore ? (
 							<Button
 								loading={restoring}
 								title=""
@@ -2006,7 +1850,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 								disabled={restoreDisabled}
 								onClick={(event) => {
 									event.stopPropagation();
-									onRestore(notification);
+									onRestore(notification, place);
 								}}
 								onKeyDown={(event) => event.stopPropagation()}
 								type="button"
@@ -2036,167 +1880,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 						disabled={clearDisabled}
 						onClick={(event) => {
 							event.stopPropagation();
-							void onClear(notification);
-						}}
-						onKeyDown={(event) => event.stopPropagation()}
-						size="none"
-						type="button"
-						variant="quiet"
-					>
-						<X className="size-icon-sm" aria-hidden="true" />
-					</Button>
-					</div>
-				</div>
-			</div>
-		</div>
-	);
-});
-
-/**
- * Cloud rows mirror LegacyNotificationItem exactly (open, restore, clear, meta line,
- * motion), plus a small cloud mark. A cloud row opens only once its session is
- * in the workspace tree; otherwise the route would have nothing to render.
- */
-const LegacyCloudNotificationItem = memo(function LegacyCloudNotificationItem({
-	highlighted,
-	notification,
-	offerRestore,
-	onOpenSession,
-	onRestore,
-	onClear,
-	projectId,
-	projectName,
-	clearing,
-	clearDisabled,
-	restoring,
-	restoreDisabled,
-	sessionName,
-	sessionsReady,
-	terminated,
-}: {
-	highlighted: boolean;
-	notification: CloudCpNotification;
-	offerRestore: boolean;
-	onOpenSession: (projectId: string, sessionId: string, notification: CloudCpNotification) => void;
-	onRestore: (projectId: string, sessionId: string) => void;
-	onClear: (notification: CloudCpNotification) => Promise<boolean>;
-	projectId?: string;
-	projectName?: string;
-	clearing: boolean;
-	clearDisabled: boolean;
-	restoring: boolean;
-	restoreDisabled: boolean;
-	sessionName?: string;
-	sessionsReady: boolean;
-	terminated: boolean;
-}) {
-	const { t } = useTranslation();
-	const Icon = notificationIcon(notification.type);
-	const sessionId = notification.sessionId ?? "";
-	const canOpenSession = Boolean(sessionId && projectId) && sessionsReady && (!terminated || !offerRestore);
-	const showSessionMeta = Boolean(sessionName) && !notificationMentions(notification, sessionName ?? "");
-	const openRow = () => {
-		if (canOpenSession && projectId) onOpenSession(projectId, sessionId, notification);
-	};
-	const rowRef = useRef<HTMLDivElement>(null);
-	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled);
-	return (
-		<div ref={rowRef} className="touch-pan-y select-none border-b border-border last:border-b-0" data-notification-source="cloud" role="listitem">
-			<div
-				className={cn(
-					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
-					highlighted && "bg-interactive-hover",
-					canOpenSession && "active:bg-interactive-active",
-				)}
-				onClick={openRow}
-				onKeyDown={(event) => {
-					if (!canOpenSession || event.target !== event.currentTarget) return;
-					if (event.key !== "Enter" && event.key !== " ") return;
-					event.preventDefault();
-					openRow();
-				}}
-				role={canOpenSession ? "button" : undefined}
-				tabIndex={canOpenSession ? 0 : undefined}
-				// Row actions set title="" so this native tooltip does not show over them.
-				title={canOpenSession ? t("notify.openSessionTitle") : undefined}
-			>
-				<div
-					className={cn(
-						"flex h-5 shrink-0 items-center justify-center",
-						notificationIconClass(notification.type),
-					)}
-				>
-					<Icon className="size-icon-md" aria-hidden="true" />
-				</div>
-				<div className="min-w-0">
-					<div className="flex min-h-5 items-start gap-1.5">
-						<span
-							aria-label={notification.title}
-							className={cn(
-								"min-w-0 break-words text-control leading-5 text-foreground",
-								highlighted && "font-medium",
-							)}
-						>
-							{notification.title}
-						</span>
-						<CloudMark className="h-5" />
-					</div>
-					{notification.body ? (
-						<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-							{notification.body}
-						</p>
-					) : null}
-					{projectName || showSessionMeta || (offerRestore && sessionId && projectId) ? (
-						<div className="mt-2 flex min-w-0 flex-col items-start gap-1.5">
-						{projectName || showSessionMeta ? (
-							<p className="flex min-w-0 max-w-full items-center gap-1.5 text-caption leading-4 text-muted-foreground">
-								{projectName ? (
-									<span className="truncate font-medium text-muted-foreground">{projectName}</span>
-								) : null}
-								{projectName && showSessionMeta ? <span aria-hidden="true">·</span> : null}
-								{showSessionMeta ? <span className="truncate">{sessionName}</span> : null}
-							</p>
-						) : null}
-						{offerRestore && sessionId && projectId ? (
-							<Button
-								loading={restoring}
-								title=""
-								className="min-h-6 max-w-full gap-1.5 whitespace-normal text-left text-muted-foreground"
-								variant="link"
-								disabled={restoreDisabled}
-								onClick={(event) => {
-									event.stopPropagation();
-									onRestore(projectId, sessionId);
-								}}
-								onKeyDown={(event) => event.stopPropagation()}
-								type="button"
-							>
-								<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
-							</Button>
-						) : null}
-						</div>
-					) : null}
-				</div>
-				<div className="flex min-w-14 shrink-0 flex-col items-end gap-1">
-					<time className="flex h-5 items-center whitespace-nowrap text-caption tabular-nums text-muted-foreground" dateTime={notification.createdAt}>
-						{formatTimeCompact(notification.createdAt)}
-					</time>
-					<div className="flex items-center gap-0.5">
-
-					<Button
-						loading={clearing}
-						aria-label={t("notify.clearOne", { title: notification.title })}
-						title=""
-						className={cn(
-							"size-notification-icon",
-							clearing
-								? "opacity-100 disabled:opacity-100"
-								: "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
-						)}
-						disabled={clearDisabled}
-						onClick={(event) => {
-							event.stopPropagation();
-							void onClear(notification);
+							void onClear(notification, place);
 						}}
 						onKeyDown={(event) => event.stopPropagation()}
 						size="none"

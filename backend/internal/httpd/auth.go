@@ -398,6 +398,7 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 					connected.report(remoteSrc)
 					maybeSetPreviewAuthCookie(w, r, tok)
 				}
+				accepted := credential
 				if state.viewOnly.Load() && credential.Kind != requestscope.CredentialAgent && credential.Kind != requestscope.CredentialPairingCode {
 					if !viewOnlyAllows(r) {
 						envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "VIEW_ONLY",
@@ -407,6 +408,16 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 					credential.ViewOnly = true
 				}
 				ctx := requestscope.WithCredential(r.Context(), credential)
+				// A stream outlives this check, and the connection it rides on can be
+				// recorded under a later request's credential, so it asks again by
+				// its own token whether a retired password, account token, device or
+				// agent token is still accepted. It compares what authenticate returned:
+				// the view only mark is added after, and changing it closes the connection.
+				pairing := isDevicePairing(r)
+				ctx = requestscope.WithCredentialCheck(ctx, func() bool {
+					again, ok, _ := state.authenticate(tok, pairing)
+					return ok && again == accepted
+				})
 				if bearerToken(r) != "" {
 					ctx = context.WithValue(ctx, lanBearerContextKey{}, true)
 				} else {

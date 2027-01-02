@@ -3,18 +3,18 @@ INSERT INTO session_interface_transitions (
     id, session_id, source_mode, target_mode, policy, history_policy, phase,
     native_conversation_id, degraded_kind, error_code, error_detail,
     created_at, updated_at, completed_at, notice_acknowledged_at,
-    source_account_id, target_account_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL, NULL, ?, ?)
+    source_account_id, target_account_id, resume_turn_id, resume_harness
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL, NULL, ?, ?, ?, ?)
 RETURNING id, session_id, source_mode, target_mode, policy, phase,
           native_conversation_id, degraded_kind, error_code, error_detail,
           created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id;
+       source_account_id, target_account_id, resume_turn_id, resume_harness;
 
 -- name: GetSessionInterfaceTransition :one
 SELECT id, session_id, source_mode, target_mode, policy, phase,
        native_conversation_id, degraded_kind, error_code, error_detail,
        created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 FROM session_interface_transitions
 WHERE id = ?;
 
@@ -22,7 +22,7 @@ WHERE id = ?;
 SELECT id, session_id, source_mode, target_mode, policy, phase,
        native_conversation_id, degraded_kind, error_code, error_detail,
        created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 FROM session_interface_transitions
 WHERE session_id = ?
   AND phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required')
@@ -33,7 +33,7 @@ LIMIT 1;
 SELECT id, session_id, source_mode, target_mode, policy, phase,
        native_conversation_id, degraded_kind, error_code, error_detail,
        created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 FROM session_interface_transitions
 WHERE session_id = ?
 -- Tests and injected clocks can assign multiple sagas the same timestamp.
@@ -46,7 +46,7 @@ LIMIT 1;
 SELECT id, session_id, source_mode, target_mode, policy, phase,
        native_conversation_id, degraded_kind, error_code, error_detail,
        created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 FROM session_interface_transitions
 WHERE phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required')
 ORDER BY created_at;
@@ -55,7 +55,7 @@ ORDER BY created_at;
 SELECT t.id, t.session_id, t.source_mode, t.target_mode, t.policy, t.phase,
        t.native_conversation_id, t.degraded_kind, t.error_code, t.error_detail,
        t.created_at, t.updated_at, t.completed_at, t.notice_acknowledged_at, t.history_policy,
-       t.source_account_id, t.target_account_id
+       t.source_account_id, t.target_account_id, t.resume_turn_id, t.resume_harness
 FROM session_interface_transitions AS t
 WHERE t.phase IN ('completed', 'failed', 'cancelled', 'recovery_required')
   AND EXISTS (
@@ -64,6 +64,38 @@ WHERE t.phase IN ('completed', 'failed', 'cancelled', 'recovery_required')
       WHERE m.transition_id = t.id AND m.delivered_at IS NULL
   )
 ORDER BY t.updated_at, t.id;
+
+-- name: ListSessionInterfaceTransitionsAwaitingResume :many
+SELECT id, session_id, source_mode, target_mode, policy, phase,
+       native_conversation_id, degraded_kind, error_code, error_detail,
+       created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
+       source_account_id, target_account_id, resume_turn_id, resume_harness
+FROM session_interface_transitions
+WHERE resume_turn_id <> ''
+ORDER BY created_at, rowid;
+
+-- name: FinishSessionInterfaceTransitionResume :exec
+UPDATE session_interface_transitions
+SET resume_turn_id = '', resume_harness = ''
+WHERE id = ?;
+
+-- name: ConversationAwaitsMoveResume :one
+SELECT EXISTS (
+    SELECT 1
+    FROM conversations
+    JOIN sessions ON sessions.id = conversations.current_session_id
+    JOIN session_interface_transitions AS move ON move.id = (
+        SELECT latest.id
+        FROM session_interface_transitions AS latest
+        WHERE latest.session_id = sessions.id
+        ORDER BY latest.created_at DESC, latest.rowid DESC
+        LIMIT 1
+    )
+    WHERE conversations.id = sqlc.arg(conversation_id)
+      AND move.resume_turn_id <> ''
+      AND move.resume_harness = sessions.harness
+      AND move.phase NOT IN ('failed', 'cancelled')
+);
 
 -- name: AdvanceSessionInterfaceTransition :execrows
 UPDATE session_interface_transitions
@@ -83,7 +115,7 @@ WHERE id = sqlc.arg(id)
 RETURNING id, session_id, source_mode, target_mode, policy, phase,
           native_conversation_id, degraded_kind, error_code, error_detail,
           created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id;
+       source_account_id, target_account_id, resume_turn_id, resume_harness;
 
 -- name: EnqueueSessionInterfaceTransitionMessage :exec
 INSERT INTO session_interface_transition_messages (

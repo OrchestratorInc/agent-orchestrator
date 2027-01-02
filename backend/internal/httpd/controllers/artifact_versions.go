@@ -9,18 +9,21 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 )
 
 const (
@@ -203,6 +206,34 @@ func (c *SessionsController) serveArtifactVersionFile(w http.ResponseWriter, r *
 	w.Header().Set("Access-Control-Expose-Headers", "ETag")
 	w.Header().Set("Cache-Control", "private, no-cache")
 	http.ServeContent(w, r, path.Base(clean), time.Time{}, bytes.NewReader(data))
+}
+
+func (c *SessionsController) serveInlineArtifactVersion(w http.ResponseWriter, r *http.Request, id domain.SessionID, rawVersion string) {
+	sess, _, err := c.artifactSession(r.Context(), id)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	version, err := strconv.ParseInt(rawVersion, 10, 64)
+	clean, listed := previewutil.CleanWorkspacePath(strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/"))
+	ext := strings.ToLower(path.Ext(clean))
+	if c.ArtifactVersions == nil || err != nil || version < 1 || !listed || (ext != ".html" && ext != ".htm") || !listsArtifactFile(sess.ArtifactFiles, clean) {
+		writeArtifactVersionNotFound(w, r)
+		return
+	}
+	v, ok := c.findArtifactVersion(w, r, sess, clean, version)
+	if !ok {
+		return
+	}
+	data, ok := c.readArtifactVersionContent(w, r, sess, v)
+	if !ok {
+		return
+	}
+	if len(data) > attachmentstore.MaxFileBytes {
+		writeArtifactVersionNotFound(w, r)
+		return
+	}
+	serveSandboxedPage(w, r, inlineArtifactContentSecurityPolicy, data, renderpage.Version+"-"+v.SHA256)
 }
 
 // truncateText cuts valid UTF-8 text to at most limit bytes without splitting

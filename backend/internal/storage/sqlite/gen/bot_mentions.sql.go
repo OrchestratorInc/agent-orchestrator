@@ -14,8 +14,8 @@ import (
 
 const insertBotMention = `-- name: InsertBotMention :execrows
 INSERT INTO bot_mentions (origin_session_id, origin_project_id, client_message_id, origin_name,
-    target_project_id, target_session_id, target_name, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    target_project_id, target_session_id, target_name, cloud_org_id, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT DO NOTHING
 `
 
@@ -27,6 +27,7 @@ type InsertBotMentionParams struct {
 	TargetProjectID domain.ProjectID
 	TargetSessionID domain.SessionID
 	TargetName      string
+	CloudOrgID      string
 	CreatedAt       time.Time
 }
 
@@ -39,6 +40,7 @@ func (q *Queries) InsertBotMention(ctx context.Context, arg InsertBotMentionPara
 		arg.TargetProjectID,
 		arg.TargetSessionID,
 		arg.TargetName,
+		arg.CloudOrgID,
 		arg.CreatedAt,
 	)
 	if err != nil {
@@ -48,7 +50,7 @@ func (q *Queries) InsertBotMention(ctx context.Context, arg InsertBotMentionPara
 }
 
 const listPendingBotMentions = `-- name: ListPendingBotMentions :many
-SELECT origin_session_id, origin_project_id, client_message_id, origin_name, target_project_id, target_session_id, target_name, state, needs_input_told, reply, reply_shared, created_at FROM bot_mentions WHERE state = 'pending' ORDER BY created_at
+SELECT origin_session_id, origin_project_id, client_message_id, origin_name, target_project_id, target_session_id, target_name, state, needs_input_told, reply, reply_shared, created_at, cloud_org_id, cloud_sequence FROM bot_mentions WHERE state = 'pending' ORDER BY created_at
 `
 
 func (q *Queries) ListPendingBotMentions(ctx context.Context) ([]BotMention, error) {
@@ -73,6 +75,8 @@ func (q *Queries) ListPendingBotMentions(ctx context.Context) ([]BotMention, err
 			&i.Reply,
 			&i.ReplyShared,
 			&i.CreatedAt,
+			&i.CloudOrgID,
+			&i.CloudSequence,
 		); err != nil {
 			return nil, err
 		}
@@ -88,7 +92,7 @@ func (q *Queries) ListPendingBotMentions(ctx context.Context) ([]BotMention, err
 }
 
 const listUnsharedBotReplies = `-- name: ListUnsharedBotReplies :many
-SELECT origin_session_id, origin_project_id, client_message_id, origin_name, target_project_id, target_session_id, target_name, state, needs_input_told, reply, reply_shared, created_at FROM bot_mentions
+SELECT origin_session_id, origin_project_id, client_message_id, origin_name, target_project_id, target_session_id, target_name, state, needs_input_told, reply, reply_shared, created_at, cloud_org_id, cloud_sequence FROM bot_mentions
 WHERE origin_project_id = ? AND state IN ('replied', 'failed') AND reply_shared = 0
 ORDER BY created_at
 `
@@ -115,6 +119,8 @@ func (q *Queries) ListUnsharedBotReplies(ctx context.Context, originProjectID do
 			&i.Reply,
 			&i.ReplyShared,
 			&i.CreatedAt,
+			&i.CloudOrgID,
+			&i.CloudSequence,
 		); err != nil {
 			return nil, err
 		}
@@ -164,6 +170,28 @@ func (q *Queries) SelectBotMentionTurn(ctx context.Context, arg SelectBotMention
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const setBotMentionCloudSequence = `-- name: SetBotMentionCloudSequence :exec
+UPDATE bot_mentions SET cloud_sequence = ?
+WHERE origin_session_id = ? AND client_message_id = ? AND target_project_id = ?
+`
+
+type SetBotMentionCloudSequenceParams struct {
+	CloudSequence   int64
+	OriginSessionID domain.SessionID
+	ClientMessageID string
+	TargetProjectID domain.ProjectID
+}
+
+func (q *Queries) SetBotMentionCloudSequence(ctx context.Context, arg SetBotMentionCloudSequenceParams) error {
+	_, err := q.db.ExecContext(ctx, setBotMentionCloudSequence,
+		arg.CloudSequence,
+		arg.OriginSessionID,
+		arg.ClientMessageID,
+		arg.TargetProjectID,
+	)
+	return err
 }
 
 const setBotMentionNeedsInputTold = `-- name: SetBotMentionNeedsInputTold :exec

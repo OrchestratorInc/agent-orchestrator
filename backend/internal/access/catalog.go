@@ -63,6 +63,7 @@ var catalog = []Action{
 	onSession("session.history", LevelRead, http.MethodGet, "/history"),
 	onSession("subagent.result", LevelRead, http.MethodGet, "/subagent-result"),
 	onSession("session.conversation", LevelRead, http.MethodGet, "/conversation"),
+	onSession("session.conversation-output", LevelRead, http.MethodGet, "/conversation/output"),
 	onSession("session.task", LevelRead, http.MethodGet, "/task"),
 	onSession("session.background-tasks", LevelRead, http.MethodGet, "/background-tasks"),
 	onSession("session.artifact-file", LevelRead, http.MethodGet, "/artifact-files/*"),
@@ -99,6 +100,7 @@ var catalog = []Action{
 	onSession("session.move-request", LevelOperate, http.MethodPost, "/move-request"),
 	onSession("session.move-request-clear", LevelOperate, http.MethodDelete, "/move-request"),
 	onSession("session.switch-agent", LevelOperate, http.MethodPost, "/provider-switch"),
+	onSession("session.resume-usage-limit", LevelOperate, http.MethodPost, "/conversation/usage-limit/resume"),
 	{ID: "report.create", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/reports", Project: ProjectBodySession, Key: "sessionId"},
 	onSession("follow-up.list", LevelRead, http.MethodGet, "/follow-ups"),
 	onSession("follow-up.create", LevelOperate, http.MethodPost, "/follow-ups"),
@@ -168,6 +170,7 @@ var catalog = []Action{
 	machine("account.usage", LevelRead, http.MethodGet, "/api/v1/agents/accounts/usage"),
 	{ID: "account.session", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},
 	everyProject("account.set-default", LevelManage, http.MethodPost, "/api/v1/agents/accounts/{accountId}/default"),
+	{ID: "account.set-next", Level: LevelManage, Method: http.MethodPut, Path: "/api/v1/agents/accounts/sessions/{sessionId}/next", Project: ProjectSession, Key: "sessionId"},
 	{ID: "account.move-session", Level: LevelManage, Method: http.MethodPut, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},
 
 	machine("settings.get", LevelRead, http.MethodGet, "/api/v1/settings"),

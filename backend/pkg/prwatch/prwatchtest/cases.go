@@ -110,3 +110,91 @@ func NeedsUserCases() []Case {
 			PR: prwatch.WatchedPR{Read: prwatch.WatchedPRFound, Merged: true}, Now: now, Satisfied: true},
 	}
 }
+
+// AttachmentCase describes an attachment decision.
+type AttachmentCase struct {
+	Name        string
+	Watches     []prwatch.NeedsUserWatch
+	Own         bool
+	Instruction string
+	Limit       int
+	Want        prwatch.Attachment
+}
+
+// AttachmentCases covers instruction ownership and replacement.
+func AttachmentCases() []AttachmentCase {
+	standard := prwatch.NeedsUserInstruction
+	own := prwatch.NeedsUserWatch{ID: "own", Own: true, Open: true, Instruction: standard}
+	user := prwatch.NeedsUserWatch{ID: "user", Open: true, Instruction: "tell the user"}
+	custom := own
+	custom.Instruction = "start next"
+	due := own
+	due.Due = true
+	return []AttachmentCase{
+		{Name: "create", Own: true, Instruction: standard, Limit: 1000, Want: prwatch.Attachment{Instruction: standard, Fits: true}},
+		{Name: "join own", Watches: []prwatch.NeedsUserWatch{own}, Own: true, Instruction: "start next", Limit: 1000, Want: prwatch.Attachment{ExistingID: "own", Instruction: "start next", Fits: true}},
+		{Name: "standard yields to user", Watches: []prwatch.NeedsUserWatch{user}, Own: true, Instruction: standard, Limit: 1000, Want: prwatch.Attachment{ExistingID: "user", Instruction: "tell the user", Fits: true}},
+		{Name: "user replaces standard", Watches: []prwatch.NeedsUserWatch{own}, Instruction: "tell the user", Limit: 1000, Want: prwatch.Attachment{ReplaceID: "own", Instruction: "tell the user", Fits: true}},
+		{Name: "custom stays apart", Watches: []prwatch.NeedsUserWatch{custom}, Instruction: "tell the user", Limit: 1000, Want: prwatch.Attachment{Instruction: "tell the user", Fits: true}},
+		{Name: "due standard stays apart", Watches: []prwatch.NeedsUserWatch{due}, Instruction: "tell the user", Limit: 1000, Want: prwatch.Attachment{Instruction: "tell the user", Fits: true}},
+		{Name: "overflow preserves instruction", Watches: []prwatch.NeedsUserWatch{custom}, Own: true, Instruction: "another instruction", Limit: 12, Want: prwatch.Attachment{ExistingID: "own", Instruction: "start next"}},
+	}
+}
+
+// LifecycleCase describes a worker watch rearm decision.
+type LifecycleCase struct {
+	Name       string
+	Fixing     bool
+	LastStatus string
+	LastSeen   prwatch.Seen
+	Required   bool
+}
+
+// LifecycleCases covers worker watch rearming.
+func LifecycleCases() []LifecycleCase {
+	worked := prwatch.Seen{Needs: prwatch.Attention{Worked: true}}
+	hidden := worked
+	hidden.Misses = 1
+	return []LifecycleCase{
+		{Name: "fixing", Fixing: true, Required: true},
+		{Name: "ended fired", LastStatus: "fired", LastSeen: worked, Required: true},
+		{Name: "ended canceled", LastStatus: "canceled", LastSeen: worked},
+		{Name: "ended unreadable", LastStatus: "fired", LastSeen: hidden},
+		{Name: "never worked", LastStatus: "fired"},
+	}
+}
+
+// FoldCase describes an intermediate watch folding decision.
+type FoldCase struct {
+	Name, Event                string
+	Own, Handled, Closed, Fold bool
+}
+
+// FoldCases covers intermediate watch folding.
+func FoldCases() []FoldCase {
+	events := append(prwatch.NeedsUserSteps(), prwatch.PRWatchNeedsUser, prwatch.PRWatchClosed)
+	out := make([]FoldCase, 0, len(events)+3)
+	for _, event := range events {
+		out = append(out, FoldCase{Name: event, Event: event, Own: true, Handled: true, Fold: event != prwatch.PRWatchNeedsUser && event != prwatch.PRWatchClosed})
+	}
+	return append(out, FoldCase{Name: "user event stays", Event: prwatch.PRWatchCIFinished, Handled: true}, FoldCase{Name: "review only stays", Event: prwatch.PRWatchCIFinished, Own: true}, FoldCase{Name: "closed stays", Event: prwatch.PRWatchCIFinished, Own: true, Handled: true, Closed: true})
+}
+
+// CapacityCase describes a worker watch identity decision.
+type CapacityCase struct {
+	Name, Event string
+	Own         bool
+	Seen        prwatch.Seen
+	Follows     bool
+}
+
+// CapacityCases covers automatic worker watch identity.
+func CapacityCases() []CapacityCase {
+	worked := prwatch.Seen{Needs: prwatch.Attention{Worked: true}}
+	return []CapacityCase{
+		{Name: "automatic outlives worker", Own: true, Event: prwatch.PRWatchNeedsUser, Seen: worked, Follows: true},
+		{Name: "user watch counts", Event: prwatch.PRWatchNeedsUser, Seen: worked, Follows: false},
+		{Name: "untracked explicit counts", Own: true, Event: prwatch.PRWatchNeedsUser, Follows: false},
+		{Name: "other event counts", Own: true, Event: prwatch.PRWatchClosed, Seen: worked, Follows: false},
+	}
+}

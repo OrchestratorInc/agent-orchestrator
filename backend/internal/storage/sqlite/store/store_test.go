@@ -35,15 +35,16 @@ func seedProject(t *testing.T, s *sqlite.Store, id string) {
 func sampleRecord(project string) domain.SessionRecord {
 	now := time.Now().UTC().Truncate(time.Second)
 	return domain.SessionRecord{
-		ProjectID:        domain.ProjectID(project),
-		Kind:             domain.KindWorker,
-		Harness:          domain.HarnessClaudeCode,
-		Activity:         domain.Activity{State: domain.ActivityActive, LastActivityAt: now},
-		Metadata:         domain.SessionMetadata{Branch: "feat/x", WorkspacePath: "/ws"},
-		AutoInjectReview: true,
-		AutoInjectCI:     true,
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		ProjectID:           domain.ProjectID(project),
+		Kind:                domain.KindWorker,
+		Harness:             domain.HarnessClaudeCode,
+		Activity:            domain.Activity{State: domain.ActivityActive, LastActivityAt: now},
+		Metadata:            domain.SessionMetadata{Branch: "feat/x", WorkspacePath: "/ws"},
+		AutoInjectReview:    true,
+		AutoInjectCI:        true,
+		AutoInjectConflicts: true,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 }
 
@@ -1575,7 +1576,7 @@ func TestPRCRUD(t *testing.T) {
 	pr := domain.PullRequest{
 		URL: "https://gh/pr/1", SessionID: r.ID, Number: 1,
 		Review: domain.ReviewRequired, CI: domain.CIFailing, Mergeability: domain.MergeBlocked, UpdatedAt: now, StateChangedAt: now,
-		AutoInjectCI: true,
+		AutoInjectCI: true, AutoInjectConflicts: true,
 	}
 	if err := s.WritePR(ctx, pr, nil, nil); err != nil {
 		t.Fatal(err)
@@ -1739,7 +1740,7 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 		t.Fatalf("disable session CI policy: ok=%v err=%v", ok, err)
 	}
 	session, found, err := s.GetSession(ctx, owner.ID)
-	if err != nil || !found || session.AutoInjectCI {
+	if err != nil || !found || session.AutoInjectCI || session.AutoInjectConflicts {
 		t.Fatalf("disabled session policy = found:%v err:%v session:%+v", found, err, session)
 	}
 
@@ -1798,6 +1799,16 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 	got, _, _ = s.GetPR(ctx, second.URL)
 	if !got.AutoInjectCI {
 		t.Fatal("later session enable did not rewrite the second PR's disabled policy")
+	}
+
+	off := false
+	if ok, err := s.SetSessionAutoFix(ctx, owner.ID, domain.AutoFixSwitches{Conflicts: &off}, changedAt.Add(3*time.Minute)); err != nil || !ok {
+		t.Fatalf("disable merge-conflict fixing: ok=%v err=%v", ok, err)
+	}
+	session, _, _ = s.GetSession(ctx, owner.ID)
+	got, _, _ = s.GetPR(ctx, second.URL)
+	if session.AutoInjectConflicts || !session.AutoInjectCI || !session.AutoInjectReview || got.AutoInjectConflicts || !got.AutoInjectCI {
+		t.Fatalf("only merge-conflict fixing should be off: session=%+v pr=%+v", session, got)
 	}
 }
 
@@ -2767,6 +2778,42 @@ func TestSessionArtifactsHaveNoSessionLimit(t *testing.T) {
 	}
 }
 
+func TestRegisteringAnArtifactRegistersTheSessionsSavedFiles(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, st, "p1")
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	var ids []domain.SessionID
+	for range 2 {
+		sess, err := st.CreateSession(ctx, sampleRecord("p1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
+			{ID: string(sess.ID) + "-notes", Path: "notes.md", CreatedAt: now},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.MarkSessionArtifactSaved(ctx, sess.ID, domain.SessionArtifactRegistration{Path: "shot.png"}, now); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, sess.ID)
+	}
+	got, _, err := st.AddSessionArtifacts(ctx, ids[0], artifactRegistrations("report.md"), now)
+	if err != nil || !slices.Equal(got, []string{"report.md", "shot.png"}) {
+		t.Fatalf("registered = %v, %v", got, err)
+	}
+	other, err := st.ListSessionArtifacts(ctx, ids[1])
+	if err != nil || len(other) != 2 {
+		t.Fatalf("other session = %+v, %v", other, err)
+	}
+	for _, row := range other {
+		if row.RegisteredAt != nil || (row.SavedAt != nil) != (row.Path == "shot.png") {
+			t.Fatalf("other session = %+v", other)
+		}
+	}
+}
+
 // A rename moves an artifact's row and its versions to the new path, keeping
 // its ID; artifacts that take each other's paths do not collide on one.
 func TestApplySessionArtifactChangesMovesRowsAndVersions(t *testing.T) {
@@ -3182,7 +3229,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale, _, _ := s.GetProject(ctx, "ao")
-	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}, nil); err != nil || !ok {
+	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("green")}); err != nil || !ok {
 		t.Fatalf("set bot: ok=%v err=%v", ok, err)
 	}
 	staleConfig := stale.Config
@@ -3223,6 +3270,25 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	got, _, _ = s.GetProject(ctx, "ao")
 	if got.Config.Identity == nil || got.Config.Identity.V2Marked || got.Config.Identity.Name != "Ops" || got.Config.Identity.Color != "green" {
 		t.Fatalf("config = %+v, want only the bot's V2 mark cleared", got.Config)
+	}
+	stopped := domain.StoppedOrchestratorWork{SessionID: "ao-1", StoppedAt: time.Now().UTC()}
+	if err := s.SetProjectStoppedWork(ctx, "ao", stopped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("red")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearProjectStoppedWork(ctx, "ao", "ao-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = s.GetProject(ctx, "ao"); got.Config.Identity.StoppedWork == nil || *got.Config.Identity.StoppedWork != stopped {
+		t.Fatalf("a save of the identity lost the stopped work: %+v", got.Config.Identity)
+	}
+	if err := s.ClearProjectStoppedWork(ctx, "ao", "ao-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = s.GetProject(ctx, "ao"); got.Config.Identity.StoppedWork != nil {
+		t.Fatalf("stopped work = %+v, want none", got.Config.Identity.StoppedWork)
 	}
 }
 

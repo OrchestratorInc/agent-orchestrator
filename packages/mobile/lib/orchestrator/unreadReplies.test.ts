@@ -21,7 +21,7 @@ describe("unread replies", () => {
 		expect(unreadLabel(unreadReplies(row({ unread: true }), latest([3000, 4000], true), undefined))).toBe("2+");
 	});
 
-	it("keeps a Cloud chat's mark on this phone, which never moves back", async () => {
+	it("joins a Cloud chat's mark on this phone, which never moves back, with the one Cloud keeps", async () => {
 		saved.set("ao.orchestrator.cloudReads", JSON.stringify({ baseline: 1000, readAt: {} }));
 		const store = await import("./unreadReplies");
 		await store.markCloudRepliesRead("s1", 3000);
@@ -31,5 +31,6 @@ describe("unread replies", () => {
 		const cloud = row({}, "orchestrator-cloud");
 		expect(unreadReplies(cloud, latest([2000, 3000, 4000]), marks).count).toBe(1);
 		expect(unreadReplies(cloud, latest([4000]), undefined).count).toBe(0);
+		expect(unreadReplies(row({ readAt: at(4000) }, "orchestrator-cloud"), latest([2000, 3000, 4000]), marks).count).toBe(0);
 	});
 });

@@ -4,18 +4,22 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { defineConfig } from "vitest/config";
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite";
 import { fileURLToPath, URL } from "node:url";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { resolveBrowserEngineAliases } from "./scripts/resolve-browser-engine.mjs";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
 import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
 import { parseTeamsFlag } from "./src/shared/teams-flag";
 import { devApiProxy } from "./vite.dev-api";
 import { sentrySourceMaps } from "./vite.sentry";
+
+const FRONTEND_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
 // Read once, when the renderer is built or served: a value that is neither
 // "on" nor "off" stops here instead of shipping a build that guessed.
@@ -246,6 +250,17 @@ const productUiReactBoundary: Plugin = {
 	},
 };
 
+// The spreadsheet grid is built on a newer lucide-react than the app's, and names
+// two icons this one lacks. Both are in its own toolbar, which the app hides.
+const NEWER_LUCIDE_ICONS = { ArrowsToAxisHorizontal: "MoveHorizontal", ScanSquare: "Scan" };
+const sheetGridIcons: Plugin = {
+	name: "sheet-grid-icons",
+	transform(code, id) {
+		if (!/@ironcalc\/workbook\/dist\/ironcalc\.js/.test(id)) return null;
+		return { code: Object.entries(NEWER_LUCIDE_ICONS).reduce((next, [missing, own]) => next.replace(`${missing} as `, `${own} as `), code), map: null };
+	},
+};
+
 const stripGithubMarkdownHas: Plugin = {
 	name: "strip-github-markdown-has",
 	enforce: "pre",
@@ -361,6 +376,7 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			"@": fileURLToPath(new URL("./src/renderer", import.meta.url)),
+			...resolveBrowserEngineAliases(FRONTEND_ROOT),
 			"@aoagents/product-ui": fileURLToPath(
 				new URL("../packages/product-ui/src/index.ts", import.meta.url),
 			),
@@ -378,6 +394,8 @@ export default defineConfig({
 			),
 		},
 	},
+	// Pre-bundled, it would go past sheetGridIcons.
+	optimizeDeps: { exclude: ["@ironcalc/workbook"], include: ["@ironcalc/workbook > react-colorful"] },
 	// The app, plus the hidden page main renders cached artifact previews in.
 	build: {
 		sourcemap: sentry.sourcemap,
@@ -408,6 +426,7 @@ export default defineConfig({
 			autoCodeSplitting: true,
 		}),
 		productUiReactBoundary,
+		sheetGridIcons,
 		stripGithubMarkdownHas,
 		pruneUnusedSyntaxThemes,
 		katexWoff2Only,

@@ -330,6 +330,10 @@ func (c *MobileController) Tailscale(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MOBILE_TAILSCALE", failure.Error(), map[string]any{"reason": failure.Reason, "detail": failure.Detail})
 		return
 	}
+	if errors.Is(err, errLocalOnly) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MOBILE_TAILSCALE", err.Error(), nil)
+		return
+	}
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "MOBILE_TAILSCALE", err.Error(), nil)
 		return
@@ -413,6 +417,7 @@ type BridgeService struct {
 	// until AO was restarted. Nil in tests that set Tunnel directly.
 	ResolveTunnel func() TunnelController
 
+	LocalOnly bool
 	// ConnectorInstalling reports a cloudflared install in progress, for the
 	// status of a bridge that has no connector yet. Nil in tests.
 	ConnectorInstalling func() bool
@@ -539,7 +544,7 @@ func (b *BridgeService) Status() MobileStatusResponse {
 	enabled := st.Enabled && b.LAN.Running()
 	lan := b.lanHosts()
 	ts := b.tailscaleHosts()
-	if st.LoopbackOnly {
+	if st.BindsLoopback() {
 		lan, ts = nil, nil
 	}
 	sp := b.securePairingStatus(st.SecurePairing, enabled)
@@ -620,7 +625,7 @@ func (b *BridgeService) AdvertisedEndpoints() []mobilebridge.Endpoint {
 	st, _ := mobilebridge.Load(b.ConfigPath)
 	var lan, ts []string
 	secureHost := ""
-	if !st.LoopbackOnly {
+	if !st.BindsLoopback() {
 		lan, ts = b.lanHosts(), b.tailscaleHosts()
 	}
 	if st.UseTailscale || !st.LoopbackOnly {
@@ -994,6 +999,9 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 	prevHash := b.LAN.PasswordHash()
 	wasRunning := b.LAN.Running()
 	prevSt, _ := mobilebridge.Load(b.ConfigPath)
+	if b.LocalOnly {
+		prevSt = prevSt.WithOnlyTailscale()
+	}
 
 	b.applyPasswordLogin(prevSt)
 
@@ -1005,7 +1013,7 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 		b.LAN.SetPasswordHash(nextHash)
 	}
 	start := b.LAN.Start
-	if loopbackOnly {
+	if loopbackOnly || prevSt.TailscaleOnly {
 		start = b.LAN.StartLoopback
 	}
 	port, err := start(b.DefaultPort)
@@ -1031,7 +1039,7 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 		accountToken = ""
 		accountTokenOwner = ""
 	}
-	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, ViewOnly: prevSt.ViewOnly, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, ServePort: prevSt.ServePort, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, LoopbackOnly: loopbackOnly}
+	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, ViewOnly: prevSt.ViewOnly, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, ServePort: prevSt.ServePort, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, TailscaleOnly: prevSt.TailscaleOnly, LoopbackOnly: loopbackOnly}
 	if err := mobilebridge.Save(b.ConfigPath, nextSt); err != nil {
 		// Persist failed after the listener came up. A running listener still
 		// serves the old hash; a fresh enable must tear the listener back down.
@@ -1135,7 +1143,7 @@ func (b *BridgeService) RestoreOnBoot(state mobilebridge.State) error {
 	}
 	b.applyPasswordLogin(state)
 	start := b.LAN.Start
-	if state.LoopbackOnly {
+	if state.BindsLoopback() {
 		start = b.LAN.StartLoopback
 	}
 	port, err := start(state.LastPort)
@@ -1174,6 +1182,9 @@ func (b *BridgeService) IssueAccountTokenForDevice(accountID string) (RemoteHost
 }
 
 func (b *BridgeService) issueAccountToken(password string, device bool, accountID string) (RemoteHostAccountTokenResponse, error) {
+	if b.LocalOnly {
+		return RemoteHostAccountTokenResponse{}, errLocalOnly
+	}
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
 	state, err := mobilebridge.Load(b.ConfigPath)
@@ -1227,6 +1238,7 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 
 var (
 	errRemoteAccessOff = errors.New("remote access is off; turn it on before pairing a device")
+	errLocalOnly       = errors.New("this computer is reached only through Tailscale while Local only is on")
 	errPairingCodeUsed = errors.New("the pairing code is used or expired; make a new one")
 )
 
@@ -1438,6 +1450,9 @@ func (b *BridgeService) EnableLANOnly() (MobileStatusResponse, error) {
 	if st.LoopbackOnly && b.LAN.Running() {
 		return MobileStatusResponse{}, errors.New("disable the loopback-only listener before enabling LAN access")
 	}
+	if st.TailscaleOnly {
+		return MobileStatusResponse{}, errors.New("this computer is reached only through Tailscale; turn off Use Tailscale in Settings → Mobile before LAN setup")
+	}
 	// A connector may still be running even if the listener went down. Stop it
 	// before any attempt to re-arm the private listener.
 	if t := b.tunnel(); t != nil {
@@ -1596,6 +1611,9 @@ func (b *BridgeService) SetUseTailscale(on bool) (MobileStatusResponse, error) {
 		return MobileStatusResponse{}, err
 	}
 	if !on {
+		if b.LocalOnly {
+			return MobileStatusResponse{}, errLocalOnly
+		}
 		if !st.UseTailscale {
 			return b.Status(), nil
 		}
@@ -1641,6 +1659,7 @@ func (b *BridgeService) useTailscaleLocked(st mobilebridge.State) error {
 	}
 	next := st
 	next.UseTailscale, next.NoPublicTunnel, next.SecurePairing, next.ServeCleanupPending = true, true, true, false
+	next.TailscaleOnly = st.TailscaleOnly || !st.UseTailscale
 	if err := mobilebridge.Save(b.ConfigPath, next); err != nil {
 		if newRoute {
 			b.dropNewServeLocked(st)
@@ -1649,6 +1668,32 @@ func (b *BridgeService) useTailscaleLocked(st mobilebridge.State) error {
 	}
 	if t := b.tunnel(); t != nil {
 		t.Stop()
+	}
+	if running && st.BindsLoopback() != next.BindsLoopback() {
+		return b.rebindLocked(next)
+	}
+	return nil
+}
+
+func (b *BridgeService) rebindLocked(st mobilebridge.State) error {
+	was := b.LAN.BoundPort()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := b.LAN.Stop(ctx); err != nil && b.LAN.Running() {
+		return err
+	}
+	start := b.LAN.Start
+	if st.BindsLoopback() {
+		start = b.LAN.StartLoopback
+	}
+	port, err := start(was)
+	if err != nil || port == was || !st.SecurePairing {
+		return err
+	}
+	err = b.applyServe(&st, port)
+	b.setServeError(err)
+	if err != nil && st.UseTailscale {
+		return serveFailure(err)
 	}
 	return nil
 }
@@ -1664,7 +1709,8 @@ func (b *BridgeService) dropNewServeLocked(st mobilebridge.State) {
 
 func (b *BridgeService) useTunnelLocked(st mobilebridge.State) (MobileStatusResponse, error) {
 	clearRoute := st.UseTailscale && st.LoopbackOnly
-	st.UseTailscale, st.NoPublicTunnel = false, false
+	opensLAN := st.TailscaleOnly && !st.LoopbackOnly && b.LAN.Running()
+	st.UseTailscale, st.TailscaleOnly, st.NoPublicTunnel = false, false, false
 	if clearRoute {
 		st.SecurePairing, st.ServeCleanupPending = false, true
 	}
@@ -1679,6 +1725,11 @@ func (b *BridgeService) useTunnelLocked(st mobilebridge.State) (MobileStatusResp
 			if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
 				return MobileStatusResponse{}, err
 			}
+		}
+	}
+	if opensLAN {
+		if err := b.rebindLocked(st); err != nil {
+			return MobileStatusResponse{}, err
 		}
 	}
 	return b.startRemoteAccessLocked()

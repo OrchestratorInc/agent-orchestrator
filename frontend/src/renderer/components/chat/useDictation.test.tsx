@@ -163,14 +163,18 @@ describe("dictation completion before submission", () => {
 });
 
 describe("dictation sounds", () => {
-	it("plays the opening click as dictation starts, before the microphone opens", () => {
-		const target = { onText: vi.fn(), onEnd: vi.fn() };
-		const { result } = renderHook(() => useDictation(target));
-		const order: string[] = [];
-		sound.play.mockImplementation((kind: string) => order.push(`sound:${kind}`));
-		bridge.start.mockImplementationOnce(async () => void order.push("start"));
+	it("invites speech only once the microphone is live, and says when the engine is still loading", () => {
+		const { result } = renderHook(() => useDictation({ onText: vi.fn(), onEnd: vi.fn() }));
 		act(() => result.current.toggle());
-		expect(order).toEqual(["sound:on", "start"]);
+		expect(result.current.stage).toBe("starting");
+		expect(sound.play).not.toHaveBeenCalled();
+		emit({ type: "listening" });
+		expect(sound.play).toHaveBeenCalledExactlyOnceWith("on");
+		emit({ type: "engine", ready: false });
+		expect(result.current.stage).toBe("loading");
+		expect(result.current.phase).toBe("listening");
+		emit({ type: "engine", ready: true });
+		expect(result.current.stage).toBe("listening");
 	});
 
 	it("plays the closing click only after the microphone has been released", async () => {
@@ -195,7 +199,7 @@ describe("dictation sounds", () => {
 		bridge.start.mockRejectedValueOnce(new Error("No microphone"));
 		const failing = renderHook(() => useDictation({ onText: vi.fn(), onEnd: vi.fn() }));
 		await act(async () => failing.result.current.toggle());
-		expect(sound.play.mock.calls.map(([kind]) => kind)).toEqual(["on"]);
+		expect(sound.play).not.toHaveBeenCalled();
 	});
 });
 

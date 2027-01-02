@@ -333,7 +333,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		FastMode:                in.cfg.FastMode,
 		AutoCompactWindow:       in.cfg.AutoCompactWindow,
 		AdditionalDirectories:   workspaceProjectDirectories(in.workspace.Path, in.workspaceProject),
-		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, in.cfg.ProjectID, in.workspace.Path, env),
+		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, in.cfg.Kind, in.cfg.ProjectID, in.workspace.Path, env),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
@@ -498,7 +498,7 @@ func supportsHTTPMCP(harness domain.AgentHarness) bool {
 // Service keeps it for every later start and resume of the session (edit,
 // rollback, fork). Its env holds only what the CLI needs to reach this daemon
 // for this session, never a credential such as AO_BROWSER_CAPABILITY.
-func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string) []ports.ChatMCPServerConfig {
+func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, kind domain.SessionKind, env map[string]string) []ports.ChatMCPServerConfig {
 	delete(env, envComputerUseTarget)
 	if m.computerUseEnabled(ctx) && env != nil {
 		session := env[EnvSessionID]
@@ -531,8 +531,14 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envComputerUse] = "1"
 		serverEnv[envComputerUseTarget] = target
 	}
+	if scripts := m.browserScripts.Load(); scripts != nil && !scripts.enabled(ctx) {
+		serverEnv[envBrowserScripts] = "0"
+	}
 	if m.backgroundCIEnabled(ctx) {
 		serverEnv[envBackgroundCI] = "1"
+	}
+	if m.chatOnlyOrchestrator(ctx, kind) {
+		serverEnv[envQuickReplies] = "1"
 	}
 	command, args := mcpServerCommand(executable)
 	stdio := ports.ChatMCPServerConfig{
@@ -763,7 +769,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 
 	// Recomputed rather than persisted, matching the terminal path: a restored
 	// session keeps its standing instructions across the relaunch.
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
+	systemPrompt, err := m.buildSystemPrompt(withPromptHarness(ctx, rec.Harness), rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}
@@ -874,7 +880,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		Permissions:             agentConfig.Permissions,
 		SystemPrompt:            systemPrompt,
 		AdditionalDirectories:   additionalDirectories,
-		MCPServers:              m.sessionMCPServers(ctx, rec.Harness, rec.ProjectID, launchPath, env),
+		MCPServers:              m.sessionMCPServers(ctx, rec.Harness, rec.Kind, rec.ProjectID, launchPath, env),
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			if preparedImportEnv {

@@ -72,7 +72,11 @@ func (m *Manager) stageAttachments(
 	if rec.Metadata.WorkspacePath != "" {
 		filesnapshot.InvalidatePreparedClean(rec.Metadata.WorkspacePath)
 		// Establish the git guard before any attachment becomes visible to git.
-		if err := m.workspace.AddExclude(ctx, workspaceInfo(rec), "/"+attachmentsDir+"/"); err != nil {
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.workspace.AddExclude(ctx, ws, "/"+attachmentsDir+"/"); err != nil {
 			return nil, errors.Errorf("exclude attachments: %w", err)
 		}
 	}
@@ -176,7 +180,11 @@ func (m *Manager) stageAttachments(
 		}
 		rec = latest
 		filesnapshot.InvalidatePreparedClean(rec.Metadata.WorkspacePath)
-		if err := m.workspace.AddExclude(ctx, workspaceInfo(rec), "/"+attachmentsDir+"/"); err != nil {
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.workspace.AddExclude(ctx, ws, "/"+attachmentsDir+"/"); err != nil {
 			return nil, errors.Errorf("exclude attachments: %w", err)
 		}
 		if _, err := m.attachments.MaterializeWorkspace(ctx, id, rec.Metadata.WorkspacePath, nil); err != nil {

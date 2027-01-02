@@ -563,6 +563,40 @@ func TestRetiredHashesAreCapped(t *testing.T) {
 	}
 }
 
+// A long-lived request asks again by its own token: retiring the account token
+// or turning the password off is seen by a stream already open with it.
+func TestCredentialCheckFollowsRetirement(t *testing.T) {
+	state := &authState{}
+	state.setHash(mobilebridge.HashPassword("password"))
+	state.setAccountHash(mobilebridge.HashPassword("scoped-token"))
+	checks := map[string]func() bool{}
+	var last string
+	h := authMiddleware(state, newLockout(time.Now), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		checks[last] = func() bool { return requestscope.CredentialStillAccepted(ctx) }
+		w.WriteHeader(http.StatusOK)
+	}))
+	for _, token := range []string{"password", "scoped-token"} {
+		last = token
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req("Bearer "+token))
+		if w.Code != http.StatusOK || !checks[token]() {
+			t.Fatalf("%s: code %d, accepted %v", token, w.Code, checks[token]())
+		}
+	}
+	state.setAccountHash(mobilebridge.HashPassword("replacement"))
+	if checks["scoped-token"]() {
+		t.Fatal("a stream opened with a retired account token is still accepted")
+	}
+	if !checks["password"]() {
+		t.Fatal("retiring the account token refused the password")
+	}
+	state.passwordOff.Store(true)
+	if checks["password"]() {
+		t.Fatal("a stream opened with the password is accepted after password login was turned off")
+	}
+}
+
 func TestViewOnlyLetsDevicesReadButNotChange(t *testing.T) {
 	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
 	if err != nil {

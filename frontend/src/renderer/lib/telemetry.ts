@@ -14,6 +14,7 @@ import {
 	ARTIFACT_RECENT_SOURCES,
 	ARTIFACT_SESSION_SCOPES,
 	ARTIFACT_SIGN_IN_PROMPT_REASONS,
+	ARTIFACT_VIDEO_SIZES,
 } from "./artifact-telemetry";
 import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
@@ -56,8 +57,10 @@ const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as con
 const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
 export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
 const ORCHESTRATOR_MODES = ["v1", "v2"] as const;
-const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_got_it", "intro_dismissed", "intro_not_now"] as const;
+const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_offer", "intro_not_now"] as const;
 export type OrchestratorModeChangeSource = (typeof ORCHESTRATOR_MODE_CHANGE_SOURCES)[number];
+const ORCHESTRATOR_V2_INTRO_ACTIONS = ["shown", "turn_on", "not_now", "dismissed"] as const;
+const ORCHESTRATOR_V2_INTRO_OPENERS = ["offer", "settings"] as const;
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -1329,6 +1332,8 @@ function sanitizeArtifactProperties(event: string, properties?: TelemetryPropert
 			candidates = { reason: oneOf(properties?.reason, ARTIFACT_SIGN_IN_PROMPT_REASONS) };
 			break;
 		case "ao.artifacts.published":
+			candidates = { is_republish: flag(properties?.is_republish), video_size: oneOf(properties?.video_size, ARTIFACT_VIDEO_SIZES) };
+			break;
 		case "ao.artifacts.publish_cancelled":
 			candidates = { is_republish: flag(properties?.is_republish) };
 			break;
@@ -1434,6 +1439,13 @@ export async function sanitizeRendererProperties(
 			if (from) safe.from = from;
 			if (to) safe.to = to;
 			if (source) safe.source = source;
+			break;
+		}
+		case "ao.orchestrators.v2_intro_action": {
+			const action = oneOf(properties?.action, ORCHESTRATOR_V2_INTRO_ACTIONS);
+			const openedFrom = oneOf(properties?.opened_from, ORCHESTRATOR_V2_INTRO_OPENERS);
+			if (action) safe.action = action;
+			if (openedFrom) safe.opened_from = openedFrom;
 			break;
 		}
 		case "ao.exit_feedback.shown":

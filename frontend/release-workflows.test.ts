@@ -242,6 +242,66 @@ run: |
     expect(contents).not.toMatch(/VITE_AO_TEAMS:\s*["']?on\b/);
   });
 
+  it("installs the pinned private browser engine via ephemeral github.token and verifies the bundle", async () => {
+    const contents = await readFile(artifactBuilder, "utf8");
+
+    expect(contents).toMatch(/permissions:\s*\n\s*contents:\s*read\s*\n\s*packages:\s*read/);
+    expect(contents).not.toContain("${{ secrets.");
+    expect(contents).toContain("NODE_AUTH_TOKEN: ${{ github.token }}");
+    // Stages into an isolated temp prefix with --ignore-scripts so npm never mutates
+    // frontend's node_modules tree or trips on electron/node-gyp git deps.
+    expect(contents).toContain('cp browser-engine/package.json browser-engine/package-lock.json "$TMP_ENGINE/"');
+    expect(contents).toContain(
+      '(cd "$TMP_ENGINE" && NPM_CONFIG_USERCONFIG="$USERCONFIG_PATH" npm ci --ignore-scripts)',
+    );
+    expect(contents).not.toMatch(/npm install[^\n]*browser-engine/);
+    // Uses a temporary .npmrc + staging dir with literal token env reference and Windows cygpath support.
+    expect(contents).toContain('NPMRC_FILE="$(mktemp "${RUNNER_TEMP}/ao-engine-XXXXXX.npmrc")"');
+    expect(contents).toContain('TMP_ENGINE="$(mktemp -d "${RUNNER_TEMP}/ao-engine-stage-XXXXXX")"');
+    expect(contents).toContain("trap 'rm -rf \"$NPMRC_FILE\" \"$TMP_ENGINE\"' EXIT");
+    expect(contents).toContain('chmod 600 "$NPMRC_FILE"');
+    expect(contents).toContain("//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}");
+    expect(contents).toContain('cygpath -w "$NPMRC_FILE"');
+    expect(contents).toContain('cygpath -w "$TMP_ENGINE"');
+    expect(contents).toContain('STAGED_DIR="$PREFIX_PATH" node -e');
+    expect(contents).toContain("if [ ! -d node_modules/@orchestratorinc/browser-engine ]; then");
+    // Fails closed on official OrchestratorInc releases, falls back with warning on forks.
+    expect(contents).toContain('if [ "${GITHUB_REPOSITORY:-}" = "OrchestratorInc/agent-orchestrator" ]; then');
+    expect(contents).toContain("::error::Failed to install @orchestratorinc/browser-engine for official release build.");
+    expect(contents).toContain("::warning::Could not install @orchestratorinc/browser-engine;");
+    expect(contents).toContain('echo "AO_REQUIRE_PRIVATE_BROWSER_ENGINE=1" >> "$GITHUB_ENV"');
+    // Post-make verification step asserts hoisted runtime and non-stub worker.
+    expect(contents).toContain("name: Verify private browser engine bundle");
+    // A renamed script would silently skip the engine in official builds.
+    expect(contents).toContain("if: hashFiles('frontend/scripts/resolve-browser-engine.mjs') != ''");
+    await expect(stat(path.join(repositoryRoot, "frontend/scripts/resolve-browser-engine.mjs"))).resolves.toBeTruthy();
+    expect(contents).toContain("if: env.AO_REQUIRE_PRIVATE_BROWSER_ENGINE == '1'");
+    expect(contents).toContain("node_modules/quickjs-emscripten");
+    expect(contents).toContain(
+      "node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm",
+    );
+    expect(contents).toContain('.vite/build/browser-repl-worker.js');
+    expect(contents).toContain("20000");
+    expect(contents).toContain("BROWSER_ENGINE_UNAVAILABLE");
+    expect(contents).toContain("sourcesContent");
+  });
+
+  it("locks the private browser engine and every package it pulls in", async () => {
+    const engineDir = path.join(repositoryRoot, "frontend/browser-engine");
+    const manifest = JSON.parse(await readFile(path.join(engineDir, "package.json"), "utf8"));
+    const lock = JSON.parse(await readFile(path.join(engineDir, "package-lock.json"), "utf8"));
+    const pinned = manifest.dependencies["@orchestratorinc/browser-engine"];
+    const { "": root, ...packages } = lock.packages as Record<string, Record<string, unknown>>;
+
+    expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(root!.dependencies).toEqual(manifest.dependencies);
+    expect(packages["node_modules/@orchestratorinc/browser-engine"]?.version).toBe(pinned);
+    for (const [name, entry] of Object.entries(packages)) {
+      expect(entry.integrity, name).toMatch(/^sha512-/);
+      expect(entry.resolved, name).toMatch(/^https:\/\/(registry\.npmjs\.org|npm\.pkg\.github\.com)\//);
+    }
+  });
+
   it("only runs maker-zip on macOS in the unsigned artifact builder", async () => {
     const contents = await readFile(artifactBuilder, "utf8");
 

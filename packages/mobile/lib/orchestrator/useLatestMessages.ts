@@ -35,7 +35,7 @@ async function readMachine(config: ServerConfig, link: NonNullable<HostedProject
 }
 
 async function readCloud(client: CloudClient, orgId: string, session: CloudSession, v2: boolean): Promise<LatestMessage | null | undefined> {
-	const page = await client.listChatEvents(orgId, session.id, { before: CLOUD_CHAT_NEWEST, limit: CLOUD_TAIL_EVENTS, types: CLOUD_TAIL_TYPES });
+	const page = await client.listChatEvents(orgId, session.id, { before: CLOUD_CHAT_NEWEST, limit: CLOUD_TAIL_EVENTS, types: CLOUD_TAIL_TYPES, priority: "prefetch" });
 	// An older control plane answers with the chat's start.
 	if (page.hasOlder === undefined) return undefined;
 	return latestShownMessage(cloudConversationSnapshot(session, page.events ?? [], { partial: page.hasOlder }), v2, page.hasOlder) ?? (page.hasOlder ? undefined : null);
@@ -43,7 +43,7 @@ async function readCloud(client: CloudClient, orgId: string, session: CloudSessi
 
 // Held once for every screen: the strip and the Projects list show the same chats.
 let messages: LatestMessages = new Map();
-const stamps = new Map<string, string>();
+const stamps = new Map<string, { stamp: string }>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
 	listeners.add(listener);
@@ -73,7 +73,7 @@ export function useReadLatestMessages(rows: readonly HostedProjectRow[]): void {
 			if (!link?.id || link.mode !== "chat") continue;
 			const key = hostedRowKey(project.hostId, link.id);
 			const stamp = JSON.stringify([link.status, link.activityAt, link.updatedAt, link.latestMessage]);
-			if (stamps.get(key) === stamp) continue;
+			if (stamps.get(key)?.stamp === stamp) continue;
 			let read: Promise<LatestMessage | null | undefined>;
 			if (isCloudHost(project.hostId)) {
 				const session = sessions.find((item) => item.id === link.id);
@@ -84,8 +84,9 @@ export function useReadLatestMessages(rows: readonly HostedProjectRow[]): void {
 				if (!config) continue;
 				read = readMachine(config, link);
 			}
-			stamps.set(key, stamp);
-			const current = () => stamps.get(key) === stamp;
+			const owner = { stamp };
+			stamps.set(key, owner);
+			const current = () => stamps.get(key) === owner;
 			read.then((message) => {
 				if (message !== undefined && current()) put(new Map(messages).set(key, message));
 			}, () => {

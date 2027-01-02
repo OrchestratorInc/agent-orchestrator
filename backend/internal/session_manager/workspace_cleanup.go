@@ -461,7 +461,11 @@ func (m *Manager) reconcileWorkspaceCleanup(ctx context.Context, id domain.Sessi
 		// registration. Cleanup's own path does that under the workspace
 		// gate, skips a path a live successor (an orchestrator's) now holds,
 		// and records the release.
-		if _, refusal := m.cleanupWorkspaceUnderGate(ctx, rec, workspaceInfo(rec)); !refusal.refused() {
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			return err
+		}
+		if _, refusal := m.cleanupWorkspaceUnderGate(ctx, rec, ws); !refusal.refused() {
 			m.cleanupSystemPromptDir(rec.ID)
 		}
 		return nil
@@ -494,7 +498,11 @@ func (m *Manager) resumeAcceptedCleanup(ctx context.Context, rec domain.SessionR
 	if !workspaceProject && rec.Metadata.WorkspacePath == "" {
 		return m.recordWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable, "", false)
 	}
-	_, refusal := m.cleanupWorkspaceUnderGate(ctx, rec, workspaceInfo(rec))
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return err
+	}
+	_, refusal := m.cleanupWorkspaceUnderGate(ctx, rec, ws)
 	if !refusal.refused() && workspaceProject && len(rows) > 0 {
 		return m.store.DeleteSessionWorktrees(ctx, rec.ID)
 	}
@@ -571,11 +579,6 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 		m.usageFlusher.Flush(ctx)
 	}
 	isFork := m.isSessionFork(ctx, id)
-	var forkNative string
-	if isFork {
-		// Resolve while the session still has its account binding.
-		forkNative = m.forkNativeSessionFile(ctx, rec)
-	}
 	if rec.Harness == domain.HarnessKimi && rec.Metadata.ImportSource != nil {
 		if agent, ok := m.agents.Agent(rec.Harness); ok {
 			if cleaner, ok := agent.(workspaceCleaner); ok {
@@ -599,10 +602,13 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 		return errors.Errorf("delete %s: %w", id, ErrNotFound)
 	}
 	if isFork {
-		m.cleanupForkLeftovers(rec, forkNative)
+		m.cleanupForkLeftovers(rec)
 	}
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)
+	if err := os.Remove(m.terminalHistoryPath(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		m.logger.Warn("remove a deleted session's terminal output", "sessionID", id, "error", err)
+	}
 	m.cleanupChatHost(ctx, id)
 	m.cleanupWalledHome(rec)
 	m.destroyBrowserForceBestEffort(ctx, id)
@@ -682,7 +688,13 @@ func (m *Manager) cleanupBeforeDelete(ctx context.Context, id domain.SessionID) 
 	}
 	// The session is going away, so nothing will restore its agent's
 	// conversation; that state no longer keeps the workspace.
-	info := workspaceInfo(rec)
+	info, err := m.workspaceFor(ctx, rec)
+	if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		refusal := cleanupRefusalFor(err)
+		return &CleanupRefusedError{Code: refusal.code, Reason: refusal.reason}
+	} else if err != nil {
+		return err
+	}
 	info.ReleaseAgentState = true
 	if _, refusal := m.cleanupWorkspaceUnderGate(ctx, rec, info); refusal.refused() {
 		return &CleanupRefusedError{Code: refusal.code, Reason: refusal.reason}

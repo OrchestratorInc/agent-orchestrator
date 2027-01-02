@@ -1,14 +1,13 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ServerConfig } from "../config";
 import * as DocumentPicker from "expo-document-picker";
-import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
 import { AccessibilityInfo, ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { withAlpha } from "../../../shared/theme/color";
 import type { CardGlide } from "./cardGlide";
 import { ConnectorRequestCard, type ConnectorCardActions, type ConnectorCardModel } from "./ConnectorRequestCard";
 import { useComposerDockRise } from "./composerDock";
@@ -20,6 +19,8 @@ import { turnSettingsParts } from "./turnSettingsModel";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
 import { InlineBanner } from "../InlineBanner";
+import { ConnectionRetry } from "../ConnectionRetry";
+import { Spinner } from "../Spinner";
 import { FreshnessDot } from "../FreshnessDot";
 import { rowDividerWidth } from "../divider";
 import { FLOATING_SHADOW_TIGHT } from "../floatingShadow";
@@ -85,8 +86,10 @@ import { isReplyId } from "./messageReactions";
 import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
+import { attachUploadFiles } from "./pickedDocuments";
+import { pickWithPreviews } from "./pickedPhotos";
 import { afterDraftWrites, deliveryUncertain } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
@@ -236,6 +239,7 @@ function Composer({
 	onReferences,
 	machineState,
 	onRetryMachine,
+	retryingMachine = false,
 }: {
 	quoteRequest?: ResponseQuoteRequest;
 	onQuoteHandled?(id: string): void;
@@ -409,6 +413,7 @@ function Composer({
 	onReferences?(): ReferenceCandidates;
 	/** Checks the machine again now: the round button's face while it can't be reached. */
 	onRetryMachine?(): void;
+	retryingMachine?: boolean;
 }) {
 	const pending = sending || resolvingSend;
 	const locked = lockedPlaceholder !== undefined;
@@ -453,6 +458,7 @@ function Composer({
 	// unmounted (see composerAttachments.ts).
 	const attachmentKey = machine ? `${machine}.${sessionId}` : sessionId;
 	const { items: attachments, notice: attachmentNotice } = useComposerAttachments(attachmentKey);
+	const preparing = attachments.some((item) => item.kind === "preparing");
 	const trayItems = useMemo(() => composerTrayItems(attachments), [attachments]);
 	const dismissAttachmentNotice = useCallback(() => updateComposerAttachments(attachmentKey, (current) => current.notice ? { items: current.items } : current), [attachmentKey]);
 	const [localError, setLocalError] = useState<string>();
@@ -702,7 +708,7 @@ function Composer({
 
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
 	// stays the field's and inserts a newline, rather than being caught and dropped.
-	const canSubmit = !submitting && !pending && !completedRetry && !disabled && !(draftKey && !draftLoaded);
+	const canSubmit = !preparing && !submitting && !pending && !completedRetry && !disabled && !(draftKey && !draftLoaded);
 	// Down, the machine's state outranks the agent's: what the chat last heard
 	// from the agent ("stopped") is as old as everything else on the page.
 	const machineDown = machineState?.kind === "unreachable" || machineState?.kind === "offline";
@@ -720,6 +726,7 @@ function Composer({
 	receiving.current = { harness: snapshot.harness, switchTo: otherAgents?.pending?.harness, switchUltracode: Boolean(otherAgents?.pending?.ultracode) };
 	const submit = useCallback(async (intent: ComposerDeliveryIntent = "send", from: "button" | "keyboard" = "button") => {
 		if (!canSubmit || latestMachineDown.current) return;
+		if (readComposerAttachments(attachmentKey).items.some((item) => item.kind === "preparing")) return;
 		const text = latestText.current;
 		const trimmed = responseReplyText(text, quotes);
 		if (!trimmed && attachments.length === 0) return;
@@ -874,26 +881,30 @@ function Composer({
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
 		const key = attachmentKey;
+		const currentScope = attachmentScope(key);
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
-			const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 });
-			if (result.canceled) return;
-			attachComposerImages(key, result.assets);
+			const { picked, previewed } = await pickWithPreviews({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }, (assets) => {
+				if (currentScope()) attachComposerImages(key, assets);
+			});
+			if (!picked.canceled && !previewed && currentScope()) attachComposerImages(key, picked.assets);
 		} catch (cause) {
 			const notice = userFacingError(cause, "Couldn't open your photo library.");
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
 	const addFile = async () => {
 		if (fileUploads) return addUploadFile(fileUploads.maxBytes);
 		const key = attachmentKey;
+		const currentScope = attachmentScope(key);
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
 			// Inside the try: a picker that fails says so rather than rejecting unseen.
 			const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true, type: ["text/*", "application/json", "application/xml", "application/yaml"] });
-			if (result.canceled) return;
+			if (result.canceled || !currentScope()) return;
 			const existing = readComposerAttachments(key).items.length;
 			const added: Attachment[] = [];
 			for (const asset of result.assets) {
@@ -904,9 +915,11 @@ function Composer({
 				if (bytes > MAX_EMBEDDED_FILE_BYTES) throw new Error(`${asset.name} is too large to embed. Reference a worktree file with @ instead.`);
 				added.push({ id: `${asset.uri}-${Date.now()}`, kind: "resource", name: asset.name, bytes, resource: { uri: `mobile-attachment://${encodeURIComponent(asset.name)}`, name: asset.name, mimeType: asset.mimeType || "text/plain", text: body } });
 			}
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: [...current.items, ...added], notice: current.notice }));
 		} catch (cause) {
 			const notice = userFacingError(cause);
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
@@ -914,23 +927,14 @@ function Composer({
 	// Any file, kept as a local copy and uploaded with the message (see `fileUploads`).
 	const addUploadFile = async (maxBytes: number) => {
 		const key = attachmentKey;
+		const currentScope = attachmentScope(key);
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
-			// Inside the try: a picker that fails says so rather than rejecting unseen.
-			const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true, type: "*/*" });
-			if (result.canceled) return;
-			const existing = readComposerAttachments(key).items.length;
-			const added: Attachment[] = [];
-			for (const asset of result.assets) {
-				if (existing + added.length >= MAX_ATTACHMENTS) throw new Error(`You can attach up to ${MAX_ATTACHMENTS} items.`);
-				const bytes = asset.size ?? 0;
-				if (bytes > maxBytes) throw new Error(`${asset.name} is larger than ${Math.round(maxBytes / (1 << 20))} MB, the most this session takes.`);
-				added.push({ id: `${asset.uri}-${Date.now()}`, kind: "resource", name: asset.name, bytes, resource: { uri: asset.uri, name: asset.name, mimeType: asset.mimeType || "application/octet-stream" } });
-			}
-			updateComposerAttachments(key, (current) => ({ items: [...current.items, ...added], notice: current.notice }));
+			await attachUploadFiles(key, maxBytes);
 		} catch (cause) {
 			const notice = userFacingError(cause);
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
@@ -1099,7 +1103,7 @@ function Composer({
 	// even on a model with no levels.
 	const effortToggles = effortGaugeToggles(effortFast, effortUltracode);
 	// Fast mode is the effort slider's bolt wherever offered, so the wheels leave it out.
-	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, fastOnEffort: Boolean(effortFast) });
+	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, expanded, fastOnEffort: Boolean(effortFast) });
 	const modelSlider = modelWheel.slider;
 	useEffect(() => {
 		if (!chatFocused) modelSlider.setOpen(false);
@@ -1168,17 +1172,15 @@ function Composer({
 	const machineNote = requestShown && machineState ? (
 		<View style={styles.machineNote} testID="composer-machine-note">
 			<FreshnessDot tone={machineState.kind === "unreachable" ? "danger" : machineState.kind === "reconnecting" ? "warning" : "muted"} />
-			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteText}>{machineState.text}</Text>
+			<Text numberOfLines={2} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteText}>{machineState.text}</Text>
 			{machineState.kind === "unreachable" && onRetryMachine ? (
-				<Pressable accessibilityRole="button" accessibilityLabel="Retry connection" hitSlop={12} onPress={() => { haptics.tap(); onRetryMachine(); }}>
-					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteRetry}>Retry</Text>
-				</Pressable>
+				<ConnectionRetry busy={retryingMachine} label="Retry connection" onRetry={onRetryMachine} />
 			) : null}
 		</View>
 	) : null;
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : switchingAccount ? `Switching to ${switchingAccount.slice(0, SWITCHING_NAME_MAX)}…` : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
-	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || completedRetry || (draftKey && !draftLoaded));
+	const sendBlocked = Boolean(preparing || disabled || stopped || machineDown || pending || submitting || completedRetry || (draftKey && !draftLoaded));
 	const nothingToSend = (!hasDraft || onlyReplies) && attachments.length === 0;
 	const send = (intent: ComposerDeliveryIntent, from?: "keyboard") => {
 		if (!canSubmit || nothingToSend || machineDown) return;
@@ -1234,7 +1236,7 @@ function Composer({
 	// keeps its stop, so what was said still lands in the draft.
 	const retryFace = machineState?.kind === "unreachable" && onRetryMachine && primary !== "stopDictation" && primary !== "transcribing";
 	const roundButton = retryFace
-		? <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" accessibilityHint={machineState.text} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onRetryMachine(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed]}><View style={[styles.roundDisc, styles.roundRetry]}><AppSymbol name="refresh" size={iconSize.sm} weight="bold" color={t.red} /></View></Pressable>
+		? <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" disabled={retryingMachine} accessibilityState={{ busy: retryingMachine, disabled: retryingMachine }} accessibilityHint={machineState.text} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onRetryMachine(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed]}><View style={[styles.roundDisc, styles.roundRetry]}>{retryingMachine ? <Spinner size={iconSize.md} color={t.accent} /> : <AppSymbol name="refresh" size={iconSize.md} weight="bold" color={t.accent} />}</View></Pressable>
 		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
@@ -1384,7 +1386,7 @@ function Composer({
 		// the keyboard has finished moving. It floats over the conversation with no
 		// fill of its own: the chips and the composer carry their own glass.
 		<Animated.View style={[styles.dock, styles.floatingDock, { paddingBottom: restingInset }, dockRise]}>
-			<DockFade />
+			<View pointerEvents="none" style={styles.dockFade} />
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
@@ -1640,40 +1642,6 @@ function Composer({
 }
 
 /**
- * The conversation fading out behind the dock, as a system bar's scroll edge
- * does: clear above it, nearly the page's colour by the time it reaches the
- * composer, so text running under the chips and the pill never competes with
- * them. Never fully solid: the conversation stays faintly visible below the
- * pill, behind the system navigation, so the composer floats over the page
- * rather than sitting on a strip of its own.
- *
- * The gradient is a strip of fixed height at the dock's top, and the page's
- * colour below it is a plain view that follows the dock's layout. A gradient
- * sized to the whole dock stayed at its old size while the pill sprang open,
- * and left the conversation showing under the opened pill.
- */
-function DockFade() {
-	const color = useTheme().bgBase;
-	return <View pointerEvents="none" style={dockFadeStyle}>
-		<View style={{ height: DOCK_FADE_HEIGHT }}>
-			<Svg width="100%" height="100%" preserveAspectRatio="none">
-				<Defs>
-					<LinearGradient id="dockFade" x1="0" y1="0" x2="0" y2="1">
-						<Stop offset="0" stopColor={color} stopOpacity={0} />
-						<Stop offset="0.5" stopColor={color} stopOpacity={0.7} />
-						<Stop offset="1" stopColor={color} stopOpacity={DOCK_FADE_FLOOR} />
-					</LinearGradient>
-				</Defs>
-				<Rect x="0" y="0" width="100%" height="100%" fill="url(#dockFade)" />
-			</Svg>
-		</View>
-		<View style={{ flex: 1, backgroundColor: color, opacity: DOCK_FADE_FLOOR }} />
-	</View>;
-}
-
-const dockFadeStyle = { position: "absolute", top: -DOCK_FADE_RISE, left: 0, right: 0, bottom: 0 } as const;
-
-/**
  * One of the collapsed composer's chips: a compact glass capsule (an elevated
  * one on Android and before iOS 26) that opens what it names.
  */
@@ -1712,6 +1680,10 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// No fill: the conversation scrolls on behind the dock, under the chips' and
 	// the composer's own glass.
 	floatingDock: { backgroundColor: "transparent" },
+	dockFade: {
+		position: "absolute", top: -DOCK_FADE_RISE, left: 0, right: 0, bottom: 0,
+		backgroundImage: `linear-gradient(to bottom, ${withAlpha(t.bgBase, 0)}, ${withAlpha(t.bgBase, 0.7)} ${DOCK_FADE_HEIGHT / 2}px, ${withAlpha(t.bgBase, DOCK_FADE_FLOOR)} ${DOCK_FADE_HEIGHT}px)`,
+	},
 	// Attach at one bottom corner, the round button at the other, a touch target
 	// tall: the field's row when the pill is closed, the controls row when open.
 	corner: { position: "absolute", bottom: space.xs, height: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },
@@ -1754,15 +1726,12 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	roundDisc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
 	roundAccent: { backgroundColor: t.accent },
 	roundStop: Platform.OS === "android" ? { backgroundColor: stopDiscFill(t) } : { backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
-	// Retry while the machine can't be reached: the danger tint, so the one
-	// thing that can be done reads at once.
-	roundRetry: { backgroundColor: t.tintRed },
+	roundRetry: { backgroundColor: t.accentTint },
 	dictating: { backgroundColor: t.red },
 	// The way back to a request the user pushed aside to type instead.
 	restore: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xxs, paddingLeft: space.lg, paddingRight: space.xxs, borderRadius: radius.pill, borderCurve: "continuous", backgroundColor: t.tintAmber },
 	machineNote: { flexDirection: "row", alignItems: "center", gap: space.xs + 2, paddingHorizontal: space.lg },
 	machineNoteText: { ...type.footnote, flexShrink: 1, color: t.textSecondary },
-	machineNoteRetry: { ...type.footnote, fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.red },
 	restoreText: { fontFamily: "DMSans_600SemiBold", flex: 1, minWidth: 0, color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	// The context meter's chip: the bar carries the reading, the label names it.
 	contextTrack: { width: 34, height: 4, borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgSubtle },

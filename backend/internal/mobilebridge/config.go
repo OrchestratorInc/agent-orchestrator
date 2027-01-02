@@ -64,6 +64,7 @@ type State struct {
 	ServeCleanupPending bool `json:"serveCleanupPending,omitempty"`
 	ServePort           int  `json:"servePort,omitempty"`
 	UseTailscale        bool `json:"useTailscale,omitempty"`
+	TailscaleOnly       bool `json:"tailscaleOnly,omitempty"`
 	// KeepAwake is an independent wake choice. Changing the mobile listener's
 	// Enabled state does not acquire or release wake ownership.
 	KeepAwake    bool `json:"keepAwake"`
@@ -72,6 +73,17 @@ type State struct {
 	// controlling the desktop-owned browser from a paired phone. Existing
 	// installations deserialize the omitted field as false.
 	BrowserRemoteAccess bool `json:"browserRemoteAccess"`
+}
+
+// BindsLoopback reports whether the listener stays off the local network.
+func (s State) BindsLoopback() bool { return s.LoopbackOnly || s.TailscaleOnly }
+
+// WithOnlyTailscale removes every way in but Tailscale, account link included.
+func (s State) WithOnlyTailscale() State {
+	s.UseTailscale, s.TailscaleOnly, s.SecurePairing, s.NoPublicTunnel = true, true, true, true
+	s.LoopbackOnly, s.ServeCleanupPending = false, false
+	s.AccountTokenHash, s.AccountToken, s.AccountTokenOwner = "", "", ""
+	return s
 }
 
 // Path returns the Connect Mobile config file location under the data dir

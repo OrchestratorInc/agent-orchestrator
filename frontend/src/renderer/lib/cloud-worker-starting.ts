@@ -215,20 +215,6 @@ export function cloudWorkerStartingRetryDelay(orgId: string, sessionId: string, 
 	return cloudWorkerStartingRemaining(orgId, sessionId) || cloudWorkerStartingDelay(failureCount + 1, error);
 }
 
-/**
- * A workspace read's retry options: a starting answer it waits out is asked
- * again when the session's window ends; any other error follows `retry`, with
- * the usual doubling delay.
- */
-export function cloudWorkerReadRetry(orgId: string, sessionId: string, retry: (failureCount: number, error: Error) => boolean) {
-	return {
-		retry: (failureCount: number, error: Error) => cloudWorkerStartingWaits(error) || retry(failureCount, error),
-		retryDelay: (failureCount: number, error: Error) => cloudWorkerStartingWaits(error)
-			? cloudWorkerStartingRetryDelay(orgId, sessionId, failureCount, error)
-			: Math.min(1_000 * 2 ** failureCount, 30_000),
-	};
-}
-
 /** How old a worker connect may be and still mean a workspace is being prepared now. */
 const FRESH_CONNECT_MS = 2 * 60_000;
 

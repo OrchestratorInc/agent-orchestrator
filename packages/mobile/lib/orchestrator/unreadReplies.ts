@@ -1,6 +1,6 @@
 // How many of an orchestrator's replies nobody has read, as desktop's sidebar
-// counts them: past the read mark its machine keeps for every client, or, for a
-// Cloud one, past what this phone showed, as Cloud keeps no mark.
+// counts them: past the read mark its machine or Cloud keeps for every client. For
+// a Cloud one, what this phone showed counts too, until Cloud answers with it.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 import { isCloudHost } from "../cloud/mapping";
@@ -58,7 +58,8 @@ export function unreadReplies(row: HostedProjectRow, latest: LatestMessage | nul
 	if (!link?.id) return NONE;
 	const cloud = isCloudHost(row.project.hostId);
 	if (cloud ? !cloudMarks : link.unread !== true) return NONE;
-	const readUntil = cloud ? cloudMarks!.readAt[link.id] ?? cloudMarks!.baseline : readUntilOf(link.readAt);
+	const shared = readUntilOf(link.readAt);
+	const readUntil = cloud ? Math.max(shared, cloudMarks!.readAt[link.id] ?? cloudMarks!.baseline) : shared;
 	const replies = latest?.replies ?? [];
 	const count = replies.filter((at) => at > readUntil).length;
 	if (count) return { count, more: Boolean(latest?.truncated) && count === replies.length };

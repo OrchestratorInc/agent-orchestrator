@@ -5,35 +5,15 @@ const select = vi.hoisted(() => vi.fn());
 
 vi.mock("./ThemeProvider", () => ({
 	useTheme: () => new Proxy({}, { get: (_, key) => `#${String(key)}` }),
-	useThemeState: () => ({ scheme: "dark" }),
 }));
 vi.mock("./haptics", () => ({ haptics: { select, press: vi.fn() } }));
-vi.mock("./toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
-vi.mock("@expo/ui/jetpack-compose", async () => {
-	const React = await import("react");
-	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return {
-		Host: host("ComposeHost"),
-		LazyRow: host("LazyRow"),
-		Surface: host("Surface"),
-		Row: host("ComposeRow"),
-		Shape: { RoundedCorner: () => null },
-		Box: host("ComposeBox"),
-		Icon: host("Icon"),
-		Text: host("ComposeText"),
-	};
-});
-vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({
-	testID: (tag: string) => ({ testID: tag }),
-	semantics: (config: object) => ({ semantics: config }),
-	size: (width: number, height: number) => ({ size: [width, height] }),
-	clip: (shape: unknown) => ({ clip: shape }),
-	background: (color: string) => ({ background: color }),
-	Shapes: { Circle: "circle", RoundedCorner: (radius: number) => `rounded:${radius}` },
-	padding: (...sides: number[]) => ({ padding: sides }),
-	height: (value: number) => ({ height: value }),
-	combinedClickable: (handlers: object) => ({ press: handlers }),
-	selectable: (selected: boolean) => ({ selected }),
+vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("react-native", () => ({
+	Pressable: "Pressable",
+	ScrollView: "ScrollView",
+	StyleSheet: { create: (styles: object) => styles },
+	Text: "Text",
+	View: "View",
 }));
 
 import { WorkerEnvironmentFilter } from "./worker-environment-filter.android";
@@ -66,21 +46,11 @@ async function render(selectedEnvironmentId: string, onSelectEnvironment = vi.fn
 	return onSelectEnvironment;
 }
 function chips(): ReactTestInstance[] {
-	return renderer!.root.findAllByType("Surface" as never);
+	return renderer!.root.findAllByType("Pressable" as never);
 }
-type Press = { onClick: () => void; onLongClick: () => void };
-function press(chip: ReactTestInstance): Press {
-	return chip.props.modifiers.find((modifier: { press?: Press }) => modifier.press).press;
-}
-function spoken(chip: ReactTestInstance): string | undefined {
-	return chip.props.modifiers.find((modifier: { semantics?: object }) => modifier.semantics)?.semantics.contentDescription;
-}
-function checks(chip: ReactTestInstance) {
-	return chip.findAllByType("Icon" as never);
-}
-const chosen = () => chips().map((chip) => chip.props.modifiers.find((modifier: { selected?: boolean }) => "selected" in modifier).selected);
+const chosen = () => chips().map((chip) => chip.props.accessibilityState.checked);
 function label(chip: ReactTestInstance): string {
-	return chip.findByType("ComposeText" as never).props.children;
+	return chip.findByType("Text" as never).props.children;
 }
 
 describe("WorkerEnvironmentFilter on Android", () => {
@@ -92,12 +62,12 @@ describe("WorkerEnvironmentFilter on Android", () => {
 
 	it("selects a machine, and goes back to every environment from the chosen one", async () => {
 		const onSelect = await render("mac");
-		act(() => press(chips()[2]).onClick());
+		act(() => chips()[2].props.onPress());
 		expect(onSelect).toHaveBeenLastCalledWith("dev");
-		act(() => press(chips()[1]).onClick());
+		act(() => chips()[1].props.onPress());
 		expect(onSelect).toHaveBeenLastCalledWith("mac");
 		act(() => renderer!.update(<WorkerEnvironmentFilter environments={environments} selectedEnvironmentId="mac" onSelectEnvironment={onSelect} onEditMachines={vi.fn()} />));
-		act(() => press(chips()[1]).onClick());
+		act(() => chips()[1].props.onPress());
 		expect(onSelect).toHaveBeenLastCalledWith("all");
 		expect(select).toHaveBeenCalledTimes(3);
 	});
@@ -107,7 +77,7 @@ describe("WorkerEnvironmentFilter on Android", () => {
 	it("checks the tapped machine at once, and follows the board once it has moved", async () => {
 		const onSelect = vi.fn();
 		await render("all", onSelect);
-		act(() => press(chips()[2]).onClick());
+		act(() => chips()[2].props.onPress());
 		expect(onSelect).toHaveBeenCalledWith("dev");
 		expect(chosen()).toEqual([false, false, true]);
 		// The board settles somewhere else (that machine went away meanwhile).
@@ -120,7 +90,7 @@ describe("WorkerEnvironmentFilter on Android", () => {
 	it("forgets a tap once the board has moved, even when it moves back", async () => {
 		const onSelect = vi.fn();
 		await render("all", onSelect);
-		act(() => press(chips()[2]).onClick());
+		act(() => chips()[2].props.onPress());
 		const board = (selected: string) => <WorkerEnvironmentFilter environments={environments} selectedEnvironmentId={selected} onSelectEnvironment={onSelect} onEditMachines={vi.fn()} />;
 		act(() => renderer!.update(board("dev")));
 		// Dev went away, and the board fell back to every machine.
@@ -130,7 +100,7 @@ describe("WorkerEnvironmentFilter on Android", () => {
 
 	it("does nothing when every environment is chosen again", async () => {
 		const onSelect = await render("all");
-		act(() => press(chips()[0]).onClick());
+		act(() => chips()[0].props.onPress());
 		expect(onSelect).not.toHaveBeenCalled();
 		expect(select).not.toHaveBeenCalled();
 	});
@@ -147,12 +117,11 @@ it("puts a red or amber dot after the name of a machine that may not be current"
 			onEditMachines={vi.fn()}
 		/>);
 	});
-	const dot = (index: number) => chips()[index].findAllByType("ComposeBox" as never)[0]?.props.modifiers;
-	expect(dot(1)).toEqual([{ size: [7, 7] }, { clip: "circle" }, { background: "#red" }, { testID: "worker-environment-freshness-mac" }]);
-	expect(dot(2)).toContainEqual({ background: "#amber" });
-	expect(chips()[3].findAllByType("ComposeBox" as never)).toHaveLength(0);
-	// TalkBack hears the state with the name; a live chip keeps its label alone.
-	expect(chips().map(spoken)).toEqual([undefined, "Mac, can't reach", "PC, updates delayed", undefined]);
-	// The chosen chip keeps its check alongside the dot.
-	expect(checks(chips()[1])).toHaveLength(1);
+	const dot = (index: number) => chips()[index].findAllByType("View" as never)[0];
+	expect(dot(1).props.testID).toBe("worker-environment-freshness-mac");
+	expect(dot(1).props.style).toContainEqual({ backgroundColor: "#red" });
+	expect(dot(2).props.style).toContainEqual({ backgroundColor: "#amber" });
+	expect(dot(3)).toBeUndefined();
+	expect(chips().map((chip) => chip.props.accessibilityLabel)).toEqual(["All machines", "Mac, can't reach", "PC, updates delayed", "VM"]);
+	expect(chips()[1].findByType("AppSymbol" as never).props.name).toBe("checkmark");
 });

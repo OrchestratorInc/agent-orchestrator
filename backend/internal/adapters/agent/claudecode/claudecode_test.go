@@ -1289,6 +1289,19 @@ func TestInspectTerminalSurfaceSeparatesClaudeWorkFromComposer(t *testing.T) {
 			wantEditor: ports.TerminalComposerEmpty,
 		},
 		{
+			name:       "a draft longer than the lookback",
+			output:     rule + "\n❯ one\n" + strings.Repeat("  more\n", 12) + rule + "\n⏵⏵ bypass permissions on",
+			wantWork:   ports.TerminalSurfaceWorkIdle,
+			wantEditor: ports.TerminalComposerDraft,
+		},
+		{
+			name: "folder trust question",
+			output: rule + "\n Trust this repository?\n\n /repos/app\n\n Files here can run code without asking.\n\n \x1b[34m❯ No, exit\x1b[39m\n   Yes, I trust this repository\n\n" +
+				" enter to confirm · esc to cancel\n",
+			wantWork:   ports.TerminalSurfaceWorkWaitingInput,
+			wantEditor: ports.TerminalComposerUnknown,
+		},
+		{
 			name:       "permission dialog",
 			output:     "Do you want to proceed?\n❯ 1. Yes\n  2. No\nPress enter to confirm",
 			wantWork:   ports.TerminalSurfaceWorkBlocked,
@@ -1439,12 +1452,43 @@ func TestInspectTerminalSurfaceClaude273DoesNotReadChromeAsDraft(t *testing.T) {
 			wantWork:   ports.TerminalSurfaceWorkIdle,
 			wantEditor: ports.TerminalComposerDraft,
 		},
+		{
+			name: "a draft below an earlier grey hint is still a draft",
+			output: "❯ \x1b[38;2;95;95;95mTry \"fix lint errors\"\x1b[39m\n" + strings.Repeat("─", 48) + "\n❯ keep this draft\n" + strings.Repeat("─", 48) + "\n" +
+				"  ⏵⏵ auto mode on (shift+tab to cycle)",
+			wantWork:   ports.TerminalSurfaceWorkIdle,
+			wantEditor: ports.TerminalComposerDraft,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := plugin.InspectTerminalSurface(tt.output)
 			if got.Work != tt.wantWork || got.Composer != tt.wantEditor {
 				t.Fatalf("InspectTerminalSurface() = %+v, want work=%v composer=%v", got, tt.wantWork, tt.wantEditor)
+			}
+		})
+	}
+}
+
+// The unsent text moves to the chat, so it must come back as typed, or not at all when the screen hides part of it.
+func TestInspectTerminalSurfaceReadsTheDraft(t *testing.T) {
+	rule := strings.Repeat("─", 24)
+	for name, tc := range map[string]struct{ composer, want string }{
+		"one row":           {"❯ keep this", "keep this"},
+		"wrapped rows":      {"❯ please keep all of\n  these words", "please keep all of these words"},
+		"wrapped early":     {"❯ keep every single\n  one", "keep every single one"},
+		"a full row":        {"❯ keep every one of ab\n  cd", "keep every one of ab cd"},
+		"a word cut in two": {"❯ abcdefghijklmnopqrst\n  uvwxyz", "abcdefghijklmnopqrstuvwxyz"},
+		"new lines":         {"❯ one\n  two\n\n    three", "one\ntwo\n\n  three"},
+		"a collapsed paste": {"❯ see [Pasted text #1 +20 lines]", ""},
+		"only a suggestion": {"❯ \x1b[2mTry this\x1b[22m", ""},
+		"a grey suggestion": {"❯\u00a0\x1b[38;2;95;95;95mDeploy the docs\x1b[m", ""},
+		"a colored command": {"❯\u00a0run \x1b[38;2;76;76;238m/model\x1b[m \x1b[38;2;95;95;95m[name]\x1b[39m now", "run /model  now"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := (&Plugin{}).InspectTerminalSurface("earlier\n" + rule + "\n" + tc.composer + "\n" + rule + "\n⏵⏵ auto mode on")
+			if got.Draft != tc.want {
+				t.Fatalf("draft = %q, want %q", got.Draft, tc.want)
 			}
 		})
 	}

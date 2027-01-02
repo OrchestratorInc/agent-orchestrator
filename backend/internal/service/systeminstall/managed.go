@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -579,9 +578,10 @@ func (s *Service) currentTime() time.Time {
 }
 
 // RemoveUnusedManagedReleases deletes every release directory that is neither
-// current (per managed.json or the current link) nor run by a live session. What a session runs is recorded per
-// launch in the database, so a daemon restart, or a Chat that reconnected to
-// its old process, never lets a release in use be deleted. A directory a
+// current (per managed.json or the current link) nor run by a live session or
+// process. What a session runs is recorded per launch in the database, so a
+// daemon restart, or a Chat that reconnected to its old process, never lets a
+// release in use be deleted. A process that may run any release keeps them all. A directory a
 // process still holds (Windows refuses the delete) is left for the next call.
 // Without the release store nothing is deleted.
 func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
@@ -619,13 +619,26 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 		s.pruneManagedReleasesPeriodically(ctx)
 		return
 	}
-	var processes managedProcessSnapshot
+	usage := make(map[Target]managedReleaseUsage, len(targets))
 	if anyExtraRelease {
-		var snapErr error
-		processes, snapErr = s.snapshotManagedProcesses(ctx)
+		for _, target := range targets {
+			usage[target] = s.managedReleaseUsage(target)
+		}
+		processes, snapErr := s.snapshotManagedProcesses(ctx)
 		if snapErr != nil {
 			// Unknown process state is never proof that an old release is unused.
+			for target, use := range usage {
+				if len(use.releases) > 1 && ctx.Err() == nil {
+					s.noteManagedCleanup(ctx, target, "kept old releases: running processes could not be listed")
+				}
+			}
 			return
+		}
+		for target, use := range usage {
+			if use.current != "" {
+				use.running, use.known = s.managedReleasesRunning(ctx, processes, target, use.record, use.switched, use.releases)
+				usage[target] = use
+			}
 		}
 	}
 	s.pruneManagedReleasesPeriodically(ctx)
@@ -644,10 +657,18 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 			gate.Unlock()
 			continue
 		}
-		// Reviewers launch outside sessions, so no release row says which
-		// copy they run; keep every release until none is live.
+		marker := filepath.Join(s.managedTargetDir(target), unsettledMarker)
+		_, markerErr := os.Stat(marker)
+		// Reviewers have no release row; only a native agent's process shows its copy.
 		sessions, reviewers, err := s.harnessInUse(ctx, target)
-		if err != nil || len(reviewers) > 0 {
+		if err != nil {
+			gate.Unlock()
+			continue
+		}
+		if len(reviewers) > 0 && (!reviewerProcessNamesRelease[target] || !os.IsNotExist(markerErr)) {
+			if len(usage[target].releases) > 1 {
+				s.noteManagedCleanup(ctx, target, "kept old releases: a running reviewer may use any of them")
+			}
 			gate.Unlock()
 			continue
 		}
@@ -662,8 +683,7 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 		// After a switch that was neither recorded nor undone, keep recovery
 		// intent and every release until current is durably recorded and no
 		// session with an uncertain release remains.
-		marker := filepath.Join(s.managedTargetDir(target), unsettledMarker)
-		if _, err := os.Stat(marker); err == nil {
+		if markerErr == nil {
 			if len(sessions) > 0 {
 				gate.Unlock()
 				continue
@@ -676,11 +696,18 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 				gate.Unlock()
 				continue
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !os.IsNotExist(markerErr) {
 			gate.Unlock()
 			continue
 		}
-		if !anyExtraRelease {
+		use := usage[target]
+		// A switch since the process list was read makes that list stale.
+		if len(use.releases) < 2 || use.current != filepath.Base(current) {
+			gate.Unlock()
+			continue
+		}
+		if !use.known {
+			s.noteManagedCleanup(ctx, target, "kept old releases: a running process could not be matched to one")
 			gate.Unlock()
 			continue
 		}
@@ -693,19 +720,88 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 		for _, release := range inUse {
 			keep[release] = true
 		}
-		versionsDir := filepath.Join(s.managedTargetDir(target), "versions")
-		releases, _ := os.ReadDir(versionsDir)
-		names := make([]string, 0, len(releases))
-		for _, release := range releases {
-			if !keep[release.Name()] && !s.managedReleaseHasProcess(processes, target, record, release.Name()) {
-				names = append(names, release.Name())
+		var removed, failed []string
+		for _, name := range use.releases {
+			if keep[name] || use.running[name] {
+				continue
+			}
+			if err := removeManagedRelease(filepath.Join(s.managedTargetDir(target), "versions"), name); err != nil {
+				failed = append(failed, err.Error())
+			} else {
+				removed = append(removed, name)
 			}
 		}
-		sort.Strings(names)
-		for _, name := range names {
-			_ = os.RemoveAll(filepath.Join(versionsDir, name))
+		if len(removed) > 0 {
+			slog.InfoContext(ctx, "removed unused managed releases", "target", target, "releases", removed)
 		}
+		note := ""
+		if len(failed) > 0 {
+			note = "could not remove old releases: " + strings.Join(failed, "; ")
+		}
+		s.noteManagedCleanup(ctx, target, note)
 		gate.Unlock()
+	}
+}
+
+// reviewerProcessNamesRelease lists harnesses that run a native program; a script agent can hide its files.
+var reviewerProcessNamesRelease = map[Target]bool{TargetClaudeCode: true, TargetCodex: true}
+
+// managedReleaseUsage is read before the harness gate is taken: launches are refused while it is held.
+type managedReleaseUsage struct {
+	record   managedRecord
+	current  string
+	switched time.Time
+	releases []string
+	running  map[string]bool
+	known    bool
+}
+
+func (s *Service) managedReleaseUsage(target Target) managedReleaseUsage {
+	record, ok := s.readManagedRecord(target)
+	targetDir := s.managedTargetDir(target)
+	entries, err := os.ReadDir(filepath.Join(targetDir, "versions"))
+	// Target before time: a switch in between leaves the old target, which the check under the gate rejects.
+	current := s.currentManagedRelease(targetDir)
+	link, linkErr := os.Lstat(filepath.Join(targetDir, "current"))
+	if !ok || err != nil || linkErr != nil || len(entries) < 2 {
+		return managedReleaseUsage{}
+	}
+	use := managedReleaseUsage{record: record, current: current, switched: link.ModTime()}
+	for _, entry := range entries {
+		use.releases = append(use.releases, entry.Name())
+	}
+	return use
+}
+
+const removingReleasePrefix = ".removing-"
+
+// removeManagedRelease renames first, so an interrupted delete never leaves part of a release under its name.
+func removeManagedRelease(versionsDir, name string) error {
+	doomed := filepath.Join(versionsDir, name)
+	if !strings.HasPrefix(name, removingReleasePrefix) {
+		doomed = filepath.Join(versionsDir, removingReleasePrefix+name)
+		if err := os.RemoveAll(doomed); err != nil {
+			return err
+		}
+		if err := os.Rename(filepath.Join(versionsDir, name), doomed); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(doomed)
+}
+
+func (s *Service) noteManagedCleanup(ctx context.Context, target Target, note string) {
+	s.mu.Lock()
+	changed := s.managedCleanupNotes[target] != note
+	if changed {
+		if s.managedCleanupNotes == nil {
+			s.managedCleanupNotes = map[Target]string{}
+		}
+		s.managedCleanupNotes[target] = note
+	}
+	s.mu.Unlock()
+	if changed && note != "" {
+		slog.InfoContext(ctx, note, "target", target)
 	}
 }
 

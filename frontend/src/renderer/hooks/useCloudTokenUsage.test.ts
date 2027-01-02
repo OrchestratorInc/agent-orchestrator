@@ -29,15 +29,16 @@ describe("cloudReportHours", () => {
 	const hour: CloudCpTokenUsageHour = {
 		hour: "2026-12-03T10:00:00Z", orgId: "o-1", sessionId: "s-1", sessionTitle: "Fix the build", harness: "", projectId: "p-1",
 		projectName: "web", accountId: "a-1", agent: "claude-code", upstream: "anthropic", model: "claude-opus-5-5", requests: 3,
-		requestsWithoutUsage: 1, inputTokens: 10, outputTokens: 100, cacheCreationInputTokens: 1000, cacheReadInputTokens: 2000,
-		reasoningTokens: 0, totalTokens: 3110,
+		requestsWithoutUsage: 1, inputTokens: 10, outputTokens: 100, cacheCreationInputTokens: 1000, cacheCreation1hInputTokens: 800,
+		cacheReadInputTokens: 2000, reasoningTokens: 0, totalTokens: 3110, serviceTier: "fast", requestInputAboveTokens: 100_000,
 	};
 
 	it("hands the daemon each hour's session, model and counts, the account's agent when the session is gone", () => {
 		expect(cloudReportHours([hour])).toEqual([{
 			hour: "2026-12-03T10:00:00Z", sessionId: "s-1", sessionTitle: "Fix the build", harness: "claude-code", projectId: "p-1",
 			upstream: "anthropic", model: "claude-opus-5-5", requests: 3, inputTokens: 10, cacheCreationInputTokens: 1000,
-			cacheReadInputTokens: 2000, outputTokens: 100,
+			cacheCreation1hInputTokens: 800, cacheReadInputTokens: 2000, outputTokens: 100, serviceTier: "fast",
+			requestInputAboveTokens: 100_000,
 		}]);
 		expect(cloudReportHours([{ ...hour, harness: "codex" }])[0]?.harness).toBe("codex");
 	});

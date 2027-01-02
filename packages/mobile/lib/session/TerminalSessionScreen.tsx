@@ -23,6 +23,7 @@ import {
 	TERMINAL_UNAVAILABLE_NOTICE,
 	type SendTarget,
 } from "./sendRoute";
+import { beginRestore, endRestore, useRestoreInFlight } from "../archive/restoreGate";
 import { useAppSelector, useAppSnapshot } from "../store";
 import { useMarkChatRead } from "../chat/useMarkChatRead";
 import { useOnScreen } from "../chat/useChatViewLease";
@@ -178,6 +179,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 
 	const getAppState = useAppSnapshot();
 	const activeConfig = useAppSelector((state) => state.config);
+	const offline = useAppSelector((state) => state.connection !== "open");
+	const restoreInFlight = useRestoreInFlight();
 	const sameItem = useCallback(<T,>(a: T | undefined, b: T | undefined): boolean => {
 		if (a === b) return true;
 		if (!a || !b) return false;
@@ -752,6 +755,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	// Restore a terminated session: the daemon re-attaches its worktree agent and
 	// its PTY comes back, so we re-open the terminal once restore succeeds.
 	const onRestore = useCallback(async () => {
+		const gateKey = `terminal\n${id}`;
+		if (offline || !beginRestore(gateKey)) return;
 		setRestoring(true);
 		try {
 			await getAppState().restore(id);
@@ -764,9 +769,10 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		} catch (e) {
 			showNotice(`Couldn't restore the session. ${userFacingError(e)}`);
 		} finally {
+			endRestore(gateKey);
 			setRestoring(false);
 		}
-	}, [getAppState, id, openTerminal, clearNotice, showNotice, restartPaintWait]);
+	}, [getAppState, id, offline, openTerminal, clearNotice, showNotice, restartPaintWait]);
 
 	const xtermOptions = useMemo(
 		() => ({
@@ -1037,9 +1043,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 						<EmptyState
 							icon={TERMINATED_GLYPH}
 							title={shellOnly ? "Shell closed" : "Session terminated"}
-							message={shellOnly ? "This worktree shell is no longer running." : "This session has no live terminal. Restore it to bring the agent back."}
+							message={shellOnly ? "This worktree shell is no longer running." : offline ? "Restore is unavailable while this machine is offline." : "This session has no live terminal. Restore it to bring the agent back."}
 							action={shellOnly ? undefined : (
-								<Button title="Restore session" icon="refresh" loading={restoring} onPress={() => void onRestore()} />
+								<Button title="Restore session" icon="refresh" loading={restoring} disabled={offline || (restoreInFlight && !restoring)} onPress={() => void onRestore()} />
 							)}
 						/>
 					</View>

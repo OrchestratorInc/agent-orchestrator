@@ -12,6 +12,8 @@ const fixtures = vi.hoisted(() => ({
 	pair: vi.fn(async (): Promise<import("./deviceToken").PairDeviceResult> => ({ kind: "unsupported" })),
 	accountId: "user-a",
 	saveConfig: vi.fn(async () => {}),
+	alert: vi.fn(),
+	findHost: vi.fn(async (): Promise<import("./hosts").Host | null> => null),
 	saveHost: vi.fn(async () => {}),
 	setActiveHost: vi.fn(async () => {}),
 	saveHeldHost: vi.fn(async (): Promise<string | null> => "host-1"),
@@ -23,6 +25,7 @@ const fixtures = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+	Alert: { alert: fixtures.alert },
 	AccessibilityInfo: { announceForAccessibilityWithOptions: fixtures.announce },
 	Linking: { openSettings: fixtures.openSettings },
 	Platform: fixtures.platform,
@@ -61,7 +64,7 @@ vi.mock("./config", () => ({
 	DEFAULT_CONFIG: { host: "", httpPort: "3011", muxPort: "14801", secure: false, password: "" },
 	saveConfig: fixtures.saveConfig,
 }));
-vi.mock("./hosts", () => ({ saveHost: fixtures.saveHost, setActiveHost: fixtures.setActiveHost, saveHeldHost: fixtures.saveHeldHost, renameHeldHost: fixtures.renameHeldHost }));
+vi.mock("./hosts", () => ({ findHost: fixtures.findHost, saveHost: fixtures.saveHost, setActiveHost: fixtures.setActiveHost, saveHeldHost: fixtures.saveHeldHost, renameHeldHost: fixtures.renameHeldHost }));
 vi.mock("./account", () => ({ loadAccount: async () => ({ id: fixtures.accountId, email: "person@example.com" }) }));
 vi.mock("./connectRuntime", () => ({ probeEndpoint: fixtures.probeEndpoint, probeIdentity: fixtures.probeIdentity }));
 vi.mock("./deviceTokenRuntime", () => ({ pairThisDevice: fixtures.pair }));
@@ -335,6 +338,25 @@ describe("ManualConnectSheet on iOS", () => {
 		await type("manual-connect-password", "pw");
 		await act(async () => confirm().props.onPress());
 		expect(onConnected).toHaveBeenCalledWith(expect.objectContaining({ host: "192.168.1.30", password: "pw", hostId: "host-new" }));
+	});
+
+	it("keeps a saved machine's address, and sends no password, until the user replaces it", async () => {
+		fixtures.findHost.mockResolvedValue(paired);
+		fixtures.pair.mockClear();
+		const { onConnected } = render();
+		await type("manual-connect-name", "Studio Mac");
+		await type("manual-connect-host", "elsewhere.example");
+		await type("manual-connect-password", "pw");
+		const answer = (button: string) => fixtures.alert.mockImplementationOnce((_title, _message, buttons: { text: string; onPress: () => void }[]) => buttons.find(({ text }) => text === button)!.onPress());
+
+		answer("Cancel");
+		await act(async () => confirm().props.onPress());
+		for (const mock of [fixtures.pair, fixtures.ping, fixtures.saveConfig, fixtures.saveHost, onConnected]) expect(mock).not.toHaveBeenCalled();
+
+		answer("Replace");
+		await act(async () => confirm().props.onPress());
+		expect(fixtures.saveHost).toHaveBeenCalledOnce();
+		fixtures.findHost.mockResolvedValue(null);
 	});
 
 	it("marks a new pairing's name for the account it was started under", async () => {

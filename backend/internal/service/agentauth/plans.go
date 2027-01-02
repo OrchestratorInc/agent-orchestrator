@@ -28,7 +28,7 @@ var plans = []Plan{
 	// MiniMax's TUI /login offers both China and Global accounts; the bare
 	// `mcode login` subcommand defaults to the China region.
 	terminalInputPlan("minimax-code", ActionLogin, "Log in to MiniMax Code", []string{"mcode"}, "/login\r", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start"),
-	plan("memcode", ActionSetup, "Set up memcode", []string{"memcode", "auth"}, "Choose a provider subscription, API key, or native endpoint in Memcode's interactive setup", "https://github.com/memcode-ai/memcode"),
+	plan("memcode", ActionSetup, "Set up memcode", []string{"memcode", "auth"}, "Choose a provider subscription, API key, or native endpoint in Memcode's interactive setup", "https://memcode.ai/docs/code/authentication"),
 	documentationPlan("aider", "Set up Aider", "Configure provider credentials using Aider's documented environment or configuration-file options", "https://aider.chat/docs/config/api-keys.html"),
 	copilotLoginPlan(),
 	plan("grok", ActionLogin, "Log in to Grok", []string{"grok", "login"}, "Native login; device-auth remains available inside the CLI", "https://docs.x.ai/build/overview"),
@@ -79,6 +79,8 @@ var plans = []Plan{
 func perplexityLoginPlan() Plan {
 	p := plan("perplexity", ActionLogin, "Log in to Perplexity", []string{"perplexity", "login"}, "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity")
 	p.ConnectCommand = "perplexity connect"
+	p.nativeShowsApproval = true
+	p.loginURLRules = []loginURLRule{{host: "www.perplexity.ai", pathPrefix: "/api/oauth2/authorize", requiredQuery: []string{"client_id", "state", "poll_key"}}}
 	return p
 }
 

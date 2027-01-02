@@ -40,6 +40,26 @@ export interface ChatEntranceGate {
 	 * them lands after the chat is already back on screen.
 	 */
 	returnedAt: number;
+	/** A bot's working rows on screen, the newest last: one fading out can outlive its replacement (useBotWords). */
+	readonly botRows: Set<BotRow>;
+	/** Takes each live row that is fading out off the screen, for when a bot's next row shows. */
+	readonly leavingRows: Set<() => void>;
+	/** The words a send keeps, and when they give way, in epoch ms. */
+	botHold?: { words: BotRowWords; until: number };
+}
+
+export interface BotRowWords {
+	text: string;
+	working: string;
+	resting: boolean;
+}
+
+export interface BotRow {
+	words: BotRowWords;
+	/** Words that neither wait nor are kept: "Waiting on you", setup, a compaction. */
+	immediate: boolean;
+	/** When its light sweep began, in epoch ms, so the next row carries it on. */
+	sweepAt: number;
 }
 
 /**
@@ -72,7 +92,7 @@ export function resetComposerTyping(): void {
 }
 
 export function createChatEntranceGate(): ChatEntranceGate {
-	return { floor: undefined, settled: false, played: new Set(), seen: undefined, watchingSince: Date.now(), catchUpAt: -Infinity, returnedAt: -Infinity };
+	return { floor: undefined, settled: false, played: new Set(), seen: undefined, watchingSince: Date.now(), catchUpAt: -Infinity, returnedAt: -Infinity, botRows: new Set(), leavingRows: new Set() };
 }
 
 /**

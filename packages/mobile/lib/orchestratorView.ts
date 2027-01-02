@@ -378,10 +378,14 @@ export function orchestratorProjectSections(
 	orchestrators: readonly OrchestratorLink[],
 ): OrchestratorProjectSection[] {
 	const links = new Map(orchestrators.map((orchestrator) => [orchestrator.projectId, orchestrator]));
+	if (!projects.length) return [];
+	const sessionsByProject = new Map<string, DashboardSession[]>();
+	for (const project of projects) sessionsByProject.set(project.id, []);
+	for (const session of sessions) sessionsByProject.get(session.projectId)?.push(session);
 	const rows = projects.map((project, index) => {
 		const link = links.get(project.id) ?? null;
 		const state = orchestratorState(link);
-		const workers = workersOf([...sessions], project.id, link).filter((worker) => !isArchived(worker));
+		const workers = workersOf(sessionsByProject.get(project.id) ?? [], project.id, link).filter((worker) => !isArchived(worker));
 		const zones = zoneCounts(workers);
 		const linkUrgency = orchestratorUrgency(link?.status);
 		const sessionUrgency = workerUrgency(zones);

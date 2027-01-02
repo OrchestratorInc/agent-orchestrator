@@ -1,6 +1,7 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
+import { AppState, StyleSheet, View } from "react-native";
 import { shouldPoll } from "../../lib/appStatePoll";
 import { ArchivedChatScreen } from "../../lib/chat/ArchivedChatScreen";
 import { ChatSessionScreen } from "../../lib/chat/ChatSessionScreen";
@@ -23,7 +24,7 @@ import {
 } from "../../lib/session/sessionRoute";
 import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
 import { useSessionLoading, useSessionSurface } from "../../lib/telemetry/useSessionSurface";
-import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
+import { useThemedStyles } from "../../lib/ThemeProvider";
 import type { Theme } from "../../lib/theme";
 import { Button, EmptyState } from "../../lib/ui";
 import { PUSH_SETTLE_FALLBACK_MS } from "../../lib/usePushSettled";
@@ -102,7 +103,6 @@ function SessionRouteContent({ justMade }: { justMade: boolean }) {
 	const [stored, setStored] = useState<KeyedSessionLookup | null>(null);
 	const [attempt, setAttempt] = useState(0);
 	const lookup = currentSessionLookup(stored, key);
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 
 	// Read by the lookup effect, not dependencies of it. An answer landing must not
@@ -211,7 +211,7 @@ function SessionRouteContent({ justMade }: { justMade: boolean }) {
 		case "loading":
 			return (
 				<View style={styles.center}>
-					<ActivityIndicator color={t.accent} />
+					<LoadingState label="Loading session" />
 				</View>
 			);
 		case "wrongHost":

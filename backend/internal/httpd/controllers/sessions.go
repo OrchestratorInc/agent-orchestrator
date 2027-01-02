@@ -30,6 +30,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
@@ -49,6 +50,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 const (
@@ -112,6 +114,7 @@ type SessionService interface {
 	DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) (kept []string, err error)
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
 	UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error
+	KeepSavedArtifact(ctx context.Context, id domain.SessionID, path string) error
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error)
 	Cleanup(ctx context.Context, project domain.ProjectID) (sessionsvc.CleanupOutcome, error)
 	Rename(ctx context.Context, id domain.SessionID, displayName string) error
@@ -119,6 +122,7 @@ type SessionService interface {
 	SetTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool) (domain.Session, error)
 	SetAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error)
 	SetAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error)
+	SetAutoFix(ctx context.Context, id domain.SessionID, switches domain.AutoFixSwitches) (domain.Session, error)
 	SetReviewerHarness(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig) (domain.Session, error)
 	SetAutoReview(ctx context.Context, id domain.SessionID, enabled bool) (domain.Session, error)
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
@@ -378,12 +382,14 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Patch("/sessions/{sessionId}/merge-policy", c.setMergePolicy)
 	r.Patch("/sessions/{sessionId}/auto-inject-review", c.setAutoInjectReviewPolicy)
 	r.Patch("/sessions/{sessionId}/auto-inject-ci", c.setAutoInjectCIPolicy)
+	r.Patch("/sessions/{sessionId}/auto-fix", c.setAutoFix)
 	r.Put("/sessions/{sessionId}/reviewer", c.setReviewer)
 	r.Put("/sessions/{sessionId}/auto-review", c.setAutoReview)
 	r.Post("/sessions/{sessionId}/restore", c.restore)
 	r.Post("/sessions/{sessionId}/exit-agent", c.exitAgent)
 	r.Post("/sessions/{sessionId}/resume-agent", c.resumeAgent)
 	r.Get("/sessions/{sessionId}/interface-transition", c.interfaceTransitionStatus)
+	r.Get("/sessions/{sessionId}/saved-terminal", c.savedTerminal)
 	r.Post("/sessions/{sessionId}/interface-transition", c.startInterfaceTransition)
 	r.Delete("/sessions/{sessionId}/interface-transition", c.cancelInterfaceTransition)
 	r.Put("/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement", c.acknowledgeInterfaceTransitionNotice)
@@ -1203,6 +1209,10 @@ func (c *SessionsController) inlineArtifactOrigin(w http.ResponseWriter, r *http
 		writeArtifactFileNotFound(w, r)
 		return
 	}
+	if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
+		c.serveInlineArtifactVersion(w, r, id, version)
+		return
+	}
 	rec, _, err := c.artifactRecord(r.Context(), id)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -1495,7 +1505,7 @@ func (c *SessionsController) listWorkspaceFilePaths(w http.ResponseWriter, r *ht
 	if paths.Paths == nil {
 		paths.Paths = []string{}
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListWorkspaceFilePathsResponse{SessionID: paths.SessionID, Paths: paths.Paths, Truncated: paths.Truncated})
+	writeJSONWithETag(w, r, ListWorkspaceFilePathsResponse{SessionID: paths.SessionID, Paths: paths.Paths, Truncated: paths.Truncated})
 }
 
 func (c *SessionsController) getWorkspaceManifest(w http.ResponseWriter, r *http.Request) {
@@ -2635,6 +2645,28 @@ func (c *SessionsController) setAutoInjectCIPolicy(w http.ResponseWriter, r *htt
 	})
 }
 
+func (c *SessionsController) setAutoFix(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}/auto-fix")
+		return
+	}
+	var in SetSessionAutoFixRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.AutoInjectCI == nil && in.AutoInjectReview == nil && in.AutoInjectConflicts == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "AUTO_FIX_REQUIRED", "At least one of autoInjectCI, autoInjectReview and autoInjectConflicts is required", nil)
+		return
+	}
+	sess, err := c.Svc.SetAutoFix(r.Context(), sessionID(r), domain.AutoFixSwitches{CI: in.AutoInjectCI, Review: in.AutoInjectReview, Conflicts: in.AutoInjectConflicts})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SetSessionAutoFixResponse{OK: true, SessionID: sessionID(r), Session: sessionView(r, c.HostID, sess)})
+}
+
 func (c *SessionsController) setReviewer(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/reviewer")
@@ -3488,7 +3520,7 @@ func capActivityText(v string, maxLen int) string {
 // It is separate from SessionService so services that predate V2 need not
 // implement it.
 type OrchestratorChatEnsurer interface {
-	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (sessionsvc.EnsureChatResult, error)
+	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID, in sessionsvc.EnsureChatInput) (sessionsvc.EnsureChatResult, error)
 }
 
 // ensureChatOrchestrator starts or switches a project's orchestrator to Chat.
@@ -3499,7 +3531,12 @@ func (c *SessionsController) ensureChatOrchestrator(w http.ResponseWriter, r *ht
 		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/orchestrator/ensure-chat")
 		return
 	}
-	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")))
+	var in sessionsvc.EnsureChatInput
+	if err := decodeJSON(r, &in); err != nil && !errors.Is(err, io.EOF) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")), in)
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "ORCHESTRATOR_ENSURE_CHAT_FAILED", "Unable to bring the orchestrator to Chat")
 		return
@@ -3557,7 +3594,7 @@ func (c *SessionsController) listOrchestrators(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: views})
+	writeJSONWithETag(w, r, ListSessionsResponse{Sessions: views})
 }
 
 func (c *SessionsController) getOrchestrator(w http.ResponseWriter, r *http.Request) {
@@ -3590,7 +3627,7 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	// Bots are retired. Refuse their filter rather than ignore it, so an old
 	// client asking for one bot's sessions never gets every session.
 	if q.Has("botId") {
-		return sessionsvc.ListFilter{}, errors.New("botId is no longer supported: bots were retired; filter by project instead")
+		return sessionsvc.ListFilter{}, errors.New("botId is no longer supported: Orchestrator V2 replaced standalone bots; filter by project instead")
 	}
 	filter := sessionsvc.ListFilter{
 		ProjectID:       domain.ProjectID(q.Get("project")),
@@ -3905,7 +3942,7 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 			}
 			return &at
 		}(),
-		LatestMessage:                 metadataLatestMessage(s.Metadata),
+		LatestMessage:                 metadataLatestMessage(s.Metadata, nil),
 		LastEventAt:                   s.LastEventAt(),
 		PRs:                           sessionPRFacts(s.PRs),
 		ArtifactFiles:                 sessionArtifactFiles(r, s),
@@ -3918,6 +3955,27 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 // transcript's newest text. Best-effort: a failed read keeps what the session's
 // own metadata gave, since the line is a glance and not worth failing a list.
 func (c *SessionsController) withLatestMessages(r *http.Request, views []SessionView) []SessionView {
+	titles := make(map[string]string, len(views))
+	for _, v := range views {
+		titles[string(v.ID)] = cmp.Or(v.TerminalTitle, v.DisplayName)
+	}
+	title := func(id string) string {
+		if known, ok := titles[id]; ok || c.Svc == nil {
+			return known
+		}
+		rec, err := c.Svc.GetRecord(r.Context(), domain.SessionID(id))
+		if err == nil && access.SeesProject(r.Context(), string(rec.ProjectID)) {
+			titles[id] = rec.DisplayName
+		} else {
+			titles[id] = ""
+		}
+		return titles[id]
+	}
+	for i, v := range views {
+		if v.Mode != domain.SessionModeChat && strings.Contains(v.Metadata.LatestAssistantUpdate+v.Metadata.LatestUserPrompt, "ao://sessions/") {
+			views[i].LatestMessage = metadataLatestMessage(v.Metadata, title)
+		}
+	}
 	if c.LatestMessages == nil || len(views) == 0 {
 		return views
 	}
@@ -3939,7 +3997,7 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 			continue
 		}
 		if text, ok := texts[views[i].ID]; ok {
-			if line := latestMessageLine(text); line != "" || text == "" {
+			if line := latestMessageLine(text, title); line != "" || text == "" {
 				views[i].LatestMessage = line
 			}
 		}
@@ -3974,11 +4032,11 @@ func (c *SessionsController) withReadStates(r *http.Request, views []SessionView
 
 // metadataLatestMessage is a terminal session's newest turn text as its agent's
 // hooks reported it: the reply, or the prompt before one arrives.
-func metadataLatestMessage(md domain.SessionMetadata) string {
-	if line := latestMessageLine(md.LatestAssistantUpdate); line != "" {
+func metadataLatestMessage(md domain.SessionMetadata, title func(string) string) string {
+	if line := latestMessageLine(md.LatestAssistantUpdate, title); line != "" {
 		return line
 	}
-	return latestMessageLine(md.LatestUserPrompt)
+	return latestMessageLine(md.LatestUserPrompt, title)
 }
 
 // latestMessageMaxRunes bounds the sidebar's one line; the row truncates further.
@@ -3986,16 +4044,18 @@ const latestMessageMaxRunes = 160
 
 // latestMessageLine reduces transcript text to its first readable line, with
 // markdown's leading markers and inline emphasis removed, so a row can show it
-// as plain text.
-func latestMessageLine(text string) string {
+// as plain text. title names the sessions it links to.
+func latestMessageLine(text string, title func(string) string) string {
 	for _, line := range strings.Split(domain.SanitizeControlChars(text), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "```") {
 			continue
 		}
-		line = strings.TrimLeft(line, "#>*-+ \t")
-		line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
-		line = strings.Join(strings.Fields(line), " ")
+		line = orchestratorv2.CleanAndNameSessionLinks(line, title, func(line string) string {
+			line = strings.TrimLeft(line, "#>*-+ \t")
+			line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
+			return strings.Join(strings.Fields(line), " ")
+		})
 		if line == "" {
 			continue
 		}

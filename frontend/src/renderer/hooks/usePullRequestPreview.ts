@@ -15,7 +15,6 @@ export type PullRequestPreview = components["schemas"]["PRPreviewResponse"];
 // The daemon keeps a read for two minutes; a chat open longer rereads on hover.
 const PR_PREVIEW_STALE_MS = 2 * 60_000;
 const PR_PREVIEW_CACHE_MS = 30 * 60_000;
-const NO_CLAIMANTS: WorkspaceSession[] = [];
 
 export const ChatPROwners = createContext<ReturnType<typeof useChatPROwners> | undefined>(undefined);
 
@@ -25,18 +24,19 @@ export function useChatPROwners(current?: WorkspaceSession, sessions?: readonly 
 	const scope = JSON.stringify([baseUrl, current?.hostId ?? LOCAL_HOST, current?.cloud?.orgId, current?.workspaceId]);
 	const [merges, setMerges] = useState<{ scope: string; urls: Map<string, number> }>();
 	const merged = merges?.scope === scope ? merges.urls : undefined;
-	const { findPR } = useMemo(() => sessionPRLookup(current, sessions, summaries), [current, sessions, summaries]);
-	const claimants = useMemo(() => sessionPRClaimants(current, sessions), [current, sessions]);
+	const { findPR, findMention } = useMemo(() => sessionPRLookup(current, sessions, summaries), [current, sessions, summaries]);
 	return useMemo(() => ({
 		findPR, baseUrl, merged,
-		claimantsOf: (url: string) => claimants.get(canonicalPRUrl(url) ?? url) ?? NO_CLAIMANTS,
+		hostId: current?.hostId,
+		claimantsOf: (url: string, everywhere: readonly WorkspaceSession[]) => current ? sessionPRClaimants(url, current, [...(sessions ?? []), ...everywhere]) : [],
 		rememberMerge(key: string, number: number) {
 			setMerges((previous) => {
 				const urls = previous?.scope === scope ? previous.urls : undefined;
 				return urls?.has(key) ? previous : { scope, urls: new Map(urls).set(key, number) };
 			});
 		},
-	}), [findPR, claimants, baseUrl, merged, scope]);
+		findMention, sessionId: current?.id, current,
+	}), [findPR, findMention, current, sessions, baseUrl, merged, scope]);
 }
 
 export function pullRequestPreviewQueryKey(url: string) {

@@ -164,7 +164,8 @@ const (
 var windowsDeviceName = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)`)
 
 // renderArtifactStem is the render's file name without ".html", cut to fit
-// NAME_MAX on a rune boundary and never a Windows device name.
+// NAME_MAX on a rune boundary and never a Windows device name or one the
+// artifact lists skip.
 func renderArtifactStem(title string) string {
 	stem := strings.TrimSuffix(renderpage.FileName(title), ".html")
 	if len(stem) > maxRenderArtifactStemBytes {
@@ -174,7 +175,7 @@ func renderArtifactStem(title string) string {
 		}
 		stem = strings.TrimSpace(stem[:cut])
 	}
-	if windowsDeviceName.MatchString(stem) {
+	if windowsDeviceName.MatchString(stem) || strings.HasPrefix(stem, "._") {
 		stem = "_" + stem
 	}
 	return stem

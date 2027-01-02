@@ -28,7 +28,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"opencode-v2", "Log in to OpenCode 2", "opencode", "Native provider chooser", "https://opencode.ai/v2/docs", "", ActionLogin, []string{"opencode", "auth", "login", "--standalone"}},
 		{"mimo-code", "Log in to MiMo Code", "mimo", "Native provider chooser", "https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code", "", ActionLogin, []string{"mimo", "auth", "login"}},
 		{"minimax-code", "Log in to MiniMax Code", "mcode", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start", "/login\r", ActionLogin, []string{"mcode"}},
-		{"memcode", "Set up memcode", "memcode", "Choose a provider subscription, API key, or native endpoint in Memcode's interactive setup", "https://github.com/memcode-ai/memcode", "", ActionSetup, []string{"memcode", "auth"}},
+		{"memcode", "Set up memcode", "memcode", "Choose a provider subscription, API key, or native endpoint in Memcode's interactive setup", "https://memcode.ai/docs/code/authentication", "", ActionSetup, []string{"memcode", "auth"}},
 		{"aider", "Set up Aider", "", "Configure provider credentials using Aider's documented environment or configuration-file options", "https://aider.chat/docs/config/api-keys.html", "", ActionSetup, nil},
 		{"copilot", "Log in to GitHub Copilot", "copilot", "Copilot opens its account picker automatically", "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli", "", ActionLogin, []string{"copilot"}},
 		{"grok", "Log in to Grok", "grok", "Native login; device-auth remains available inside the CLI", "https://docs.x.ai/build/overview", "", ActionLogin, []string{"grok", "login"}},

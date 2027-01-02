@@ -72,6 +72,50 @@ it("does not fan out board requests after the sessions body is cancelled", async
 	expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it("discards a late unchanged Worker page after a newer poll loses access", async () => {
+	const cfg = { ...config };
+	const headers = { ETag: '"workers"' };
+	const page = { sessions: [{ id: "private" }], archived: { total: 2 } };
+	const unchanged = () => new Response(null, { status: 304, headers });
+	let release!: (response: Response) => void;
+	const pending = new Promise<Response>((resolve) => { release = resolve; });
+	const responses = [Response.json(page, { headers }), unchanged(), pending, new Response(null, { status: 403 }), Response.json({ ...page, sessions: [] })];
+	const validators: (string | null)[] = [];
+	vi.mocked(fetch).mockImplementation(async (url, init) => {
+		if (!String(url).includes("/sessions?")) return Response.json({});
+		validators.push(new Headers(init?.headers).get("If-None-Match"));
+		return responses.shift()!;
+	});
+	await getSessions(cfg);
+	expect(await getSessions(cfg)).toMatchObject({ sessions: [{ id: "private" }], archive: { total: 2 } });
+	const older = getSessions(cfg);
+	await vi.advanceTimersByTimeAsync(1);
+	await expect(getSessions(cfg)).rejects.toMatchObject({ status: 403 });
+	release(unchanged());
+	await expect(older).rejects.toMatchObject({ name: "AbortError" });
+	expect((await getSessions(cfg)).sessions).toEqual([]);
+	expect(validators).toEqual([null, headers.ETag, headers.ETag, headers.ETag, null]);
+});
+
+it("rejects a board whose project list completes after the pairing changes", async () => {
+	const cfg = { ...config };
+	const started = Promise.withResolvers<void>();
+	const projects = Promise.withResolvers<Response>();
+	vi.mocked(fetch).mockImplementation(async (url) => {
+		if (String(url).endsWith("/projects")) {
+			started.resolve();
+			return projects.promise;
+		}
+		if (String(url).endsWith("/orchestrators")) return Response.json({ sessions: [] });
+		return Response.json({ sessions: [{ id: "previous" }], archived: { total: 0 } });
+	});
+	const board = getSessions(cfg);
+	await started.promise;
+	cfg.password = "replacement";
+	projects.resolve(Response.json({ projects: [{ id: "previous", name: "Old project" }] }));
+	await expect(board).rejects.toMatchObject({ name: "AbortError" });
+});
+
 // Setup requests wait as long as the daemon does, but only while the machine
 // answers its liveness check: a Mac that went to sleep ends the request as
 // unreachable within seconds, through the request layer's own cancel, and is

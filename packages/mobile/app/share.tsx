@@ -1,5 +1,5 @@
 import { useNavigation, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState, View } from "react-native";
 import type { DashboardSession } from "../lib/api";
 import { clientMessageId } from "../lib/chat/useConversation";
@@ -8,7 +8,7 @@ import { cloudUploadDeps } from "../lib/cloud/attachmentFiles";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { isCloudHost } from "../lib/cloud/mapping";
 import { hostedProjectKey, hostedProjectSections, hostedRowKey, sessionHostId } from "../lib/hostedRows";
-import { carryShare, forgetSharedFiles, handOnShare, takeCarriedShare, takeIncomingShare, type IncomingShare } from "../lib/incomingShare";
+import { carryShare, forgetSharedFiles, handOnShare, takeCarriedShare, takeIncomingShare, type IncomingShare, type SharePreview } from "../lib/incomingShare";
 import { useOrchestratorNames } from "../lib/orchestrator/useOrchestratorPresentation";
 import { cloudLastReply, sendCloudShare } from "../lib/share/sendCloudShare";
 import { sendShare, type ShareSendMemo } from "../lib/share/sendShare";
@@ -21,6 +21,7 @@ import { AoError } from "../../shared/telemetry/ao-error";
 
 // One reopened sheet at a time, however many late reads ask for it.
 let reopening = false;
+const emptyShare: IncomingShare = { text: "", files: [] };
 
 /**
  * Where something shared into the app lands: the Share to sheet over whatever
@@ -36,9 +37,14 @@ export default function ShareScreen() {
 	const cloudKnown = cloud.status !== "loading" && cloud.status !== "connecting";
 	const canShareInto = paired === true || Boolean(cloudOrg);
 	const [share, setShare] = useState<IncomingShare | null>(null);
+	const [previews, setPreviews] = useState<SharePreview[]>([]);
 	const shareRef = useRef<IncomingShare | null>(null);
 	const [tried, setTried] = useState(false);
 	const left = useRef(false);
+	const owner = useRef<string | null | undefined>(undefined);
+	const discarded = useRef(false);
+	// New arrivals during the close animation belong to the next sheet.
+	const closing = useRef<{ visible?: SharePreview[]; arrivals: IncomingShare[] } | null>(null);
 	// Reads still copying a share's files, and what waits for them all to end.
 	const reading = useRef(0);
 	const readsSettled = useRef<(() => void)[]>([]);
@@ -61,10 +67,24 @@ export default function ShareScreen() {
 		// Only once every read is done does "nothing" mean nothing was shared.
 		const take = () => {
 			reading.current += 1;
-			void takeIncomingShare().then((incoming) => {
+			// A newer share may start reading before this promise settles.
+			let previewed: SharePreview[] | undefined;
+			void takeIncomingShare((images) => {
+				if (shareRef.current || left.current || closing.current) return;
+				previewed = images;
+				setPreviews(images);
+			}).then((incoming) => {
 				if (!incoming) return;
+				if (discarded.current || (previewed && closing.current?.visible === previewed)) {
+					forgetSharedFiles(incoming.files);
+					return;
+				}
 				if (left.current) {
 					reopenWith(incoming);
+					return;
+				}
+				if (closing.current) {
+					closing.current.arrivals.push(incoming);
 					return;
 				}
 				const held = shareRef.current;
@@ -73,7 +93,8 @@ export default function ShareScreen() {
 				setShare(next);
 			}, () => undefined).finally(() => {
 				reading.current -= 1;
-				if (reading.current > 0) return;
+				if (reading.current > 0 || closing.current) return;
+				setPreviews([]);
 				setTried(true);
 				for (const settled of readsSettled.current.splice(0)) settled();
 			});
@@ -104,6 +125,22 @@ export default function ShareScreen() {
 		else if (router.canGoBack()) router.back();
 		else router.replace("/");
 	}, [router]);
+
+	// Never carry an open sheet or an unfinished copy into a new account.
+	const accountId = cloud.account?.id ?? null;
+	useLayoutEffect(() => {
+		if (!cloudKnown) return;
+		if (owner.current === undefined) owner.current = accountId;
+		if (owner.current === accountId || left.current) return;
+		discarded.current = true;
+		for (const late of closing.current?.arrivals ?? []) forgetSharedFiles(late.files);
+		closing.current = null;
+		readsSettled.current = [];
+		forgetSharedFiles(shareRef.current?.files ?? []);
+		setShare(null);
+		setPreviews([]);
+		leave();
+	}, [cloudKnown, accountId, leave]);
 
 	const workers = useMemo(
 		() => allSessions.filter((session): session is typeof session & { hostId: string } => shareableWorker(session)),
@@ -145,7 +182,7 @@ export default function ShareScreen() {
 	}, [leave, navigation, router]);
 	const handedOff = useRef(false);
 	const toNewTask = useCallback((held: IncomingShare, seen: IncomingShare = held) => {
-		if (handedOff.current) return;
+		if (handedOff.current || discarded.current) return;
 		handedOff.current = true;
 		const go = () => {
 			const now = shareRef.current;
@@ -203,10 +240,11 @@ export default function ShareScreen() {
 		else readsSettled.current.push(go);
 	}, [leave, reopenWith, router]);
 
-	if (!share || !canShareInto) return <View style={{ flex: 1 }} />;
+	if ((!share && !previews.length) || !canShareInto) return <View style={{ flex: 1 }} />;
 	return (
 		<ShareSheet
-			share={share}
+			share={share ?? emptyShare}
+			previews={share ? undefined : previews}
 			workers={workers}
 			orchestrators={orchestrators}
 			projectNameFor={projectNameFor}
@@ -216,9 +254,11 @@ export default function ShareScreen() {
 			onSend={onSend}
 			onSent={onSent}
 			onNewTask={toNewTask}
+			onDismissStart={() => { closing.current = { visible: share ? undefined : previews, arrivals: [] }; }}
 			onClosed={() => {
 				forgetSharedFiles(shareRef.current?.files ?? []);
 				leave();
+				for (const late of closing.current?.arrivals ?? []) reopenWith(late);
 			}}
 		/>
 	);

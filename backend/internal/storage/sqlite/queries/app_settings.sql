@@ -19,8 +19,14 @@ UPDATE app_settings SET claude_in_chrome = ?, updated_at = ? WHERE id = 1;
 -- name: SetCommitAttribution :exec
 UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1;
 
+-- name: SetMoreArtifacts :exec
+UPDATE app_settings SET more_artifacts = ?, updated_at = ? WHERE id = 1;
+
 -- name: SetSkillSharing :exec
 UPDATE app_settings SET skill_sharing = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetBrowserScripts :exec
+UPDATE app_settings SET browser_scripts = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetBackgroundCI :exec
 UPDATE app_settings SET background_ci = ?, updated_at = ? WHERE id = 1;

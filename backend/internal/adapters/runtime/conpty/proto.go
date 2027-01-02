@@ -57,6 +57,9 @@ type StatusPayload struct {
 	PID             int  `json:"pid"`
 	ExitCode        *int `json:"exitCode,omitempty"`
 	ProtocolVersion int  `json:"protocolVersion,omitempty"`
+	// Cols and Rows are the grid a viewer last gave the terminal. Hosts from before these fields never set them.
+	Cols int `json:"cols,omitempty"`
+	Rows int `json:"rows,omitempty"`
 }
 
 // ForegroundPayload is the MsgForegroundState body: the foreground process

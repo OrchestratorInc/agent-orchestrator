@@ -173,6 +173,15 @@ describe("applyBrowserIdentity", () => {
 		});
 	});
 
+	it("drops an origin the daemon trusts and keeps a page's", () => {
+		const fake = fakeSession();
+		applyBrowserIdentity(fake.session, { ...identity, daemonOrigins: () => ["app://renderer", " http://localhost:5173"] });
+		expect(fake.send("http://127.0.0.1:3001/", { origin: "http://LOCALHOST:5173 " })).not.toHaveProperty("origin");
+		expect(fake.send("http://example.com/", { origin: "app://renderer" })).toEqual({});
+		expect(fake.send("http://127.0.0.1:3001/", { Origin: " APP://renderer" })).not.toHaveProperty("Origin");
+		expect(fake.send("http://example.com/", { Origin: "http://localhost:3000" })).toEqual({ Origin: "http://localhost:3000" });
+	});
+
 	it("configures each session once", () => {
 		const fake = fakeSession();
 		applyBrowserIdentity(fake.session, identity);

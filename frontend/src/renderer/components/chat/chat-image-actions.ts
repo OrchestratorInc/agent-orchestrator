@@ -10,18 +10,8 @@
  */
 
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { MAX_CHAT_IMAGE_BYTES } from "../../../shared/chat-image";
+import { EXTENSION_BY_MIME, MAX_CHAT_IMAGE_BYTES } from "../../../shared/chat-image";
 import { aoBridge } from "../../lib/bridge";
-
-const EXTENSION_BY_MIME: Record<string, string> = {
-	"image/png": "png",
-	"image/jpeg": "jpg",
-	"image/gif": "gif",
-	"image/webp": "webp",
-	"image/bmp": "bmp",
-	"image/svg+xml": "svg",
-	"image/avif": "avif",
-};
 
 type ImageBytes = { bytes: Uint8Array; mimeType: string };
 
@@ -145,8 +135,8 @@ async function readArtifactMedia(url: string, cors: boolean, kind: "image" | "vi
 	throw new AoError("ARTIFACT_MEDIA_UNREADABLE", "This file can't be read");
 }
 
-/** The name to offer for a saved artifact file: the label's file name, else the URL's, else a generic one. */
-export function artifactMediaSaveName(url: string, label: string, kind: "image" | "video", mimeType: string): string {
+/** The label's file name, else the URL's, else "". */
+function artifactMediaFileName(url: string, label: string): string {
 	const named = (value: string) => /\.[A-Za-z0-9]{2,5}$/.test(value) ? value : "";
 	let fromUrl = "";
 	try {
@@ -155,7 +145,12 @@ export function artifactMediaSaveName(url: string, label: string, kind: "image" 
 	} catch {
 		// An unparsable URL falls back to a generic name.
 	}
-	return named(label.slice(label.lastIndexOf("/") + 1)) || named(fromUrl) || (kind === "image" ? `image.${EXTENSION_BY_MIME[mimeType] ?? "png"}` : "video.mp4");
+	return named(label.slice(label.lastIndexOf("/") + 1)) || named(fromUrl);
+}
+
+/** The name to offer for a saved artifact file: its own, else a generic one. */
+export function artifactMediaSaveName(url: string, label: string, kind: "image" | "video", mimeType: string): string {
+	return artifactMediaFileName(url, label) || (kind === "image" ? `image.${EXTENSION_BY_MIME[mimeType] ?? "png"}` : "video.mp4");
 }
 
 export async function copyArtifactImage(url: string, cors: boolean): Promise<void> {
@@ -164,6 +159,8 @@ export async function copyArtifactImage(url: string, cors: boolean): Promise<voi
 
 /** Resolves false when the user cancels the save dialog. */
 export async function saveArtifactMedia(url: string, label: string, cors: boolean, kind: "image" | "video"): Promise<boolean> {
+	const saved = await aoBridge.artifactMedia.save({ url: new URL(url, window.location.href).toString(), name: artifactMediaFileName(url, label) });
+	if (saved !== null) return saved;
 	const media = await readArtifactMedia(url, cors, kind);
 	return aoBridge.chatImage.save({ name: artifactMediaSaveName(url, label, kind, media.mimeType), bytes: media.bytes });
 }

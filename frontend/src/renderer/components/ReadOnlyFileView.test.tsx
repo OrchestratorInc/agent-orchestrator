@@ -44,8 +44,8 @@ vi.mock("@pierre/diffs/react", () => ({
 	}) => (annotationLists.push(lineAnnotations),
 		<div data-testid="pierre-file" data-selected-lines={selectedLines ? `${selectedLines.start}-${selectedLines.end}` : undefined} data-edit={String(Boolean(edit))} data-edit-state-key={editStateKey} data-file-name={file.name} data-gutter-enabled={String(Boolean(options.enableGutterUtility))} data-overflow={options.overflow} data-surface-css={options.unsafeCSS}>
 			{createElement("diffs-container", { ref: (element: HTMLElement | null) => {
-				if (!element || element.shadowRoot) return;
-				const root = element.attachShadow({ mode: "open" });
+				if (!element || element.shadowRoot?.querySelector("[data-line]")) return;
+				const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
 				const line = document.createElement("div");
 				line.dataset.line = "120";
 				line.scrollIntoView = lineScrollIntoView;
@@ -376,8 +376,11 @@ describe("ReadOnlyFileView", () => {
 		}
 	});
 
-	it("shows a too-large fallback instead of attempting to render truncated content", () => {
-		render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ contentTruncated: true, size: 5_000_000 })} sessionId="sess-1" />);
+	it("shows the part it has of a truncated file, and the too-large message only without any", () => {
+		const { rerender } = render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ content: "first part\n", contentTruncated: true, size: 5_000_000 })} sessionId="sess-1" />);
+		expect(screen.getByTestId("pierre-file")).toBeInTheDocument();
+		expect(screen.queryByText(/too large to preview/i)).toBeNull();
+		rerender(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ content: "", contentTruncated: true, size: 5_000_000 })} sessionId="sess-1" />);
 		expect(screen.getByText(/too large to preview/i)).toBeInTheDocument();
 	});
 });

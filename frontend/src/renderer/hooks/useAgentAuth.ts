@@ -148,6 +148,12 @@ export function useStartAgentAuth(hostId?: string, action: AgentAuthAction = "lo
 	});
 }
 
+/** Applies a finished terminal sign-in, which also connects a computer the harness needs connected. */
+export async function recordAgentSignIn(agentId: string, hostId?: string): Promise<void> {
+	const { error } = await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/auth/signed-in", { params: { path: { agent: agentId } } });
+	if (error) throw apiErrorException(error, "Could not finish sign-in.");
+}
+
 export async function probeAgentAuth(agentId: string, hostId?: string) {
 	const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/probe", {
 		params: { path: { agent: agentId } },

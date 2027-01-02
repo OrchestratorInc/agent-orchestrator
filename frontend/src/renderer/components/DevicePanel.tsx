@@ -1187,7 +1187,7 @@ function DeviceScreen({
 							className={cn("absolute inset-0 flex flex-col items-center justify-center gap-4", loading && hasFrame && device.booted ? "bg-black/60" : "bg-black")}
 							role="status"
 						>
-							<AOMascot className={cn("h-auto w-1/3 max-w-24", loading && "ao-startup-logo")} />
+							<AOMascot onDark className={cn("h-auto w-1/3 max-w-24", loading && "ao-startup-logo")} />
 							{phoneProblem && resting ? (
 								<p className="max-w-56 px-4 text-center text-sm text-muted-foreground">{t(phoneProblem)}</p>
 							) : waiting || resting ? (

@@ -34,7 +34,8 @@ describe("UsageLimitNotice", () => {
 
 	it.each([false, true])("offers only Resume on what is picked, whatever the limited agent's reset (auto-resume %s)", (autoResume) => {
 		const onResume = vi.fn();
-		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume }} onResume={onResume} resumeOn="Codex" onAutoResumeChange={vi.fn()} />);
+		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume }} onResume={onResume} resumeOn="Codex" onAutoResumeChange={vi.fn()} hint="Pick another agent" />);
+		expect(screen.queryByText("Pick another agent")).not.toBeInTheDocument();
 		expect(screen.queryByText(/Resets at|Auto-resume/)).not.toBeInTheDocument();
 		expect(screen.getAllByRole("button")).toHaveLength(1);
 		fireEvent.click(screen.getByRole("button", { name: "Resume on Codex" }));
@@ -91,8 +92,9 @@ describe("UsageLimitNotice", () => {
 
 	it.each([undefined, "not-a-date"])("offers only manual resume when the reset time is %s", (resetsAt) => {
 		const onResume = vi.fn();
-		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onResume={onResume} onAutoResumeChange={vi.fn()} />);
+		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onResume={onResume} onAutoResumeChange={vi.fn()} hint="Pick another agent" />);
 
+		expect(screen.queryByText("Pick another agent")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
 		expect(screen.getAllByRole("button")).toHaveLength(1);
 		expect(screen.queryByText(/Auto-resume (is scheduled|at \d)/)).not.toBeInTheDocument();

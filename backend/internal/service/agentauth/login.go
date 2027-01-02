@@ -124,7 +124,7 @@ type LoginSnapshot struct {
 	LoginURL       string   `json:"loginUrl,omitempty"`
 	DeviceCode     string   `json:"deviceCode,omitempty"`
 	AcceptsCode    bool     `json:"acceptsCode,omitempty"`
-	NativePrompt   string   `json:"nativePrompt,omitempty" enum:"waiting,menu,terminal_required"`
+	NativePrompt   string   `json:"nativePrompt,omitempty" enum:"waiting,menu,terminal_required,connecting"`
 	SelectedOption string   `json:"selectedOption,omitempty"`
 	NativeOptions  []string `json:"nativeOptions,omitempty"`
 	// PanelOpensLink asks the panel to open LoginURL itself: the CLI was told
@@ -458,6 +458,10 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	// AO's copy of a key that would override this sign-in stays out of it. An
 	// account login also points the CLI at the account's own folder.
 	overrides := loginEnvironment(agentID)
+	if agentID == "claude-code" {
+		// Claude Code 2.1.330+ prints a short link without the code=true that loginOutput requires.
+		overrides["CLAUDE_CODE_FULL_SIGN_IN_LINK"] = "1"
+	}
 	for key, value := range opts.AccountEnv {
 		overrides[key] = value
 	}
@@ -669,6 +673,7 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	status := "running"
+	finishCtx := ctx
 	for status == "running" {
 		select {
 		case <-ctx.Done():
@@ -695,6 +700,18 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 			}
 			if s.signedIn(ctx, op) {
 				status = "succeeded"
+				if ctx.Err() == nil {
+					// Connecting may outlast the login deadline.
+					finishCtx = context.WithoutCancel(ctx)
+				}
+				s.connectAfterSignIn(ctx, op.snapshot.AgentID, func() {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					if op.snapshot.Status == "running" {
+						op.clearPromptsLocked()
+						op.snapshot.NativePrompt = "connecting"
+					}
+				})
 			}
 		}
 	}
@@ -702,7 +719,7 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 	op.clearPromptsLocked()
 	s.mu.Unlock()
 	closed := closeLoginTerminal(context.WithoutCancel(ctx), terminal, op.terminalID)
-	s.completeLogin(ctx, op, status, !closed)
+	s.completeLogin(finishCtx, op, status, !closed)
 }
 
 func closeLoginTerminal(ctx context.Context, terminal guidedAuthTerminal, id string) bool {
@@ -728,8 +745,19 @@ const signInPollTicks = 4
 func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTerminal, op *loginOperation, output string) string {
 	if op.snapshot.Method == "native" {
 		kind, selected, options, digits := nativePrompt(output)
+		link, code := "", ""
+		if op.plan.nativeShowsApproval {
+			if link = printedLoginURL(op.snapshot.AgentID, output); link != "" {
+				if match := approvalCodePattern.FindStringSubmatch(terminalui.PlainTerminalText(output)); match != nil {
+					code = match[1]
+				}
+			}
+		}
 		s.mu.Lock()
 		if op.snapshot.Status == "running" && op.cancelInput == nil {
+			if link != "" {
+				op.snapshot.LoginURL, op.snapshot.DeviceCode = link, code
+			}
 			op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = kind, selected, options
 			op.nativeDigits = digits
 		}
@@ -1757,8 +1785,9 @@ func (s *Service) recordCompletedLogin(agentID, method string, withdrawFailed bo
 // the harness's own terminal login ran it, as `ao claude-login` does: AO
 // stops passing the harness an API key saved from its own panel, which would
 // override the new sign-in, and for Claude Code it removes an earlier setup
-// token. The key stays saved for other harnesses. It returns the variable
-// whose claim it withdrew, or "".
+// token. The key stays saved for other harnesses. A harness that also needs
+// this computer connected is connected here if that login signed the user in.
+// It returns the variable whose claim it withdrew, or "".
 func (s *Service) RecordSignIn(ctx context.Context, agentID string) (string, error) {
 	if _, ok := planByAgentID[agentID]; !ok {
 		return "", apierr.Invalid("AGENT_AUTH_TARGET_UNKNOWN", fmt.Sprintf("unknown agent authentication target %q", agentID), nil)
@@ -1770,6 +1799,14 @@ func (s *Service) RecordSignIn(ctx context.Context, agentID string) (string, err
 	if agentID == "claude-code" && s.dataDir != "" {
 		if err := claudecode.RemoveLocalOAuthToken(s.dataDir); err != nil {
 			return "", apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO could not remove the earlier Claude Code setup token.")
+		}
+	}
+	if attempt := s.approvedTerminalLogin(ctx, agentID); attempt != nil {
+		if release, err := s.reserveLogin(ctx, agentID); err == nil {
+			defer release()
+			if s.currentLoginAttempt(agentID) == attempt {
+				s.connectAfterSignIn(ctx, agentID, func() {})
+			}
 		}
 	}
 	return released, nil
@@ -1861,6 +1898,8 @@ var (
 	loginURLPattern   = regexp.MustCompile(`https://[^\s\x1b<>"']+`)
 	loginANSIPattern  = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
 	deviceCodePattern = regexp.MustCompile(`\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b`)
+	// Anchored to its wording: the sign-in link's IDs can look like a code.
+	approvalCodePattern = regexp.MustCompile(`\bcode\s+([A-Z0-9]{4}-[A-Z0-9]{4,5})\b`)
 )
 
 // loginOutput consumes a bounded rolling window, including prompts split over

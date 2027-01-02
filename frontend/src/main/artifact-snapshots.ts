@@ -58,12 +58,13 @@ export type SnapshotResult = Buffer | null | typeof SNAPSHOT_DROPPED;
 export type ArtifactSnapshotStore = ReturnType<typeof createArtifactSnapshotStore>;
 
 /**
- * The cache file name for a job: the same file, version, theme and shape share one. URLs are left out, as they carry ports and tokens that change between launches.
+ * The cache file name for a job: the same file, version, theme, shape and view share one. URLs are left out, as they carry ports and tokens that change between launches.
  * A 16:9 snapshot names no shape, so the files cached before there were others still match.
  */
 export function artifactSnapshotKey(snapshot: ArtifactSnapshotIdentity): string {
 	const identity: Array<number | string> = [ARTIFACT_SNAPSHOT_VERSION, snapshot.hostId ?? "", snapshot.cloud?.orgId ?? "", snapshot.sessionId, snapshot.path, snapshot.updatedAt, snapshot.theme, snapshot.styleTheme];
 	if (snapshot.size && snapshot.size !== DEFAULT_ARTIFACT_SNAPSHOT_SIZE) identity.push(snapshot.size);
+	if (snapshot.view) identity.push(`view:${snapshot.view}`);
 	return createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 40);
 }
 

@@ -26,6 +26,8 @@ func sourceHome(t *testing.T) (home, project string) {
 	home, project = t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	writeSource(t, filepath.Join(home, ".claude.json"), `{
 		"mcpServers": {
 			"Linear": {"type": "http", "url": "https://mcp.linear.app/mcp?team=1"},

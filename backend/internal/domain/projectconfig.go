@@ -91,13 +91,16 @@ type ProjectConfig struct {
 	// after spawn.
 	AutoReview bool `json:"autoReview,omitempty"`
 
+	// ReviewQuestionOff stops Orchestrator asking whether to review a ready pull request.
+	ReviewQuestionOff bool `json:"reviewQuestionOff,omitempty"`
+
 	// TerminateOnPRMerge controls whether new worker sessions spawned for this project
 	// have PR-merge auto-termination enabled by default. Nil falls back to the
 	// user/global default. Users can still override the per-session toggle after spawn.
 	TerminateOnPRMerge *bool `json:"terminateOnPrMerge,omitempty"`
 
 	// AutoInjectCI controls whether new sessions spawned for this project start
-	// with failing CI checks and merge conflicts sent to their agent to fix.
+	// with failing CI checks sent to their agent to fix.
 	// Nil keeps the default (on). Users can still change the per-session toggle
 	// after spawn.
 	AutoInjectCI *bool `json:"autoInjectCI,omitempty"`
@@ -106,6 +109,11 @@ type ProjectConfig struct {
 	// start with PR review comments sent to their agent to fix. Nil keeps the
 	// default (on). Users can still change the per-session toggle after spawn.
 	AutoInjectReview *bool `json:"autoInjectReview,omitempty"`
+
+	// AutoInjectConflicts controls whether new sessions spawned for this project
+	// start with merge conflicts sent to their agent to fix. Nil follows
+	// AutoInjectCI, which covered conflicts before they had their own setting.
+	AutoInjectConflicts *bool `json:"autoInjectConflicts,omitempty"`
 
 	// WorkersRequestReview changes what worker sessions are told about AO's
 	// native reviewer. When set, a worker requests an AO review of its own PR
@@ -234,6 +242,22 @@ func (c ProjectConfig) ResolveReviewerHarness(worker AgentHarness) ReviewerHarne
 		return ReviewerKimchi
 	}
 	return FallbackReviewerHarness
+}
+
+// WithReviews turns the review question on or off and, given a reviewer, has it review every pull request. The reviewer
+// keeps its saved permission mode unless it names one.
+func (c ProjectConfig) WithReviews(reviewer *ReviewerConfig, ask bool) ProjectConfig {
+	c.ReviewQuestionOff = !ask
+	if reviewer == nil {
+		return c
+	}
+	next := *reviewer
+	if len(c.Reviewers) > 0 && c.Reviewers[0].Harness == next.Harness && next.AgentConfig.Permissions == "" {
+		next.AgentConfig.Permissions = c.Reviewers[0].AgentConfig.Permissions
+	}
+	c.Reviewers = []ReviewerConfig{next}
+	c.AutoReview = true
+	return c
 }
 
 // DefaultWorkerReviewer is the reviewer a project gets when it configures no

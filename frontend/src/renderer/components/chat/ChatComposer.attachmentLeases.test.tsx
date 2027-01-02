@@ -1,9 +1,11 @@
-import { fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { PreparedSend } from "../../lib/cloud-sent-messages";
 import { draftStagedPaths, readChatSessionDraft, writeChatAttachments, writeChatQueuedEdit } from "../../lib/chat-drafts";
 import { useUiStore } from "../../stores/ui-store";
+import { typeInLexicalEditor } from "../../test/lexical";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatComposer, pastedTextFileName } from "./ChatComposer";
 
@@ -64,6 +66,38 @@ describe("draft attachment leases", () => {
 		await waitFor(() => expect(leases).toHaveBeenCalledWith([], [path]));
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Remove old.txt" })).not.toBeInTheDocument());
 		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it.each([[true, "renewed"], [false, "reclaimed"]])("shows the message as sent while its files' leases renew (still held: %s, %s)", async (held, name) => {
+		const sessionId = `leases-prepared-${name}`;
+		const path = `.ao/attachments/attachment-${name}01.txt`;
+		const stage = vi.fn().mockResolvedValue([path]);
+		let answer: (missing: string[]) => void = () => {};
+		const leases = vi.fn().mockResolvedValue([]);
+		const drop = vi.fn();
+		const onPrepareSend = vi.fn((_id: string, _preview: PreparedSend) => drop);
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		render(<ChatComposer onSend={onSend} draftSessionId={sessionId} onStageAttachments={stage} onUpdateAttachmentLeases={leases} onPrepareSend={onPrepareSend} />);
+		const field = screen.getByLabelText("Message the agent");
+		fireEvent.paste(field, { clipboardData: clipboardData([textFile("notes.txt")]) });
+		await screen.findByRole("button", { name: "Remove notes.txt" });
+		await typeInLexicalEditor(field, "read this");
+		leases.mockImplementation(() => new Promise<string[]>((resolve) => { answer = resolve; }));
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onPrepareSend).toHaveBeenCalledOnce());
+		expect(onPrepareSend.mock.calls[0]![1]).toMatchObject({ text: "read this", files: [{ name: "notes.txt", stagedPath: path }], steer: false });
+		expect(leases).toHaveBeenLastCalledWith([], [path]);
+		expect(onSend).not.toHaveBeenCalled();
+		await act(async () => answer(held ? [] : [path]));
+		if (held) {
+			await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+			expect(onSend.mock.calls[0]![2]).toBe(onPrepareSend.mock.calls[0]![0]);
+			expect(drop).not.toHaveBeenCalled();
+		} else {
+			await waitFor(() => expect(drop).toHaveBeenCalledOnce());
+			expect(onSend).not.toHaveBeenCalled();
+			expect(field).toHaveTextContent("read this");
+		}
 	});
 
 	it("renews a restored draft's files and drops the ones already reclaimed", async () => {

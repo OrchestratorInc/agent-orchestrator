@@ -1980,6 +1980,38 @@ func TestLastOutputLineShowsWhatTheTerminalWouldShow(t *testing.T) {
 	}
 }
 
+func TestPerplexityUpdateVerifiesCLIAfterFailedExit(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		version    string
+		wantStatus Status
+	}{
+		{name: "CLI updated", version: "2026.12.27.1798391080+644baad", wantStatus: StatusSucceeded},
+		{name: "CLI unchanged", version: "2026.12.26.1798306066+b2010ee", wantStatus: StatusFailed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := newTestService("darwin", "sh")
+			s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
+				_, _ = io.WriteString(stdout, "updater detail\n")
+				return errors.New("exit status 1")
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: "/Users/test/.local/bin/perplexity", Output: "perplexity " + test.version}, nil
+			})
+			job := &Job{Target: TargetPerplexity, Method: "official-installer", Status: StatusInstalling}
+			plan := Plan{Target: TargetPerplexity, Method: "official-installer", Command: []string{"/Users/test/.local/bin/perplexity", "update"}}
+			baseline := &installedBaseline{version: "2026.12.26.1798306066+b2010ee", latest: "2026.12.27.1798391080+644baad", scheme: versionSchemeFor(TargetPerplexity)}
+			s.runAgentOperation(context.Background(), plan, AgentOperationUpdate, job, baseline)
+			if job.Status != test.wantStatus {
+				t.Fatalf("status = %s, error = %q, output = %q; want %s", job.Status, job.Error, job.Output, test.wantStatus)
+			}
+			if test.wantStatus == StatusFailed && !strings.Contains(job.Error, "updater detail") {
+				t.Fatalf("error = %q; want the updater's own message", job.Error)
+			}
+		})
+	}
+}
+
 func TestFailedUpdateQuotesWhatTheUpdaterReported(t *testing.T) {
 	s := newTestService("darwin", "sh")
 	s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {

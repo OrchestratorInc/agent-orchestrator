@@ -11,8 +11,8 @@ the implementation worker's session id.
 For a requested review of someone else's PR, spawn a normal worker for that
 PR with `ao spawn --claim-pr <pr-ref> --no-takeover --review`.
 Route authorized follow-ups to the same worker. A request to run the app leaves PR automation unchanged.
-A review claim is a normal claim made with the session's automatic CI and
-review-comment fixing and native auto-review turned off first, so Orchestrator
+A review claim is a normal claim made with the session's automatic CI,
+merge-conflict and review-comment fixing and native auto-review turned off first, so Orchestrator
 never sends it the PR's CI failures, merge conflicts, or review comments, and
 never starts its native reviewer on it. The PR is not the user's: the worker
 submits the requested provider review and comments directly and changes nothing
@@ -20,6 +20,21 @@ else unless the user asks. To take the PR over later, the worker runs
 `ao session claim-pr <pr-ref> --review=false`. Do not run `ao review trigger`,
 create an ownership-only placeholder, or require an implementation owner just
 to review the PR.
+
+Your instructions say who must agree before you start a review. When the user
+agreed to one, pass its PR with `--pr` and their agent with `--agent`, and any
+model or effort they named. Without `--pr` every eligible PR on the session is
+reviewed, and without `--agent` the defaults under `ao review trigger` pick one.
+
+To ask the user about a review in a chat, call the `ask_user` tool with
+`reviewPr` set to the PR's URL. The card lets them pick the agent and model and
+starts that review as their own. It is shown only when the user reviewed more
+than half of the PRs their workers opened on this computer in the last 14 days,
+by hand or with Auto review; reviews an agent started don't count. It isn't shown
+once they turned the question off or have every PR reviewed. When it isn't
+shown, the tool says the user was not asked. PRs you ask about while the card is
+open join it, so ask about each one as it is ready. Add `reviewAsked` when they
+already asked for the review but not by which agent.
 
 Orchestrator's review is internal. An Orchestrator approval is not a GitHub approval: it does not
 satisfy required or independent-account reviews or branch protection, and it
@@ -55,16 +70,33 @@ ao review ls [worker-session-id] [flags]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `--json` | Output reviews as JSON | - |
+| `--unsubmitted` | Also show the full last message of each Chat review that ended without submitting | - |
 
 `--json` prints `{reviewerHandleId, reviews[]}`. Each review has `prUrl`,
 `prNumber`, `status` and `latestRun` (`status`, `verdict` (`approved` or
 `changes_requested`, or empty while the run is still going or when it
 failed, was cancelled or was superseded), `body`, `failureReason`).
 
-**Example:**
+When a Chat reviewer's turn ends without `ao review submit`, the run is `failed`
+with `failureReason` `turn_ended_without_submit`, and `body` holds at most a
+short one-line hint. `--unsubmitted` reads the reviewer's full last message for
+every such run on the session, including earlier runs on a commit that was
+reviewed again. Only a Chat turn that ended the run is read: a run restarted on a
+Terminal UI reviewer that then stops shows nothing. With `--json` they are in `unsubmittedMessages[]` (`runId`,
+`prUrl`, `targetSha`, `harness`, `createdAt`, `message`). A run whose reviewer
+wrote nothing is not listed, and Terminal UI reviewers have none. A message is
+not a review result: it carries no verdict, so do not treat it as an approval or
+as submitted findings.
+
+**Examples:**
 
 ```bash
 ao review ls mer-3
+```
+
+```bash
+# Read what a reviewer wrote in a review it never submitted
+ao review ls mer-3 --unsubmitted
 ```
 
 ---
@@ -89,6 +121,10 @@ ao review submit [worker-session-id] [flags]
 | `--run string` | Review run id | Required |
 | `--session string` | Worker session id (or pass it as the positional argument) | - |
 | `--verdict string` | Review verdict: `approved` or `changes_requested` | Required |
+
+Omit `--body-json` for an approval without a body. If you pass an empty or
+whitespace-only path to `--body-json`, the command exits with code 2 before
+submitting any review.
 
 If the local daemon is restarting when a result is submitted, Orchestrator retains the
 parsed result in memory and retries the same idempotent request for up to 30
@@ -186,8 +222,8 @@ forwards those comments to the worker like any other review comments. For review
 **Examples:**
 
 ```bash
-# Inside a worker: request a review of this session's PR once it is ready
-ao review trigger
+# Inside a worker: request the review of this session's PR that the user asked for
+ao review trigger --pr https://github.com/acme/app/pull/7 --agent codex
 ```
 
 ```bash

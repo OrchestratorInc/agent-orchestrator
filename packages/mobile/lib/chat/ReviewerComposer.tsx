@@ -1,5 +1,4 @@
 import * as DocumentPicker from "expo-document-picker";
-import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, TextInput, View, type TextInputInstance } from "react-native";
 import Animated from "react-native-reanimated";
@@ -23,8 +22,9 @@ import { COMPOSER_MAX_CHARS } from "./longPaste";
 import { useSettledField } from "./useSettledField";
 import { COMPOSER_FIELD_HEIGHT, COMPOSER_RADIUS, composerStyleRules } from "./composerStyles";
 import type { ChatImage, ChatResource } from "./types";
+import { pickWithPreviews } from "./pickedPhotos";
 import { deliveryUncertain } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
 
@@ -55,6 +55,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	const latestText = useRef(text);
 	latestText.current = text;
 	const { items: attachments, notice: attachmentNotice } = useComposerAttachments(attachmentKey);
+	const preparing = attachments.some((item) => item.kind === "preparing");
 	const trayItems = useMemo(() => composerTrayItems(attachments), [attachments]);
 	const dismissAttachmentNotice = useCallback(() => updateComposerAttachments(attachmentKey, (current) => current.notice ? { items: current.items } : current), [attachmentKey]);
 	const [submitting, setSubmitting] = useState(false);
@@ -84,25 +85,29 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	const addPhoto = async () => {
 		// Captured now: the pick can outlive this composer (see ChatComposer).
 		const key = attachmentKey;
+		const currentScope = attachmentScope(key);
 		setError("");
 		dismissAttachmentNotice();
 		try {
-			const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 });
-			if (result.canceled) return;
-			attachComposerImages(key, result.assets);
+			const { picked, previewed } = await pickWithPreviews({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }, (assets) => {
+				if (currentScope()) attachComposerImages(key, assets);
+			});
+			if (!picked.canceled && !previewed && currentScope()) attachComposerImages(key, picked.assets);
 		} catch (cause) {
 			const notice = cause instanceof Error ? cause.message : "Could not attach this photo.";
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
 
 	const addFile = async () => {
 		const key = attachmentKey;
+		const currentScope = attachmentScope(key);
 		setError("");
 		dismissAttachmentNotice();
 		try {
 			const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true, type: ["text/*", "application/json", "application/xml", "application/yaml"] });
-			if (result.canceled) return;
+			if (result.canceled || !currentScope()) return;
 			const existing = readComposerAttachments(key).items.length;
 			const added: Attachment[] = [];
 			for (const asset of result.assets) {
@@ -113,16 +118,19 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				if (bytes > MAX_FILE_BYTES) throw new Error(`${asset.name} is larger than 500 KB.`);
 				added.push({ id: `${asset.uri}-${Date.now()}`, kind: "resource", name: asset.name, bytes, resource: { uri: `mobile-attachment://${encodeURIComponent(asset.name)}`, name: asset.name, mimeType: asset.mimeType || "text/plain", text: body } });
 			}
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: [...current.items, ...added], notice: current.notice }));
 		} catch (cause) {
 			const notice = cause instanceof Error ? cause.message : "Could not attach this file.";
+			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
 
 	const submit = async (from: "button" | "keyboard" = "button") => {
 		const text = latestText.current;
-		if (submitting || resolvingSend || completedRetry || stopped || (!text.trim() && !attachments.length)) return;
+		if (preparing || submitting || resolvingSend || completedRetry || stopped || (!text.trim() && !attachments.length)) return;
+		if (readComposerAttachments(attachmentKey).items.some((item) => item.kind === "preparing")) return;
 		if (from === "keyboard") keyboardSend.begin();
 		// Only what this send submitted; see ChatComposer.
 		const sentKey = attachmentKey;
@@ -144,7 +152,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	// inset and rides the keyboard to close the difference on the chat
 	// composer's own ride (see composerDock), so the two sit in the same place.
 	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
-	const sendDisabled = stopped || submitting || resolvingSend || Boolean(completedRetry) || (!text.trim() && !attachments.length);
+	const sendDisabled = preparing || stopped || submitting || resolvingSend || Boolean(completedRetry) || (!text.trim() && !attachments.length);
 	const send = (from?: "keyboard") => { if (!sendDisabled) settle(() => { void submit(from); }); };
 	const composerError = error || attachmentNotice || voice.error;
 	return <Animated.View style={[styles.dock, { paddingBottom: restingInset }, dockRise]}>

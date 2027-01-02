@@ -44,6 +44,20 @@ const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapsho
 });
 
 describe("turnSettingsRows", () => {
+	it("shows Grok's Auto as the picked model, not the catalog's default", () => {
+		const models = [
+			{ id: "default", displayName: "Auto", default: false },
+			{ id: "grok-4.7", displayName: "Grok 4.7", default: true, efforts: ["low", "high"], defaultEffort: "high" },
+		] as ChatModel[];
+		const picked = (model?: string) => {
+			const rows = turnSettingsRows(snapshot({ harness: "grok", capabilities: [], settings: { model } }), models, []);
+			const row = rows.find((item) => item.id === "model");
+			return [row?.value, row?.choices.filter((choice) => choice.selected).map((choice) => choice.value), rows.some((item) => item.id === "effort")];
+		};
+		expect(picked("default")).toEqual(["Auto", ["default"], false]);
+		expect(picked()).toEqual(["Grok 4.7", ["grok-4.7"], true]);
+	});
+
 	it("offers fast mode as an on/off for a model that has one, and none for one that does not", () => {
 		const models = [
 			{ id: "opus", displayName: "Opus", default: true, supportsFast: true },

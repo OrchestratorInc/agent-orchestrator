@@ -689,6 +689,32 @@ func TestUpdateArtifactFileRefusesAStaleEdit(t *testing.T) {
 	}
 }
 
+func TestUpdateArtifactFileRefusesAnAgentWriteDuringTheSave(t *testing.T) {
+	srv, dir := deleteArtifactFileServer(t, map[string]string{"notes.md": "# notes"}, "notes.md")
+	file := filepath.Join(dir, "notes.md")
+	t.Cleanup(controllers.SetArtifactTempWritten(func() {
+		if err := os.WriteFile(file, []byte("agent wrote this"), 0o600); err != nil {
+			t.Error(err)
+		}
+	}))
+
+	status, out := putArtifactFile(t, srv, map[string]string{"path": "notes.md", "content": "mine", "expectedFileFingerprint": artifactSHA("# notes")})
+	details, _ := out["details"].(map[string]any)
+	if status != http.StatusConflict || out["code"] != "ARTIFACT_FILE_STALE" || details["fileFingerprint"] != artifactSHA("agent wrote this") {
+		t.Fatalf("status = %d, body = %v, want 409 ARTIFACT_FILE_STALE with the agent's fingerprint", status, out)
+	}
+	if got, _ := os.ReadFile(file); string(got) != "agent wrote this" {
+		t.Fatalf("file = %q, want the agent's write", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("dir holds %v, want only notes.md", entries)
+	}
+}
+
 func TestUpdateArtifactFileRefusesAnythingButAListedRegularFileWithText(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside.md")
 	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {

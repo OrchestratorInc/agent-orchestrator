@@ -537,6 +537,10 @@ func (f *fakeStore) ListSessionArtifactsForSessions(_ context.Context, ids []dom
 	return out, nil
 }
 
+func (f *fakeStore) MarkSessionArtifactSaved(context.Context, domain.SessionID, domain.SessionArtifactRegistration, time.Time) error {
+	return nil
+}
+
 func (f *fakeStore) RemoveSessionArtifact(_ context.Context, id domain.SessionID, path string) error {
 	f.artifacts[id] = slices.DeleteFunc(f.artifacts[id], func(p string) bool { return p == path })
 	return nil
@@ -657,6 +661,26 @@ func (f *fakeStore) SetSessionAutoInjectCI(_ context.Context, id domain.SessionI
 		return false, nil
 	}
 	r.AutoInjectCI = autoInject
+	r.AutoInjectConflicts = autoInject
+	r.UpdatedAt = updatedAt
+	f.sessions[id] = r
+	return true, nil
+}
+
+func (f *fakeStore) SetSessionAutoFix(_ context.Context, id domain.SessionID, switches domain.AutoFixSwitches, updatedAt time.Time) (bool, error) {
+	r, ok := f.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	if switches.CI != nil {
+		r.AutoInjectCI = *switches.CI
+	}
+	if switches.Review != nil {
+		r.AutoInjectReview = *switches.Review
+	}
+	if switches.Conflicts != nil {
+		r.AutoInjectConflicts = *switches.Conflicts
+	}
 	r.UpdatedAt = updatedAt
 	f.sessions[id] = r
 	return true, nil

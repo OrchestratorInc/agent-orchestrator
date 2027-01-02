@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { useCloud } from "../cloud/CloudProvider";
 import { PLAN_DESKTOP_NOTE } from "../cloud/plan";
-import { Spinner } from "../Spinner";
+import { LoadingState } from "../LoadingState";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { iconSize, radius, space, type } from "../tokens";
@@ -27,7 +27,7 @@ export function CloudGate({ readiness }: { readiness: Exclude<CloudReadiness, "r
 		setRetrying(true);
 		void refresh().catch(() => {}).finally(() => setRetrying(false));
 	};
-	if (readiness === "loading" && !retrying) return <View style={styles.loading}><Spinner accessibilityLabel="Loading Orchestrator Cloud" /></View>;
+	if (readiness === "loading" && !retrying) return <View style={styles.loading}><LoadingState label="Loading Orchestrator Cloud" /></View>;
 	return (
 		<View testID="orchestrator-cloud-gate" style={styles.card}>
 			<AppSymbol name="cloud" size={iconSize.xl} color={t.textTertiary} />

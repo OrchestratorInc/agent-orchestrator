@@ -35,6 +35,12 @@ type TrackedPR struct {
 	Handled bool
 }
 
+// WorkerPR is a PR a live worker tracks, with its stored row.
+type WorkerPR struct {
+	Stored  domain.PullRequest
+	Watched WatchedPR
+}
+
 // WatchAllowance is what GitHub said of the account's hourly GraphQL allowance in the same response.
 type WatchAllowance struct {
 	Cost      int

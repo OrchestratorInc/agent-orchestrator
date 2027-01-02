@@ -726,7 +726,7 @@ func (s *Store) PendingInteractions(ctx context.Context, id domain.SessionID) ([
 	}
 	out := make([]domain.PendingInteraction, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, domain.PendingInteraction{ID: row.ID, Kind: row.Kind, Summary: row.Summary})
+		out = append(out, domain.PendingInteraction{ID: row.ID, Kind: row.Kind, Summary: row.Summary, Detail: json.RawMessage(row.DetailJson)})
 	}
 	return out, nil
 }

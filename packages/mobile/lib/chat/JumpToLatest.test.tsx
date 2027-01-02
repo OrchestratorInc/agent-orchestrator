@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const platform = vi.hoisted(() => ({ OS: "ios", Version: "26.0" }));
 
-vi.mock("react-native", () => ({ Platform: platform, StyleSheet: { create: (styles: object) => styles }, View: "View" }));
+vi.mock("react-native", () => ({ Platform: platform, Pressable: "Pressable", StyleSheet: { create: (styles: object) => styles }, View: "View" }));
 vi.mock("../ThemeProvider", () => ({
 	useTheme: () => ({ bgElevated: "#elevated", textPrimary: "#ink" }),
 	useThemeState: () => ({ scheme: "dark" }),
 }));
-vi.mock("../toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
+vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: undefined }) }));
 vi.mock("@expo/ui", async () => {
 	const React = await import("react");
 	return { Host: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("SwiftHost", props, children) };
@@ -27,16 +28,6 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => ({
 	foregroundStyle: (color: string) => ({ foregroundStyle: color }),
 	tint: (color: string) => ({ tint: color }),
 }));
-vi.mock("@expo/ui/jetpack-compose", async () => {
-	const React = await import("react");
-	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return {
-		Host: host("ComposeHost"),
-		SmallFloatingActionButton: Object.assign(host("SmallFloatingActionButton"), { Icon: host("FabIconSlot") }),
-		Icon: host("Icon"),
-	};
-});
-vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({ paddingAll: (all: number) => ({ paddingAll: all }) }));
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -86,18 +77,17 @@ describe("JumpToLatest on Android", () => {
 		const { JumpToLatest } = await import("./JumpToLatest.android");
 		const onPress = vi.fn();
 		await act(async () => { renderer = create(<JumpToLatest onPress={onPress} />); });
-		const fab = renderer!.root.findByType("SmallFloatingActionButton" as never);
-		expect(fab.findByType("Icon" as never).props.contentDescription).toBe("Jump to latest message");
-		act(() => fab.props.onClick());
+		const button = renderer!.root.findByType("Pressable" as never);
+		expect(button.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Jump to latest message" });
+		act(() => button.props.onPress());
 		expect(onPress).toHaveBeenCalledOnce();
 	});
 
-	// The host carries 8dp of room for the shadow and Compose pads the 40dp
-	// button to a 48dp target: the drawn button sits 8dp above the composer.
 	it("sits as close to the composer as iOS's button does", async () => {
 		const { JumpToLatest } = await import("./JumpToLatest.android");
 		await act(async () => { renderer = create(<JumpToLatest onPress={vi.fn()} />); });
 		const anchor = renderer!.root.findByType("View" as never);
-		expect(anchor.props.style.bottom + 8 + 4).toBe(8);
+		const { bottom, padding } = Object.assign({}, ...anchor.props.style);
+		expect(bottom + padding).toBe(8);
 	});
 });

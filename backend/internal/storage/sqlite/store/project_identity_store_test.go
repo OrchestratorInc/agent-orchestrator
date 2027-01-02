@@ -44,7 +44,7 @@ func TestOrchestratorIDIsSetOnceAndNeverChanges(t *testing.T) {
 		t.Fatalf("second ensure = %q, %v; want %q", again, err, first)
 	}
 
-	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Objective: "Ship"}, nil); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops"), Objective: new("Ship")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UpdateProjectSettings(ctx, "web", "Renamed", domain.ProjectConfig{AgentRules: "be brief"}); err != nil {
@@ -81,19 +81,19 @@ func TestIdentityRevisionCountsNameObjectiveAndRepoChangesOnly(t *testing.T) {
 		bump bool
 	}{
 		{"name set", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"}, nil)
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops")})
 			return err
 		}, true},
 		{"same name, new color and set-up", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true}, nil)
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("green.drummer"), SetUp: new(true)})
 			return err
 		}, false},
 		{"objective", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"}, nil)
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("green.drummer"), SetUp: new(true), Objective: new("Keep CI green")})
 			return err
 		}, true},
 		{"rename", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"}, nil)
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Release"), Color: new("green.drummer"), SetUp: new(true), Objective: new("Keep CI green")})
 			return err
 		}, true},
 		{"repo added", func() error {
@@ -185,7 +185,7 @@ func TestConfigSavesKeepFieldsThisVersionDoesNotKnow(t *testing.T) {
 		}
 	}
 
-	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Objective: "Ship"}, nil); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Release"), Objective: new("Ship")}); err != nil {
 		t.Fatal(err)
 	}
 	keepsUnknown("an identity edit")
@@ -215,7 +215,7 @@ func TestUnreadableConfigIsRefusedAndLeftAlone(t *testing.T) {
 			}
 			writes := map[string]func() error{
 				"identity edit": func() error {
-					_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"}, nil)
+					_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentityEdit{Name: new("Ops")})
 					return err
 				},
 				"V1 settings save": func() error {
@@ -299,7 +299,7 @@ func TestProjectDefaultColorsStayPutWhenOthersAreRemovedOrRecolored(t *testing.T
 	if _, err := s.ArchiveProject(ctx, "web", at.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentity{Color: "violet.drummer"}, nil); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentityEdit{Color: new("violet.drummer")}); err != nil {
 		t.Fatal(err)
 	}
 	delete(want, "web")
@@ -347,7 +347,7 @@ func TestSaveProjectDefaultColorsKeepsTheColorsShownBeforeUpgrade(t *testing.T) 
 		t.Fatalf("api identity = %+v, want its chosen color and set-up state kept", row.Config.Identity)
 	}
 
-	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentity{Color: "teal"}, nil); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "api", domain.OrchestratorIdentityEdit{Color: new("teal")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveProjectDefaultColors(ctx); err != nil {
@@ -375,4 +375,54 @@ func TestReadOnlySourceFromBeforeDefaultColorsListsItsProjects(t *testing.T) {
 	if err != nil || len(projects) != 1 || projects[0].ID != "web" || projects[0].DefaultColor != "" {
 		t.Fatalf("projects from an older source = %+v, %v; want web with no default color", projects, err)
 	}
+}
+
+// A question an app restart cut off is asked again, once per lost turn, and never once the user saw it or went on.
+func TestOpeningQuestionIsSentAgainOnlyWhenLost(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	const id = "orchestrator-greeting:web:focus"
+	send := func(turn, messageID string, origin domain.MessageOrigin) {
+		t.Helper()
+		if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "generation-root",
+			domain.ConversationMessage{ID: "m-" + turn, Origin: origin, Text: turn, ClientMessageID: messageID}, turn, testNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.BindTurnToProvider(ctx, turn, "p-"+turn, testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail := func(turn string) {
+		t.Helper()
+		if err := s.SettleTurn(ctx, conversation.ID, "p-"+turn, domain.TurnStateFailed, "controller ended", testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(when string, want domain.OpeningQuestion) {
+		t.Helper()
+		if got, err := s.OpeningQuestion(ctx, conversation.ID, id); err != nil || got != want {
+			t.Fatalf("%s: %+v, %v; want %+v", when, got, err, want)
+		}
+	}
+	expect("never sent", domain.OpeningQuestion{MessageID: id})
+	send("one", id, domain.MessageOriginAutomation)
+	expect("introducing itself", domain.OpeningQuestion{MessageID: id, Sent: true, Running: true})
+	fail("one")
+	expect("cut off", domain.OpeningQuestion{MessageID: id + ":one", Lost: true})
+	send("two", id+":one", domain.MessageOriginAutomation)
+	fail("two")
+	expect("cut off again", domain.OpeningQuestion{MessageID: id + ":two", Lost: true})
+	send("three", id+":two", domain.MessageOriginAutomation)
+	if err := s.UpsertActivity(ctx, conversation.ID, "p-three", domain.ConversationActivity{
+		ID: "card", Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, RequestID: "ask", ProviderItemID: "ask"}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	fail("three")
+	expect("cut off with the question open", domain.OpeningQuestion{MessageID: id + ":two", Sent: true, Lost: true})
+
+	s, session, conversation = seededChatConversation(t)
+	send("one", id, domain.MessageOriginAutomation)
+	fail("one")
+	send("own", "typed", domain.MessageOriginHuman)
+	expect("the user went on without it", domain.OpeningQuestion{MessageID: id, Sent: true})
 }

@@ -65,6 +65,7 @@ describe("previewLine", () => {
 	it("reads as the desktop's does: the first sentence, links by name, no addresses or digest mark", () => {
 		expect(previewLine("[digest] Opened [Fix the login](https://github.com/acme/app/pull/12). Tests pass.")).toBe("Opened Fix the login.");
 		expect(previewLine("See [the worker](ao://sessions/app/app-3) at https://www.example.com/a/b?c=1.")).toBe("See the worker at example.com.");
+		expect(previewLine("Merge **ao://sessions/app/app-3**?", (id) => id === "app-3" ? "Fix login" : undefined)).toBe("Merge Fix login?");
 		expect(previewLine("Two things need you:\n\n- **Merge** `v2.1`\n- Later")).toBe("Two things need you: Merge v2.1");
 		expect(previewLine("---\n\n## Weekly\nmore")).toBe("Weekly");
 		expect(previewLine("| Branch | Status |\n|---|---|\n| `main` | Ready |")).toBe("Branch · Status");

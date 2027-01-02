@@ -1,6 +1,11 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { cachedRemoteProjects, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { useTranslation } from "react-i18next";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
+import { cachedRemoteProjects, cloudProjectsQueryKey, toCloudWorkspace, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import type { CloudCpProject } from "../../lib/cloud-cp";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { CLOUD_PROJECT_KIND, toProjectKind, type WorkspaceSummary } from "../../types/workspace";
@@ -9,7 +14,7 @@ import type { ComposerBot } from "./botMentions";
 
 const NO_BOTS: ComposerBot[] = [];
 
-/** The other orchestrators an orchestrator chat can mention: this computer's, then those on the user's connected machines. */
+/** The other orchestrators an orchestrator chat can mention: this computer's, those on the user's connected machines, then those in Cloud. */
 export function useComposerBots(projectId: string, enabled: boolean): ComposerBot[] | undefined {
 	const select = useCallback(
 		(projects: WorkspaceSummary[]) => projects
@@ -23,8 +28,23 @@ export function useComposerBots(projectId: string, enabled: boolean): ComposerBo
 		select,
 	});
 	const remote = useRemoteBots(enabled);
-	const bots = useMemo(() => remote.length > 0 ? [...data, ...remote] : data, [data, remote]);
+	const cloud = useCloudBots(enabled);
+	const bots = useMemo(() => remote.length + cloud.length > 0 ? [...data, ...remote, ...cloud] : data, [cloud, data, remote]);
 	return enabled && bots.length > 0 ? bots : undefined;
+}
+
+function useCloudBots(enabled: boolean): ComposerBot[] {
+	const { t } = useTranslation();
+	const { ready, baseUrl } = useCloudCp(enabled);
+	const orgId = useCloudOrg(enabled).org?.id ?? "";
+	const projects = useCachedQueryData<CloudCpProject[]>([...cloudProjectsQueryKey, baseUrl, orgId], enabled && ready && orgId !== "");
+	const host = t("shell.cloudProjectBadge");
+	return useMemo(() => projects?.flatMap((project) => {
+		const workspace = toCloudWorkspace(project, [], orgId);
+		return workspace.identity && workspace.cloudOrchestratorMode === "v2" && isProjectBotWorkspace(workspace)
+			? [{ id: project.id, name: workspace.identity.name, look: workspace.identity.color, host, cloudOrgId: orgId }]
+			: [];
+	}) ?? NO_BOTS, [host, orgId, projects]);
 }
 
 /**

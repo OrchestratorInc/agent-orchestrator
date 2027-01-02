@@ -4,7 +4,6 @@ import type { SubagentSession } from "../components/chat/subagent-team";
 import { clientForSessionHost } from "../lib/host-clients";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
-const NONE: ReadonlyMap<string, SubagentSession> = new Map();
 const hostsWithoutSubagents = new Set<string>();
 
 /** Every session that works in a session's folder for it: its subagents and the chats the user opened in tabs. */
@@ -34,6 +33,6 @@ export function useSubagentSessions(
 	parentSessionId: string | undefined,
 	hostId?: string,
 ): ReadonlyMap<string, SubagentSession> | undefined {
-	const { data, isError } = useQuery(subagentSessionsQueryOptions(parentSessionId, hostId));
-	return useMemo(() => (data ? new Map(data.filter((session) => !session.startedByUser).map((session) => [session.id, session])) : isError ? NONE : undefined), [data, isError]);
+	const { data } = useQuery(subagentSessionsQueryOptions(parentSessionId, hostId));
+	return useMemo(() => (data ? new Map(data.filter((session) => !session.startedByUser).map((session) => [session.id, session])) : undefined), [data]);
 }

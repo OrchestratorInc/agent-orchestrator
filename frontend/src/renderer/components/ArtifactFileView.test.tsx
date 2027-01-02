@@ -10,6 +10,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@te
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_TEXT_PREVIEW_BYTES } from "../../../../packages/shared/files/file-formats";
 import { aoBridge } from "../lib/bridge";
 import { artifactDraft, artifactDraftKeys, keepArtifactDraft, useArtifactDraftsStore } from "../stores/artifact-drafts-store";
 import { ArtifactFileView } from "./ArtifactFileView";
@@ -19,7 +20,7 @@ const { postMock, putMock, remotePostMock } = vi.hoisted(() => ({ postMock: vi.f
 
 vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: () => () => undefined }));
 vi.mock("../lib/api-client", () => ({
-	apiClient: { POST: postMock },
+	apiClient: { GET: async () => ({ data: {} }), POST: postMock },
 	apiErrorCode: () => undefined,
 	apiErrorMessage: (error: unknown, fallback?: string) => error instanceof Error ? error.message : fallback ?? "error",
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
@@ -40,10 +41,15 @@ const linkComments = vi.hoisted(() => ({
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: { listArtifactShareComments: linkComments.list, createArtifactShareThread: linkComments.create }, ready: true, baseUrl: "https://cp.test", userId: "u-1" }),
 }));
+vi.mock("../lib/cloud-cp/renderer-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/cloud-cp/renderer-client")>()),
+	cloudCpFetch: async () => new Response(null),
+}));
 vi.mock("../hooks/usePierreFileHighlight", () => ({ usePierreFileHighlightReady: () => true }));
 vi.mock("./office/OfficePreview", () => ({ OfficePreview: ({ kind, version }: { kind: string; version: string }) => <span data-testid="office-preview">{`${kind} ${version}`}</span> }));
 vi.mock("./ReadOnlyFileView", () => ({
 	BinaryArtifactPreview: () => null,
+	formatBytes: (bytes: number) => `${bytes} B`,
 	ReadOnlyFileView: ({ detail }: { detail: { binary: boolean; content: string; contentTruncated: boolean; size: number } }) => (
 		<div>
 			<code>{detail.content}</code>
@@ -124,6 +130,26 @@ describe("ArtifactFileView", () => {
 		useArtifactCommentsStore.getState().addThread(key, owner, { place, body });
 
 	const RAW_URL = "http://ao-preview-artifact.abc123.localhost:3001/notes.txt?raw=true";
+
+	it.each([
+		["demo.png", false],
+		["demo.mp4", false],
+		["demo.mp4", true],
+	])("offers %s in the file manager by session and path, unless it is a Cloud file (%s)", async (path, cloud) => {
+		const reveal = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockResolvedValue({ id: "file-manager", name: "Finder", kind: "file_manager" });
+		fetchMock.mockImplementation(() => Promise.resolve(new Response("x")));
+		const { container } = renderWithQuery(<ArtifactFileView artifactName={path} cloud={cloud} path={path} rawUrl={cloud ? `https://cp.test/api/cloud/v1/artifact-files/a/${path}` : `http://ao-preview-artifact.abc123.localhost:3001/${path}?raw=true`} sessionId="sess-1" />);
+		await waitFor(() => expect(container.querySelector("img, video")).toBeInTheDocument());
+		fireEvent.contextMenu(container.querySelector("img, video")!);
+		expect(await screen.findByRole("menuitem", { name: /^Save/ })).toBeInTheDocument();
+		const item = screen.queryByRole("menuitem", { name: /^Show in/ });
+		if (cloud) expect(item).not.toBeInTheDocument();
+		else {
+			await userEvent.click(item!);
+			expect(reveal).toHaveBeenCalledExactlyOnceWith({ sessionId: "sess-1", path, targetId: "file-manager" });
+		}
+		reveal.mockRestore();
+	});
 
 	it.each([
 		["screenshot.png", "img"],
@@ -306,13 +332,14 @@ describe("ArtifactFileView", () => {
 	});
 
 	it("bounds oversized artifact reads and marks the content truncated", async () => {
-		fetchMock.mockResolvedValue(new Response("a".repeat(256 * 1024 + 1), { status: 200 }));
+		fetchMock.mockResolvedValue(new Response("a".repeat(MAX_TEXT_PREVIEW_BYTES + 1), { status: 200 }));
 
 		renderWithQuery(<ArtifactFileView artifactName="large.txt" path="large.txt" rawUrl={RAW_URL} sessionId="sess-1" />);
 
 		await waitFor(() => expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("true"));
 		expect(screen.getByTestId("artifact-binary")).toHaveTextContent("false");
-		expect(screen.getByTestId("artifact-size")).toHaveTextContent(String(256 * 1024 + 1));
+		expect(screen.getByText(`Showing only the first ${MAX_TEXT_PREVIEW_BYTES} B.`)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
 	});
 
 	it("shows one view of a markdown artifact, with no file/rendered switch", async () => {
@@ -409,12 +436,12 @@ describe("ArtifactFileView", () => {
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
-	it("does not offer editing for a truncated artifact", async () => {
+	it("shows an artifact too large to save in full, without offering editing", async () => {
 		fetchMock.mockResolvedValue(new Response("a".repeat(256 * 1024 + 1), { status: 200 }));
 
 		renderWithQuery(<ArtifactFileView artifactName="large.txt" path="large.txt" rawUrl={RAW_URL} sessionId="sess-1" />);
 
-		await waitFor(() => expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("true"));
+		await waitFor(() => expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("false"));
 		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
 	});
 
