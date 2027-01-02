@@ -60,8 +60,9 @@ export function ChipLabel({ label, children, ...props }: { label: ReactNode; chi
 		<>
 			<span {...props} aria-hidden="true" data-chip-label="" className="min-w-0 overflow-clip text-ellipsis select-none">{label}</span>
 			{/* The text lies over the whole chip, invisible like the PDF text layer:
-			    any selection that touches the chip takes all of it, whichever way it runs. */}
-			<span data-chip-text="" className="absolute inset-0 overflow-hidden whitespace-nowrap text-transparent select-all selection:bg-(--color-term-selection-light) selection:text-transparent **:bg-transparent! **:text-transparent!">{children}</span>
+			    any selection that touches the chip takes all of it, whichever way it runs.
+			    Pressing a link chip opens it, so that selects nothing. */}
+			<span data-chip-text="" className="absolute inset-0 overflow-hidden whitespace-nowrap text-transparent select-all [a:active_&]:select-none selection:bg-(--color-term-selection-light) selection:text-transparent **:bg-transparent! **:text-transparent!">{children}</span>
 		</>
 	);
 }
@@ -116,11 +117,11 @@ export function ComposerChip({ kind, value, label, text, mark, className, ...pro
  * A sent session link's chip face: its agent's logo (a bot's mascot) once a
  * session list has it, Orchestrator's mascot until then, and its words, or the session's name for a bare link.
  */
-export function LinkedSessionChipFace({ href, label, sourceHostId, sourceKind }: { href: string; label: string; sourceHostId?: string; sourceKind?: "cloud" }) {
+export function LinkedSessionChipFace({ href, label, bare, sourceHostId, sourceKind }: { href: string; label: string; bare: boolean; sourceHostId?: string; sourceKind?: "cloud" }) {
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
 	return (
 		<LinkedSession href={href} workspaces={source.workspaces} ready={source.ready}>
-			{({ title, mark }) => <ComposerChipFace kind="session" value={href} label={label === href ? title || label : label} text={label} mark={mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />} />}
+			{({ title, mark }) => <ComposerChipFace kind="session" value={href} label={bare ? title || label : label} text={label} mark={mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />} />}
 		</LinkedSession>
 	);
 }

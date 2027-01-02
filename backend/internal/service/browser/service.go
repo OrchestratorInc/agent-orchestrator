@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -67,6 +68,7 @@ type Service struct {
 	lender Lender
 
 	scriptsEnabled func(context.Context) bool
+	telemetry      *RunTelemetry
 }
 
 // New creates a browser service.
@@ -146,6 +148,16 @@ func (s *Service) Execute(
 	if err != nil {
 		return browserruntime.Result{}, action, err
 	}
+	started := time.Now()
+	result, action, err := s.dispatch(ctx, session, action, args)
+	if action == "run" && s.telemetry != nil {
+		s.telemetry.finished(ctx, session, args, time.Since(started), result, err)
+	}
+	return result, action, err
+}
+
+func (s *Service) dispatch(ctx context.Context, session domain.Session, action string, args map[string]interface{}) (browserruntime.Result, string, error) {
+	sessionID := session.ID
 	if _, ok := actions[action]; !ok {
 		return browserruntime.Result{}, action, apierr.Invalid(
 			"BROWSER_ACTION_UNSUPPORTED",

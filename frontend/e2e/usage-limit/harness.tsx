@@ -11,7 +11,7 @@ import "../../src/renderer/styles.css";
 
 const params = new URLSearchParams(window.location.search);
 const harness = params.get("harness") === "codex" ? "codex" : "claude-code";
-const now = new Date().toISOString();
+const now = new Date(Date.now() - (params.has("unknown") ? 60_000 : 0)).toISOString();
 const reset = params.has("unknown") ? undefined : new Date(Date.now() + Number(params.get("delay") ?? 3_600_000)).toISOString();
 const prompt: ConversationMessage = {
 	kind: "message", id: "prompt", turnId: "limited", sequence: 1, revision: 0, role: "user", origin: "human",

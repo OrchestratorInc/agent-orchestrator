@@ -1,7 +1,7 @@
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { MAX_SUGGESTIONS, nameScore, type Suggestion } from "./composerSuggest";
 
-export type ComposerBot = Pick<ComposerMention, "id" | "name" | "look" | "hostId" | "host">;
+export type ComposerBot = Pick<ComposerMention, "id" | "name" | "look" | "hostId" | "host" | "cloudOrgId">;
 
 /** Names a bot by its project and the other machine it is on, if any. */
 export const botKey = (projectId: string, hostId?: string) => `${hostId ?? ""}:${projectId}`;

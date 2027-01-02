@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
@@ -11,7 +12,11 @@ import { sentrySourceMaps } from "./vite.sentry";
 
 const frontendRoot = path.dirname(fileURLToPath(import.meta.url));
 const sentry = sentrySourceMaps();
-const hasPrivateBrowserEngine = resolveBrowserEngine(frontendRoot) !== null;
+const browserEngine = resolveBrowserEngine(frontendRoot);
+const hasPrivateBrowserEngine = browserEngine !== null;
+const browserEngineVersion = browserEngine
+	? JSON.parse(readFileSync(path.join(browserEngine.root, "package.json"), "utf8")).version
+	: "";
 const externalEngineBanner = buildExternalEngineNodePathBanner(
 	resolveExternalBrowserEngineNodeModules(frontendRoot),
 );
@@ -39,6 +44,7 @@ export default defineConfig({
 	// copy never initializes Sentry (src/shared/sentry-config.ts).
 	define: {
 		"process.env.AO_PUBLISHED_BUILD": JSON.stringify(process.env.AO_PUBLISHED_BUILD === "1" ? "1" : ""),
+		"process.env.AO_BROWSER_ENGINE_VERSION": JSON.stringify(browserEngineVersion),
 	},
 	plugins: sentry.plugins,
 	build: {
