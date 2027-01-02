@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, focusManager, useQueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import * as chatCache from "../lib/cloud-chat-cache";
 import { appI18n } from "../i18n";
 import type { WorkspaceSummary } from "../types/workspace";
 
@@ -141,6 +142,72 @@ describe("cloud sessions shared with this person", () => {
 		expect(result.current.data![0]!.sessions[0]!.artifactFiles).toBeUndefined();
 		answer({ artifacts: [artifact("plan.md")] });
 		await waitFor(() => expect(result.current.data![0]!.sessions[0]!.artifactFiles).toHaveLength(1));
+	});
+
+	it("limits delayed shared list cleanup to the requesting account and server", async () => {
+		const forget = vi.spyOn(chatCache, "forgetCloudPages");
+		try {
+			let finish!: () => void;
+			listSharedProjectSessionsMock.mockImplementationOnce(() => new Promise(resolve => {
+				finish = () => resolve({ sessions: [] });
+			}));
+			renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(finish).toBeDefined());
+			cloudState.userId = "another-user";
+			finish();
+			const removes = await waitFor(() => {
+				const match = forget.mock.calls.find(([filter]) => filter?.(["https://cp.example.com", "guest-user", "org", "chat", true]))?.[0];
+				expect(match).toBeDefined();
+				return match!;
+			});
+			expect(removes(["https://cp.example.com", "guest-user", "org", "chat", true])).toBe(true);
+			expect(removes(["https://cp.example.com", "another-user", "org", "chat", true])).toBe(false);
+			expect(removes(["https://other.example.com", "guest-user", "org", "chat", true])).toBe(false);
+		} finally {
+			forget.mockRestore();
+		}
+	});
+
+	it("clears absent shared projects even if a listed project fails", async () => {
+		const forget = vi.spyOn(chatCache, "forgetCloudPages");
+		try {
+			listSharedProjectSessionsMock.mockRejectedValue(new CloudCpError("Unavailable", { status: 503 }));
+			renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(forget).toHaveBeenCalled());
+			const removes = forget.mock.calls[0]![0]!;
+			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "removed"])).toBe(true);
+			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "p-shared"])).toBe(false);
+		} finally {
+			forget.mockRestore();
+		}
+	});
+
+	it("clears only a denied project's pages even when another read fails", async () => {
+		const forget = vi.spyOn(chatCache, "forgetCloudPages");
+		try {
+			listSharedProjectsMock.mockResolvedValue({ shared: ["denied", "offline"].map(id => ({
+				grant: { role: "viewer" }, project: { ...sharedProject, id },
+			})) });
+			listSharedProjectSessionsMock.mockImplementation(async (_org, project) => {
+				throw new CloudCpError("Unavailable", { status: project === "denied" ? 403 : 503 });
+			});
+			renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			const removes = await waitFor(() => {
+				const match = forget.mock.calls.find(([filter]) => filter?.(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "denied"]))?.[0];
+				expect(match).toBeDefined();
+				return match!;
+			});
+			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "denied"])).toBe(true);
+			expect(removes(["https://cp.example.com", "guest-user", "org-owner", "chat", true, "offline"])).toBe(false);
+		} finally {
+			forget.mockRestore();
+		}
+	});
+
+	it("removes shared sessions when a project denies access", async () => {
+		listSharedProjectSessionsMock.mockRejectedValue(new CloudCpError("Denied", { status: 403 }));
+		const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data?.flatMap(project => project.sessions)).toEqual([]));
 	});
 
 	it("reads a missing shared list as nothing shared, but one project's 404 as a failure", async () => {

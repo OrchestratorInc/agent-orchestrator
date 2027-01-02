@@ -1,3 +1,5 @@
+import { chatAccount, forgetCloudPages } from "./cloud-chat-cache";
+import { lostChatAccess } from "../../../../packages/shared/cloud/saved-chat";
 import type { QueryClient } from "@tanstack/react-query";
 import type { CloudCpClient, CloudCpClientEvent } from "./cloud-cp";
 
@@ -44,12 +46,12 @@ export interface CloudChatHistory extends SharedCloudChatHistory {
 	readBack?: "running" | "ended";
 }
 
-export function cloudChatEventsKey(orgId: string, sessionId: string) {
-	return ["cloud-chat-events", orgId, sessionId] as const;
+export function cloudChatEventsKey(orgId: string, sessionId: string, owner = chatAccount()) {
+	return ["cloud-chat-events", orgId, sessionId, ...(owner ? [owner] : [])] as const;
 }
 
 export function cloudChatHistoryKey(orgId: string, sessionId: string) {
-	return ["cloud-chat-history", orgId, sessionId] as const;
+	return ["cloud-chat-history", orgId, sessionId, ...(chatAccount() ? [chatAccount()] : [])] as const;
 }
 
 /**
@@ -101,7 +103,8 @@ export async function readBackToCloudChat(
 /** Clear each Cloud chat and its direct session lookup on sign-out or account switch.
  * A second account can belong to the same organization without access to the same workers. */
 export function clearCloudChatCaches(queryClient: QueryClient): void {
-	for (const key of ["cloud-session", "cloud-chat-events", "cloud-chat-history", "cloud-side-chats", "cloud-script-steps", "cloud-asides", "cloud-aside", "cloud-sent-messages"]) queryClient.removeQueries({ queryKey: [key] });
+	if (!chatAccount()) forgetCloudPages();
+	for (const key of ["cloud-session", "cloud-chat-events", "cloud-chat-history", "cloud-side-chats", "cloud-script-steps", "cloud-asides", "cloud-aside", "cloud-sent-messages", "cloud-opening"]) queryClient.removeQueries({ queryKey: [key] });
 }
 
 /** The cached list lacks the session's oldest events. */
@@ -118,10 +121,13 @@ export function cloudChatHistoryPartial(queryClient: QueryClient, orgId: string,
  */
 export async function loadCloudChatHistory(queryClient: QueryClient, client: ChatEventsClient, orgId: string, sessionId: string): Promise<CloudCpClientEvent[]> {
 	const eventsKey = cloudChatEventsKey(orgId, sessionId);
-	const read = await readCloudChatEvents(client, orgId, sessionId, queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey));
+	const historyKey = cloudChatHistoryKey(orgId, sessionId);
+	const read = await readCloudChatEvents(client, orgId, sessionId, queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey)).catch(error => {
+		if (lostChatAccess(error)) forgetCloudPages(([, , org, id]) => org === orgId && id === sessionId);
+		throw error;
+	});
 	const current = queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey) ?? [];
 	if (!read.startOver) return mergeCloudEvents(current, read.events);
-	const historyKey = cloudChatHistoryKey(orgId, sessionId);
 	const previous = queryClient.getQueryData<CloudChatHistory>(historyKey);
 	const next = read.startOver.history;
 	if (next) {
@@ -172,6 +178,7 @@ export async function loadOlderCloudChatEvents(
 		read = await readOlderCloudChatEvents(client, orgId, sessionId, events, history, { recent });
 	} catch (error) {
 		settle({});
+		if (lostChatAccess(error)) forgetCloudPages(([, , org, id]) => org === orgId && id === sessionId);
 		throw error;
 	}
 	if (queryClient.getQueryData<CloudChatHistory>(historyKey)?.generation !== generation) return;

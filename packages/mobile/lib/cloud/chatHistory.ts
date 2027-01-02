@@ -16,8 +16,8 @@ const MAX_RETAINED = 8;
 let generation = 0;
 const retained = new Map<string, { at: number; events: CloudClientEvent[]; history: CloudChatHistory | undefined }>();
 
-export function cloudChatKey(baseUrl: string, orgId: string, sessionId: string): string {
-	return `${generation}:${JSON.stringify([baseUrl, orgId, sessionId])}`;
+export function cloudChatKey(baseUrl: string, orgId: string, sessionId: string, account = ""): string {
+	return `${generation}:${JSON.stringify([baseUrl, account, orgId, sessionId])}`;
 }
 
 /** What a chat held when it was last open, within the hour. */

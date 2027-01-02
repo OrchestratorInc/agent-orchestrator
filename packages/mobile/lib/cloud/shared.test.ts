@@ -116,6 +116,25 @@ describe("loadSharedProjects", () => {
 		expect(read.access.s1?.role).toBe("editor");
 	});
 
+	it("reports a denied project even when another project fails to load", async () => {
+		const onDenied = vi.fn();
+		const onListed = vi.fn();
+		const api = client({ listSharedProjectSessions: vi.fn(async (_orgId: string, projectId: string) => {
+			throw new CloudError("Unavailable", { status: projectId === "p1" ? 403 : 503 });
+		}) });
+		await expect(loadSharedProjects(api, { activeOrgId: "org-a", userId: "me", onListed, onDenied })).rejects.toThrow("Unavailable");
+		expect(onListed).toHaveBeenCalledWith([expect.objectContaining({ id: "p1" }), expect.objectContaining({ id: "p2" })]);
+		expect(onDenied).toHaveBeenCalledWith("org-b", "p1");
+	});
+
+	it("drops previous sessions when a shared project denies access", async () => {
+		const previous = await loadSharedProjects(client(), { activeOrgId: "org-a", userId: "me" });
+		const api = client({ listSharedProjectSessions: vi.fn(async () => { throw new CloudError("Denied", { status: 403 }); }) });
+		const read = await loadSharedProjects(api, { activeOrgId: "org-a", userId: "me", previous });
+		expect(read.projects.flatMap(project => project.sessions)).toEqual([]);
+		expect(read.access).toEqual({});
+	});
+
 	it("fails when a project it never read fails", async () => {
 		const api = client({ listSharedProjectSessions: vi.fn(async () => { throw new CloudError("busy", { status: 503 }); }) });
 		await expect(loadSharedProjects(api, { activeOrgId: "org-a", userId: "me" })).rejects.toThrow("busy");

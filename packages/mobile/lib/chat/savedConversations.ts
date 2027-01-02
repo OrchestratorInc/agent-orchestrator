@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { AESEncryptionKey, AESSealedData, aesDecryptAsync, aesEncryptAsync } from "expo-crypto";
+import { AESEncryptionKey, AESSealedData, CryptoDigestAlgorithm, digestStringAsync, aesDecryptAsync, aesEncryptAsync } from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
+import { chatPageKey, matchesChat } from "../../../shared/cloud/saved-chat";
 import type { ConversationPage } from "./snapshot";
 import type { ConversationItem, ConversationTurn } from "./types";
 import type { HostMetadata } from "../hosts";
@@ -46,7 +47,6 @@ const FILE_SUFFIX = ".page";
 /** A replacement page being written, moved over its page once whole. */
 const TMP_SUFFIX = `${FILE_SUFFIX}.tmp`;
 const replacementOf = (name: string) => `${name}.tmp`;
-/** The longest file name used; a chat whose key would need more is not saved. */
 const MAX_FILE_NAME = 200;
 const KEY_STORE_KEY = "ao.chat.savedPagesKey";
 const keyStoreOptions = (): SecureStore.SecureStoreOptions => ({ keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
@@ -64,7 +64,7 @@ export const SAVED_TOTAL_MAX_BYTES = 2_000_000;
 /** A saved page older than this is not shown; the next write deletes it. */
 export const SAVED_PAGE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
-type Saved = { v: 2; savedAt: number; page: ConversationPage };
+type Saved = { v: 2; scope?: string; savedAt: number; page: ConversationPage };
 /** A file in the saved-chats directory, as it is listed. */
 export type SavedFile = { name: string; size: number; modified: number };
 
@@ -79,6 +79,22 @@ const savedDirectory = () => new Directory(Paths.cache, DIRECTORY_NAME);
 export function savedFileName(key: string): string | null {
 	const base = encodeURIComponent(key);
 	return base.length + TMP_SUFFIX.length <= MAX_FILE_NAME ? base + FILE_SUFFIX : null;
+}
+
+export const hashedPrefix = "cloud-hash/";
+function sharedIdentity(key: string) {
+	let identity: string | undefined;
+	matchesChat(key, ([url, account, org, session, shared]) => {
+		if (shared) identity = chatPageKey(url, account, org, session, true);
+		return shared;
+	});
+	return identity;
+}
+
+async function storageKey(key: string) {
+	const shared = sharedIdentity(key);
+	if (!shared && (!key.startsWith("cloud1/") || savedFileName(key))) return key;
+	return hashedPrefix + await digestStringAsync(CryptoDigestAlgorithm.SHA256, shared ?? key);
 }
 
 /** The chat a file holds (its page, or a replacement being written), or null for a file that is neither. */
@@ -150,22 +166,23 @@ async function savedPagesKey(create: boolean): Promise<AESEncryptionKey | null> 
 const boundTo = (key: string) => ({ additionalData: new TextEncoder().encode(key) });
 
 /** A saved file's page, or null when it does not open as a current page of `key`. */
-async function readSavedFile(file: File, key: string, encryptionKey: AESEncryptionKey, now: number): Promise<ConversationPage | null> {
+async function readSavedFile(file: File, key: string, encryptionKey: AESEncryptionKey, now: number): Promise<Saved | null> {
 	try {
 		const plain = await aesDecryptAsync(AESSealedData.fromCombined(await file.bytes()), encryptionKey, boundTo(key));
 		const saved = JSON.parse(new TextDecoder().decode(plain)) as Partial<Saved>;
 		const page = saved.page;
-		return saved.v === 2 && typeof saved.savedAt === "number" && now - saved.savedAt < SAVED_PAGE_KEEP_MS
-			&& page && Array.isArray(page.items) && Array.isArray(page.turns) ? page : null;
+		return saved.v === 2 && typeof saved.savedAt === "number" && saved.savedAt <= now && now - saved.savedAt < SAVED_PAGE_KEEP_MS
+			&& page && Array.isArray(page.items) && Array.isArray(page.turns) ? saved as Saved : null;
 	} catch {
 		return null;
 	}
 }
 
-export async function loadSavedConversation(key: string, now = Date.now()): Promise<ConversationPage | null> {
+export async function loadSavedConversation(key: string, now = Date.now(), onScope?: (scope: string) => void): Promise<ConversationPage | null> {
 	void clearLegacySavedPages();
 	try {
-		const name = savedFileName(key);
+		const stored = await storageKey(key);
+		const name = savedFileName(stored);
 		if (!name) return null;
 		const directory = savedDirectory();
 		// The page, else a whole replacement a kill left before it was moved into place.
@@ -176,8 +193,13 @@ export async function loadSavedConversation(key: string, now = Date.now()): Prom
 		// Unreadable or expired files are not deleted here, where a write may have
 		// replaced them since they were read; the next write prunes or replaces them.
 		for (const file of files) {
-			const page = await readSavedFile(file, key, encryptionKey, now);
-			if (page) return savedPageView(page);
+			const saved = await readSavedFile(file, stored, encryptionKey, now);
+			if (!saved) continue;
+			if (stored === key && saved.scope === undefined) return savedPageView(saved.page);
+			if (stored !== key && saved.scope && (saved.scope === key || sharedIdentity(saved.scope) === key)) {
+				onScope?.(saved.scope);
+				return savedPageView(saved.page);
+			}
 		}
 		return null;
 	} catch {
@@ -259,13 +281,14 @@ export function savedPageEvictions(
 
 async function writeSaved(key: string, page: ConversationPage, now: number): Promise<void> {
 	await clearLegacySavedPages();
-	const name = savedFileName(key);
+	const stored = await storageKey(key);
+	const name = savedFileName(stored);
 	if (!name) return;
-	const plain = new TextEncoder().encode(JSON.stringify({ v: 2, savedAt: now, page } satisfies Saved));
+	const plain = new TextEncoder().encode(JSON.stringify({ v: 2, savedAt: now, page, scope: stored === key ? undefined : key } satisfies Saved));
 	if (plain.byteLength > SAVED_PAGE_MAX_BYTES) return;
 	const encryptionKey = await savedPagesKey(true);
 	if (!encryptionKey) return;
-	const sealed = await aesEncryptAsync(plain, encryptionKey, boundTo(key));
+	const sealed = await aesEncryptAsync(plain, encryptionKey, boundTo(stored));
 	// Its machine was forgotten while the page was being sealed.
 	if (savedChatForgotten(key)) return;
 	const directory = savedDirectory();
@@ -346,9 +369,15 @@ async function removeSaved(matches: (key: string) => boolean, all: boolean): Pro
 	for (const item of directory.list()) {
 		if (!(item instanceof File)) continue;
 		const key = savedFileKey(item.name);
-		if (key === null || !matches(key)) continue;
+		if (key === null) continue;
 		// One file that will not go does not keep the rest; the first failure is reported after.
 		try {
+			if (!matches(key)) {
+				if (!key.startsWith(hashedPrefix)) continue;
+				const encryptionKey = await savedPagesKey(false);
+				const saved = encryptionKey && await readSavedFile(item, key, encryptionKey, Date.now());
+				if (saved?.scope && !matches(saved.scope)) continue;
+			}
 			item.delete();
 		} catch (error) {
 			failures.push(error);
@@ -407,6 +436,9 @@ export function createConversationSaver(
 		forget(machines: readonly string[] | null): Promise<void> {
 			forgetSavedChatMachines(machines);
 			const matches = (key: string) => machines === null || machines.some((machine) => key.startsWith(`${machine}/`));
+			return this.removeWhere(matches, machines === null);
+		},
+		removeWhere(matches: (key: string) => boolean, all = false): Promise<void> {
 			for (const [key, timer] of [...timers]) {
 				if (!matches(key)) continue;
 				clearTimeout(timer);
@@ -414,7 +446,7 @@ export function createConversationSaver(
 			}
 			for (const key of [...pending.keys()]) if (matches(key)) pending.delete(key);
 			for (const key of [...lastWrite.keys()]) if (matches(key)) lastWrite.delete(key);
-			const removal = chain.then(() => remove(matches, machines === null));
+			const removal = chain.then(() => remove(matches, all));
 			chain = removal.catch(() => {});
 			return removal;
 		},

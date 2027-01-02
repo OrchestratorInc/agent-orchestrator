@@ -19,11 +19,14 @@ const storage = vi.hoisted(() => ({
 	removeItem: (async (_key: string) => undefined) as (key: string) => Promise<void>,
 }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
+	getAllKeys: async () => [],
 	getItem: (key: string) => storage.getItem(key),
 	setItem: (key: string, value: string) => storage.setItem(key, value),
 	removeItem: (key: string) => storage.removeItem(key),
 } }));
-vi.mock("expo-crypto", () => ({ randomUUID: () => "key" }));
+vi.mock("expo-file-system", () => import("../chat/savedConversations.fakes").then(f => f.fileSystemModule));
+vi.mock("expo-crypto", () => import("../chat/savedConversations.fakes").then(f => ({ ...f.cryptoModule, randomUUID: () => "key" })));
+vi.mock("expo-secure-store", () => import("../chat/savedConversations.fakes").then(f => f.secureStoreModule));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 const streams = vi.hoisted(() => ({ opened: 0, onOpenChange: undefined as undefined | ((open: boolean) => void), onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
 vi.mock("./eventStream", () => ({
@@ -1883,4 +1886,87 @@ describe("queued messages", () => {
 		expect(queuedIds()).toEqual([]);
 		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
 	});
+});
+
+it("reads the encrypted page offline after losing memory and replaces it on refresh", async () => {
+	const { conversationSaver } = await import("../chat/savedConversations");
+	const { disk } = await import("../chat/savedConversations.fakes");
+	await conversationSaver.flush();
+	disk.clear();
+	const client = cloud();
+	function Screen({ viewer }: { viewer: string }) {
+		chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active: true, accountId: viewer });
+		return null;
+	}
+	client.listChatEvents.mockResolvedValue(page(range(1, 3)));
+	act(() => { renderer = create(<Screen viewer="viewer" />); });
+	await settle();
+	expect(chat.snapshot?.items).toHaveLength(2);
+	await conversationSaver.flush();
+	expect(disk.size).toBe(1);
+	client.listChatEvents.mockRejectedValueOnce(new CloudError("Denied", { status: 403 }));
+	await act(async () => { await chat.refresh(); });
+	await settle();
+	expect(disk.size).toBe(0);
+	await act(async () => { await chat.refresh(); });
+	await settle();
+	close();
+	await conversationSaver.flush();
+	expect(disk.size).toBe(1);
+	forgetCloudAccountCaches();
+	client.listChatEvents.mockResolvedValueOnce(page([{ ...event(4), type: "scm.updated", payload: {} }], { hasOlder: true, nextBefore: 4 }))
+		.mockRejectedValue(new CloudError("Offline", { status: 0 }));
+	act(() => { renderer = create(<Screen viewer="viewer" />); });
+	await settle();
+	expect(chat.saved).toBe(true);
+	expect(chat.snapshot?.items).toMatchObject([{ text: "Prompt t1" }, { streaming: false }]);
+	close();
+	await conversationSaver.flush();
+	expect(disk.size).toBe(1);
+	forgetCloudAccountCaches();
+	client.listChatEvents.mockRejectedValue(new CloudError("Offline", { status: 0 }));
+	act(() => { renderer = create(<Screen viewer="other" />); });
+	await settle();
+	expect(chat.snapshot).toBeNull();
+	close();
+	act(() => { renderer = create(<Screen viewer="viewer" />); });
+	await settle();
+	expect(chat.snapshot?.items).toMatchObject([{ text: "Prompt t1" }, { streaming: false }]);
+	expect(chat.snapshot?.controller.state).toBe("ready");
+	client.listChatEvents.mockResolvedValue(page([]));
+	await act(async () => { await chat.refresh(); });
+	expect(chat.snapshot?.items).toEqual([]);
+	await settle();
+	expect(disk.size).toBe(0);
+	client.listChatEvents.mockResolvedValueOnce(page([{ ...event(5), type: "scm.updated", payload: {} }], { hasOlder: true, nextBefore: 5 }))
+		.mockRejectedValue(new CloudError("Offline", { status: 0 }));
+	await act(async () => { await chat.refresh(); });
+	await settle();
+	expect(chat.saved).toBe(false);
+	expect(chat.snapshot?.items).toEqual([]);
+});
+
+it("restores shared messages offline without an initial project", async () => {
+	const { conversationSaver } = await import("../chat/savedConversations");
+	const client = cloud();
+	function Screen({ initial }: { initial?: CloudSession }) {
+		chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial, shared: true, active: true, accountId: "viewer" });
+		return null;
+	}
+	client.listChatEvents.mockResolvedValue(page(range(1, 3)));
+	act(() => { renderer = create(<Screen initial={SESSION} />); });
+	await settle();
+	await conversationSaver.flush();
+	close();
+	forgetCloudAccountCaches();
+	vi.mocked(client.getSession).mockRejectedValue(new CloudError("Offline", { status: 0 }));
+	client.listChatEvents.mockRejectedValue(new CloudError("Offline", { status: 0 }));
+	act(() => { renderer = create(<Screen />); });
+	await settle();
+	expect(chat.saved).toBe(true);
+	expect(chat.snapshot?.items).toMatchObject([{ text: "Prompt t1" }, { streaming: false }]);
+	const { deniedProject } = await import("../../../shared/cloud/saved-chat");
+	const { forgetCloudPages } = await import("./savedChats");
+	await act(async () => { await forgetCloudPages(deniedProject("org", SESSION.projectId)); });
+	expect(chat.saved).toBe(false);
 });

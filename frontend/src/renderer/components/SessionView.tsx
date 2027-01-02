@@ -217,7 +217,10 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { useChatViewLease } from "../hooks/useChatViewLease";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
-import { useSavedRowState } from "../lib/sidebar-snapshot";
+import { Timeline } from "./chat/ChatWorkspace";
+import { useSavedCloudChat } from "../lib/cloud-chat-cache";
+import { chatPageKey, lostChatAccess } from "../../../../packages/shared/cloud/saved-chat";
+import { readSidebarSnapshot, sidebarScope, useSavedRowState } from "../lib/sidebar-snapshot";
 import { SavedRowGone } from "./SavedRowGone";
 import { HOST_UNREACHABLE_CODES, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type FilesSource, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
@@ -1275,6 +1278,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	// relay drop mid-turn). A terminal re-mint (cloudReconnecting, covers a blank
 	// flash) and a genuine workspace restart still raise the loader.
 	const savedRow = useSavedRowState("session", sessionId, hostId);
+	const savedKey = useMemo(() => {
+		if (session || hostId || !projectId || linkScope === "local" || ambiguousRoute || !cloudCpUserId ||
+			!cloudCpBaseUrl || lostChatAccess(cloudRouteSession.error) || (savedRow !== "pending" && savedRow !== "unreachable")) return;
+		const sidebar = readSidebarSnapshot(sidebarScope(cloudCpBaseUrl, cloudCpUserId));
+		const row = sidebar?.workspaces.find(w => w.kind === "cloud" && w.id === projectId)?.sessions.find(s => s.id === sessionId);
+		if (row?.cloud?.orgId && row.mode === "chat") return chatPageKey(cloudCpBaseUrl, cloudCpUserId, row.cloud.orgId, sessionId, Boolean(row.cloud.shared), projectId);
+		return undefined;
+	}, [session, hostId, projectId, linkScope, ambiguousRoute, cloudCpUserId, cloudCpBaseUrl, cloudRouteSession.error, savedRow, sessionId]);
+	const offlineChat = useSavedCloudChat(savedKey, sessionId, undefined, true);
+	const offlineNavigation = useRef(null);
 	const cloudSessionResolving = (cloudLookupEnabled && cloudRouteSession.isLoading) || (!hostId && savedRow === "pending");
 	// A boat or Freestyle Chat session starting or waking stays on its conversation, not
 	// the startup screen: its composer shimmers and its messages queue until the
@@ -4419,6 +4432,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			});
 		},
 	);
+	if (!session && offlineChat && savedKey) {
+		return (
+			<div className="flex h-full min-h-0 flex-col bg-background">
+				<PageTopbar />
+				<Timeline snapshot={offlineChat} annotationNavigationRef={offlineNavigation} canAskAgent={false}
+					draftPersistenceAvailable={false} draftScope={{ sessionId, incarnation: savedKey }} />
+			</div>
+		);
+	}
 	if (!session && hostId && refusingHost) {
 		return (
 			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">

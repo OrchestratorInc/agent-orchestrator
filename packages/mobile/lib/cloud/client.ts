@@ -1,3 +1,4 @@
+import { forgetCloudPages } from "./savedChats";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
@@ -565,8 +566,11 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** How far the signed-in person read its chat, for all their devices. */
 		markSessionRead: (orgId: string, sessionId: string, upTo: string) =>
 			json<{ sessionId: string; readAt: string }>("POST", `${session(orgId, sessionId)}/read`, { body: { upTo } }),
-		deleteSession: (orgId: string, sessionId: string) =>
-			json<{ session: { id: string; desiredState?: string } }>("DELETE", session(orgId, sessionId)),
+		deleteSession: async (orgId: string, sessionId: string) => {
+			const result = await json<{ session: { id: string; desiredState?: string } }>("DELETE", session(orgId, sessionId));
+			forgetCloudPages(([, , org, id]) => org === orgId && id === sessionId);
+			return result;
+		},
 		restoreSession: (orgId: string, sessionId: string) =>
 			json<{ session: { id: string } }>("POST", `${session(orgId, sessionId)}/restore`),
 		/** Wake a paused sandbox. */

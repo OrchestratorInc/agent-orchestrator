@@ -1018,6 +1018,93 @@ describe("CloudSessionChatSurface", () => {
 		}, 20_000);
 	});
 
+	it("shows only saved messages after restart until a fresh page replaces them", async () => {
+		const disk = new Map<string, unknown>();
+		function request(result: unknown) {
+			const pending = { result, onsuccess: undefined as undefined | (() => void) };
+			queueMicrotask(() => pending.onsuccess?.());
+			return pending;
+		}
+		const store = {
+			get: (key: string) => request(disk.get(key)),
+			getAllKeys: () => request([...disk.keys()]),
+			index: () => ({ getAllKeys: (expired?: number) => request(expired ? [] : [...disk.keys()]) }),
+			delete: (key: string) => disk.delete(key),
+			put: (entry: { key: string }) => disk.set(entry.key, structuredClone(entry)),
+		};
+		vi.stubGlobal("IDBKeyRange", { upperBound: (limit: number) => limit });
+		vi.stubGlobal("indexedDB", { open: () => request({ transaction: () => ({ objectStore: () => store }) }) });
+		onTestFinished(() => { vi.unstubAllGlobals(); });
+		let client: QueryClient;
+		const open = () => {
+			client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			return render(<QueryClientProvider client={client}>
+				<CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} />
+			</QueryClientProvider>);
+		};
+		const events = [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Old prompt", turnId: "turn-1" }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: 2, type: "chat.assistant_delta", payload: { text: "Old answer", turnId: "turn-1", itemId: "reply" }, createdAt: session.updatedAt },
+		];
+		const page = { events, hasMore: false, nextAfter: 2, hasOlder: false, nextBefore: 1 };
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue(page);
+		const first = open();
+		const snapshot = () => cloudMocks.chatProps.mock.lastCall?.[0].snapshot;
+		await waitFor(() => expect(snapshot().items).toHaveLength(2));
+		await waitFor(() => expect(disk.size).toBe(1), { timeout: 2500 });
+		const refresh = () => client.refetchQueries({ queryKey: ["cloud-chat-events", "org-1", session.id] });
+		cloudMocks.listChatEvents.mockRejectedValueOnce(Object.assign(new Error("Denied"), { status: 403 }));
+		await act(refresh);
+		await waitFor(() => expect(disk.size).toBe(0));
+		await act(refresh);
+		await waitFor(() => expect(disk.size).toBe(1), { timeout: 2500 });
+		first.unmount();
+		cloudMocks.listChatEvents.mockReset().mockResolvedValueOnce({
+			...page, events: [{ ...events[0], type: "scm.updated", payload: {}, sequence: 3 }], hasOlder: true, nextBefore: 3, nextAfter: 3,
+		}).mockRejectedValue(new Error("Offline"));
+		const partial = open();
+		await waitFor(() => expect(cloudMocks.listChatEvents.mock.calls.length).toBeGreaterThan(1));
+		await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
+		expect(snapshot().items).toMatchObject([{ text: "Old prompt" }, { text: "Old answer" }]);
+		expect(disk.size).toBe(1);
+		partial.unmount();
+		let answer!: (result: typeof page) => void;
+		cloudMocks.listChatEvents.mockReset().mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+		open();
+		await waitFor(() => expect(snapshot().items).toHaveLength(2));
+		expect(snapshot().controller.state).toBe("ready");
+		expect(snapshot().turns[0].state).toBe("recovered");
+		const { recordCloudSend, settleCloudSend } = await import("../../lib/cloud-sent-messages");
+		await act(async () => recordCloudSend(client, "org-1", session.id, {
+			clientMessageId: "pending", kind: "message", payload: { text: "Just sent" }, createdAt: session.updatedAt,
+		}));
+		await waitFor(() => expect(snapshot().items).toMatchObject([{ text: "Old prompt" }, { text: "Old answer" }, { text: "Just sent" }]));
+		expect(snapshot().items[2].sequence).toBeGreaterThan(snapshot().items[1].sequence);
+		expect(snapshot().turns.at(-1).anchorSequence).toBe(snapshot().items[2].sequence);
+		await act(async () => settleCloudSend(client, "org-1", session.id, "pending"));
+		await waitFor(() => expect(snapshot().items).toHaveLength(2));
+		await act(async () => answer({ ...page, events: [{ ...events[0]!, payload: { turnId: "turn-1", text: "Edited" } }] }));
+		await waitFor(() => expect(snapshot().items).toMatchObject([{ text: "Edited" }]));
+		const { cloudChatHistoryKey, cloudChatEventsKey } = await import("../../lib/cloud-chat-history");
+		const eventsKey = cloudChatEventsKey("org-1", session.id);
+		const historyKey = cloudChatHistoryKey("org-1", session.id);
+		await act(async () => { client.setQueryData(eventsKey, [{ ...events[0], type: "chat.compacted", payload: {} }]); });
+		await waitFor(() => expect(disk.size).toBe(0), { timeout: 2500 });
+		await act(async () => {
+			client.setQueryData(historyKey, { hasOlder: true, readBack: "done" });
+			client.setQueryData(eventsKey, []);
+		});
+		await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+		expect(snapshot().items).toEqual([]);
+		await act(async () => { client.setQueryData(eventsKey, events); });
+		await waitFor(() => expect(disk.size).toBe(1), { timeout: 2500 });
+		const { switchChatAccount } = await import("../../lib/cloud-chat-cache");
+		await act(async () => switchChatAccount("other"));
+		await waitFor(() => expect(disk.size).toBe(0));
+		await act(async () => switchChatAccount(""));
+	}, 12_000);
+
 	it("holds a chat it hasn't read yet as one with history, and reopens a closed chat from its cache", async () => {
 		const events = [
 			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Why?", turnId: "turn-1" }, createdAt: session.updatedAt },

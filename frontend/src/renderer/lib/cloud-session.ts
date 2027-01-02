@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { forgetCloudPages, switchChatAccount } from "./cloud-chat-cache";
 import { aoBridge } from "./bridge";
 import { isLocalOnly } from "./local-only";
 import { noteCloudSession } from "./cloud-telemetry";
@@ -77,6 +78,7 @@ function publishChange(session: CloudAccount | null): void {
 function publish(session: CloudAccount | null): void {
   const key = JSON.stringify(session);
   if (key === snapshotKey && snapshot.status !== "loading") return;
+  switchChatAccount(session?.user.id ?? "");
   snapshotKey = key;
   snapshot = { session, status: statusOf(session) };
   for (const listener of listeners) listener();
@@ -169,6 +171,7 @@ async function signOut(): Promise<void> {
   const startedAt = changes;
   // A close right after main signed out would otherwise leave the account's sidebar on disk.
   forgetSidebarSnapshots();
+  forgetCloudPages();
   try {
     await aoBridge.cloud.signOut();
     if (startedAt === changes) publishChange(null);

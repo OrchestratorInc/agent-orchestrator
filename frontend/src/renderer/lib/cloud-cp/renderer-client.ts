@@ -1,3 +1,5 @@
+import { forgetCloudPages } from "../cloud-chat-cache";
+import { lostChatAccess } from "../../../../../packages/shared/cloud/saved-chat";
 import { useUiStore } from "../../stores/ui-store";
 import { createCloudCpClient, type CloudCpClient } from "./index";
 import { queryClient } from "../query-client";
@@ -70,6 +72,19 @@ export function createRendererCloudCpClient(baseUrl: string, account?: string): 
 	});
 	return instrumentCloudClient({
 		...client,
+		async deleteSession(org, id, options) {
+			const result = await client.deleteSession(org, id, options);
+			forgetCloudPages(([, , owner, session]) => owner === org && session === id);
+			return result;
+		},
+		async getSession(org, id, options) {
+			try {
+				return await client.getSession(org, id, options);
+			} catch (error) {
+				if (lostChatAccess(error)) forgetCloudPages(([, , owner, session]) => owner === org && session === id);
+				throw error;
+			}
+		},
 		subscribeSideChatEvents: (orgId, sessionId, sideChatId, options) =>
 			subscribeSideChatEventsBridged({ baseUrl, orgId, sessionId, sideChatId, ...options }),
 	});

@@ -1,3 +1,5 @@
+import { forgetCloudPages } from "../lib/cloud-chat-cache";
+import { deniedProject, missingChats, missingSharedProjects, missingShares, type ChatFilter } from "../../../../packages/shared/cloud/saved-chat";
 import { markApiError } from "../lib/reported-errors";
 import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
@@ -1089,8 +1091,12 @@ function queryResultsData<T>(results: { data?: T }[]): (T | undefined)[] {
 	return results.map((result) => result.data);
 }
 
+function forgetListedPages(baseUrl: string, userId: string, missing: ChatFilter) {
+	forgetCloudPages(scope => scope[0] === baseUrl && scope[1] === userId && missing(scope));
+}
+
 export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const { org } = useCloudOrg();
 	const orgId = org?.id;
 	const queryClient = useQueryClient();
@@ -1107,6 +1113,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 			const readStartedAt = renameReadStarted();
 			const keepFolders = cloudFoldersRead(queryClient, orgId);
 			const response = await client.listSessions(orgId, { limit: 100 });
+			if (response.page?.hasMore === false) forgetListedPages(baseUrl, userId, missingChats(orgId, response.items));
 			keepFolders(response.folders);
 			// Sessions an earlier build started ahead of a brief and never used.
 			void cleanUpLegacyPreparedCloudSessions(client, orgId);
@@ -1275,6 +1282,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 				if (error instanceof CloudCpError && error.status === 404) return { shared: [] };
 				throw error;
 			});
+			forgetListedPages(baseUrl, userId, missingSharedProjects(shared.map(item => item.project)));
 			const byProject = new Map<string, CloudCpSharedProject[]>();
 			for (const item of shared) {
 				const key = `${item.project.orgId}/${item.project.id}`;
@@ -1285,7 +1293,13 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			const reads: Promise<CloudCpSession>[] = [];
 			const workspaces = await Promise.all([...byProject.values()].map(async (items) => {
 				const item = items[0]!;
-				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id);
+				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id).catch((error: unknown) => {
+					if (error instanceof CloudCpError && error.status === 403) {
+						forgetListedPages(baseUrl, userId, deniedProject(item.project.orgId, item.project.id));
+						return { sessions: [] };
+					}
+					throw error;
+				});
 				const files = sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, session));
 				if (first) reads.push(...files.filter((_, index) => (sessions[index]?.artifactCount ?? 0) > 0));
 				const withFiles = first ? sessions : await Promise.all(files);
@@ -1301,6 +1315,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 					shared: share,
 				};
 			}));
+			forgetListedPages(baseUrl, userId, missingShares(workspaces.flatMap(w => w.sessions.map(s => ({ orgId: s.cloud!.orgId, id: s.id })))));
 			rememberSharedSessions(baseUrl, userId, workspaces.flatMap((workspace) => workspace.sessions.map((session) => session.id)));
 			if (reads.length > 0) void Promise.all(reads).then(() => queryClient.invalidateQueries({ queryKey, exact: true }));
 			return workspaces;

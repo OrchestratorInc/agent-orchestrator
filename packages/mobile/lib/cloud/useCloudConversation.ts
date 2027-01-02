@@ -19,6 +19,8 @@ import { CloudError, cloudErrorMessage, isPlanRefusal, planRefusalMessage, planR
 import { FREE_HOUR_USED_CODE } from "./plan";
 import { userFacingError } from "../connectionError";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, isReleaseCatalog, namedCloudModels, chatCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
+import { chatAccessGeneration, chatPageKey, lostChatAccess } from "../../../shared/cloud/saved-chat";
+import { forgetCloudPages, useSavedCloudChat } from "./savedChats";
 import { cloudMessageReference } from "./messageReference";
 import { legacySettingsKey, settingsKey } from "./turnSettings";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
@@ -209,6 +211,7 @@ const LATE_ANSWER_CODES = new Set(["TURN_FINISHED", "turn_finished", "STALE_TURN
 export type CloudConversation = {
 	session: CloudSession | null;
 	snapshot: ConversationSnapshot | null;
+	saved?: boolean;
 	loading: boolean;
 	error: string | null;
 	wake: CloudWake;
@@ -275,13 +278,21 @@ export function useCloudConversation(input: {
 	client: CloudClient; orgId: string | undefined; sessionId: string; initial?: CloudSession; active: boolean;
 	/** The reader's control-plane user id (GET /me), until the live stream says it. */
 	viewerUserId?: string;
+	accountId?: string;
+	shared?: boolean;
 	managesOrg?: boolean;
 	/** The organization has a plan: a wake the used free hour refused is asked again. */
 	entitled?: boolean;
 }): CloudConversation {
 	const { client, orgId, sessionId, initial, active, entitled = false } = input;
 	const [session, setSession] = useState<CloudSession | null>(initial ?? null);
-	const chatKey = orgId ? cloudChatKey(client.baseUrl, orgId, sessionId) : undefined;
+	const chatKey = orgId ? cloudChatKey(client.baseUrl, orgId, sessionId, input.accountId) : undefined;
+	const pageKey = orgId && input.accountId && !session?.isTerminated ? chatPageKey(client.baseUrl, input.accountId, orgId, sessionId, Boolean(input.shared), session?.projectId) : undefined;
+	const [confirmed, setConfirmed] = useState<number>();
+	const [loadedKey, setLoadedKey] = useState(chatKey);
+	const deny = useCallback((error: unknown) => {
+		if (lostChatAccess(error)) forgetCloudPages(([, , org, id]) => org === orgId && id === sessionId);
+	}, [orgId, sessionId]);
 	const [events, setEvents] = useState<CloudClientEvent[]>(() => (chatKey && retainedCloudChat(chatKey)?.events) || []);
 	const [history, setHistory] = useState<CloudChatHistory | undefined>(() => chatKey ? retainedCloudChat(chatKey)?.history : undefined);
 	// Whether the history was read, or could not be, since this chat was opened: a held list may lack its newest messages.
@@ -414,6 +425,8 @@ export function useCloudConversation(input: {
 	}, []);
 
 	useEffect(() => {
+		setConfirmed(undefined);
+		setLoadedKey(chatKey);
 		const held = chatKey ? retainedCloudChat(chatKey) : undefined;
 		generation.current++;
 		eventsRef.current = held?.events ?? [];
@@ -434,7 +447,7 @@ export function useCloudConversation(input: {
 		setSettingsShareError(undefined);
 		// Only the identity of the session resets the view.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [orgId, sessionId]);
+	}, [chatKey, orgId, sessionId]);
 
 	// Counts the person's choices, so a stored choice read before one doesn't replace it.
 	const choices = useRef(0);
@@ -487,9 +500,10 @@ export function useCloudConversation(input: {
 			setError(null);
 		} catch (cause) {
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			deny(cause);
 			setError(cloudErrorMessage(cause));
 		}
-	}, [client, orgId, sessionId]);
+	}, [client, deny, orgId, sessionId]);
 
 	const loadEvents = useCallback(async () => {
 		if (!orgId || loadingEvents.current) return;
@@ -497,6 +511,7 @@ export function useCloudConversation(input: {
 		lastPoll.current = Date.now();
 		const own = generation.current;
 		try {
+			const access = chatAccessGeneration();
 			const read = await readCloudChatEvents(client, orgId, sessionId, eventsRef.current);
 			if (own !== generation.current) return;
 			if (read.startOver) {
@@ -510,14 +525,17 @@ export function useCloudConversation(input: {
 				if (merged !== eventsRef.current) hold(chatKey, merged, historyRef.current);
 			}
 			setEventsLoaded(true);
+			setConfirmed(access);
 			setHistoryRead(true);
 		} catch (cause) {
-			if (own === generation.current) setHistoryRead(true);
+			if (own !== generation.current) return;
+			deny(cause);
+			setHistoryRead(true);
 			setError(cloudErrorMessage(cause));
 		} finally {
 			loadingEvents.current = false;
 		}
-	}, [chatKey, client, hold, orgId, sessionId]);
+	}, [chatKey, client, deny, hold, orgId, sessionId]);
 
 	const loadOlder = useCallback(async (recent = false) => {
 		const held = historyRef.current;
@@ -545,12 +563,13 @@ export function useCloudConversation(input: {
 			hold(chatKey, prependOlderCloudEvents(eventsRef.current, read.older), read.history);
 		} catch (cause) {
 			// The control stays: another press reads the page again.
+			if (own === generation.current) deny(cause);
 			if (own === generation.current) setOlderFailure({ chatKey, message: userFacingError(cause) });
 		} finally {
 			loadingOlderRef.current = false;
 			setLoadingOlder(false);
 		}
-	}, [chatKey, client, hold, orgId, sessionId]);
+	}, [chatKey, client, deny, hold, orgId, sessionId]);
 
 	// The half hour before the newest page, read right after it, so the chat
 	// opens on the recent exchange without reading the whole history. A read
@@ -816,7 +835,8 @@ export function useCloudConversation(input: {
 			}
 		})().finally(() => setReadBack((current) => current === started ? { ...started, running: false } : current));
 	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
-	const snapshot = readingBack ? null : conversation;
+	const snapshot = readingBack || loadedKey !== chatKey ? null : conversation;
+	const saved = useSavedCloudChat(pageKey, sessionId, confirmed ?? 0, confirmed !== undefined && !quietPage ? snapshot : null);
 
 	// What a message sent now goes with, read again once a wait for the live settings ends.
 	const latest = useRef({ key: "", ready: false, kept, models, session, settings, sentApproval });
@@ -1177,8 +1197,9 @@ export function useCloudConversation(input: {
 
 	return {
 		session,
-		snapshot,
-		loading: !snapshot && !error && !branchesError,
+		snapshot: quietPage && saved ? saved : snapshot ?? saved ?? null,
+		saved: (!snapshot || quietPage) && Boolean(saved),
+		loading: !snapshot && !saved && !error && !branchesError,
 		error: error ?? (snapshot ? null : branchesError ?? null),
 		wake,
 		retryWake,
