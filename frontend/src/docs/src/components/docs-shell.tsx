@@ -8,6 +8,7 @@ import { useTheme } from "next-themes";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { splitLocalePath } from "@/i18n/paths";
 import { navLabel } from "@/i18n/ui-messages";
 import { COMPANY } from "@/lib/constants";
 import { compactCount } from "@/lib/github-stars";
@@ -229,8 +230,10 @@ function SideLink({ url, external, active, children }: { url: string; external?:
       </a>
     );
   }
+  const { path } = splitLocalePath(url);
+  const prefetch = !active && (path === "/quickstart/" || path === "/dashboard/") ? null : false;
   return (
-    <Link href={url} className="docs-side-link" aria-current={active ? "page" : undefined}>
+    <Link href={url} prefetch={prefetch} className="docs-side-link" aria-current={active ? "page" : undefined}>
       <span className="min-w-0 flex-1">{children}</span>
     </Link>
   );
