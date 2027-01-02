@@ -106,6 +106,28 @@ function MainSiteLink() {
   );
 }
 
+function ChangelogLink() {
+  const { i18n } = useLingui();
+  return (
+    <a href={COMPANY.CHANGELOG_URL} target="_blank" rel="noreferrer noopener" className="docs-social">
+      {i18n._(msg({ message: "Changelog", context: "header" }))}
+      <ArrowUpRight className="size-3.5" />
+    </a>
+  );
+}
+
+function DownloadLink({ installUrl }: { installUrl: string }) {
+  const { i18n } = useLingui();
+  const platform = usePlatform();
+  const Mark = platform && PLATFORM_MARK[platform];
+  return (
+    <Link href={installUrl} className="docs-cta">
+      {Mark && <Mark className="size-4" />}
+      {i18n._(msg({ message: "Download", context: "header" }))}
+    </Link>
+  );
+}
+
 function Community({ stars }: { stars?: number }) {
   const { i18n } = useLingui();
   const count = stars === undefined ? undefined : compactCount(stars);
@@ -130,21 +152,22 @@ function Community({ stars }: { stars?: number }) {
 
 function Logo({ homeUrl }: { homeUrl: string }) {
   const { i18n } = useLingui();
-  const docs = i18n._(msg`Docs`);
   return (
-    <Link href={homeUrl} className="docs-logo" aria-label={`${COMPANY.NAME} ${docs}`}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/docs/ao-logo.svg" alt="" width={24} height={24} className="size-6 shrink-0" />
-      <span>{COMPANY.NAME}</span>
-      <span className="docs-wordmark-section">{docs}</span>
-    </Link>
+    <div className="docs-logo">
+      <a href={COMPANY.MARKETING_URL} className="docs-logo-site">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/docs/ao-logo.svg" alt="" width={24} height={24} className="size-6 shrink-0" />
+        <span>{COMPANY.NAME}</span>
+      </a>
+      <Link href={homeUrl} className="docs-wordmark-section">
+        {i18n._(msg`Docs`)}
+      </Link>
+    </div>
   );
 }
 
 function Header({ homeUrl, installUrl, stars, onMenu }: { homeUrl: string; installUrl: string; stars?: number; onMenu: () => void }) {
   const { i18n } = useLingui();
-  const platform = usePlatform();
-  const Mark = platform && PLATFORM_MARK[platform];
   const { tabs, pathname } = useNav();
   const active = locate(tabs, pathname).tab;
   const [scrolled, setScrolled] = useState(false);
@@ -168,17 +191,14 @@ function Header({ homeUrl, installUrl, stars, onMenu }: { homeUrl: string; insta
           ))}
         </nav>
         <div className="docs-header-actions">
-          <MainSiteLink />
+          <ChangelogLink />
           <LanguageSelect className="docs-header-language">
             <Globe className="docs-header-language-globe size-4" />
             <LanguageSelectText className="docs-header-language-name" />
             <ChevronDown className="size-3.5" />
           </LanguageSelect>
           <Community stars={stars} />
-          <Link href={installUrl} className="docs-cta">
-            {Mark && <Mark className="size-4" />}
-            {i18n._(msg({ message: "Download", context: "header" }))}
-          </Link>
+          <DownloadLink installUrl={installUrl} />
         </div>
         <div className="docs-header-mobile">
           <Community stars={stars} />
@@ -263,7 +283,7 @@ function SidebarTree({ tab }: { tab: NavTab }) {
   );
 }
 
-function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
+function MobileMenu({ open, installUrl, stars, onClose }: { open: boolean; installUrl: string; stars?: number; onClose: () => void }) {
   const { i18n } = useLingui();
   const { tabs, pathname } = useNav();
   const [tabId, setTabId] = useState<TabId>(locate(tabs, pathname).tab.id);
@@ -352,6 +372,11 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
           </LanguageSelect>
           <MainSiteLink />
         </div>
+        <div className="docs-mobile-links">
+          <DownloadLink installUrl={installUrl} />
+          <ChangelogLink />
+          <Community stars={stars} />
+        </div>
       </div>
     </div>
   );
@@ -382,7 +407,7 @@ export function DocsShell({
   return (
     <NavContext.Provider value={value}>
       <Header homeUrl={homeUrl} installUrl={installUrl} stars={stars} onMenu={() => setMenuOpen((open) => !open)} />
-      <MobileMenu open={menuOpen} onClose={closeMenu} />
+      <MobileMenu open={menuOpen} installUrl={installUrl} stars={stars} onClose={closeMenu} />
       <div className="docs-frame">
         <aside className="docs-sidebar" aria-label={tabLabel(i18n, active.id)}>
           <div className="docs-sidebar-scroll">

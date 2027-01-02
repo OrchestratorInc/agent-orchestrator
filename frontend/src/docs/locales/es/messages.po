@@ -28,6 +28,10 @@ msgctxt "header tab"
 msgid "Capabilities"
 msgstr "Capacidades"
 
+msgctxt "header"
+msgid "Changelog"
+msgstr "Novedades"
+
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "Elegir un idioma"

@@ -73,6 +73,8 @@ body {
     .docs-pill,
     .docs-button,
     .docs-tab,
+    .docs-logo-site,
+    .docs-wordmark-section,
     .docs-side-category,
     .docs-side-link,
     .docs-toc-link,
@@ -91,7 +93,7 @@ body {
 
 /* ── Header ───────────────────────────────────────────────────────────────
  * A 56px bar on the page colour: the mark and wordmark on the left, the
- * section tabs centred, then Main site, the language picker, GitHub and
+ * section tabs centred, then Changelog, the language picker, GitHub and
  * Discord, and a filled Download button. A solid hairline closes it. */
 
 .docs-header {
@@ -146,14 +148,23 @@ body {
   color: var(--foreground);
   font-size: 16px;
   line-height: 24px;
-  text-decoration: none;
   white-space: nowrap;
+}
+
+.docs-logo-site {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .docs-wordmark-section {
   padding-inline-start: 8px;
   border-inline-start: 1px solid var(--border-strong);
   color: var(--muted-foreground);
+}
+
+.docs-wordmark-section:hover {
+  color: var(--foreground);
 }
 
 .docs-tabs {
@@ -278,6 +289,18 @@ body {
   .docs-community {
     display: flex;
   }
+}
+
+.docs-mobile-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.docs-mobile-links .docs-community {
+  display: flex;
 }
 
 .docs-social {
