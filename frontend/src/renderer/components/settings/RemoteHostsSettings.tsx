@@ -133,6 +133,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const [removeError, setRemoveError] = useState("");
 	const formRef = useRef<HTMLFormElement>(null);
 	const addressRef = useRef<HTMLInputElement>(null);
+	const linkNoticeRef = useRef<HTMLDivElement>(null);
 	const formInUseRef = useRef(false);
 	const localVersion = useHostUpdateStore((state) => state.localVersion);
 	const hostUpdates = useHostUpdateStore((state) => state.byUrl);
@@ -207,7 +208,11 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	}, [offeredLink]);
 
 	useEffect(() => {
-		if (filledLink) addressRef.current?.scrollIntoView?.({ block: "center" });
+		if (!filledLink) return;
+		addressRef.current?.scrollIntoView?.({ block: "center" });
+		// A long address makes the notice tall: show its start too, unless that hides the field.
+		linkNoticeRef.current?.scrollIntoView?.({ block: "nearest" });
+		addressRef.current?.scrollIntoView?.({ block: "nearest" });
 	}, [filledLink]);
 
 	const askAppHost = async (host: SavedHost) => {
@@ -424,7 +429,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t(pasting ? "remote.setupHintLink" : "remote.setupHint")}{signedIn && !editing ? ` ${t("remote.addJoinsAccount")}` : ""}</p>
 				{filledLink && !editing && !pasting ? (
-					<div className="settings-content-row text-control leading-4">
+					<div className="settings-content-row text-control leading-4" ref={linkNoticeRef}>
 						<p className="text-pretty text-warning" role="status">{t("remote.filledFromLink")}{sendsCodeUnencrypted(url) ? <span className="mt-1 block">{t("remote.linkPlainHttp")}</span> : null}</p>
 						{url.trim() ? <p className="mt-1 break-all text-foreground">{t("remote.linkConnectsTo", { address: withScheme(url.trim()) })}</p> : null}
 					</div>
