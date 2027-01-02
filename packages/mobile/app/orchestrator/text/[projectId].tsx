@@ -8,7 +8,7 @@ import { LoadingState } from "../../../lib/LoadingState";
 import { ORCHESTRATOR_TEXT, OrchestratorTextEditor } from "../../../lib/orchestrator/OrchestratorTextEditor";
 import { dropTextHandoff, textHandoff, type OrchestratorTextField } from "../../../lib/orchestrator/textHandoff";
 import { useOrchestratorTarget } from "../../../lib/orchestrator/useOrchestratorTarget";
-import { EmptyState } from "../../../lib/ui";
+import { Button, EmptyState } from "../../../lib/ui";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -25,24 +25,31 @@ function OrchestratorTextPage() {
 	useEffect(() => () => dropTextHandoff(handoffKey), [handoffKey]);
 	const [loaded, setLoaded] = useState(handoff?.text);
 	const [error, setError] = useState<string>();
+	const [attempt, setAttempt] = useState(0);
 	const missing = loaded === undefined;
+	const available = Boolean(presentation);
+	const objective = presentation?.objective ?? "";
 	useEffect(() => {
-		if (!missing || !backend || !presentation) return;
+		if (!missing || !backend || !available) return;
 		if (field === "objective") {
-			setLoaded(presentation.objective ?? "");
+			setLoaded(objective);
 			return;
 		}
 		let current = true;
 		backend.readInstructions(projectId)
-			.then((text) => { if (current) setLoaded(text); })
+			.then((text) => {
+				if (!current) return;
+				setLoaded(text);
+				handoff?.onStored(text);
+			})
 			.catch((cause) => { if (current) setError(userFacingError(cause)); });
 		return () => { current = false; };
-	}, [backend, field, missing, presentation, projectId]);
+	}, [attempt, available, backend, field, handoff, missing, objective, projectId]);
 
 	return (
 		<View style={styles.screen}>
 			<Stack.Screen options={{ title: ORCHESTRATOR_TEXT[field].title }} />
-			{error ? <EmptyState icon="unplug" title="Couldn't load instructions" message={error} />
+			{error ? <EmptyState icon="unplug" title="Couldn't load instructions" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => { setError(undefined); setAttempt((n) => n + 1); }} />} />
 				: loaded === undefined ? (backend && presentation ? <View style={styles.center}><LoadingState label="Loading" /></View> : <EmptyState icon="unplug" title="This orchestrator isn't available" />)
 				: (
 					<OrchestratorTextEditor
@@ -54,7 +61,7 @@ function OrchestratorTextPage() {
 							const stored = field === "instructions"
 								? await backend.saveInstructions(projectId, text)
 								: await backend.saveIdentity(projectId, { objective: text }).then((identity) => (identity ? identity.objective ?? "" : text));
-							handoff?.onSaved(stored);
+							handoff?.onStored(stored);
 							refresh();
 						}}
 					/>

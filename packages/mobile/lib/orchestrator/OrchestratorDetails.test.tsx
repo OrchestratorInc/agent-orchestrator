@@ -70,13 +70,13 @@ describe("OrchestratorDetails", () => {
 		expect(p.onOpenWorker).toHaveBeenCalledWith(expect.objectContaining({ id: "w-1" }));
 	});
 
-	it("opens the objective and instructions with what it shows, and shows what was saved", async () => {
+	it("opens the objective with what it shows, leaves the instructions to be read again, and shows what was saved", async () => {
 		backend.readInstructions.mockResolvedValue("Ask before deleting.");
 		const p = props();
 		const tree = await render(<OrchestratorDetails {...p} />);
 		const open = (field: string) => act(() => tree.root.findByProps({ testID: `details-${field}` }).props.onPress());
 		open("instructions");
-		expect(p.onOpenText).toHaveBeenLastCalledWith("instructions", "Ask before deleting.", expect.any(Function));
+		expect(p.onOpenText).toHaveBeenLastCalledWith("instructions", undefined, expect.any(Function));
 		act(() => p.onOpenText.mock.calls.at(-1)![2]("Never delete."));
 		expect(texts(tree)).toContain("Never delete.");
 		open("objective");

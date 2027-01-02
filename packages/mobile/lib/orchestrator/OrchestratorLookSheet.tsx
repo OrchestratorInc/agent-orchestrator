@@ -28,36 +28,40 @@ export function OrchestratorLookSheet({ name: initialName, look: initialLook, ch
 	const [error, setError] = useState<string>();
 	const stored = useRef<Identity>({ name: initialName, color: look });
 	const wanted = useRef<Partial<Identity>>(undefined);
-	const running = useRef(false);
+	const sending = useRef<Partial<Identity>>(undefined);
 	const open = useRef(true);
 
 	const push = async (change: Partial<Identity>) => {
 		wanted.current = { ...wanted.current, ...change };
-		if (running.current) return;
-		running.current = true;
 		setError(undefined);
+		if (sending.current) return;
 		while (wanted.current) {
 			const next: Partial<Identity> = wanted.current;
 			wanted.current = undefined;
+			sending.current = next;
 			try {
 				await save(next);
 				stored.current = { ...stored.current, ...next };
 			} catch (cause) {
+				const newer: Partial<Identity> = wanted.current ?? {};
+				const lostColor = next.color && !newer.color;
+				const lostName = next.name && !newer.name;
+				if (!lostColor && !lostName) continue;
 				haptics.error();
 				const problem = userFacingError(cause);
 				if (!open.current) Alert.alert("Couldn't save", problem);
-				if (wanted.current) continue;
 				setError(problem);
-				if (next.color) setLook(stored.current.color);
-				if (next.name) setName(stored.current.name);
+				if (lostColor) setLook(stored.current.color);
+				if (lostName) setName((draft) => (draft.trim() === next.name ? stored.current.name : draft));
 			}
 		}
-		running.current = false;
+		sending.current = undefined;
 	};
 	const commitName = () => {
 		const trimmed = name.trim();
-		if (!trimmed) setName(stored.current.name);
-		else if (trimmed !== stored.current.name) void push({ name: trimmed });
+		const latest = wanted.current?.name ?? sending.current?.name ?? stored.current.name;
+		if (!trimmed) setName(latest);
+		else if (trimmed !== latest) void push({ name: trimmed });
 	};
 	const commitRef = useRef(commitName);
 	commitRef.current = commitName;

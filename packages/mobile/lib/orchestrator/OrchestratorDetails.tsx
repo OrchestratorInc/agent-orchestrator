@@ -46,7 +46,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 	onOpenChat(): void;
 	onOpenWorker(session: DashboardSession): void;
 	onEditLook(): void;
-	onOpenText(field: OrchestratorTextField, text: string, onSaved: (text: string) => void): void;
+	onOpenText(field: OrchestratorTextField, text: string | undefined, onStored: (text: string) => void): void;
 	/** Whether its name has scrolled up under the bar. */
 	onNameHidden(hidden: boolean): void;
 }) {
@@ -105,13 +105,13 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 					})}
 				/>
 			)}
-			{readOnly && !instructions.text ? null : (
+			{readOnly && instructions.text === "" ? null : (
 				<TextCard
 					field="instructions"
 					text={instructions.text}
 					note={instructions.error ? "Couldn't load. Tap to try again." : instructions.text === undefined ? "Loading…" : undefined}
 					onPress={() => {
-						if (instructions.text !== undefined) onOpenText("instructions", instructions.text, instructions.set);
+						if (instructions.text !== undefined) onOpenText("instructions", undefined, instructions.set);
 						else if (instructions.error) instructions.read();
 					}}
 				/>

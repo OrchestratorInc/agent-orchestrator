@@ -90,7 +90,7 @@ function OrchestratorDetailsPage() {
 					onOpenWorker={openWorker}
 					onNameHidden={setNameHidden}
 					onEditLook={() => router.push({ pathname: "/sheets/orchestrator-look", params: { projectId, hostId: host.hostId } })}
-					onOpenText={(field, text, onSaved) => router.push(orchestratorTextRoute({ projectId, hostId: host.hostId, field }, { text, onSaved }))}
+					onOpenText={(field, text, onStored) => router.push(orchestratorTextRoute({ projectId, hostId: host.hostId, field }, { text, onStored }))}
 				/>
 			) : (
 				<EmptyState icon="unplug" title="This orchestrator isn't available" />

@@ -1,11 +1,12 @@
 export type OrchestratorTextField = "objective" | "instructions";
 
-type Handoff = { text: string; onSaved(text: string): void };
+/** Without text, the editor reads the stored one first. */
+type Handoff = { text?: string; onStored(text: string): void };
 
 const handoffs = new Map<string, Handoff>();
 let count = 0;
 
-/** The editor's route, carrying the text the page already shows and a way to show what was saved. */
+/** The editor's route, carrying the text the page already shows and a way to show what is stored. */
 export function orchestratorTextRoute(target: { projectId: string; hostId: string; field: OrchestratorTextField }, handoff: Handoff) {
 	const handoffKey = `text-${++count}`;
 	handoffs.set(handoffKey, handoff);
