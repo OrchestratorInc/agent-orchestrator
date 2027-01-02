@@ -478,10 +478,36 @@ func TestGetAgentHooksGitignoresManagedCrushFiles(t *testing.T) {
 		t.Fatalf("read gitignore: %v", err)
 	}
 	text := string(data)
-	for _, want := range []string{hookutil.GitignoreSentinel, "/" + crushSystemPromptName} {
+	for _, want := range []string{hookutil.GitignoreSentinel, "/" + crushSystemPromptName, "/init"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf(".gitignore missing %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "crush.db") {
+		t.Fatalf(".gitignore hides an imported conversation from the archive check:\n%s", text)
+	}
+	chat := t.TempDir()
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: chat, ChatMode: true, SystemPrompt: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := os.ReadFile(filepath.Join(chat, crushConfigDirName, ".gitignore")); err != nil || strings.Contains(string(rules), "/init") {
+		t.Fatalf("Chat hides an init path it never writes: %q, %v", rules, err)
+	}
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace, ChatMode: true, SystemPrompt: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := os.ReadFile(filepath.Join(workspace, crushConfigDirName, ".gitignore")); err != nil || !strings.Contains(string(rules), "/init") {
+		t.Fatalf("switching to Chat shows the marker to git: %q, %v", rules, err)
+	}
+	usersOwn := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(usersOwn, crushConfigDirName, "init", "notes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: usersOwn, SystemPrompt: "x"}); err != nil {
+		t.Fatalf("the user's own .crush/init folder blocks the launch: %v", err)
+	}
+	if rules, err := os.ReadFile(filepath.Join(usersOwn, crushConfigDirName, ".gitignore")); err != nil || strings.Contains(string(rules), "/init") {
+		t.Fatalf("hides the user's own .crush/init folder from git: %q, %v", rules, err)
 	}
 	if strings.Contains(text, "/"+crushConfigFileName) {
 		t.Fatalf(".gitignore should not ignore project config %q:\n%s", crushConfigFileName, text)
@@ -694,7 +720,7 @@ func TestImportedRestoreSkipsProjectInitializationWithoutLosingSelectedSession(t
 		t.Fatal(err)
 	}
 	p := &Plugin{resolvedBinary: "crush"}
-	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace, ChatMode: true}
 	const nativeID = "96cd75c5-4544-4df3-9959-38c7921dc3ff"
 	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
 		t.Fatal(err)
@@ -710,12 +736,31 @@ func TestImportedRestoreSkipsProjectInitializationWithoutLosingSelectedSession(t
 	if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("pending import without hook context remains behind init gate: %v", err)
 	}
-	fresh := t.TempDir()
-	if err := p.GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: fresh}); err != nil {
-		t.Fatal(err)
+}
+
+func TestTerminalLaunchSkipsProjectInitializationQuestion(t *testing.T) {
+	for _, chat := range []bool{false, true} {
+		workspace := t.TempDir()
+		if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace, ChatMode: chat}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(workspace, ".crush", "init")); os.IsNotExist(err) != chat {
+			t.Fatalf("chat = %v: init marker stat err = %v", chat, err)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(fresh, ".crush", "init")); !os.IsNotExist(err) {
-		t.Fatalf("fresh launch unexpectedly marked initialized: %v", err)
+	for _, target := range []string{t.TempDir(), filepath.Join(t.TempDir(), "file")} {
+		workspace := t.TempDir()
+		if filepath.Base(target) == "file" {
+			if err := os.WriteFile(target, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(target, filepath.Join(workspace, ".crush")); err != nil {
+			t.Skip(err)
+		}
+		if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace}); err != nil {
+			t.Fatalf("a linked .crush blocks the launch: %v", err)
+		}
 	}
 }
 
