@@ -6183,7 +6183,7 @@ export function ApprovalCard({
 				<>
 					{/* Laid out like the composer it stands in for: what is asked about sits where
 					    a draft sits, and the question and its answers sit in the toolbar row. */}
-					<div ref={bodyRef} className="edge-fade scrollbar-none flex min-h-0 flex-col gap-1.5 overflow-y-auto">
+					<div key={activity.id} ref={bodyRef} className="edge-fade scrollbar-none flex min-h-0 flex-col gap-1.5 overflow-y-auto">
 						<div className="relative flex shrink-0 flex-col has-[>[aria-expanded]]:min-h-25 has-[>[aria-expanded]]:shrink" data-approval-subject="">
 							<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-40" className="min-h-[4.5rem] py-1 pr-8 pl-[7px]">
 								{plan !== undefined ? (
@@ -6206,7 +6206,7 @@ export function ApprovalCard({
 					</div>
 					<div className="flex min-h-7 shrink-0 flex-wrap items-center justify-end gap-1.5">
 						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-						<div ref={questionRef} id={questionId} className="approval-question edge-fade scrollbar-none mr-auto min-w-0 overflow-y-auto">
+						<div key={activity.id} ref={questionRef} id={questionId} className="approval-question edge-fade scrollbar-none mr-auto min-w-0 overflow-y-auto">
 							<ChatMarkdown text={question} inertImages linkPreviews={false} className="pl-[7px] text-sm leading-[1.4] text-foreground" />
 						</div>
 						{actions}
