@@ -63,10 +63,13 @@ import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { space } from "../tokens";
 import { toolbarIcon } from "../toolbarIcon";
 import { Button, EmptyState } from "../ui";
-import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from "../agentSwitch";
+import { pendingSwitchFor, type PendingAgentSwitch } from "../agentSwitch";
 import { cloudAgentLabel } from "./agents";
-import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
+import { agentSwitchDropped, agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, switchModelLabel, withRunningAgentSwitch } from "./agentSwitch";
+import { useAgentSwitchOutcome } from "./useAgentSwitchOutcome";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
+import { useCloudSwitchSettings } from "./useCloudSwitchSettings";
+import { rememberAgentSwitch, undoAgentSwitch } from "./turnSettings";
 import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
@@ -410,7 +413,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const { refresh: refreshConversation } = conversation;
 	const { refreshSessions } = cloud;
 	const readSwitchedSession = useCallback(async () => {
-		await Promise.all([refreshConversation(), refreshSessions()]);
+		const [read] = await Promise.all([refreshConversation(), refreshSessions()]);
+		return read;
 	}, [refreshConversation, refreshSessions]);
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
 	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
@@ -509,8 +513,10 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		() => agentSwitchOffered ? cloudAgentSwitchTargets({ switchable: agentSwitchable, chatHarnesses, connections, current: harness }) : undefined,
 		[agentSwitchOffered, agentSwitchable, chatHarnesses, connections, harness],
 	);
-	const agentSwitchMenu = useCloudAgentSwitchMenu({ client, orgId, agents: switchAgents });
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
+	// A picker left open takes nothing once the request is built: it would not be what was sent.
+	const requestingSwitch = useRef(false);
+	const pickSwitch = useCallback((next: PendingAgentSwitch | undefined) => { if (!requestingSwitch.current) setChosenSwitch(next); }, []);
 	const pendingSwitch = pendingSwitchFor(chosenSwitch, harness || undefined);
 	useEffect(() => {
 		if (chosenSwitch && chosenSwitch.harness === harness) setChosenSwitch(undefined);
@@ -519,44 +525,57 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	// The agent a started switch hands the session to, until the session reads
 	// as that agent: Cloud drops a finished switch from its status before then,
 	// and the old agent's settings still show.
-	const [switchedTo, setSwitchedTo] = useState<string>();
+	const [startedSwitch, setStartedSwitch] = useState<PendingAgentSwitch>();
+	const switchedTo = startedSwitch?.harness;
 	const runningSwitchTarget = agentSwitchTargetOf(agentSwitchRunning);
-	useEffect(() => { if (runningSwitchTarget) setSwitchedTo(runningSwitchTarget); }, [runningSwitchTarget]);
+	const runningSwitchModel = agentSwitchRunning?.targetModel;
+	const runningSwitchEffort = agentSwitchRunning?.targetReasoningEffort;
 	useEffect(() => {
-		if (switchedTo && agentSwitchSettled(switchedTo, harness || undefined, anyTransition)) setSwitchedTo(undefined);
+		// One started here keeps its pick; one from another device, or before this chat was reopened, is read from Cloud.
+		if (runningSwitchTarget) setStartedSwitch((held) => held?.harness === runningSwitchTarget ? held : { harness: runningSwitchTarget, model: runningSwitchModel, effort: runningSwitchEffort, modelLabel: "" });
+	}, [runningSwitchEffort, runningSwitchModel, runningSwitchTarget]);
+	useEffect(() => {
+		if (switchedTo && agentSwitchSettled(switchedTo, harness || undefined, anyTransition)) setStartedSwitch(undefined);
 	}, [anyTransition, harness, switchedTo]);
-	useEffect(() => { setSwitchedTo(undefined); }, [sessionId]);
+	useEffect(() => { setStartedSwitch(undefined); }, [sessionId]);
+	const agentSwitchMenu = useCloudAgentSwitchMenu({ client, orgId, agents: switchAgents, picked: pendingSwitch ?? startedSwitch });
+	const { nextTurn, atSend } = useCloudSwitchSettings({ orgId, sessionId, harness, pending: pendingSwitch, started: startedSwitch, requesting: requestingSwitch, chatModels: agentSwitchMenu?.chatModels, onPick: pickSwitch });
 	// Refused while the agent works or any switch runs, as on the desktop.
 	const agentSwitchBlocked = Boolean(turnLifecycle?.runningTurnId) || Boolean(agentSwitchRunning) || Boolean(switchedTo)
 		|| interfaceSwitch.starting || launchingSwitch || switchActive || handoff.pending;
-	const otherAgents = useMemo(
-		() => agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: agentSwitchBlocked, onPick: setChosenSwitch } : undefined,
-		[agentSwitchBlocked, agentSwitchMenu, pendingSwitch],
-	);
-	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
+	const otherAgents = useMemo(() => agentSwitchMenu ? {
+		...agentSwitchMenu,
+		pending: pendingSwitch,
+		started: startedSwitch && { ...startedSwitch, modelLabel: startedSwitch.modelLabel || switchModelLabel(startedSwitch, agentSwitchMenu) },
+		nextTurn, disabled: agentSwitchBlocked, onPick: pickSwitch,
+	} : undefined, [agentSwitchBlocked, agentSwitchMenu, nextTurn, pendingSwitch, pickSwitch, startedSwitch]);
+	const startAgentSwitch = useCallback(async (tapped: PendingAgentSwitch) => {
 		try {
-			const model = requestedSwitchModel(pick.model);
-			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
-			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
+			const catalog = atSend(tapped).settings.model && orgId ? await agentModelCatalog(client, orgId, tapped.harness).catch(() => undefined) : undefined;
+			const { pick, settings } = atSend(tapped);
+			requestingSwitch.current = true;
+			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === settings.model)?.unavailableReason;
 			if (unavailable) throw new Error(unavailable);
-			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model });
-			setSwitchedTo(pick.harness);
+			const accepted = await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, ...settings });
+			if (orgId) await rememberAgentSwitch(orgId, sessionId, accepted.id, pick, settings);
+			setStartedSwitch({ ...pick, model: settings.model, effort: settings.reasoningEffort });
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
-			throw new AoError("CLOUD_AGENT_SWITCH_FAILED", `Couldn't switch to ${cloudAgentLabel(pick.harness)}. ${cloudErrorMessage(error)}`);
+			throw new AoError("CLOUD_AGENT_SWITCH_FAILED", `Couldn't switch to ${cloudAgentLabel(tapped.harness)}. ${cloudErrorMessage(error)}`);
 		} finally {
+			requestingSwitch.current = false;
 			setChosenSwitch(undefined);
 		}
-	}, [client, interfaceSwitch, orgId]);
+	}, [client, interfaceSwitch, orgId, sessionId, atSend]);
 	// A finished switch reads the session again: its agent, and that agent's models.
-	const runningSwitchId = agentSwitchRunning?.id;
-	const watchedSwitch = useRef<string | undefined>(undefined);
+	const dropped = agentSwitchDropped(anyTransition);
+	const droppedId = dropped?.id;
+	const droppedHarness = dropped?.harness;
 	useEffect(() => {
-		if (runningSwitchId) { watchedSwitch.current = runningSwitchId; return; }
-		if (!watchedSwitch.current) return;
-		watchedSwitch.current = undefined;
-		void readSwitchedSession().catch(() => {});
-	}, [readSwitchedSession, runningSwitchId]);
+		if (orgId && droppedId && droppedHarness) void undoAgentSwitch(orgId, sessionId, droppedId, droppedHarness);
+	}, [droppedHarness, droppedId, orgId, sessionId]);
+	const clearStartedSwitch = useCallback(() => setStartedSwitch(undefined), []);
+	useAgentSwitchOutcome({ runningId: agentSwitchRunning?.id, started: Boolean(startedSwitch), session, read: readSwitchedSession, onRead: clearStartedSwitch });
 	const agentNotice = agentSwitchNotice(anyTransition);
 	// A Switched line names each side's model from Cloud's catalog for that agent, not the paired machine's.
 	const switchModels = useMemo<SwitchModelSource | null>(() => orgId
@@ -1272,7 +1291,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					onLoadSkills={loadNoSkills}
 					onLoadFiles={loadNoFiles}
 					// The owner sets what a shared session's turns run with: a guest never picks.
-					configOptions={isShared ? undefined : configOptions}
+					// Plan mode is the running agent's, which the next message leaves.
+					configOptions={isShared || pendingSwitch || startedSwitch ? undefined : configOptions}
 					models={isShared && !live ? NO_MODELS : conversation.models}
 					otherAgents={otherAgents}
 					settingsLocked={isShared || conversation.settingsLocked}

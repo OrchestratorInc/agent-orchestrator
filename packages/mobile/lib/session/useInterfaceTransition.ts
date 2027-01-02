@@ -48,7 +48,7 @@ export function useInterfaceTransition(
 export function useInterfaceTransitionWith(
 	backend: InterfaceTransitionBackend | null,
 	sessionId: string,
-	onSettled?: () => void | Promise<void>,
+	onSettled?: () => void | Promise<unknown>,
 ) {
 	// The host asked; named as when this hook took only a machine's config.
 	const cfg = backend;
@@ -279,6 +279,7 @@ export function useInterfaceTransitionWith(
 					targetMode,
 					transition,
 				}));
+				return transition;
 			} catch (cause) {
 				setError(cfg.describe(cause).message);
 				throw cause;

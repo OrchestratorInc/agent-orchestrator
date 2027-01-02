@@ -5,6 +5,7 @@ import { getAgentModels, getAgents, getSettings } from "../api";
 import type { ServerConfig } from "../config";
 import { createReadMemo } from "../reuseOnReturn";
 import { STANDALONE_PROJECT } from "../projectFilter";
+import type { ChatModel } from "./types";
 import type { SpawnAgentModels } from "../spawn-composer-controls.types";
 import { MENU_MODEL_LIMIT, menuModels, wholeMenuModels } from "../spawnModel";
 
@@ -16,6 +17,8 @@ export type AgentSwitchMenu = {
 	models: Readonly<Record<string, SpawnAgentModels>>;
 	/** Each agent's every model, built when asked for (wholeMenuModels). */
 	allModels?: Readonly<Record<string, () => SpawnAgentModels>>;
+	/** Each agent's models as a chat running it lists them (Cloud), for the effort control. */
+	chatModels?: Readonly<Record<string, ChatModel[]>>;
 	/** Each agent's models with a Fast mode, so a switch to one can start in it. */
 	fast?: Readonly<Record<string, AgentFastModels>>;
 };

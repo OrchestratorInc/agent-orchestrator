@@ -25,9 +25,9 @@ describe("iOS chat controls row", () => {
 		expect(source).toContain('<Section title="Other agents">');
 		expect(source).toContain('label={<Label title={agent.label} icon={<HarnessImage harness={agent.id} />} />}');
 		expect(source).toContain("[{ id: AUTOMATIC_MODEL, label: defaultModelChoice(list?.defaultLabel) }, ...(list?.models ?? [])].map(choice)");
-		expect(source).toContain("onChoose={() => otherAgents.onPick(repickedSwitch({");
+		expect(source).toContain("onChoose={() => started ? undefined : otherAgents.onPick(repickedSwitch({");
 		expect(source).toContain("}, pending, otherAgents.fast))}");
-		expect(source).toContain("if (pending) otherAgents?.onPick(undefined);");
+		expect(source).toContain("if (pending && !started) otherAgents?.onPick(undefined);");
 		expect(source).toContain("<ModelCapsuleLabel mark={<HarnessImage harness={pending.harness} />} title={pending.modelLabel} />");
 		expect(source.indexOf('<Section title="Other agents">')).toBeLessThan(source.indexOf("{otherRows.map((row) => <SettingPicker"));
 	});

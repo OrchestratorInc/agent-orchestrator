@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionInterfaceTransition } from "../chat/api";
 import type { ConversationSnapshot } from "../chat/types";
-import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
+import { agentSwitchDropped, agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, cloudSwitchSettings, runningAgentSwitch, switchModelLabel, withRunningAgentSwitch, withSwitchEffort } from "./agentSwitch";
 import { cloudConversationSnapshot } from "./conversation";
 import { cloudTransitionInput } from "./interfaceTransition";
 import type { CloudClientEvent, CloudProviderConnection, CloudSession } from "./types";
@@ -82,6 +82,13 @@ describe("a running cloud agent switch", () => {
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "failed", targetHarness: "opencode" }))).toBe(false);
 	});
 
+	it("counts a switch as dropped only once it failed or was cancelled", () => {
+		expect(agentSwitchDropped(transition({ phase: "failed" }))).toEqual({ id: "tr1", harness: "codex" });
+		expect(agentSwitchDropped(transition({ phase: "cancelled" }))).toEqual({ id: "tr1", harness: "codex" });
+		for (const phase of ["draining", "completed", "recovery_required"] as const) expect(agentSwitchDropped(transition({ phase }))).toBeUndefined();
+		expect(agentSwitchDropped(transition({ phase: "failed", targetHarness: undefined }))).toBeUndefined();
+	});
+
 	it("words a failed switch by its agents until it is dismissed", () => {
 		expect(agentSwitchNotice(transition({ phase: "failed" }))).toBe("Couldn't switch to Codex. Claude Code keeps the session.");
 		expect(agentSwitchNotice(transition({ phase: "failed", errorDetail: "Codex isn't signed in." }))).toBe("Couldn't switch to Codex. Codex isn't signed in.");
@@ -132,5 +139,50 @@ describe("Cloud's Switched line", () => {
 		]);
 		expect(projected.items).toHaveLength(1);
 		expect(projected.items[0]).toMatchObject({ kind: "activity", summary: "Switched from Claude Code to Codex" });
+	});
+});
+
+describe("what a picked cloud agent starts on", () => {
+	const models = [
+		{ id: "gpt", displayName: "GPT", default: true, efforts: ["low", "medium"], defaultEffort: "low" },
+		{ id: "gpt-old", displayName: "GPT Old", default: false, efforts: ["high"], defaultEffort: "high" },
+	];
+	const agy = [
+		{ id: "gemini-3-low", displayName: "Gemini 3 (Low)", default: false },
+		{ id: "gemini-3-high", displayName: "Gemini 3 (High)", default: true },
+	];
+
+	it("drops a level the model doesn't offer for the model's own", () => {
+		expect(cloudSwitchSettings({ harness: "codex", modelLabel: "", model: "gpt-old", effort: "low" }, models, "medium")).toEqual({ model: "gpt-old", reasoningEffort: "high" });
+		expect(cloudSwitchSettings({ harness: "codex", modelLabel: "" }, [])).toEqual({});
+	});
+
+	it("carries an AGY effort in its model's id", () => {
+		const pick = withSwitchEffort({ harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-high" }, agy, { model: "gemini-3-low" });
+		expect(pick).toEqual({ harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-low", effort: "low" });
+		expect(cloudSwitchSettings(pick, agy, "gemini-3-high")).toEqual({ model: "gemini-3-low" });
+	});
+
+	it("restores an AGY level remembered from the model's id, until another is picked", () => {
+		const family = { harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-high" };
+		expect(cloudSwitchSettings(family, agy, "gemini-3-low")).toEqual({ model: "gemini-3-low" });
+		expect(cloudSwitchSettings({ harness: "agy", modelLabel: "" }, agy, "gemini-3-low")).toEqual({ model: "gemini-3-low" });
+		expect(cloudSwitchSettings({ harness: "agy", modelLabel: "" }, agy)).toEqual({});
+		const high = withSwitchEffort(family, agy, { model: "gemini-3-high" });
+		expect(cloudSwitchSettings(high, agy, "gemini-3-low")).toEqual({ model: "gemini-3-high" });
+	});
+
+	it("keeps the level of an AGY model listed without one in its id", () => {
+		const plain = [{ id: "gemini-3", displayName: "Gemini 3", default: true }, agy[0], agy[1]];
+		const low = { harness: "agy", modelLabel: "Gemini 3", model: "gemini-3-low" };
+		const medium = withSwitchEffort(low, plain, { model: "gemini-3" });
+		expect(cloudSwitchSettings(medium, plain, "gemini-3-low")).toEqual({ model: "gemini-3" });
+		expect(cloudSwitchSettings(low, plain, "gemini-3")).toEqual({ model: "gemini-3" });
+	});
+
+	it("names the model of a switch read from Cloud", () => {
+		const menu = { models: { codex: { models: [], total: 0, defaultLabel: "GPT" } }, chatModels: { codex: models } };
+		expect(switchModelLabel({ harness: "codex", modelLabel: "", model: "gpt-old" }, menu)).toBe("GPT Old");
+		expect(switchModelLabel({ harness: "codex", modelLabel: "" }, menu)).toBe("GPT");
 	});
 });

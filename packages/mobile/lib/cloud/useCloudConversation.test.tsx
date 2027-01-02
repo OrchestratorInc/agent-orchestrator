@@ -480,6 +480,18 @@ describe("opening a session whose agent is not connected", () => {
 		expect(chat.session?.runtimeConnected).toBe(true);
 	});
 
+	it("says whether a refresh read the session", async () => {
+		const { client } = withSession(SESSION);
+		act(() => { renderer = create(<Opened client={client} initial={SESSION} />); });
+		await settle();
+		let read: boolean | undefined;
+		await act(async () => { read = await chat.refresh(); });
+		expect(read).toBe(true);
+		(client.getSession as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => { throw new CloudError("Offline", { status: 0, code: "NETWORK" }); });
+		await act(async () => { read = await chat.refresh(); });
+		expect(read).toBe(false);
+	});
+
 	it("applies a read that answers while a later one is still out", async () => {
 		const { client } = withSession(STARTING);
 		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });

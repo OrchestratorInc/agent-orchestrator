@@ -98,7 +98,7 @@ type AwaitedSwitch = { id: string; targetMode: "chat" | "tui"; read: boolean };
 export function useCloudSwitchHandoff(
 	transition: SessionInterfaceTransition | undefined,
 	screenMode: "chat" | "tui",
-	onEnded: () => Promise<void>,
+	onEnded: () => Promise<unknown>,
 ): InterfaceHandoff {
 	const watched = useRef<{ id: string; targetMode: "chat" | "tui" } | undefined>(undefined);
 	const ended = useRef(onEnded);

@@ -1,6 +1,6 @@
 import { Box, DropdownMenu, DropdownMenuItem, HorizontalDivider, Icon, RNHostView, Text } from "@expo/ui/jetpack-compose";
 import { height, testID, width } from "@expo/ui/jetpack-compose/modifiers";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack, useMenuTriggers } from "../composeMenu.android";
 import { defaultModelChoice } from "../spawnModel";
 import { AUTOMATIC_MODEL, repickedSwitch } from "../agentSwitch";
@@ -48,10 +48,15 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const modelChoices = modelWheel ? null : splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
+	const started = Boolean(otherAgents?.started);
+	const modelOff = off || started;
+	// A menu left open as a switch starts goes: a pick there would not be what the switch sent.
+	useEffect(() => { if (started) setOpenMenu(null); }, [started]);
 
 	// Only a real change is worth a tick and a write.
 	const choose = (row: TurnSettingRow, value: string) => {
 		close();
+		if (started) return;
 		if (row.choices.find((choice) => choice.value === value)?.selected) return;
 		haptics.select();
 		const write = turnSettingWrite(snapshot.settings, row, value);
@@ -60,6 +65,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	};
 	const toggle = (row: TurnSettingRow) => {
 		close();
+		if (started) return;
 		haptics.select();
 		const write = turnSettingWrite(snapshot.settings, row, !row.enabled);
 		if (write.kind === "option") void onOption(write.id, write.value).catch(() => {});
@@ -68,12 +74,13 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const settingOpen = openMenu?.startsWith("setting:") ?? false;
 	const agentOpen = openMenu?.startsWith("agent") ?? false;
 	const modelMenuOpen = openMenu === "model" || openMenu === "older" || settingOpen || agentOpen;
-	const pending = otherAgents?.pending;
+	const pending = otherAgents?.pending ?? otherAgents?.started;
 	// Another agent's model only records the pick; the switch runs with the
 	// next message. Another model of the agent already picked keeps what was
 	// turned on for it (see repickedSwitch).
 	const pick = (agentId: string, model: { id: string; label: string; unavailableReason?: string }, defaultLabel?: string) => {
 		close();
+		if (started) return;
 		haptics.select();
 		otherAgents?.onPick(repickedSwitch({
 			harness: agentId,
@@ -83,7 +90,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	};
 	// The running agent's model chosen again keeps the running agent (desktop's keepCurrent).
 	const chooseCurrent = (row: TurnSettingRow, value: string) => {
-		if (pending) otherAgents?.onPick(undefined);
+		if (pending && !started) otherAgents?.onPick(undefined);
 		choose(row, value);
 	};
 	const capsuleHarness = pending?.harness ?? snapshot.harness;
@@ -108,7 +115,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 						permissions?.slider.setOpen(false);
 						modelWheel.slider.setOpen(!modelWheel.slider.isOpen());
 					}}
-					enabled={!off && Boolean(modelRow || otherRows.length || otherAgents?.agents.length)}
+					enabled={!modelOff && Boolean(modelRow || otherRows.length || otherAgents?.agents.length)}
 					testTag="chat-model"
 					// The capsule shows the model alone; TalkBack hears what it is a choice of.
 					contentDescription={pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model"}
@@ -208,7 +215,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 			}
 			// The effort as a speedometer lit to the chosen level; a tap opens the
 			// slider over the composer.
-			effort={effort && (effort.choices.length || effort.toggles) ? <EffortSliderGauge slider={effort.slider} choices={effort.choices} toggles={effort.toggles} onPress={() => { close(); permissions?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }} disabled={off} testID="chat-effort" /> : null}
+			effort={effort && (effort.choices.length || effort.toggles) ? <EffortSliderGauge slider={effort.slider} choices={effort.choices} toggles={effort.toggles} onPress={() => { close(); permissions?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }} disabled={modelOff} testID="chat-effort" /> : null}
 			// The permission mode as its own icon, as desktop's picker leads with
 			// it; a tap opens the picker over the composer, as the effort's does.
 			// In a slot of the button's own size, so the row knows its width from

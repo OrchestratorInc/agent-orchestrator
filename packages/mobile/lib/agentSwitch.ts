@@ -18,6 +18,8 @@ export type PendingAgentSwitch = {
 	model?: string;
 	/** What the capsule shows for that model. */
 	modelLabel: string;
+	/** The effort picked for that agent (Cloud). Empty starts it on the level the composer shows. */
+	effort?: string;
 	/** Start the agent in Fast mode, where that model has one (Codex's fast tier). */
 	fastMode?: boolean;
 	/**
@@ -62,6 +64,7 @@ export function repickedSwitch(next: PendingAgentSwitch, held: PendingAgentSwitc
 		...next,
 		...(held.fastMode && switchOffersFast(next, fast) ? { fastMode: true } : {}),
 		...(held.ultracode ? { ultracode: true } : {}),
+		...(held.effort ? { effort: held.effort } : {}),
 		...(held.approvalMode ? { approvalMode: held.approvalMode } : {}),
 	};
 }

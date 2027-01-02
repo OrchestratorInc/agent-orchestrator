@@ -1039,7 +1039,17 @@ function Composer({
 	const heldSettings = useHeldSettings(snapshot, configOptions ?? NO_OPTIONS, onSettings, onConfigOption);
 	const settingsProps = { snapshot: heldSettings.snapshot, models, options: heldSettings.options, disabled: disabled || settingsLocked || agentStopped || pending || submitting, onSettings: heldSettings.onSettings, onOption: heldSettings.onOption };
 	// Ultracode has no field on the daemon: it is kept per conversation here.
-	const effort = useChatEffort({ ...settingsProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });
+	// While a Cloud chat's switch waits or runs, the effort is the next agent's.
+	const nextAgent = otherAgents?.pending ?? otherAgents?.started;
+	const nextTurn = nextAgent ? otherAgents?.nextTurn : undefined;
+	const nextSnapshot = useMemo(
+		() => (nextAgent && nextTurn ? { ...snapshot, harness: nextAgent.harness, settings: nextTurn.settings } : undefined),
+		[nextAgent, nextTurn, snapshot],
+	);
+	const effortProps = nextTurn && nextSnapshot
+		? { ...settingsProps, snapshot: nextSnapshot, models: nextTurn.models, options: NO_OPTIONS, onSettings: nextTurn.onSettings, disabled: settingsProps.disabled || Boolean(otherAgents?.started) }
+		: settingsProps;
+	const effort = useChatEffort({ ...effortProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });
 	// Claude's Fast, learned for New task: the model this chat runs offers it,
 	// so New task offers the bolt for it; and a task started there with Fast on
 	// has it turned on here, once Claude reports it (see learnedFast).
@@ -1080,13 +1090,15 @@ function Composer({
 		effortSlider.setOpen(false);
 		permissionSlider.setOpen(false);
 	}, [settingsLocked, chatFocused, effortSlider, permissionSlider]);
+	const switchStarted = Boolean(otherAgents?.started);
+	useEffect(() => { if (switchStarted) effortSlider.setOpen(false); }, [switchStarted, effortSlider]);
 	// Fast mode and Ultracode over the slider are the running agent's. With a
 	// switch to another agent picked, the next message goes to that one, so
 	// they are the switch's own, sent with it as desktop's pending switch has
 	// them, and never the running agent's: its Fast mode where its model has
 	// one, its Ultracode where it goes to Claude Code on a machine of the
 	// user's own.
-	const pendingPick = otherAgents?.pending;
+	const pendingPick = nextAgent;
 	const switchFast = useMemo(() => {
 		if (!pendingPick || !otherAgents || !switchOffersFast(pendingPick, otherAgents.fast)) return undefined;
 		const pick = otherAgents.onPick;
@@ -1624,7 +1636,7 @@ function Composer({
 					slider={modelWheel.slider}
 					busy={modelWheel.busy}
 					active={chatFocused}
-					settingsLocked={settingsLocked}
+					settingsLocked={settingsLocked || switchStarted}
 					agents={modelWheel.agents}
 					chosenAgent={modelWheel.chosenAgent}
 					chosenModel={modelWheel.chosenModel}

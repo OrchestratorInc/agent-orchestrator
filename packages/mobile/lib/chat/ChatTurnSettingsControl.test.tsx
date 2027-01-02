@@ -335,6 +335,19 @@ describe("Android chat controls row", () => {
 		expect(agentItem().props.enabled).toBe(false);
 	});
 
+	it("closes an open menu as a switch starts, and takes nothing more from it", () => {
+		const onPick = vi.fn();
+		const otherAgents = { agents: [{ id: "codex", label: "Codex" }], models: { codex }, onPick };
+		const { onSettings, onOption } = render({ otherAgents });
+		open("chat-model");
+		act(() => renderer!.update(<ChatTurnSettingsControl snapshot={snapshot()} models={models} options={[fast]} onSettings={onSettings} onOption={onOption} otherAgents={{ ...otherAgents, started: { harness: "codex", modelLabel: "GPT-5.5" } }} />));
+		expect(menu("chat-model").props.expanded).toBe(false);
+		for (const row of rows("chat-model")) act(() => row.props.onClick());
+		expect(onPick).not.toHaveBeenCalled();
+		expect(onSettings).not.toHaveBeenCalled();
+		expect(onOption).not.toHaveBeenCalled();
+	});
+
 	it("writes nothing when the current choice is picked again", () => {
 		const { onSettings } = render();
 		pick("chat-model", 0);

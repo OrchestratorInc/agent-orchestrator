@@ -43,6 +43,10 @@ export type ChatTurnSettingsControlProps = {
 	 */
 	otherAgents?: AgentSwitchMenu & {
 		pending?: PendingAgentSwitch;
+		/** A switch already started (Cloud), until the chat runs its agent: shown as `pending` is, and no longer changed. */
+		started?: PendingAgentSwitch;
+		/** The models and settings of the agent in `pending` or `started`, for the effort control (Cloud). Absent, it keeps the running agent's. */
+		nextTurn?: { models: ChatModel[]; settings: TurnSettings; onSettings(settings: TurnSettings): Promise<void> };
 		/** The permission modes the pending agent runs in, once read (useSwitchPermissionModes). */
 		pendingPermissionModes?: readonly ApprovalMode[];
 		/** The agent is working; a switch waits until it is idle. */
