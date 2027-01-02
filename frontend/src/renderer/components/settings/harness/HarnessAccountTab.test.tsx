@@ -119,6 +119,29 @@ describe("HarnessAccountTab npm install failure", () => {
 	});
 });
 
+describe("HarnessAccountTab failed update", () => {
+	function failedUpdate(error: string, latestVersion: string) {
+		const startedAt = "2026-12-29T00:00:00Z";
+		return describeHarness({
+			agentId: "goose", t: appI18n.t.bind(appI18n) as TFunction, language: "en",
+			job: { target: "goose", status: "failed", method: "npm", error, failureCause: "exit_nonzero", startedAt } as unknown as InstallJob,
+			attempt: { operation: "update", startedAt },
+			advisoryQuery: { data: { agentId: "goose", checkedAt: startedAt, currentVersion: "1.0.0", latestVersion, maintenanceMethod: "npm", status: latestVersion === "1.0.0" ? "current" : "behind_latest" }, isError: false, isPending: false, isFetching: false },
+			installed: true, pending: false, readinessPending: false, readinessFailed: false,
+			authPlansPending: false, authPlansFailed: false, authWorkflow: null,
+		});
+	}
+
+	it.each([
+		["hides the check while the update is still needed", "exit status 1", "2.0.0", false],
+		["offers the check when the error asks for it", "Install it another way, then check the installation again.", "2.0.0", true],
+		["offers the check once the agent is current", "exit status 1", "1.0.0", true],
+	])("%s", (_name, error, latestVersion, offered) => {
+		renderTab({ details: failedUpdate(error, latestVersion) });
+		expect(screen.queryAllByRole("button", { name: "Check installation" })).toHaveLength(offered ? 1 : 0);
+	});
+});
+
 describe("HarnessAccountTab with accounts", () => {
 	it("hands the CLI's sign-in to the accounts list, with no Account card of its own", () => {
 		const claude = describeHarness({

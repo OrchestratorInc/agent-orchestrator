@@ -112,7 +112,6 @@ describe("failed install summary", () => {
 	});
 
 	it.each([
-		["official-installer", "network", "Installer download failed after 1 attempt(s). The installer was not run. See diagnostics for details before trying again."],
 		["npm", "permission_denied", "Could not create the install folder."],
 		["npm", "disk_full", "Switched to the new version, but could not finish setting it up."],
 	] as const)("keeps an explained %s failure with a %s cause", (method, failureCause, error) => {
@@ -124,6 +123,14 @@ describe("failed install summary", () => {
 	it("keeps the installation check when a non-npm network cause is only a guess", () => {
 		expect(isRetryableFailure(failedInstall("official-installer", "network").job)).toBe(false);
 		expect(isRetryableFailure(failedInstall("npm", "network").job)).toBe(true);
+		expect(isRetryableFailure(failedInstall("npm", "permission_denied", "exit status 243").job)).toBe(true);
+		const download = "Installer download failed after 1 attempt(s). The installer was not run. See diagnostics for details before trying again.";
+		expect(failedInstall("official-installer", "network", download).rowError).toBe(download);
+		expect(isRetryableFailure(failedInstall("official-installer", "network", download).job)).toBe(true);
+	});
+
+	it("explains a Windows npm failure that exits with a hex code", () => {
+		expect(failedInstall("npm", "permission_denied", "exit status 0xfffff030").rowError).toBe("settings.harness.installFailure.permissionDenied");
 	});
 
 	it("names an update only when the job's error proves it was one", () => {

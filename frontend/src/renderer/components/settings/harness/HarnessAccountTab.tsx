@@ -14,7 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { AgentAccountsPanel } from "../AgentAccountsSection";
 import { KeyWarning } from "../providerKeyUi";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
-import { installStage, isFailedUpdate, isRetryableFailure, showsInstallProgress, type HarnessDetails } from "./describe-harness";
+import { asksForInstallCheck, installStage, isFailedUpdate, isRetryableFailure, showsInstallProgress, type HarnessDetails } from "./describe-harness";
 import { GrokPlanLimits } from "./GrokPlanLimits";
 import { HarnessAuthTerminalPanel } from "./HarnessAuthTerminalPanel";
 import { HarnessInstallProgress, useInstallJustFinished } from "./HarnessInstallProgress";
@@ -138,7 +138,9 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 		: manualUpdate ? <Button type="button" data-harness-primary-action="" size="default" variant="secondary" className="min-w-20" onClick={manualUpdate}>{t("settings.harness.manualUpdate")}</Button>
 		: null;
 	const canRetry = isInstalled ? localUpdate && !updateBlocked : !details.installationPending && Boolean(installMethod);
-	const canCheckInstall = details.jobFailed && !authBusy && !(canRetry && isRetryableFailure(job));
+	const updateFailed = isFailedUpdate(job) || (details.currentOperation === "update" && job?.status === "failed" && !asksForInstallCheck(job));
+	const updateStillNeeded = isInstalled && details.updateAvailable && updateFailed;
+	const canCheckInstall = details.jobFailed && !authBusy && !updateStillNeeded && !(canRetry && isRetryableFailure(job));
 	const hasDetails = details.hasDiagnostics || Boolean(updateError);
 	const canStartUnknownLogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && details.authStatus === "unknown");
 	const accountAction = authBusy ? authBusyAction

@@ -216,14 +216,18 @@ export function isFailedUpdate(job: InstallJob | undefined): boolean {
 	return job?.status === "failed" && (hasUpdateOutcome(job) || /^update timed out after /.test(job.error ?? ""));
 }
 
+export function asksForInstallCheck(job: InstallJob | undefined): boolean {
+	return /check the installation again|choose Verify again/.test(job?.error ?? "");
+}
+
 function hasUnexplainedExit(job: InstallJob | undefined): boolean {
-	return /^(exit status \d+|The install command failed\.)$/.test(job?.error?.trim() ?? "");
+	return /^(exit status (\d+|0x[0-9a-f]+)|The install command failed\.)$/.test(job?.error?.trim() ?? "");
 }
 
 export function isRetryableFailure(job: InstallJob | undefined): boolean {
 	if (job?.status !== "failed") return false;
-	return operationTimedOut(job) || isFailedUpdate(job)
-		|| (hasUnexplainedExit(job) && (job.failureCause === "disk_full" || (job.failureCause === "network" && job.method === "npm")));
+	return operationTimedOut(job) || isFailedUpdate(job) || /^Installer download failed after /.test(job.error ?? "")
+		|| (hasUnexplainedExit(job) && (job.failureCause === "disk_full" || (job.method === "npm" && (job.failureCause === "network" || job.failureCause === "permission_denied"))));
 }
 
 function installFailureSummary(agentId: AgentId, job: InstallJob | undefined, t: TFunction): string | undefined {
