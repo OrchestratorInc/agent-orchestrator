@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -412,7 +412,9 @@ describe("SubagentPanel", () => {
 		});
 
 		function cloudPanel(list: ReturnType<typeof events>, viewOnly = false) {
+			let disconnect: () => void;
 			const client = {
+				subscribeSideChatEvents: vi.fn<NonNullable<CloudSubagentClient["subscribeSideChatEvents"]>>(() => new Promise<void>((resolve) => { disconnect = resolve; })),
 				listSubagents: vi.fn(async () => ({ subagents: [kid, nested] })),
 				listSideChatEvents: vi.fn(async (_org: string, _session: string, id: string, query?: { after?: number }) => {
 					const page = id === "kid" ? list.filter((event) => event.sequence > (query?.after ?? 0)) : [];
@@ -424,17 +426,59 @@ describe("SubagentPanel", () => {
 				resolveSideChatInput: vi.fn(async () => undefined),
 			};
 			const [ref] = unloadedSubagents([], new Map(), new Map([["kid", cloudSubagentSession(kid)]]));
-			function Panel() {
-				const source = useCloudSubagents(client as unknown as CloudSubagentClient, cloudSession, true, viewOnly, toSnapshot);
+			function Panel({ version }: { version?: string }) {
+				const source = useCloudSubagents(client as unknown as CloudSubagentClient, cloudSession, true, viewOnly, toSnapshot, version);
 				return (
 					<SubagentSourceContext.Provider value={source}>
 						<SubagentPanel subagents={[ref]} sessions={source.useSessions("root")} openId="kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
 					</SubagentSourceContext.Provider>
 				);
 			}
-			render(<Panel />);
-			return client;
+			const view = render(<Panel version="first" />);
+			return { ...client, disconnect: () => disconnect(), refresh: () => view.rerender(<Panel version="next" />), unmount: view.unmount };
 		}
+
+		it("resumes from the last displayed event and ignores replayed text", async () => {
+			const list = events([
+				["user_message", { text: "Check records", fromAgent: true }],
+				["turn_started", { attempt: 1 }],
+				["assistant_delta", { text: "First batch.", itemId: "m1" }],
+				["assistant_delta", { text: " Second batch.", itemId: "m1" }],
+			]);
+			const client = cloudPanel(list.slice(0, 3));
+			await screen.findByText("First batch.");
+			await waitFor(() => expect(client.subscribeSideChatEvents).toHaveBeenCalled());
+			const stream = client.subscribeSideChatEvents.mock.calls[0][3];
+			expect(stream.after).toBe(3);
+			act(() => {
+				stream.onOpen?.();
+				stream.onEvent(list[2]);
+				stream.onEvent(list[3]);
+				stream.onEvent(list[3]);
+			});
+			expect(await screen.findByText("First batch. Second batch.")).toBeInTheDocument();
+			vi.useFakeTimers();
+			try {
+				await act(async () => {
+					client.disconnect();
+					await vi.advanceTimersByTimeAsync(1_000);
+				});
+				const next = client.subscribeSideChatEvents.mock.calls[1][3];
+				expect(next.after).toBe(4);
+				client.unmount();
+				expect(next.signal?.aborted).toBe(true);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("refreshes the child model on a new list version without waiting for a poll", async () => {
+			const client = cloudPanel(events([["user_message", { text: "Check records" }]]));
+			await screen.findByText("gpt-5.5");
+			client.listSubagents.mockResolvedValue({ subagents: [{ ...kid, model: "updated-model" }] });
+			client.refresh();
+			expect(await screen.findByText("updated-model")).toBeInTheDocument();
+		});
 
 		it("draws a subagent as a local one: its brief, steps, own subagents and question, answered and stopped in place", async () => {
 			const user = userEvent.setup();
