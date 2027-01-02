@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
-import { CloudCpError } from "../../lib/cloud-cp";
 import type { CloudCpGitHubAppRepository } from "../../lib/cloud-cp/types";
 import {
 	committedUploadHint,
@@ -13,12 +12,13 @@ import {
 	createFolderRepository,
 	describeLocalFolder,
 	folderLabel,
-	FolderPushError,
 	folderPushErrorText,
+	folderUploadErrorText,
 	gitHubFullNameFromRemote,
 	grantedRepositoryForRemote,
 	leftOutNotice,
 	type LocalFolderInfo,
+	needsGitHubInstallation,
 	pushFolderToCreatedRepository,
 	repositoryOwner,
 } from "../../lib/cloud-folder-upload";
@@ -222,8 +222,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		} catch (err) {
 			// Back on the review with the name and owner as they were typed, to fix and try again.
 			setStep({ kind: "review", path, info, name, owner, created: url });
-			setInstallationNeeded(err instanceof CloudCpError && (err.code === "github_installation_required" || err.code === "github_installation_ineligible"));
-			setError(err instanceof FolderPushError ? folderPushErrorText(t, err, path) : { message: apiErrorMessage(err, t("bots.repos.addFailed")) });
+			setInstallationNeeded(needsGitHubInstallation(err));
+			setError(folderUploadErrorText(t, err, path, t("bots.repos.addFailed")));
 		}
 	};
 

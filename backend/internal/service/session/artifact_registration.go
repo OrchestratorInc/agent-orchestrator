@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mediadetect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
@@ -77,7 +78,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 	files, err := sessionartifacts.ListRegistered(ctx, dir, registered)
 	// Sent before a failed listing returns: the registration itself went through.
 	if knownOK {
-		s.emitArtifactsRegistered(source, paths, bundles, known, files)
+		s.emitArtifactsRegistered(dir, source, paths, bundles, known, files)
 	}
 	if err != nil {
 		return ArtifactRegistration{}, errors.Errorf("list artifacts of %s: %w", id, err)
@@ -201,6 +202,30 @@ func (s *Service) registeredArtifactPaths(ctx context.Context, id domain.Session
 	return known, true
 }
 
+// artifactVideoBands describes the video at path in dir from its header, a few
+// small reads. What the header does not say is unknown.
+func artifactVideoBands(dir, path string, size int64) domain.ArtifactVideoBands {
+	unread := domain.NewArtifactVideoBands(size, 0, 0)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return unread
+	}
+	defer func() { _ = root.Close() }()
+	// O_NONBLOCK: opening a FIFO would otherwise block until a writer appears.
+	file, err := root.OpenFile(filepath.FromSlash(path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return unread
+	}
+	defer func() { _ = file.Close() }()
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() {
+		return unread
+	}
+	size = stat.Size()
+	width, height, _ := mediadetect.VideoSize(file, size)
+	return domain.NewArtifactVideoBands(size, mediadetect.VideoSeconds(file, size), max(width, height))
+}
+
 // emitArtifactsRegistered sends one ao.artifacts.registered per content
 // category and size band among the newly registered paths, with how many
 // there were and where they came from. bundles holds the paths registration
@@ -208,8 +233,11 @@ func (s *Service) registeredArtifactPaths(ctx context.Context, id domain.Session
 // still counts as a bundle. A path's size is read from files, the listing this
 // registration already made; the band is left out when the listing does not
 // have it. Never a path, name or session.
-func (s *Service) emitArtifactsRegistered(source string, paths []string, bundles, known map[string]bool, files []domain.SessionArtifactFile) {
-	type group struct{ category, size string }
+func (s *Service) emitArtifactsRegistered(dir, source string, paths []string, bundles, known map[string]bool, files []domain.SessionArtifactFile) {
+	type group struct {
+		category, size string
+		video          domain.ArtifactVideoBands
+	}
 	counts := map[group]int{}
 	for _, path := range paths {
 		if known[path] {
@@ -224,6 +252,9 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, bundles
 		if listed {
 			g.size = domain.ArtifactSizeBucket(size)
 		}
+		if g.category == "video" {
+			g.video = artifactVideoBands(dir, path, size)
+		}
 		counts[g]++
 	}
 	groups := slices.SortedFunc(maps.Keys(counts), func(a, b group) int {
@@ -233,6 +264,10 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, bundles
 		payload := map[string]any{"source": source, "content_category": g.category, "count": counts[g]}
 		if g.size != "" {
 			payload["size_bucket"] = g.size
+		}
+		if g.category == "video" {
+			payload["video_size"], payload["video_length"] = g.video.Size, g.video.Length
+			payload["video_side"], payload["video_bitrate"] = g.video.Side, g.video.Bitrate
 		}
 		s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
 			Name:       "ao.artifacts.registered",

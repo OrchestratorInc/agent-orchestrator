@@ -1,14 +1,15 @@
-import { hashKey, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, useIsMutating, useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { LoaderCircle } from "@/components/app-icons";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
-import { agentAccountChoiceOption, agentAccountLabelById, agentAccountProviderFor, agentAccountUsable, oneRowPerLogin, useAgentAccountActions, useAgentAccounts, useSessionAgentAccounts } from "../hooks/useAgentAccounts";
+import { type AgentAccount, type AgentAccountProvider, agentAccountChoiceOption, agentAccountLabelById, agentAccountProviderFor, agentAccountUsable, oneRowPerLogin, useAgentAccountActions, useAgentAccounts, useSessionAgentAccounts } from "../hooks/useAgentAccounts";
 import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useLatestCallback } from "../hooks/useStable";
 import { useSettings } from "../hooks/useSettings";
 import { type SessionInterfaceContext, type SessionInterfaceTransition, type SessionInterfaceTransitionStatus, acceptSessionTransition, interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { CLOUD_AGENT_PROVIDERS } from "../lib/cloud-agents";
@@ -38,24 +39,25 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	const current = useSessionAgentAccounts(shownId, hostId);
 	const actions = useAgentAccountActions(hostId);
 	const label = (id?: string) => agentAccountLabelById(accounts.data, id, t);
-	const { currentId, onPick, moving, status, dialog, error, clearError } = useAccountMove({
+	const { currentId, onPick, moving, switching, progress, status, dialog, error, clearError } = useAccountMove({
 		session, shown, context: hostId, label, bindingKey: actions.sessionKey(session.id),
-		savedId: provider ? current.data?.[provider] : undefined,
+		savedId: provider && current.isSuccess ? current.data[provider] : undefined,
+		canPick: (id) => Boolean(provider && accounts.data?.some((option) => option.provider === provider && option.id === id && agentAccountUsable(option))),
 		start: (id, stopTurn) => actions.switchSession(session.id, id, stopTurn),
 	});
-	const providerAccounts = useMemo(() => provider ? (accounts.data ?? []).filter((account) => account.provider === provider) : [], [accounts.data, provider]);
-	const options = useMemo(() => oneRowPerLogin(providerAccounts, currentId), [currentId, providerAccounts]);
-	const letters = useMemo(() => accountLetters(providerAccounts), [providerAccounts]);
-	const account = options.find((option) => option.id === currentId);
+	const { providerAccounts, rows, options } = useAccountOptions(accounts.data, provider, currentId);
+	const account = rows.find((option) => option.id === currentId);
 	const choice = useMemo<AccountChoice | undefined>(() => {
 		if (!shown || !provider) return undefined;
 		return {
-			options: options.map((option) => agentAccountChoiceOption(option, options, t, letters)),
+			options,
+			progress,
+			switching,
 			value: currentId,
 			onPick,
 			disabled: moving || options.length < (currentId && !account ? 1 : 2),
 		};
-	}, [account, currentId, letters, moving, onPick, options, provider, shown, t]);
+	}, [account, currentId, moving, onPick, options, progress, provider, shown, switching]);
 
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const device = providerAccounts.length === 1 ? providerAccounts[0] : undefined;
@@ -64,21 +66,64 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	return { shown, loading, choice, account, allowDeviceCatalog, moving, status, dialog, error, clearError };
 }
 
+function useAccountOptions(accounts: AgentAccount[] | undefined, provider: AgentAccountProvider | null, currentId?: string) {
+	const { t } = useTranslation();
+	const providerAccounts = useMemo(() => provider ? (accounts ?? []).filter((account) => account.provider === provider) : [], [accounts, provider]);
+	const rows = useMemo(() => oneRowPerLogin(providerAccounts, currentId), [currentId, providerAccounts]);
+	const options = useMemo<AccountChoice["options"]>(() => {
+		const letters = accountLetters(providerAccounts);
+		return rows.map((row) => ({
+			...agentAccountChoiceOption(row, rows, t, letters),
+			disabledReason: agentAccountUsable(row) ? undefined : t(row.loggedIn ? "settings.agentAccounts.noSubscription" : "settings.agentAccounts.signedOut"),
+		}));
+	}, [providerAccounts, rows, t]);
+	return { providerAccounts, rows, options };
+}
+
+/** The account of the agent picked as the session's next one, chosen before the switch.
+ * Nothing restarts: the daemon saves the choice, and the switch starts that agent on it. */
+export function useNextAgentAccount(session: WorkspaceSession, nextHarness: string | undefined, sessionHostId = session.hostId) {
+	const hostId = sessionHostId === LOCAL_HOST ? undefined : sessionHostId;
+	const provider = agentAccountProviderFor(nextHarness);
+	const shown = Boolean(provider) && provider !== agentAccountProviderFor(session.provider) && !session.cloud && !session.isTerminated;
+	const accounts = useAgentAccounts(shown, hostId);
+	const saved = useSessionAgentAccounts(shown ? session.id : undefined, hostId);
+	const { setNextAccount } = useAgentAccountActions(hostId);
+	const { mutate, reset, variables, isPending, error } = useMutation({
+		retry: false,
+		mutationFn: (pick: { sessionId: string; harness: string; accountId: string }) => setNextAccount(pick.sessionId, pick.harness, pick.accountId),
+	});
+	const mine = shown && variables?.sessionId === session.id && variables.harness === nextHarness;
+	const saving = mine && isPending;
+	const currentId = saving ? variables.accountId
+		: provider ? saved.data?.[provider] ?? accounts.data?.find((account) => account.provider === provider && account.default && agentAccountUsable(account))?.id : undefined;
+	const { options } = useAccountOptions(accounts.data, provider, currentId);
+	const ready = shown && accounts.isSuccess && saved.isSuccess;
+	const choice = useMemo<AccountChoice | undefined>(() => ready && nextHarness ? {
+		options,
+		value: currentId,
+		onPick: (accountId) => mutate({ sessionId: session.id, harness: nextHarness, accountId }),
+		disabled: saving || options.length < (options.some((option) => option.id === currentId) ? 2 : 1),
+	} : undefined, [currentId, mutate, nextHarness, options, ready, saving, session.id]);
+	return { shown, choice, error: mine && error ? error.message : "", clearError: reset };
+}
+
 type MoveRequest = { scope: object } & (
 	| { phase: "confirming"; accountId: string }
-	| { phase: "submitting" }
 	| { phase: "failed"; message: string }
 );
 
-const bindingReads = new WeakMap<object, { id: string; promise: Promise<void> }>();
+const verifiedMoves = new WeakMap<object, { id: string; provider: string; target: string; data: unknown }>();
+const bindingReads = new WeakMap<object, { id: string; target: string; provider: string; promise: Promise<void> }>();
 
-function useAccountMove({ session, shown, bindingKey, savedId, context, label, start }: {
+function useAccountMove({ session, shown, bindingKey, savedId, context, label, canPick, start }: {
 	session: WorkspaceSession;
 	shown: boolean;
 	bindingKey: QueryKey;
 	savedId?: string;
 	context?: SessionInterfaceContext;
 	label: (id?: string) => string;
+	canPick: (id: string) => boolean;
 	start: (accountId: string, stopTurn: boolean, signal: AbortSignal) => Promise<SessionInterfaceTransition | CloudCpInterfaceTransition | undefined>;
 }) {
 	const { t } = useTranslation();
@@ -86,7 +131,7 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 	const { transition, status: moveStatus, queryKey } = useSessionInterfaceTransitionStatus(shown ? session.id : undefined, context);
 	const endedAccountMove = moveStatus?.endedAccountMove;
 	const binding = hashKey(bindingKey);
-	const scope = useMemo(() => ({ binding, provider: session.provider, shown }), [binding, session.provider, shown]);
+	const scope = useMemo(() => ({ binding, provider: session.provider, shown, queryClient }), [binding, session.provider, shown, queryClient]);
 	const [request, setRequest] = useState<MoveRequest>();
 	const active = request?.scope === scope ? request : undefined;
 	const pending = useRef<AbortController | null>(null);
@@ -98,14 +143,24 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 	const accountMove = shown ? (transition?.targetAccountId ? transition : endedAccountMove) : undefined;
 	const moving = interfaceTransitionIsActive(transition) && Boolean(accountMove);
 	const settledPhase = endedAccountMove ? "unreported" : accountMove && !moving ? accountMove.phase : undefined;
-	const settled = useMemo(() => settledPhase && accountMove?.id ? { scope, id: accountMove.id, phase: settledPhase } : undefined, [scope, accountMove?.id, settledPhase]);
-	const [read, setRead] = useState<{ settled: NonNullable<typeof settled>; unavailable?: boolean; confirmed?: SessionInterfaceTransition }>();
-	const reread = useEffectEvent((id: string) => {
+	const target = accountMove?.targetAccountId;
+	const settled = useMemo(() => settledPhase && accountMove?.id && target ? { scope, id: accountMove.id, phase: settledPhase, target } : undefined, [scope, accountMove?.id, settledPhase, target]);
+	const [read, setRead] = useState<{ settled: NonNullable<typeof settled>; failures?: number; confirmed?: SessionInterfaceTransition }>();
+	const reread = useLatestCallback((attempt: NonNullable<typeof settled>) => {
+		if (attempt !== settled) return;
+		const { id, phase, target } = attempt;
 		const filters = { queryKey: bindingKey, exact: true };
 		const query = queryClient.getQueryCache().find(filters);
 		if (!query) return refreshAccountQueries(queryClient, filters);
+		const verified = verifiedMoves.get(query);
+		if (phase === "completed" && verified?.id === id && verified.provider === session.provider &&
+			verified.target === target && savedId === target && query.state.status === "success" &&
+			!query.state.isInvalidated && query.state.data === verified.data) {
+			setRead({ settled: attempt });
+			return;
+		}
 		const pending = bindingReads.get(query);
-		if (pending?.id === id) return pending.promise;
+		if (pending?.id === id && pending.target === target && pending.provider === session.provider) return pending.promise;
 		const promise = refreshAccountQueries(queryClient, filters).then(async () => {
 			let joined: Promise<unknown> | undefined;
 			while (query.state.fetchStatus === "fetching" && query.promise && query.promise !== joined) {
@@ -115,62 +170,70 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 		}).finally(() => {
 			if (bindingReads.get(query)?.promise === promise) bindingReads.delete(query);
 		});
-		bindingReads.set(query, { id, promise });
+		bindingReads.set(query, { id, target, provider: session.provider, promise });
 		return promise;
 	});
-	const finishRead = useEffectEvent((attempt: NonNullable<typeof settled>) => {
+	const finishRead = useLatestCallback((attempt: NonNullable<typeof settled>, attemptNumber?: number) => {
 		if (attempt !== settled) return;
-		if (!endedAccountMove) {
-			setRead({ settled });
-			return;
-		}
-		const binding = queryClient.getQueryState<{ agent: string; accountId: string }>(bindingKey);
-		if (binding?.status !== "success" || binding.fetchStatus !== "idle" || binding.data?.agent !== session.provider || !binding.data?.accountId) {
-			setRead({ settled, unavailable: true });
+		const query = queryClient.getQueryCache().find<Record<string, string>>({ queryKey: bindingKey, exact: true });
+		const binding = query?.state;
+		const provider = agentAccountProviderFor(session.provider);
+		const accountId = session.cloud
+			? binding?.data?.agent === session.provider ? binding.data.accountId : undefined
+			: provider && binding?.data?.[provider];
+		if (!query || binding?.status !== "success" || binding.fetchStatus !== "idle" || binding.isInvalidated || !accountId) {
+			if (attemptNumber) setRead({ settled, failures: attemptNumber });
 			return;
 		}
 		const status = queryClient.getQueryData<SessionInterfaceTransitionStatus>(queryKey);
+		if (!endedAccountMove) {
+			if (settled.phase === "completed" && status?.transition?.id === settled.id && status.transition.phase === "completed" &&
+				status.transition.targetAccountId === settled.target && accountId === settled.target) {
+				verifiedMoves.set(query, { id: settled.id, provider: session.provider, target: accountId, data: binding.data });
+			}
+			setRead({ settled });
+			return;
+		}
 		if (status?.endedAccountMove?.id === endedAccountMove.id) {
 			queryClient.setQueryData(queryKey, { ...status, endedAccountMove: undefined });
 		}
-		setRead({ settled, confirmed: binding.data.accountId === endedAccountMove.targetAccountId ? endedAccountMove : undefined });
+		setRead({ settled, confirmed: accountId === endedAccountMove.targetAccountId ? endedAccountMove : undefined });
 	});
-	const unavailable = Boolean(settled && read?.settled === settled && read.unavailable);
+	const verification = read?.settled === settled ? read : undefined;
+	const missingBinding = Boolean(verification && !savedId);
+	const failures = verification?.failures ?? (settled?.phase === "completed" && missingBinding ? 1 : 0);
+	const unavailable = failures > 0;
 	const recovered = unavailable && Boolean(savedId);
 	useEffect(() => {
-		if (!settled) return;
-		if (recovered) {
-			finishRead(settled);
-			return;
-		}
+		if (settled && recovered) finishRead(settled);
+	}, [settled, recovered, finishRead]);
+	useEffect(() => {
+		if (!settled || (verification && !failures)) return;
+		if (settled.phase === "unreported" && failures > 1) return;
 		let current = true;
 		const refresh = () => {
-			void reread(settled.id).then(() => { if (current) finishRead(settled); });
+			void reread(settled)?.then(() => { if (current) finishRead(settled, failures + 1); });
 		};
-		const timer = unavailable ? setTimeout(refresh, 1000) : undefined;
-		if (!unavailable) refresh();
+		const timer = failures ? setTimeout(refresh, Math.min(1000 * 2 ** (failures - 1), 30_000)) : undefined;
+		if (!failures) refresh();
 		return () => {
 			current = false;
 			clearTimeout(timer);
 		};
-	}, [settled, unavailable, recovered]);
+	}, [settled, verification, failures, reread, finishRead]);
 
-	const reconciling = Boolean(settled && read?.settled !== settled) || unavailable;
+	const reconciling = Boolean(settled && !verification) || unavailable || missingBinding;
 	const completedMoveUnread = settledPhase === "completed" && reconciling;
-	const currentId = unavailable ? undefined : moving || completedMoveUnread ? accountMove?.targetAccountId : savedId;
+	const currentId = unavailable || missingBinding ? undefined : moving || completedMoveUnread ? accountMove?.targetAccountId : savedId;
 	const working = midTurn(session);
-	const move = async (accountId: string, confirmation?: MoveRequest) => {
-		if (!shown || moving || reconciling || pending.current || accountId === currentId) return;
-		if (confirmation && confirmation !== active) return;
-		if (working && !confirmation) {
-			setRequest({ scope, phase: "confirming", accountId });
-			return;
-		}
-		const controller = new AbortController();
-		pending.current = controller;
-		setRequest({ scope, phase: "submitting" });
-		try {
-			const accepted = await start(accountId, Boolean(confirmation), controller.signal);
+	const mutationKey = ["switch-session-account", binding, session.provider];
+	const submissions = useIsMutating({ mutationKey, exact: true });
+	const submit = useMutation({
+		mutationKey,
+		retry: false,
+		mutationFn: async ({ accountId, stopTurn, controller }: { accountId: string; stopTurn: boolean; controller: AbortController }) => {
+			if (controller.signal.aborted) return;
+			const accepted = await start(accountId, stopTurn, controller.signal);
 			const action = accepted
 				? acceptSessionTransition(queryClient, queryKey, accepted, transition?.id ?? endedAccountMove?.id, controller.signal)
 				: controller.signal.aborted ? "preserve" : "refresh";
@@ -186,7 +249,21 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 					}
 				}
 			}
-			if (!controller.signal.aborted) setRequest(undefined);
+		},
+	});
+	const move = async (accountId: string, confirmation?: MoveRequest) => {
+		if (!shown || moving || reconciling || pending.current || accountId === currentId || !canPick(accountId)) return;
+		if (queryClient.isMutating({ mutationKey, exact: true })) return;
+		if (confirmation && confirmation !== active) return;
+		if (working && !confirmation) {
+			setRequest({ scope, phase: "confirming", accountId });
+			return;
+		}
+		const controller = new AbortController();
+		pending.current = controller;
+		setRequest(undefined);
+		try {
+			await submit.mutateAsync({ accountId, stopTurn: Boolean(confirmation), controller });
 		} catch (err) {
 			if (!controller.signal.aborted) setRequest({ scope, phase: "failed", message: err instanceof Error ? err.message : String(err) });
 		} finally {
@@ -212,7 +289,7 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 		current?.scope === scope && current.phase === "failed" ? undefined : current), [scope]);
 
 	// "Moved from … to …" answers the move; the next message makes it history.
-	const confirmed = settledPhase === "completed" ? accountMove
+	const confirmed = settledPhase === "completed" && !reconciling ? accountMove
 		: !transition && !endedAccountMove && read?.settled?.scope === scope ? read.confirmed : undefined;
 	const messagedSinceMove = Boolean(confirmed && session.lastUserMessageAt &&
 		Date.parse(session.lastUserMessageAt) > Date.parse(confirmed.updatedAt));
@@ -220,13 +297,17 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 		? label(confirmed.sourceAccountId)
 		: "";
 	const movedTo = movedFrom ? label(currentId) : "";
-	const status = unavailable ? t("quickDetails.accountUnavailable") : moving
-		? t("settings.agentAccounts.switching", { email: label(accountMove?.targetAccountId) })
-		: movedFrom && movedFrom !== movedTo
-			? t("settings.agentAccounts.moved", { from: movedFrom, to: movedTo })
-			: settledPhase === "failed" || settledPhase === "recovery_required"
-				? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
-				: "";
+	const starting = shown && submissions > 0;
+	const switching = useMemo(() => moving || starting ? { fromId: moving ? accountMove?.sourceAccountId : undefined } : undefined,
+		[moving, starting, accountMove?.sourceAccountId]);
+	const progress = unavailable || missingBinding ? t("quickDetails.accountUnavailable")
+		: moving && transition?.phase === "target_starting" ? t("cloud.startupError.agentRestartingTitle")
+		: moving ? t("settings.agentAccounts.switching", { email: label(target) })
+		: reconciling ? t("firstRun.signInChecking")
+		: starting ? t("settings.agentAccounts.switchingAccount") : undefined;
+	const status = settledPhase === "failed" || settledPhase === "recovery_required"
+		? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
+		: progress ?? (movedFrom && movedFrom !== movedTo ? t("settings.agentAccounts.moved", { from: movedFrom, to: movedTo }) : "");
 
 	const dialog = active?.phase === "confirming" && !moving ? <ConfirmDialog open
 		title={t("settings.agentAccounts.stopAndMoveTitle")}
@@ -238,7 +319,7 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 		onOpenChange={(open) => { if (!open) setRequest((current) => current === active ? undefined : current); }}
 	/> : null;
 
-	return { currentId, onPick, moving: moving || reconciling || active?.phase === "submitting", status, dialog,
+	return { currentId, onPick, moving: moving || reconciling || starting, switching, progress, status, dialog,
 		error: active?.phase === "failed" ? active.message : "", clearError };
 }
 
@@ -268,6 +349,7 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 								<span className="flex min-w-0 items-center gap-2">
 									<AccountBadge provider={session.provider} accountProvider={agentAccountProviderFor(session.provider) ?? undefined} name={option.name} email={option.email} color={option.color} letters={option.letters} />
 									<span className="truncate">{option.label}</span>
+									{option.disabledReason ? <span className="shrink-0 text-xs text-muted-foreground"> · {option.disabledReason}</span> : null}
 								</span>
 							</SelectItem>)}
 						</SelectContent>
@@ -327,24 +409,29 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 		id: account.id,
 		label: cloudAgentAccountName(account, t),
 		disabled: account.validationState !== "valid",
+		disabledReason: account.validationState === "valid" ? undefined : t(account.validationState === "invalid" ? "settings.agentAccounts.signedOut" : "settings.harness.health.authUnverified"),
 		name: account.name || undefined,
 		email: account.email || undefined,
+		color: account.color || undefined,
 		letters: letters.get(account.id),
 	})), [letters, providerAccounts, t]);
 	const savedId = readBinding && current.isSuccess && current.data.agent === session.provider ? current.data.accountId : undefined;
 	const bindingPending = ownerPending || (readBinding && (current.isPending || current.fetchStatus !== "idle"));
 	const bindingId = bindingPending ? undefined : savedId;
-	const { currentId, onPick, moving, status, dialog, error, clearError } = useAccountMove({
+	const { currentId, onPick, moving, switching, progress, status, dialog, error, clearError } = useAccountMove({
 		session, shown, context: orgId ? { orgId } : undefined, label, bindingKey: actions.sessionKey(session.id, orgId ?? "", session.provider),
 		savedId,
+		canPick: (id) => options.some((option) => option.id === id && !option.disabled),
 		start: (id, stopTurn, signal) => actions.switchSession(orgId!, session.id, id, stopTurn, session.mode !== "chat", signal),
 	});
 	const choice = useMemo<AccountChoice | undefined>(() => shown ? {
 		options,
+		progress,
+		switching,
 		value: currentId,
 		onPick,
 		disabled: moving || options.length < (currentId && !options.some((option) => option.id === currentId) ? 1 : 2),
-	} : undefined, [currentId, moving, onPick, options, shown]);
+	} : undefined, [currentId, moving, onPick, options, progress, shown, switching]);
 
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const bound = savedId && current.fetchStatus === "idle" && accounts.isSuccess && accounts.fetchStatus === "idle"
@@ -384,6 +471,7 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 										<AccountBadge provider={session.provider} accountProvider={agentAccountProviderFor(session.provider) ?? undefined} name={option.name} email={option.email} color={option.color} letters={option.letters} />
 									</span>
 									<span className="truncate">{option.label}</span>
+									{option.disabledReason ? <span className="shrink-0 text-xs text-muted-foreground"> · {option.disabledReason}</span> : null}
 								</span>
 							</SelectItem>)}
 						</SelectContent>

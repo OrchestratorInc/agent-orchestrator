@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 func TestPostHogSinkCapturesEvent(t *testing.T) {
@@ -772,6 +773,13 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	if len(got) != 4 || got["source"] != "artifacts_tab" || got["content_category"] != "html" || got["size_bucket"] != "s" || got["count"] != int64(2) {
 		t.Fatalf("registered payload = %#v", got)
 	}
+	bands := domain.NewArtifactVideoBands(500<<20, 1800, 1920)
+	video := map[string]any{"video_size": bands.Size, "video_length": bands.Length, "video_side": bands.Side, "video_bitrate": bands.Bitrate}
+	maps.Copy(video, leaks)
+	got = sanitizeRemotePayload("ao.artifacts.registered", video)
+	if len(got) != 4 || got["video_size"] != "500mb_1gb" || got["video_length"] != "30_60m" || got["video_side"] != "1281_1920" || got["video_bitrate"] != "2_4mbps" {
+		t.Fatalf("video payload = %#v", got)
+	}
 	failed := map[string]any{"source": "worker", "reason": "outside_dir"}
 	maps.Copy(failed, leaks)
 	got = sanitizeRemotePayload("ao.artifacts.register_failed", failed)
@@ -780,6 +788,7 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	}
 	for key, hostile := range map[string]any{
 		"source": "mer-1", "content_category": "/Users/alice/a.html", "size_bucket": "2048", "count": "/Users/alice/report.html",
+		"video_size": "524288001", "video_length": "1801.5",
 	} {
 		if got := sanitizeRemotePayload("ao.artifacts.registered", map[string]any{key: hostile}); len(got) != 0 {
 			t.Fatalf("accepted %s %#v: %#v", key, hostile, got)
@@ -792,6 +801,21 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	}
 	if got := sanitizeRemotePayload("ao.artifacts.register_failed", map[string]any{"reason": "ARTIFACT_PATH_OUTSIDE_DIR: /Users/alice"}); len(got) != 0 {
 		t.Fatalf("accepted a raw error as reason: %#v", got)
+	}
+}
+
+func TestBrowserRunPayloadIsClosedVocabulary(t *testing.T) {
+	got := sanitizeRemotePayload("ao.browser_runs.finished", map[string]any{
+		"outcome": "script_error", "error_code": "ELEMENT_NOT_FOUND", "duration_ms": int64(12), "harness": "codex", "engine_version": "0.5.15", "step_open_tab": 2,
+		"code": "page.goto()", "title": "Checking Alice's bank", "message": "https://bank.example",
+	})
+	if len(got) != 6 || got["outcome"] != "script_error" || got["error_code"] != "ELEMENT_NOT_FOUND" || got["step_open_tab"] != int64(2) || got["engine_version"] != "0.5.15" {
+		t.Fatalf("payload = %#v", got)
+	}
+	for _, key := range telemetrymeta.BrowserRunKeys() {
+		if got := sanitizeRemotePayload("ao.browser_runs.finished", map[string]any{key: "alice@bank.example"}); len(got) != 0 {
+			t.Fatalf("accepted a page's text as %s: %#v", key, got)
+		}
 	}
 }
 

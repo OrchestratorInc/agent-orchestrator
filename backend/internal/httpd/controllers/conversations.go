@@ -173,6 +173,8 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/conversation/output", c.activityOutput)
 	r.Get("/sessions/{sessionId}/task", c.taskStatus)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
+	r.Get("/cloud-bot-mentions", c.listCloudBotMentions)
+	r.Post("/cloud-bot-mentions", c.recordCloudBotMention)
 	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
@@ -1282,6 +1284,7 @@ func (c *ConversationsController) readPage(ctx context.Context, session domain.S
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
 	response.SupportsSteerExcerpts = true
+	response.KeepsSlackChannelsApart = true
 	return response, nil
 }
 
@@ -2098,6 +2101,9 @@ func releasedTurnAnchor(turn domain.ConversationTurn) *float64 {
 	return &anchor
 }
 
+// itemTimeFormat keeps a fixed width, so that clients can sort a chat's items by this text.
+const itemTimeFormat = "2006-01-02T15:04:05.000Z07:00"
+
 // conversationSnapshotResponse maps the service snapshot onto the wire shape.
 // Items arrive already ordered by sequence, so nothing is re-sorted here.
 func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotResponse {
@@ -2197,7 +2203,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			SenderHost:        messageSenderHost(msg.SenderHost),
 			ClientMessageID:   msg.ClientMessageID,
 			Streaming:         msg.Streaming,
-			CreatedAt:         msg.CreatedAt.UTC().Format(time.RFC3339),
+			CreatedAt:         msg.CreatedAt.UTC().Format(itemTimeFormat),
 			Continuation:      msg.Continuation,
 			AuthoredByUser:    msg.AuthoredByUser,
 		}
@@ -2237,7 +2243,7 @@ func conversationActivityResponse(activity domain.ConversationActivity) Conversa
 		Detail:         activityDetailPayload(activity),
 		RequestID:      activity.RequestID,
 		ProviderItemID: activity.ProviderItemID,
-		CreatedAt:      activity.CreatedAt.UTC().Format(time.RFC3339),
+		CreatedAt:      activity.CreatedAt.UTC().Format(itemTimeFormat),
 	}
 }
 

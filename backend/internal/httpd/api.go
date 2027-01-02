@@ -88,6 +88,7 @@ type APIDeps struct {
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
+	SlackSends         controllers.SlackSendService
 	NeedsYou           controllers.NeedsYouService
 	Routines           controllers.RoutineStatusService
 	SessionFolders     controllers.SessionFolderService
@@ -252,6 +253,7 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	followUps     *controllers.FollowUpsController
+	slackSends    *controllers.SlackSendsController
 	needsYou      *controllers.NeedsYouController
 	routines      *controllers.RoutinesController
 	folders       *controllers.SessionFoldersController
@@ -352,6 +354,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
+		slackSends:    &controllers.SlackSendsController{Svc: deps.SlackSends},
 		needsYou:      &controllers.NeedsYouController{Svc: deps.NeedsYou},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		folders:       &controllers.SessionFoldersController{Svc: deps.SessionFolders},
@@ -648,6 +651,7 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.followUps.Register(r)
+			a.slackSends.Register(r)
 			a.needsYou.Register(r)
 			a.routines.Register(r)
 			a.folders.Register(r)
@@ -778,6 +782,9 @@ func newAgentAccountsController(deps APIDeps) *controllers.AgentAccountsControll
 	c := &controllers.AgentAccountsController{Svc: deps.AgentAccounts}
 	if mover, ok := deps.Sessions.(controllers.AgentAccountSessionMover); ok {
 		c.Sessions = mover
+	}
+	if next, ok := deps.Conversations.(controllers.AgentAccountNextSetter); ok {
+		c.Next = next
 	}
 	return c
 }

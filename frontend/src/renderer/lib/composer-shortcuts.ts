@@ -25,11 +25,11 @@ export function openComposerModelPicker(scope: ParentNode = document): boolean {
 }
 
 /**
- * The enabled model menu in `scope`, if any: a chat still starting shows it
- * disabled, and a chat kept mounted out of view is skipped.
+ * The enabled model menu in `scope`, if any: a chat still starting or loading
+ * shows it locked, and a chat kept mounted out of view is skipped.
  */
 export function composerModelPicker(scope: ParentNode = document): HTMLElement | null {
-	return queryShown<HTMLElement>("[data-shortcut-target='model-picker']:not([disabled])", scope);
+	return queryShown<HTMLElement>("[data-shortcut-target='model-picker']:not([disabled], [inert] *)", scope);
 }
 
 /** Dictate (⌥D on macOS): starts or finishes dictation in the focused chat composer, else the first one on screen. */

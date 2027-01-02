@@ -2148,6 +2148,14 @@ func (s *Service) lockAutomationOwner(ctx context.Context, id domain.SessionID, 
 
 // ResumeAutomationAgent resumes a scheduled session under its current owner's claim.
 func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID, ownerID string) error {
+	return s.WithAutomationOwner(ctx, id, ownerID, func() error {
+		_, err := s.ResumeAgentQuietly(ctx, id)
+		return err
+	})
+}
+
+// WithAutomationOwner runs change only while the session still belongs to the schedule's bot.
+func (s *Service) WithAutomationOwner(ctx context.Context, id domain.SessionID, ownerID string, change func() error) error {
 	if ownerID != "" {
 		unlock, err := s.lockAutomationOwner(ctx, id, ownerID)
 		if err != nil {
@@ -2158,8 +2166,7 @@ func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID
 		}
 		defer unlock()
 	}
-	_, err := s.ResumeAgentQuietly(ctx, id)
-	return err
+	return change()
 }
 
 // RequestAutomationKill closes a session only while it still belongs to the schedule's bot.

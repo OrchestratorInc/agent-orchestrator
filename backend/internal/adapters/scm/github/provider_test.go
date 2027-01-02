@@ -11,7 +11,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +25,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
 
 // ---------------------------------------------------------------------------
@@ -1095,6 +1100,154 @@ func TestGHTokenSourceUsesInjectedHook(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("after invalidate, GH called %d times; want 2", calls)
+	}
+}
+
+// TestGHAuthTokenStandIn is the gh stand-in for TestGHAuthTokenCleansUpHelperThatHoldsOutput.
+// It is not a test of the product. With AO_GH_STANDIN unset it returns immediately.
+func TestGHAuthTokenStandIn(t *testing.T) {
+	switch os.Getenv("AO_GH_STANDIN") {
+	case "child":
+		if err := os.WriteFile(os.Getenv("AO_GH_HELPER_PID"), []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		release := os.Getenv("AO_GH_RELEASE")
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(release); err == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	case "parent":
+		cmd := exec.Command(os.Args[0], "-test.run=^TestGHAuthTokenStandIn$")
+		cmd.Env = append(os.Environ(), "AO_GH_STANDIN=child")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		pidFile := os.Getenv("AO_GH_HELPER_PID")
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			data, err := os.ReadFile(pidFile)
+			if err == nil && strings.TrimSpace(string(data)) != "" {
+				break
+			}
+			if time.Now().After(deadline) {
+				fmt.Fprintln(os.Stderr, "helper did not start")
+				os.Exit(1)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		calls := os.Getenv("AO_GH_CALLS")
+		if err := os.WriteFile(calls, append(readCalls(calls), 'x'), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("gho_standin")
+		os.Exit(0)
+	}
+}
+
+func readCalls(path string) []byte {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+func TestGHAuthTokenCleansUpHelperThatHoldsOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stand-in uses a Unix process group")
+	}
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "helper.pid")
+	calls := filepath.Join(dir, "calls")
+	release := filepath.Join(dir, "release")
+	script := filepath.Join(dir, "gh")
+	body := "#!/bin/sh\nexport AO_GH_STANDIN=parent\nexec \"$AO_TEST_BIN\" -test.run=^TestGHAuthTokenStandIn$\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AO_TEST_BIN", os.Args[0])
+	t.Setenv("AO_GH_HELPER_PID", pidFile)
+	t.Setenv("AO_GH_CALLS", calls)
+	t.Setenv("AO_GH_RELEASE", release)
+	stopHelper := func() {
+		_ = os.WriteFile(release, []byte("x"), 0o644)
+		data, err := os.ReadFile(pidFile)
+		if err != nil {
+			return
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err == nil && pid > 0 {
+			if proc, findErr := os.FindProcess(pid); findErr == nil {
+				_ = proc.Kill()
+			}
+		}
+	}
+	t.Cleanup(stopHelper)
+
+	lookup := func() string {
+		t.Helper()
+		type result struct {
+			out string
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			out, err := ghAuthToken(context.Background())
+			done <- result{out, err}
+		}()
+		select {
+		case got := <-done:
+			if got.err != nil {
+				t.Fatalf("lookup: %v", got.err)
+			}
+			if strings.TrimSpace(got.out) != "gho_standin" {
+				t.Fatalf("token = %q", got.out)
+			}
+			return got.out
+		case <-time.After(2 * time.Second):
+			t.Fatal("lookup did not return while the helper held the output pipe")
+		}
+		return ""
+	}
+	lookup()
+	waitHelperGone(t, pidFile)
+	if err := os.Remove(pidFile); err != nil {
+		t.Fatal(err)
+	}
+	lookup()
+	waitHelperGone(t, pidFile)
+	data, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "x"); n != 2 {
+		t.Fatalf("gh runs = %d, want 2", n)
+	}
+}
+
+func waitHelperGone(t *testing.T, pidFile string) {
+	t.Helper()
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		t.Fatalf("helper pid %q", data)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for processalive.Alive(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("helper %d still running", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

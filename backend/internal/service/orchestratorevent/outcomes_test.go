@@ -634,6 +634,9 @@ func TestTellGuardrails(t *testing.T) {
 		if len(r.notes) != 1 || r.notes[0].Text != "B is blocked. I recommend Postgres." || !strings.Contains(r.notes[0].Detail, "JSON columns") {
 			t.Fatalf("notes = %+v", r.notes)
 		}
+		if want := "B is blocked. I recommend Postgres. Details: the schema needs JSON columns and we already run it."; r.notes[0].Full != want {
+			t.Fatalf("full = %q, want %q", r.notes[0].Full, want)
+		}
 	})
 }
 
