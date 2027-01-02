@@ -281,6 +281,21 @@ describe("ElicitationDock", () => {
 	// claude-agent-acp marks no question required, so any of them can be skipped.
 	const optionalClaudeQuestions = { ...claudeQuestions, required: [] };
 
+	it("keeps the last optional question open after a double-click on Next", async () => {
+		const user = userEvent.setup();
+		const onResolve = vi.fn().mockResolvedValue(undefined);
+		render(<ElicitationDock activity={activity({ inputMode: "form", schema: optionalClaudeQuestions })} onResolve={onResolve} />);
+
+		await user.click(screen.getByRole("radio", { name: /Native/ }));
+		await user.dblClick(screen.getByRole("button", { name: "Next" }));
+		expect(screen.getByRole("group", { name: /Language/ })).toBeVisible();
+		expect(onResolve).not.toHaveBeenCalled();
+
+		await user.click(screen.getByRole("radio", { name: /Go/ }));
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { question_0: "Native", question_1: "Go" });
+	});
+
 	it("keeps earlier Claude answers when the last question is skipped", async () => {
 		const user = userEvent.setup();
 		const onResolve = vi.fn().mockResolvedValue(undefined);

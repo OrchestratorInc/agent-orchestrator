@@ -843,6 +843,9 @@ function FormRequest({
 						size="sm"
 						className="min-w-20"
 						disabled={disabled}
+						onClick={(event) => {
+							if (hasPreviousQuestion && event.detail > 1) event.preventDefault();
+						}}
 						loading={submitting} loadingLabel="Sending"
 						aria-label={submitting ? "Sending answer" : undefined}
 					>
