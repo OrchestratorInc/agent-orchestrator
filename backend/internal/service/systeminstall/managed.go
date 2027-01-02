@@ -122,7 +122,27 @@ func (s *Service) readManagedRecord(target Target) (managedRecord, bool) {
 	if s.managedRoot == "" {
 		return managedRecord{}, false
 	}
-	data, err := os.ReadFile(filepath.Join(s.managedTargetDir(target), "managed.json"))
+	return readManagedRecordFile(filepath.Join(s.managedTargetDir(target), "managed.json"))
+}
+
+const managedReleaseRecordFile = ".managed.json"
+
+func (s *Service) readManagedReleaseRecord(targetDir, release string) (managedRecord, bool) {
+	if release == "" {
+		return managedRecord{}, false
+	}
+	record, ok := readManagedRecordFile(filepath.Join(targetDir, "versions", release, managedReleaseRecordFile))
+	if !ok || (record.Dir != "" && record.Dir != release) {
+		return managedRecord{}, false
+	}
+	if record.Dir == "" {
+		record.Dir = release
+	}
+	return record, true
+}
+
+func readManagedRecordFile(path string) (managedRecord, bool) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return managedRecord{}, false
 	}
@@ -221,13 +241,21 @@ func managedInstallCommand(target Target, method, pkg, pin, dir string) (argv, e
 	return nil, nil
 }
 
+func managedReleaseNumber(name string) (int, bool) {
+	if !strings.HasPrefix(name, "v") {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(name, "v"))
+	return n, err == nil && n > 0
+}
+
 // nextManagedDir allocates the next unused release directory name (v1, v2, …).
 // Short names keep Windows paths well under MAX_PATH.
 func nextManagedDir(versionsDir string) string {
 	highest := 0
 	entries, _ := os.ReadDir(versionsDir)
 	for _, entry := range entries {
-		if n, err := strconv.Atoi(strings.TrimPrefix(entry.Name(), "v")); err == nil && strings.HasPrefix(entry.Name(), "v") && n > highest {
+		if n, ok := managedReleaseNumber(entry.Name()); ok && n > highest {
 			highest = n
 		}
 	}
@@ -317,26 +345,45 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 			return installFailed(fmt.Sprintf("The new %s reports %s, not %s.", cli, version, pin), nil)
 		}
 	}
+	record := managedRecord{Method: plan.Method, Package: pkg, CLI: cli, Version: version, Dir: name, BinRel: binRel}
+	// Persist the full release metadata inside the immutable version directory
+	// before switching current so startup recovery can repair a missing or
+	// stale managed.json after a crash.
+	if err := writeFileAtomic(filepath.Join(dir, managedReleaseRecordFile), mustJSON(record)); err != nil {
+		return installFailed(switchFailed, errors.Errorf("prepare release record: %w", err))
+	}
 	previous := s.currentManagedRelease(targetDir)
 	// The switch is marked unsettled before current moves, so a daemon that
 	// dies before recording it leaves the mark for startup to reconcile.
 	marker := filepath.Join(targetDir, unsettledMarker)
-	_, statErr := os.Stat(marker)
+	priorIntent, statErr := os.ReadFile(marker)
 	wasUnsettled := statErr == nil
-	settle := func() {
-		// An earlier unsettled switch keeps its mark until its sessions end.
+	rollbackMarker := func() {
+		// An earlier unsettled switch keeps its mark until its sessions end,
+		// restored to the release that stayed active.
+		if !wasUnsettled {
+			_ = os.Remove(marker)
+			return
+		}
+		if previous != "" {
+			_ = writeFileAtomic(marker, []byte(previous))
+		} else if len(priorIntent) > 0 {
+			_ = writeFileAtomic(marker, priorIntent)
+		}
+	}
+	commitMarker := func() {
 		if !wasUnsettled {
 			_ = os.Remove(marker)
 		}
 	}
-	if s.releases != nil && !wasUnsettled {
+	if s.releases != nil {
 		if err := writeFileAtomic(marker, []byte(name)); err != nil {
 			return installFailed(switchFailed, errors.Errorf("prepare release switch: %w", err))
 		}
 	}
 	if err := s.switchManagedCurrent(ctx, targetDir, name); err != nil {
 		if s.currentManagedRelease(targetDir) == previous {
-			settle()
+			rollbackMarker()
 		} else {
 			// Windows may have removed current and failed both mklink attempts.
 			// Keep the intent and candidate so startup can repair the junction.
@@ -360,18 +407,19 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 				keep = true
 				return installFailed(recordFailed, errors.Join(recordErr, errors.Errorf("restore the previous release: %w", rollbackErr)))
 			}
-			settle()
+			rollbackMarker()
 			return installFailed(switchFailed, recordErr)
 		}
-		settle()
 	}
 	keep = true
-	record := managedRecord{Method: plan.Method, Package: pkg, CLI: cli, Version: version, Dir: name, BinRel: binRel}
 	if err := s.ensureManagedLauncher(plan.Target, record); err != nil {
 		return installFailed(setupFailed, err)
 	}
 	if err := writeFileAtomic(filepath.Join(targetDir, "managed.json"), mustJSON(record)); err != nil {
 		return installFailed(setupFailed, errors.Errorf("record managed install: %w", err))
+	}
+	if s.releases != nil {
+		commitMarker()
 	}
 	_, _ = fmt.Fprintf(out, "Orchestrator now runs %s %s from %s\n", cli, version, dir)
 	s.mu.Lock()
@@ -434,29 +482,36 @@ targets:
 		target := Target(entry.Name())
 		targetDir := s.managedTargetDir(target)
 		intent, err := os.ReadFile(filepath.Join(targetDir, unsettledMarker))
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
+		hasMarker := err == nil
+		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		current := s.currentManagedRelease(targetDir)
 		if current == "" {
-			// Windows removes the old junction before mklink. A crash in that gap
-			// leaves the durable intent, but no launcher target. Prefer its intended
-			// installed release, falling back to the last published managed record.
-			intended := strings.TrimSpace(string(intent))
-			record, ok := s.readManagedRecord(target)
-			if !ok {
-				slog.WarnContext(ctx, "managed harness recovery deferred: missing managed record", "target", target)
+			if !hasMarker {
 				continue
 			}
-			candidates := []string{intended, record.Dir}
+			// Windows removes the old junction before mklink. A crash in that gap
+			// leaves the durable intent, but no launcher target. Prefer its intended
+			// installed release, falling back to the last published managed record
+			// (or ahead of a stale marker that predates managed.json).
+			record, hasRecord := s.readManagedRecord(target)
+			intended := strings.TrimSpace(string(intent))
+			candidates := orderedRecoveryCandidates(intended, record, hasRecord)
+			hasAnyRecord := false
 			for _, candidate := range candidates {
 				if candidate == "" || filepath.Base(candidate) != candidate || !strings.HasPrefix(candidate, "v") {
 					continue
 				}
-				binary := filepath.Join(targetDir, "versions", candidate, record.BinRel)
+				candidateRecord, ok := s.readManagedReleaseRecord(targetDir, candidate)
+				if !ok && hasRecord {
+					candidateRecord, ok = record, true
+				}
+				if !ok || candidateRecord.BinRel == "" {
+					continue
+				}
+				hasAnyRecord = true
+				binary := filepath.Join(targetDir, "versions", candidate, candidateRecord.BinRel)
 				if info, err := os.Stat(binary); err != nil || !info.Mode().IsRegular() {
 					continue
 				}
@@ -471,17 +526,54 @@ targets:
 				break
 			}
 			if current == "" {
-				slog.WarnContext(ctx, "managed harness recovery deferred: no valid release for missing current", "target", target)
+				if !hasAnyRecord {
+					slog.WarnContext(ctx, "managed harness recovery deferred: missing managed record", "target", target)
+				} else {
+					slog.WarnContext(ctx, "managed harness recovery deferred: no valid release for missing current", "target", target)
+				}
 				continue
 			}
 		}
 		// A readable current can serve launches, so failing to record it must
 		// still stop startup rather than let launches record the wrong release.
-		if err := s.releases.SetManagedHarnessRelease(ctx, domain.AgentHarness(entry.Name()), current, time.Now().UTC()); err != nil {
-			return errors.Errorf("recover %s release: %w", target, err)
+		if hasMarker {
+			if err := s.releases.SetManagedHarnessRelease(ctx, domain.AgentHarness(entry.Name()), current, time.Now().UTC()); err != nil {
+				return errors.Errorf("recover %s release: %w", target, err)
+			}
 		}
+		s.repairManagedRecordFromCurrent(ctx, target, targetDir, current)
 	}
 	return nil
+}
+
+func orderedRecoveryCandidates(intended string, record managedRecord, hasRecord bool) []string {
+	if !hasRecord {
+		return []string{intended}
+	}
+	if recordNum, okRec := managedReleaseNumber(record.Dir); okRec {
+		if intendedNum, okInt := managedReleaseNumber(intended); !okInt || recordNum > intendedNum {
+			return []string{record.Dir, intended}
+		}
+	}
+	return []string{intended, record.Dir}
+}
+
+func (s *Service) repairManagedRecordFromCurrent(ctx context.Context, target Target, targetDir, current string) {
+	record, hasRecord := s.readManagedRecord(target)
+	if hasRecord && record.Dir == current {
+		return
+	}
+	releaseRecord, ok := s.readManagedReleaseRecord(targetDir, current)
+	if !ok {
+		return
+	}
+	if err := s.ensureManagedLauncher(target, releaseRecord); err != nil {
+		slog.WarnContext(ctx, "managed harness launcher repair deferred", "target", target, "release", current, "err", err)
+		return
+	}
+	if err := writeFileAtomic(filepath.Join(targetDir, "managed.json"), mustJSON(releaseRecord)); err != nil {
+		slog.WarnContext(ctx, "managed harness record repair deferred", "target", target, "release", current, "err", err)
+	}
 }
 
 // currentManagedRelease names the release <targetDir>/current points at, or

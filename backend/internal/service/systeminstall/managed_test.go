@@ -1228,3 +1228,280 @@ func TestManagedCleanupRetainsEveryReleaseUntilReviewerIsProvenExited(t *testing
 		t.Fatalf("current release not retained: %v", err)
 	}
 }
+
+func newCrossPlatformManagedCodexService(t *testing.T) (*Service, *releaseStoreStub, func(string)) {
+	t.Helper()
+	goos := "darwin"
+	if runtime.GOOS == "windows" {
+		goos = "windows"
+	}
+	s := newTestService(goos, "npm")
+	s.managedRoot = t.TempDir()
+	releases := &releaseStoreStub{}
+	s.releases = releases
+	nextVersion := "1.1.0"
+	var mu sync.Mutex
+	s.installCommands = installCommandRunnerFunc(func(_ context.Context, command ports.InstallCommand, _, _ io.Writer) error {
+		prefix := command.Argv[slices.Index(command.Argv, "--prefix")+1]
+		binRel := managedBinRel(goos, "npm", "codex")
+		target := filepath.Join(prefix, binRel)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		mu.Lock()
+		version := nextVersion
+		mu.Unlock()
+		return os.WriteFile(target, []byte(version+"\n"), 0o600)
+	})
+	s.commands = commandRunnerFunc(func(ctx context.Context, argv []string, out, stderr io.Writer) error {
+		if len(argv) == 2 && argv[1] == "--version" {
+			_, err := io.WriteString(out, "codex "+strings.TrimSpace(readFile(argv[0]))+"\n")
+			return err
+		}
+		if runtime.GOOS == "windows" && len(argv) == 6 && argv[2] == "mklink" {
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Stdout, cmd.Stderr = out, stderr
+			return cmd.Run()
+		}
+		return errors.New("unexpected command")
+	})
+	setVersion := func(v string) {
+		mu.Lock()
+		nextVersion = v
+		mu.Unlock()
+	}
+	return s, releases, setVersion
+}
+
+func managedCodexLauncherPath(s *Service) string {
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name = "codex.cmd"
+	}
+	return filepath.Join(s.ManagedBinDir(), name)
+}
+
+func TestManagedCrashBeforeRecordWriteRetainsMarkerAndRecovers(t *testing.T) {
+	t.Run("first install", func(t *testing.T) {
+		s, releases, setVersion := newCrossPlatformManagedCodexService(t)
+		targetDir := s.managedTargetDir(TargetCodex)
+		if err := os.MkdirAll(filepath.Join(targetDir, "managed.json", "blocker"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		setVersion("1.1.0")
+		plan := Plan{Target: TargetCodex, Method: "npm", Package: "@openai/codex"}
+		if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: "codex", expected: "1.1.0"}, nil, io.Discard); err == nil {
+			t.Fatal("expected setup failure when managed.json is blocked")
+		}
+		if got := s.currentManagedRelease(targetDir); got != "v1" {
+			t.Fatalf("current = %q, want v1", got)
+		}
+		if intent := readFile(filepath.Join(targetDir, unsettledMarker)); intent != "v1" {
+			t.Fatalf("unsettled intent = %q, want v1 retained until managed.json is written", intent)
+		}
+
+		if err := os.RemoveAll(filepath.Join(targetDir, "managed.json")); err != nil {
+			t.Fatal(err)
+		}
+		recovered := NewWithDeps(s.executables, s.commands, Deps{ManagedRoot: s.managedRoot, Releases: releases})
+		recovered.goos = s.goos
+		if err := recovered.Recover(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		record, ok := recovered.readManagedRecord(TargetCodex)
+		if !ok || record.Dir != "v1" || record.Version != "1.1.0" {
+			t.Fatalf("repaired managed record = %+v, ok=%t; want v1/1.1.0", record, ok)
+		}
+		launcher := managedCodexLauncherPath(recovered)
+		if !recovered.methodOwnsBinary(context.Background(), plan, launcher) {
+			t.Fatal("methodOwnsBinary returned false after recovering missing managed.json")
+		}
+	})
+
+	t.Run("later update", func(t *testing.T) {
+		s, releases, setVersion := newCrossPlatformManagedCodexService(t)
+		targetDir := s.managedTargetDir(TargetCodex)
+		plan := Plan{Target: TargetCodex, Method: "npm", Package: "@openai/codex"}
+		setVersion("1.1.0")
+		if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: "codex", expected: "1.1.0"}, nil, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		launcher := managedCodexLauncherPath(s)
+		if err := os.Remove(launcher); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(launcher, "blocker"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		setVersion("1.2.0")
+		if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: launcher, expected: "1.2.0"}, nil, io.Discard); err == nil {
+			t.Fatal("expected setup failure when launcher replacement is blocked")
+		}
+		if got := s.currentManagedRelease(targetDir); got != "v2" {
+			t.Fatalf("current = %q, want v2", got)
+		}
+		if record, ok := s.readManagedRecord(TargetCodex); !ok || record.Dir != "v1" {
+			t.Fatalf("pre-recovery managed record = %+v, ok=%t; want stale v1", record, ok)
+		}
+		if intent := readFile(filepath.Join(targetDir, unsettledMarker)); intent != "v2" {
+			t.Fatalf("unsettled intent = %q, want v2", intent)
+		}
+
+		if err := os.RemoveAll(launcher); err != nil {
+			t.Fatal(err)
+		}
+		recovered := NewWithDeps(s.executables, s.commands, Deps{ManagedRoot: s.managedRoot, Releases: releases})
+		recovered.goos = s.goos
+		if err := recovered.Recover(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		record, ok := recovered.readManagedRecord(TargetCodex)
+		if !ok || record.Dir != "v2" || record.Version != "1.2.0" {
+			t.Fatalf("repaired managed record = %+v, ok=%t; want v2/1.2.0", record, ok)
+		}
+		if _, err := os.Stat(launcher); err != nil {
+			t.Fatalf("recovered launcher missing: %v", err)
+		}
+	})
+
+	t.Run("missing marker repairs stale record", func(t *testing.T) {
+		s, releases, setVersion := newCrossPlatformManagedCodexService(t)
+		targetDir := s.managedTargetDir(TargetCodex)
+		plan := Plan{Target: TargetCodex, Method: "npm", Package: "@openai/codex"}
+		setVersion("1.1.0")
+		if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: "codex", expected: "1.1.0"}, nil, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		launcher := managedCodexLauncherPath(s)
+		if err := os.Remove(launcher); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(launcher, "blocker"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		setVersion("1.2.0")
+		if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: launcher, expected: "1.2.0"}, nil, io.Discard); err == nil {
+			t.Fatal("expected setup failure when launcher replacement is blocked")
+		}
+		if err := os.RemoveAll(launcher); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(targetDir, unsettledMarker)); err != nil {
+			t.Fatal(err)
+		}
+
+		recovered := NewWithDeps(s.executables, s.commands, Deps{ManagedRoot: s.managedRoot, Releases: releases})
+		recovered.goos = s.goos
+		if err := recovered.Recover(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		record, ok := recovered.readManagedRecord(TargetCodex)
+		if !ok || record.Dir != "v2" || record.Version != "1.2.0" {
+			t.Fatalf("repaired managed record without marker = %+v, ok=%t; want v2/1.2.0", record, ok)
+		}
+	})
+}
+
+func TestReinstallRefusesStaleManagedRecord(t *testing.T) {
+	s, _, setVersion := newCrossPlatformManagedCodexService(t)
+	targetDir := s.managedTargetDir(TargetCodex)
+	plan := Plan{Target: TargetCodex, Method: "npm", Package: "@openai/codex"}
+	setVersion("1.1.0")
+	if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: "codex", expected: "1.1.0"}, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	launcher := managedCodexLauncherPath(s)
+	if err := os.Remove(launcher); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(launcher, "blocker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setVersion("1.2.0")
+	if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: launcher, expected: "1.2.0"}, nil, io.Discard); err == nil {
+		t.Fatal("expected setup failure when launcher replacement is blocked")
+	}
+	if got := s.currentManagedRelease(targetDir); got != "v2" {
+		t.Fatalf("current = %q, want v2", got)
+	}
+	if record, ok := s.readManagedRecord(TargetCodex); !ok || record.Dir != "v1" || record.Version != "1.1.0" {
+		t.Fatalf("record = %+v, ok=%t; want v1/1.1.0", record, ok)
+	}
+
+	planner, err := s.newRequestPlanner(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reinstallPlan, err := planner.resolveAgentMethod(TargetCodex, "npm", AgentOperationReinstall)
+	if !errors.Is(err, ErrInstallMethod) || !strings.Contains(err.Error(), "does not match the current release") {
+		t.Fatalf("reinstall plan with stale managed.json = (%+v, %v); want ErrInstallMethod mismatch refusal", reinstallPlan, err)
+	}
+
+	// Refusal also applies if managed.json is missing while current exists.
+	if err := os.Remove(filepath.Join(targetDir, "managed.json")); err != nil {
+		t.Fatal(err)
+	}
+	reinstallPlan, err = planner.resolveAgentMethod(TargetCodex, "npm", AgentOperationReinstall)
+	if !errors.Is(err, ErrInstallMethod) || !strings.Contains(err.Error(), "does not match the current release") {
+		t.Fatalf("reinstall plan with missing managed.json = (%+v, %v); want ErrInstallMethod mismatch refusal", reinstallPlan, err)
+	}
+}
+
+func TestConsecutiveSwitchesUpdateUnsettledIntent(t *testing.T) {
+	s, releases, setVersion := newCrossPlatformManagedCodexService(t)
+	targetDir := s.managedTargetDir(TargetCodex)
+	plan := Plan{Target: TargetCodex, Method: "npm", Package: "@openai/codex"}
+
+	setVersion("1.1.0")
+	if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: "codex", expected: "1.1.0"}, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an unsettled earlier release while older sessions run.
+	v2Bin := filepath.Join(targetDir, "versions", "v2", managedBinRel(s.goos, "npm", "codex"))
+	if err := os.MkdirAll(filepath.Dir(v2Bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v2Bin, []byte("1.2.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(targetDir, unsettledMarker)
+	if err := os.WriteFile(marker, []byte("v2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	setVersion("1.3.0")
+	if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: managedCodexLauncherPath(s), expected: "1.3.0"}, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if intent := readFile(marker); intent != "v3" {
+		t.Fatalf("unsettled intent after v3 switch = %q, want v3", intent)
+	}
+
+	// Simulate interrupted Windows junction replacement leaving current absent.
+	if err := os.Remove(filepath.Join(targetDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	recovered := NewWithDeps(s.executables, s.commands, Deps{ManagedRoot: s.managedRoot, Releases: releases})
+	recovered.goos = s.goos
+	if err := recovered.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := recovered.currentManagedRelease(targetDir); got != "v3" {
+		t.Fatalf("recovered current = %q, want v3 (not older v2)", got)
+	}
+
+	// Even with a pre-existing stale marker naming an older release than
+	// managed.json, startup recovery prefers the newer published release.
+	if err := os.WriteFile(marker, []byte("v2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(targetDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if err := recovered.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := recovered.currentManagedRelease(targetDir); got != "v3" {
+		t.Fatalf("recovered current with stale marker = %q, want v3", got)
+	}
+}
