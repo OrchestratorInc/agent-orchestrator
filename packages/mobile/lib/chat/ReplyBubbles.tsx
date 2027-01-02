@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { replyBubbleParts } from "../../../shared/chat/reply-bubble-parts";
+import { useContentWidth } from "../LayoutMetricsProvider";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
 import { radius, space } from "../tokens";
@@ -14,7 +15,7 @@ import type { ChatExcerpt } from "./types";
 const HAS_IMAGE = /!\[[^\]]*\]\(/;
 
 function useReplyBubbleWidth(): number {
-	const { width } = useWindowDimensions();
+	const width = useContentWidth();
 	return Math.floor((width - 2 * space.xl) * 0.88);
 }
 
