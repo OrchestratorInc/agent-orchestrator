@@ -167,6 +167,9 @@ func (c *DictationController) stream(w http.ResponseWriter, r *http.Request) {
 			if event.Type == "ready" {
 				continue
 			}
+			if event.Type == "end" {
+				event.Language = session.Language()
+			}
 			if err := write(event); err != nil {
 				return
 			}

@@ -4,6 +4,7 @@ import type { DictationStatus } from "./dictation-install";
 
 const keys = {
 	streaming: "ao.dictation.streaming",
+	removeFillers: "ao.dictation.removeFillers",
 	mode: "ao.dictation.mode",
 	language: "ao.dictation.language",
 	languageMigrated: "ao.dictation.language.migrated",
@@ -38,6 +39,14 @@ export function dictationStreamingEnabled(): boolean {
 
 export function setDictationStreaming(enabled: boolean) {
 	write(keys.streaming, enabled ? "on" : "off");
+}
+
+export function dictationRemoveFillersEnabled(): boolean {
+	return read(keys.removeFillers) !== "off";
+}
+
+export function setDictationRemoveFillers(enabled: boolean) {
+	write(keys.removeFillers, enabled ? "on" : "off");
 }
 
 export function dictationMode(): DictationMode {

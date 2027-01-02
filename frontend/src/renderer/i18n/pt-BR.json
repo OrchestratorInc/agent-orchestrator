@@ -8412,6 +8412,8 @@
 	"dictation.seconds": "{{count}} s",
 	"dictation.streaming": "Show words while speaking",
 	"dictation.streamingDescription": "Stream partial words into the composer, replacing them with the final text.",
+	"dictation.removeFillers": "Remover vícios de linguagem",
+	"dictation.removeFillersDescription": "Ao terminar, remove sons como “uh”. Em inglês, também remove “um” e transforma “new line” em quebra de linha.",
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",

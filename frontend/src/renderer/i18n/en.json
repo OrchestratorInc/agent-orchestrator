@@ -110,6 +110,8 @@
 	"dictation.seconds": "{{count}} s",
 	"dictation.streaming": "Show words while speaking",
 	"dictation.streamingDescription": "Stream partial words into the composer, replacing them with the final text.",
+	"dictation.removeFillers": "Remove filler words",
+	"dictation.removeFillersDescription": "Removes sounds like “uh” when you finish. In English, it also removes “um” and turns a spoken “new line” into a line break.",
 	"dictation.attribution": "Fermion Research · CC BY 4.0",
 	"chat.path.copy": "Copy path",
 	"chat.path.revealInFinder": "Reveal in Finder",

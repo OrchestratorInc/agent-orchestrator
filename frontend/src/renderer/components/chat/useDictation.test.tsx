@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../../shared/dictation";
+import { setDictationLanguage, setDictationRemoveFillers } from "../../lib/dictation-preferences";
 import { useDictation } from "./useDictation";
 
 const sound = vi.hoisted(() => ({ play: vi.fn() }));
@@ -35,6 +36,8 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	setDictationRemoveFillers(true);
+	setDictationLanguage(null);
 	bridge.listeners.clear();
 });
 
@@ -71,6 +74,28 @@ describe("dictation completion before submission", () => {
 		expect(target.onText).toHaveBeenLastCalledWith("change forty");
 		emit({ type: "end", text: "Change 42." });
 		expect(target.onText).toHaveBeenLastCalledWith("Change 42.");
+	});
+
+	it("formats the final wording but not the words still being recognized", () => {
+		const { target } = record();
+		emit({ type: "text", text: "um fix the parser" });
+		expect(target.onText).toHaveBeenLastCalledWith("um fix the parser");
+		emit({ type: "end", text: "Um, fix the parser. New line. Run the tests.", language: "en" });
+		expect(target.onText).toHaveBeenLastCalledWith("Fix the parser.\nRun the tests.");
+	});
+
+	it("formats for the recognizer's language, not the saved one", () => {
+		setDictationLanguage("en");
+		const { target } = record();
+		emit({ type: "end", text: "Um die Datei zu öffnen, klicken Sie hier." });
+		expect(target.onText).toHaveBeenLastCalledWith("Um die Datei zu öffnen, klicken Sie hier.");
+	});
+
+	it("keeps the recognizer's wording when filler removal is off", () => {
+		setDictationRemoveFillers(false);
+		const { target } = record();
+		emit({ type: "end", text: "Um, fix the parser.", language: "en" });
+		expect(target.onText).toHaveBeenLastCalledWith("Um, fix the parser.");
 	});
 
 	it("waits through interim results and delivers the final text before allowing send", async () => {

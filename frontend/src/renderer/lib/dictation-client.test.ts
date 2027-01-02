@@ -99,13 +99,47 @@ afterEach(async () => {
 
 it("carries a forced language to the local stream and to native dictation", async () => {
 	localStorage.setItem("ao.dictation.language", "de-DE");
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
 	await dictationClient.start();
 	expect(Socket.instances[0].url).toContain("language=de-DE");
+	await Socket.instances[0].emit({ type: "end", text: "Hallo.", language: "de" });
+	expect(events.at(-1)).toEqual({ type: "end", text: "Hallo.", language: "de" });
 	await dictationClient.cancel();
 	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
 	await dictationClient.start();
 	expect(mocks.nativeStart).toHaveBeenLastCalledWith(expect.any(Number), { onDeviceOnly: true, language: "de-DE" });
+	const run = mocks.nativeStart.mock.calls.at(-1)![0];
+	for (const listener of mocks.nativeListeners) listener({ type: "end", text: "Guten Tag.", run } as DictationEvent);
+	expect(events.at(-1)).toMatchObject({ text: "Guten Tag.", language: "de-DE" });
+	off();
 	await dictationClient.cancel();
+});
+
+it("trusts the language of the opened stream over the earlier model status", async () => {
+	mocks.get.mockResolvedValue({
+		data: { selected: "phonon-2.5-en", models: [{ id: "phonon-2.5-en", installed: true, languageControl: false, languages: ["en"] }] },
+	});
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	await Socket.instances[0].emit({ type: "end", text: "Um, run tests.", language: "en" });
+	expect(events.at(-1)).toMatchObject({ language: "en" });
+	await dictationClient.start();
+	await Socket.instances[1].emit({ type: "end", text: "Wir treffen uns um 10 Uhr." });
+	expect(events.at(-1)).toEqual({ type: "end", text: "Wir treffen uns um 10 Uhr." });
+	off();
+});
+
+it("keeps the system locale native dictation reports when no language is forced", async () => {
+	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	const run = mocks.nativeStart.mock.calls.at(-1)![0];
+	for (const listener of mocks.nativeListeners) listener({ type: "end", text: "Um, run tests.", language: "en_US", run } as DictationEvent);
+	expect(events.at(-1)).toMatchObject({ language: "en_US" });
+	off();
 });
 
 it("migrates legacy localStorage language to the daemon once and honors languageControl", async () => {

@@ -15,7 +15,7 @@ import { dictationSoundsEnabled } from "./dictation-sound";
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
-let active: { nativeRun?: number; stop(): Promise<void>; cancel(): void } | undefined;
+let active: { nativeRun?: number; language?: string; stop(): Promise<void>; cancel(): void } | undefined;
 let generation = 0;
 let finishRequested = false;
 const emit = (event: DictationEvent) => {
@@ -44,7 +44,8 @@ export const dictationClient = {
 	onEvent(listener: (event: DictationEvent) => void) {
 		listeners.add(listener);
 		const unsubscribe = aoBridge.dictation.onEvent((event) => {
-			if (active?.nativeRun !== undefined && active.nativeRun === event.run) listener(event);
+			if (active?.nativeRun === undefined || active.nativeRun !== event.run) return;
+			listener(event.type === "end" ? { ...event, language: event.language ?? active.language } : event);
 		});
 		return () => {
 			listeners.delete(listener);
@@ -77,6 +78,7 @@ export const dictationClient = {
 			if (!access.granted) throw new AoError("DICTATION_ACCESS_DENIED", access.message ?? "Dictation is not available.");
 			active = {
 				nativeRun: started,
+				language,
 				stop: () => aoBridge.dictation.stop(),
 				cancel: () => {
 					void aoBridge.dictation.cancel();

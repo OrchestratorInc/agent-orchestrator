@@ -119,6 +119,18 @@ describe("dictation insertion", () => {
 		expect(field.querySelector('[data-dictation-pending="true"]')).toBeNull();
 	});
 
+	it("commits a dictated list as lines and undoes it in one step", async () => {
+		const { ref, field } = renderEditor();
+		await typeInLexicalEditor(field, "Draft");
+		act(() => ref.current?.dictate("todo first fix it"));
+		act(() => ref.current?.dictate("Todo:\n\n1. Fix it\n2. Test it"));
+		act(() => ref.current?.endDictation(true));
+		expect(lexicalEditorText(field)).toBe("Draft Todo:\n\n1. Fix it\n2. Test it");
+		expect(field.querySelectorAll("br").length).toBeGreaterThanOrEqual(3);
+		act(() => ref.current?.undo());
+		expect(lexicalEditorText(field)).toBe("Draft");
+	});
+
 	it("keeps a space before an existing word, accented or not", async () => {
 		const { ref, field } = renderEditor();
 		await typeInLexicalEditor(field, "école");

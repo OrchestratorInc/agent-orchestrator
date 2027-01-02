@@ -13,7 +13,8 @@ export type DictationEvent =
 	| { type: "text"; text: string }
 	/** Listening stopped; the final wording follows as "end". */
 	| { type: "finishing" }
-	| { type: "end"; text: string }
+	/** `language` is the one the recognizer used, absent when a multilingual model detected it. */
+	| { type: "end"; text: string; language?: string }
 	| { type: "error"; message: string }
 	/** Another surface started dictating; this one's run ends with what it has. */
 	| { type: "superseded" }

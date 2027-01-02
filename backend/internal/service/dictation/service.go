@@ -91,6 +91,8 @@ type Event struct {
 	Type    string `json:"type"`
 	Text    string `json:"text"`
 	Message string `json:"message,omitempty"`
+	// Language is set on the final result when the recognizer's language is known.
+	Language string `json:"language,omitempty"`
 }
 type modelSpec struct {
 	id, name, repo, directory                          string
@@ -530,11 +532,12 @@ type worker struct {
 
 // Session exclusively owns one recording on the inference worker.
 type Session struct {
-	svc    *Service
-	worker *worker
-	mu     sync.Mutex
-	ended  bool
-	bytes  int
+	svc      *Service
+	worker   *worker
+	language string
+	mu       sync.Mutex
+	ended    bool
+	bytes    int
 }
 
 func (s *Service) ensureWorker(m modelSpec) error {
@@ -628,6 +631,18 @@ func languageSupported(m modelSpec, language string) error {
 	return nil
 }
 
+// knownLanguage is the only language a single-language model has, or the forced one.
+// Multilingual Parakeet models always detect the language themselves, so forcing one proves nothing.
+func knownLanguage(m modelSpec, forced string) string {
+	if len(m.languages) == 1 {
+		return m.languages[0]
+	}
+	if strings.Contains(m.id, "/parakeet-") {
+		return ""
+	}
+	return forced
+}
+
 // startCommand is the first line of the worker protocol, carrying the forced language when there is one.
 func startCommand(language string) string {
 	if language == "" {
@@ -706,7 +721,7 @@ func (s *Service) open(ctx context.Context, language string, explicit bool) (*Se
 	}
 
 	s.recording = true
-	session := &Session{svc: s, worker: s.worker}
+	session := &Session{svc: s, worker: s.worker, language: knownLanguage(m, language)}
 	if _, err := io.WriteString(s.worker.input, startCommand(language)); err != nil {
 		s.recording = false
 		s.stopWorker()
@@ -714,6 +729,11 @@ func (s *Service) open(ctx context.Context, language string, explicit bool) (*Se
 	}
 	return session, nil
 }
+
+// Language is the language this recording is recognized in, or empty when the
+// engine detects it. It belongs to the model that was opened, so a model switch
+// around the start of a recording cannot make it wrong.
+func (s *Session) Language() string { return s.language }
 
 // Events returns ordered partial and final recognition results.
 func (s *Session) Events() <-chan Event { return s.worker.events }

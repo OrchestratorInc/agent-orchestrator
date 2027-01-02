@@ -8141,6 +8141,8 @@
 	"dictation.seconds": "{{count}} s",
 	"dictation.streaming": "Show words while speaking",
 	"dictation.streamingDescription": "Stream partial words into the composer, replacing them with the final text.",
+	"dictation.removeFillers": "군말 제거",
+	"dictation.removeFillersDescription": "받아쓰기가 끝나면 “uh” 같은 소리를 지웁니다. 영어에서는 “um”도 지우고, “new line”이라고 말하면 줄을 바꿉니다.",
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",

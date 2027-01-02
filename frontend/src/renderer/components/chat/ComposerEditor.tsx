@@ -1695,11 +1695,16 @@ const EditorBridge = forwardRef<
 						const prefix = $joinsPreviousWordAfterCleanup(start, run) && !/^\s/.test(run.text) ? " " : "";
 						const after = selection.isCollapsed() ? $textAfterCaret(selection) : "";
 						const suffix = /^[\p{L}\p{N}]/u.test(after) && $needsWordSpace(run.text, after) ? " " : "";
-						selection.insertText(prefix + run.text + suffix);
+						const words = prefix + run.text + suffix;
+						if (words.includes("\n")) selection.insertRawText(words);
+						else selection.insertText(words);
 					} else if (text && anchor) {
-						const plain = $createTextNode(text);
-						anchor.insertAfter(plain);
-						plain.selectEnd();
+						let last: LexicalNode = anchor;
+						text.split("\n").forEach((line, index) => {
+							if (index > 0) last = last.insertAfter($createLineBreakNode());
+							if (line) last = last.insertAfter($createTextNode(line));
+						});
+						last.selectEnd();
 					}
 					for (const node of [anchor, ...letters]) if (node?.isAttached()) node.remove();
 				}, { discrete: true, tag: HISTORY_MERGE_TAG });
