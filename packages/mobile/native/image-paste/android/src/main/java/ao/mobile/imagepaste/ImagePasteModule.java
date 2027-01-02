@@ -41,8 +41,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Lets the RN composer EditText receive images: the long-press Paste item and a
@@ -60,6 +63,7 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
   private static final Set<String> PASSTHROUGH_TYPES = new HashSet<>(Arrays.asList(
       "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp"));
   private final Map<Integer, Binding> bindings = new HashMap<>();
+  private final Map<String, AtomicReference<ContentInfoCompat>> batches = new ConcurrentHashMap<>();
   private final ExecutorService reader = Executors.newSingleThreadExecutor();
 
   /** Wraps RN's toolbar callback only to learn which ActionMode is showing. */
@@ -130,14 +134,28 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
           for (int i = 0; i < Math.min(uris.size(), MAX_IMAGES); i++) {
             previews.pushMap(Arguments.createMap());
           }
-          sendBatch(tag, batch, previews, true, uris.size() > MAX_IMAGES ? "count" : null);
-          // The job holds the payload itself, not just its URIs: for a keyboard
-          // insertion it owns the IME's temporary read grant, which ends when the
-          // grant's InputContentInfo is collected. Released once the reads are done.
-          reader.execute(() -> {
-            try { emit(tag, resolver, uris, batch); }
-            finally { releaseImeGrant(payload); }
-          });
+          // Either cancellation or the reader claims the IME grant. An active read keeps it until close.
+          AtomicReference<ContentInfoCompat> grant = new AtomicReference<>(payload);
+          batches.put(batch, grant);
+          if (reader.isShutdown()) {
+            cancelBatch(batch);
+            return split.second;
+          }
+          try {
+            sendBatch(tag, batch, previews, true, uris.size() > MAX_IMAGES ? "count" : null);
+            reader.execute(() -> {
+              ContentInfoCompat held = grant.getAndSet(null);
+              if (held == null) return;
+              try { emit(tag, resolver, uris, batch); }
+              finally {
+                batches.remove(batch);
+                releaseImeGrant(held);
+              }
+            });
+          } catch (RuntimeException failure) {
+            cancelBatch(batch);
+            if (!(failure instanceof RejectedExecutionException)) throw failure;
+          }
           view.post(binding::finishToolbars);
         }
         return split.second;
@@ -150,6 +168,13 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
   // NativeEventEmitter's contract; iOS counts listeners, Android always delivers.
   @ReactMethod public void addListener(String eventName) {}
   @ReactMethod public void removeListeners(double count) {}
+
+  @ReactMethod public void cancelBatch(String batch) {
+    AtomicReference<ContentInfoCompat> grant = batches.remove(batch);
+    if (grant == null) return;
+    ContentInfoCompat queued = grant.getAndSet(null);
+    if (queued != null) releaseImeGrant(queued);
+  }
 
   @ReactMethod public void detach(int tag) {
     UiThreadUtil.runOnUiThread(() -> detachNow(tag));
@@ -198,15 +223,17 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
     int count = 0;
     long sent = 0;
     for (Uri uri : uris) {
+      if (!batches.containsKey(batch)) return;
       if (count >= MAX_IMAGES) { overflow = "count"; break; }
       WritableMap image = isForeignContent(uri, own) ? read(resolver, uri, tag, batch, count, MAX_BATCH_BYTES - sent) : unreadable(null);
+      if (image == null) return;
       long bytes = image.hasKey("data") ? (long) image.getDouble("bytes") : 0;
       if (count > 0 && sent + bytes > MAX_BATCH_BYTES) { overflow = "size"; break; }
       sent += bytes;
       images.pushMap(image);
       count++;
     }
-    sendBatch(tag, batch, images, false, overflow);
+    if (batches.remove(batch) != null) sendBatch(tag, batch, images, false, overflow);
   }
 
   private void sendBatch(int tag, String batch, WritableArray images, boolean pending, String overflow) {
@@ -260,13 +287,14 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
     WritableMap image = Arguments.createMap();
     String type = null;
     try { type = resolver.getType(uri); } catch (RuntimeException ignored) {}
+    if (!batches.containsKey(batch)) return null;
     byte[] bytes;
     try (InputStream input = resolver.openInputStream(uri)) {
       if (input == null) throw new IllegalStateException("No stream");
       ByteArrayOutputStream output = new ByteArrayOutputStream();
       byte[] buffer = new byte[64 * 1024];
       int count;
-      while ((count = input.read(buffer)) != -1) {
+      while (batches.containsKey(batch) && (count = input.read(buffer)) != -1) {
         output.write(buffer, 0, count);
         if (output.size() > MAX_IMAGE_BYTES) {
           image.putString("mimeType", type == null ? "image/png" : type);
@@ -274,15 +302,17 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
           return image;
         }
       }
+      if (!batches.containsKey(batch)) return null;
       bytes = output.toByteArray();
     } catch (Exception failed) {
       return unreadable(type);
     }
+    if (!batches.containsKey(batch)) return null;
     // Use the bytes already read under the paste limits, even for one-shot providers.
     if (PASSTHROUGH_TYPES.contains(type) && bytes.length <= remaining) {
       String preview = thumbnail(bytes);
       ReactApplicationContext context = getReactApplicationContext();
-      if (preview != null && context.hasActiveReactInstance()) {
+      if (preview != null && batches.containsKey(batch) && context.hasActiveReactInstance()) {
         WritableMap event = Arguments.createMap();
         event.putInt("tag", tag);
         event.putString("batch", batch);
@@ -296,11 +326,16 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
       Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
       if (bitmap == null) return unreadable(type);
       ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
-      bitmap.compress(Bitmap.CompressFormat.JPEG, 90, jpeg);
-      bitmap.recycle();
+      try {
+        if (!batches.containsKey(batch)) return null;
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, jpeg);
+      } finally {
+        bitmap.recycle();
+      }
       bytes = jpeg.toByteArray();
       type = "image/jpeg";
     }
+    if (!batches.containsKey(batch)) return null;
     image.putString("mimeType", type);
     image.putDouble("bytes", bytes.length);
     if (bytes.length <= MAX_IMAGE_BYTES) image.putString("data", Base64.encodeToString(bytes, Base64.NO_WRAP));
@@ -331,8 +366,9 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
   }
 
   @Override public void invalidate() {
-    super.invalidate();
     reader.shutdown();
+    for (String batch : batches.keySet()) cancelBatch(batch);
+    super.invalidate();
     UiThreadUtil.runOnUiThread(() -> {
       for (Integer tag : new ArrayList<>(bindings.keySet())) detachNow(tag);
     });
