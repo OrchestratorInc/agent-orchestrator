@@ -209,6 +209,76 @@ describe("useVerifiedFor", () => {
 		await act(async () => { forgetFrames(); });
 	});
 
+	it("recovers mounted photos after a 404 only when a fresh listing confirms the same revision", async () => {
+		const backend = { ...daemon("cloud"), cloud: true, galleryScope: {}, imageStatus: async () => 404 };
+		const file = { path: "photo.png", name: "photo.png", kind: "file" as const, updatedAt: "1", size: 42000, sha256: "a".repeat(64) };
+		const files = [file];
+		const leave = retainFrameList(backend, "s");
+		const tile = (key: string) => createElement(ArtifactGalleryImage, { key, backend, sessionId: "s", artifact: file, priority: "high" });
+		try {
+			beginFrameList(backend, "s").accept(files);
+			await act(async () => { renderer = create(createElement(Fragment, null, tile("card"), tile("strip"))); });
+			const stale = beginFrameList(backend, "s");
+			const original = images(renderer!)[0].props;
+			await act(async () => { original.onError(); });
+			expect(images(renderer!)).toHaveLength(0);
+			await act(async () => { stale.accept(files); });
+			expect(images(renderer!)).toHaveLength(0);
+			await act(async () => { beginFrameList(backend, "s").accept([{ ...file, sha256: "b".repeat(64) }]); });
+			expect(images(renderer!)).toHaveLength(0);
+			await act(async () => { beginFrameList(backend, "s").accept(files); });
+			expect(images(renderer!)).toHaveLength(1);
+			const current = images(renderer!)[0].props;
+			expect(current.source.cacheKey).not.toBe(original.source.cacheKey);
+			await act(async () => { original.onLoad({ source: { width: 1, height: 1 } }); });
+			expect(images(renderer!)).toHaveLength(1);
+			await act(async () => { current.onLoad({ source: { width: 64, height: 32 } }); });
+			expect(images(renderer!).map((node) => node.props.source.cacheKey)).toEqual([current.source.cacheKey, current.source.cacheKey]);
+		} finally {
+			await act(async () => { leave(); });
+		}
+	});
+
+	it("lets a full-screen photo retry manually after a transient failure exhausts the automatic retry", async () => {
+		vi.useFakeTimers();
+		const backend = { ...daemon("cloud"), cloud: true, imageStatus: vi.fn(async () => 503) };
+		const page = (retries: number) => createElement(ArtifactGalleryImage, {
+			backend, sessionId: "s", page: true, priority: "high", fallback: "Try again", retries,
+			artifact: { path: "retry.png", name: "retry.png", kind: "file", updatedAt: "1", size: 400 },
+		});
+		await act(async () => { renderer = create(page(0)); });
+		await act(async () => { images(renderer!)[0].props.onError(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+		await act(async () => { images(renderer!)[0].props.onError(); });
+		expect(renderer!.toJSON()).toBe("Try again");
+		expect(backend.imageStatus).toHaveBeenCalledTimes(2);
+		await act(async () => { renderer!.update(page(1)); });
+		expect(images(renderer!)).toHaveLength(1);
+	});
+
+	it("does not recover an old account's view when the next account lists the same photo", async () => {
+		const backend = { ...daemon("first"), cloud: true, galleryScope: {} };
+		const next = { ...daemon("second"), cloud: true, galleryScope: {} };
+		const photo = { path: "private.png", name: "private.png", kind: "file" as const, size: 450, updatedAt: "2" };
+		const leave = retainFrameList(backend, "s");
+		let leaveNext: (() => void) | undefined;
+		try {
+			beginFrameList(backend, "s").accept([photo]);
+			await act(async () => {
+				renderer = create(createElement(ArtifactGalleryImage, { backend, sessionId: "s", priority: "high", artifact: photo }));
+			});
+			expect(images(renderer!)).toHaveLength(1);
+			await act(async () => {
+				forgetFrames();
+				leaveNext = retainFrameList(next, "s");
+				beginFrameList(next, "s").accept([photo]);
+			});
+			expect(images(renderer!)).toHaveLength(0);
+		} finally {
+			await act(async () => { leave(); leaveNext?.(); });
+		}
+	});
+
 	it("matches batched previews by path and revision and discards a late response after leaving", async () => {
 		const hint = { width: 800, height: 600, thumbnail: false };
 		const files = ["one.png", "two.png", "changed.png", "deleted.png", "slow.png"].map((path, index) => ({

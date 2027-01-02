@@ -108,8 +108,8 @@ export function parseArtifacts(raw: unknown, cloud = false): SessionArtifact[] {
 function parseImagePreview(value: unknown): SessionArtifact["imagePreview"] {
 	if (!value || typeof value !== "object") return;
 	const { width, height, base64, thumbnail } = value as Record<string, unknown>;
-	if (typeof width !== "number" || !Number.isSafeInteger(width) || width < 1 || width > 8192 ||
-		typeof height !== "number" || !Number.isSafeInteger(height) || height < 1 || height > 8192) return;
+	if (typeof width !== "number" || !Number.isSafeInteger(width) || width < 1 ||
+		typeof height !== "number" || !Number.isSafeInteger(height) || height < 1) return;
 	let dataUri: string | undefined;
 	if (typeof base64 === "string" && base64.length <= 5464 && base64.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
 		if (base64.startsWith("/9j/")) dataUri = "data:image/jpeg;base64," + base64;

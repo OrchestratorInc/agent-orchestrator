@@ -23,7 +23,7 @@ import { HighlightedCodeText } from "../../lib/chat/HighlightedCodeText";
 import { useRenderTheme } from "../../lib/chat/RenderFrame";
 import { renderThemeScript, withRenderTheme } from "../../lib/chat/renderFrameModel";
 import { ChatMarkdown, type MarkdownImageSource } from "../../lib/chat/ChatMarkdown";
-import type { ArtifactsBackend, ArtifactSource } from "../../lib/artifactsBackend";
+import type { ArtifactsBackend } from "../../lib/artifactsBackend";
 import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
 import { userFacingError } from "../../lib/connectionError";
 import { SelectionComposer, type ComposerAction } from "../../lib/files/components";
@@ -450,15 +450,16 @@ function ArtifactFilmstrip({ backend, sessionId, artifacts, index, progress, ver
 		({ page, tapped }, previous) => {
 			if (page < 0 || width <= 0 || maxOffset === 0) return;
 			const center = space.md + page * STRIP_STEP + STRIP_TILE / 2;
+			if (!previous) anchor.value = null;
+			const edge = Math.min(STRIP_TILE, width) / 2;
+			const position = tapped && previous ? center - stripOffset.value : anchor.value ?? width / 2;
+			const target = Math.max(edge, Math.min(position, width - edge));
 			if (tapped && previous) {
-				const position = center - stripOffset.value;
-				const edge = STRIP_TILE / 2;
-				anchor.value = Math.max(edge, Math.min(position, width - edge));
-				if (Math.abs(position - anchor.value) > 0.5) scrollTo(list, center - anchor.value, 0, true);
+				anchor.value = target;
+				if (Math.abs(position - target) > 0.5) scrollTo(list, center - target, 0, true);
 				return;
 			}
-			if (!previous) anchor.value = null;
-			const offset = center - (anchor.value ?? width / 2);
+			const offset = center - target;
 			scrollTo(list, Math.max(0, Math.min(offset, maxOffset)), 0, false);
 		},
 	);
@@ -614,7 +615,7 @@ const ArtifactBody = memo(function ArtifactBody({ backend, sessionId, artifact, 
 			return <NoPreview artifact={artifact} cloud={backend.cloud} />;
 		case "image": {
 			const image = backend.imageSource(sessionId, artifact.path, artifact.updatedAt);
-			return image ? <ArtifactImage backend={backend} sessionId={sessionId} artifact={artifact} source={image} active={active} /> : <NoPreview artifact={artifact} cloud={backend.cloud} />;
+			return image ? <ArtifactImage backend={backend} sessionId={sessionId} artifact={artifact} active={active} /> : <NoPreview artifact={artifact} cloud={backend.cloud} />;
 		}
 		case "markdown":
 		case "text":
@@ -871,26 +872,20 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 	);
 }
 
-type ArtifactImageProps = { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; source: ArtifactSource; active: boolean };
+type ArtifactImageProps = { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; active: boolean };
 
 function ArtifactImage(props: ArtifactImageProps) {
 	const { artifact } = props;
 	return <GalleryPage key={JSON.stringify([props.backend.key, props.sessionId, artifact.path, artifact.updatedAt, artifact.size, artifact.sha256])} {...props} />;
 }
 
-function GalleryPage({ backend, sessionId, artifact, source, active }: ArtifactImageProps) {
+function GalleryPage({ backend, sessionId, artifact, active }: ArtifactImageProps) {
 	const styles = useThemedStyles(makeStyles);
 	const [zoomed, setZoomed] = useState(false);
 	const trackZoom = Platform.OS === "ios" ? ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
 		setZoomed((nativeEvent.zoomScale ?? 1) > 1.02);
 	} : undefined;
-	const [failed, setFailed] = useState<string | null>(null);
 	const [retries, setRetries] = useState(0);
-	const request = sourceKey(source);
-	const fail = useCallback(() => setFailed(request), [request]);
-	if (failed && failed === request) {
-		return <Unavailable title="This image didn't load" action={<Button title="Try again" onPress={() => { setFailed(null); setRetries((n) => n + 1); }} />} />;
-	}
 	return (
 		<ScrollView
 			style={styles.screen}
@@ -903,7 +898,8 @@ function GalleryPage({ backend, sessionId, artifact, source, active }: ArtifactI
 			onScroll={trackZoom}
 			onScrollEndDrag={trackZoom}
 		>
-			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority="high" page active={active} zoomed={zoomed} retries={retries} onFailed={fail} />
+			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority="high" page active={active} zoomed={zoomed} retries={retries}
+				fallback={<Unavailable title="This image didn't load" action={<Button title="Try again" onPress={() => setRetries((n) => n + 1)} />} />} />
 		</ScrollView>
 	);
 }

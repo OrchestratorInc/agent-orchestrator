@@ -50,7 +50,12 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		const same = () => pending.current === request && current.current.sessionId === sessionId && current.current.backend === backend;
 		try {
 			let artifacts = await backend.list(sessionId, request.signal);
-			if (same() && backend.cloud && list.overtaken() && !activeGallery(backend, sessionId)) {
+			if (same() && !isListed.current && list.overtaken() && !activeGallery(backend, sessionId)) {
+				const currentFiles = !backend.cloud && list.pairedFiles();
+				if (currentFiles) {
+					setFetched({ backend, sessionId, artifacts: currentFiles });
+					return;
+				}
 				list = beginFrameList(backend, sessionId);
 				artifacts = await backend.list(sessionId, request.signal);
 			}

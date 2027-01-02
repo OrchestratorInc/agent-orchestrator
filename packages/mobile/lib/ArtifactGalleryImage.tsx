@@ -1,7 +1,7 @@
 import { Image, type ImageRef } from "expo-image";
-import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import { Image as PreviewImage, Platform, StyleSheet, View } from "react-native";
-import { accessLost, clearAccess, galleryImage, galleryImageLoaded, galleryImageState, watchGalleryImage } from "./artifactFrames";
+import { accessLost, clearAccess, galleryImage, galleryImageLoaded, galleryImageState, watchGalleryImage, whenGalleryImageRelisted } from "./artifactFrames";
 import { artifactTitle, type SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { sourceKey, useVerifiedFor } from "./heldBackend";
@@ -60,33 +60,36 @@ export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, r
 	const cachedOnly = priority === "cached";
 	const wanted = (!page && grid) || backend.imageSource(sessionId, path, updatedAt);
 	const request = sourceKey(wanted);
-	const [error, setError] = useState<string>();
+	const [error, setError] = useState<{ request: string; exhausted?: boolean }>();
 	const [retry, setRetry] = useState<string>();
 	const [displayed, setDisplayed] = useState<string>();
 	const [pageSize, setPageSize] = useState<PageSize>();
 	const [view] = useState(() => Symbol());
+	const [relist, reacquire] = useReducer((value: number) => value + 1, 0);
 	const { image, attempt } = useMemo(() => {
 		const image = request && (cacheable || !cachedOnly) ? galleryImage(backend, sessionId, artifact, request, false) : undefined;
-		return { image, attempt: image && JSON.stringify([image.id, retries]) };
-	}, [artifact, backend, cacheable, cachedOnly, request, retries, sessionId]);
+		return { image, attempt: image && JSON.stringify([image.id, retries, relist]) };
+	}, [artifact, backend, cacheable, cachedOnly, request, retries, sessionId, relist]);
 	const retried = retry === attempt;
 	const loading = attempt && (retried ? attempt + "-retry" : attempt);
-	const failed = !!loading && error === loading;
+	const failed = !!loading && error?.request === loading;
 	const passive = cachedOnly && !(canPrepareImage(artifact) && image?.views.keys().next().value === view);
 	const watch = useCallback((notify: () => void) => {
 		if (!image) return () => {};
 		return watchGalleryImage(image, view, notify, passive || failed);
 	}, [failed, image, view, passive]);
 	const state = useSyncExternalStore(watch, () => galleryImageState(image, view));
+	const unavailable = state === "unavailable";
 	const ready = state === "ready" || state === "ready-preview" || state === "loaded";
 	const picture = useVerifiedFor(backend, ready && !failed ? loading : null) ? wanted : undefined;
 	useEffect(() => {
 		if (preparing && state === "loaded") onLoad?.();
 	}, [preparing, state, onLoad]);
 	useEffect(() => {
-		if (state === "unavailable") {
-			if (galleryImageState(image, view) === "unavailable") onFailed?.();
-			return;
+		if (unavailable) {
+			if (galleryImageState(image, view) !== "unavailable") return;
+			onFailed?.();
+			return image && whenGalleryImageRelisted(image, reacquire);
 		}
 		if (!failed || !image || cachedOnly) return;
 		const controller = new AbortController();
@@ -107,6 +110,7 @@ export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, r
 			} else if (!retried && priority === "high") {
 				timer = setTimeout(() => setRetry(attempt), 400);
 			} else {
+				if (page && loading) setError({ request: loading, exhausted: true });
 				onFailed?.();
 			}
 		}
@@ -115,12 +119,12 @@ export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, r
 			controller.abort();
 			clearTimeout(timer);
 		};
-	}, [attempt, backend, cachedOnly, failed, image, onFailed, path, priority, retried, sessionId, state, thumbnail, view]);
+	}, [attempt, backend, cachedOnly, failed, image, loading, onFailed, page, path, priority, retried, sessionId, thumbnail, unavailable, view]);
 	const dataUri = hint?.dataUri ?? image?.dataUri;
 	const progressive = !!(page && hint && (dataUri || grid));
 	const loadingPage = page && !dataUri && state !== "loaded" ? <LoadingState label="Loading artifact" style={StyleSheet.absoluteFill} /> : null;
-	if (!image || state === "unavailable" || (preparing && state === "loaded")) return fallback ?? null;
-	if (!picture && !progressive && (preparing || !dataUri)) return loadingPage ?? fallback ?? null;
+	if (!image || unavailable || (failed && error.exhausted) || (preparing && state === "loaded")) return fallback ?? null;
+	if (!picture && !progressive && (preparing || !dataUri)) return page ? loadingPage : fallback ?? null;
 	const dimensions = page && pageSize?.id === image.id ? pageSize : undefined;
 	const ratio = dimensions ? dimensions.width / dimensions.height : image.ratio ?? (hint ? hint.width / hint.height : undefined);
 	const cachePolicy = Platform.OS === "ios" && (page || !grid) ? "disk" : "memory-disk";
@@ -157,7 +161,7 @@ export function ArtifactGalleryImage({ backend, sessionId, artifact, priority, r
 				if (!preparing) onLoad?.();
 			}}
 			onError={() => {
-				if (!image.revoked && image.views.has(view)) setError(loading);
+				if (loading && !image.revoked && image.views.has(view)) setError({ request: loading });
 			}}
 			style={page && !progressive ? pageStyle : preview}
 		/>

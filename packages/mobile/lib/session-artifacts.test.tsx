@@ -1,5 +1,6 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 
 const fixtures = vi.hoisted(() => ({
@@ -204,25 +205,30 @@ describe("session artifacts while the connection is away", () => {
 	});
 });
 
-it("recovers a gallery overtaken by a chat listing without restoring deleted or denied files", async () => {
+it.each(["Cloud", "paired"])("recovers an unlisted %s gallery overtaken by a chat listing", async (kind) => {
 	const old = { path: "old.png", name: "old.png", kind: "file" as const, size: 150, updatedAt: "1" };
 	const current = { ...old, path: "new.png", name: "new.png" };
 	const pending = Promise.withResolvers<typeof old[]>();
 	const list = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue([current]);
-	const backend = { key: "shared", cloud: true, galleryScope: {}, list } as unknown as ArtifactsBackend;
+	const backend = { key: "shared", cloud: kind === "Cloud", galleryScope: kind === "Cloud" ? {} : undefined, list } as unknown as ArtifactsBackend;
 	fixtures.backend = backend;
 	await openArtifacts();
 	const id = fixtures.params.sessionId;
-	beginFrameList({ ...backend, galleryScope: undefined }, id).accept([current]);
+	const chat = { ...backend, galleryScope: undefined };
+	if (!backend.cloud) beginFrameList(chat, id).accept([old]);
+	beginFrameList(chat, id).accept([{ ...current, shareUrl: "https://example.org/other", shareAccess: "anyone" }]);
 	await act(async () => { pending.resolve([old]); });
 	expect(nodes("FlatList")[0]!.props.data).toEqual([current]);
+	if (!backend.cloud) expect(list).toHaveBeenCalledTimes(1);
+});
 
-	const stale = Promise.withResolvers<typeof old[]>();
-	list.mockReturnValueOnce(stale.promise);
-	await act(async () => { screen.unmount(); });
+it("does not restore a Cloud gallery from a list sent before access was lost", async () => {
+	const stale = Promise.withResolvers<SessionArtifact[]>();
+	const backend = { key: "shared", cloud: true, galleryScope: {}, list: () => stale.promise } as unknown as ArtifactsBackend;
+	fixtures.backend = backend;
 	await openArtifacts();
-	clearAccess(backend, id);
-	await act(async () => { stale.resolve([old]); });
+	clearAccess(backend, fixtures.params.sessionId);
+	await act(async () => { stale.resolve([{ path: "old.png", name: "old.png", kind: "file", size: 150, updatedAt: "1" }]); });
 	expect(nodes("FlatList")).toHaveLength(0);
 });
 

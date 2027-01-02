@@ -183,6 +183,21 @@ export function galleryImageState(image: GalleryImage | undefined, view?: symbol
 	return image.dataUri ? "preview" : "waiting";
 }
 
+export function whenGalleryImageRelisted(image: GalleryImage, retry: () => void) {
+	if (!image.backend.cloud || !image.listedVersion) return;
+	const list = lists.get(listKey(image.backend, image.sessionId));
+	if (!list || (image.revoked && !list.revokedImages?.has(image))) return;
+	const waiting = list.waitingForRelist ??= new Set();
+	const check = () => {
+		if (list.denied === "all" || list.denied?.has(image.path) || list.paths?.get(image.path) !== image.listedVersion) return;
+		waiting.delete(check);
+		retry();
+	};
+	waiting.add(check);
+	check();
+	return () => { waiting.delete(check); };
+}
+
 export function watchGalleryImage(image: GalleryImage, view: symbol, notify: () => void, passive = false) {
 	if (passive) {
 		image.waiting.add(notify);
@@ -218,6 +233,8 @@ function notifyGalleryImage(image: GalleryImage) {
 
 function revokeGalleryImage(key: string, image: GalleryImage, keepKey = false) {
 	if (!keepKey) galleryImages.delete(key);
+	const list = lists.get(listKey(image.backend, image.sessionId));
+	if (list && image.backend.cloud) (list.revokedImages ??= new WeakSet()).add(image);
 	image.revoked = true;
 	image.dataUri = undefined;
 	notifyGalleryImage(image);
@@ -317,6 +334,7 @@ forgetOnCloudAccountChange(() => forgetFrames());
 export function clearAccess(backend: ArtifactsBackend, sessionId: string, path?: string) {
 	const key = listKey(backend, sessionId);
 	const list = lists.get(key);
+	if (list) list.pairedFiles = undefined;
 	if (list && backend.cloud) {
 		list.gallery = undefined;
 		if (!path) list.denied = "all";
@@ -334,7 +352,10 @@ type ActiveList = {
 	users: number;
 	galleryUsers: number;
 	paths?: Map<string, string | null>;
+	pairedFiles?: SessionArtifact[];
 	denied?: Set<string> | "all";
+	revokedImages?: WeakSet<GalleryImage>;
+	waitingForRelist?: Set<() => void>;
 	gallery?: { scope: object; files: SessionArtifact[] };
 };
 const lists = new Map<string, ActiveList>();
@@ -421,6 +442,7 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 		cancel,
 		current: () => requests.has(token),
 		overtaken: () => !requests.has(token) && !!owner?.paths && !owner.denied && lists.get(key) === owner,
+		pairedFiles: () => owner?.pairedFiles?.map(({ shareUrl, shareAccess, ...file }) => file),
 		accept(files: SessionArtifact[]) {
 			if (!requests.has(token)) return;
 			for (const older of requests) {
@@ -433,6 +455,7 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 			if (list) {
 				list.paths = paths;
 				list.denied = undefined;
+				if (!backend.cloud) list.pairedFiles = files;
 				if (backend.galleryScope && list.galleryUsers) list.gallery = { scope: backend.galleryScope, files };
 				else if (list.gallery?.files.some((file) => paths.get(file.path) !== version(file))) list.gallery = undefined;
 			}
@@ -444,6 +467,7 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 				return !paths.has(file.path);
 			}, "clear");
 			invalidate((file, dependencies) => scoped(file) && !!dependencies && [...dependencies].some((path) => !paths.has(path)), (path) => !paths.has(path));
+			list?.waitingForRelist?.forEach((check) => check());
 			if (!list || !backend.galleryScope) return;
 			for (const [id, cached] of frames) {
 				if (!cached.closedVersion || !cached.galleryAppearance || !scoped(cached)) continue;
