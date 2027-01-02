@@ -220,7 +220,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 			case ipv6Err := <-serve6Err:
 				if ipv6Err != nil {
 					if s.shutdownIntent.Load() {
-						return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, ipv6Err)
+						return errors.Errorf("%w: listener stopped: %w", ErrRequestedShutdownTimeout, ipv6Err)
 					}
 					return ipv6Err
 				}
@@ -228,7 +228,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 			}
 		}
 		if s.shutdownIntent.Load() {
-			return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, err)
+			return errors.Errorf("%w: listener stopped: %w", ErrRequestedShutdownTimeout, err)
 		}
 		return err
 	case err := <-serve6Err:
@@ -236,7 +236,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		_ = listen6.Close()
 		<-listen6Done
 		if s.shutdownIntent.Load() {
-			return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, err)
+			return errors.Errorf("%w: listener stopped: %w", ErrRequestedShutdownTimeout, err)
 		}
 		return err
 	case <-s.shutdownRequested:
@@ -262,7 +262,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		}
 		shutdownErr := errors.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
 		if requestedShutdown {
-			return errors.Errorf("%w: %v", ErrRequestedShutdownTimeout, shutdownErr)
+			return errors.Errorf("%w: %w", ErrRequestedShutdownTimeout, shutdownErr)
 		}
 		return shutdownErr
 	}
@@ -275,7 +275,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		case ipv6Err := <-serve6Err:
 			if ipv6Err != nil {
 				if s.shutdownIntent.Load() {
-					return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, ipv6Err)
+					return errors.Errorf("%w: listener stopped: %w", ErrRequestedShutdownTimeout, ipv6Err)
 				}
 				return ipv6Err
 			}
@@ -283,7 +283,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		}
 	}
 	if err != nil && s.shutdownIntent.Load() {
-		return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, err)
+		return errors.Errorf("%w: listener stopped: %w", ErrRequestedShutdownTimeout, err)
 	}
 	return err
 }

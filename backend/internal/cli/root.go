@@ -110,9 +110,10 @@ const exitSchemaNewer = 65
 // ExitCode maps a CLI error to a process exit code. One table holds for every
 // command: 0 done, 1 failed, 2 wrong usage, 3 a person must act, 4 still going
 // when the wait ended, 5 refused by the caller's grant or agent token, 10 not
-// set up (`ao setup`), 75 another AO process owns the data dir, 65 a newer AO
-// already migrated the database. A new command uses this table, and a new
-// number needs a new meaning.
+// set up (`ao setup`), 75 another AO process owns the data dir, 76 the daemon
+// was asked to stop but did not shut down cleanly, 65 a newer AO already
+// migrated the database. A new command uses this table, and a new number needs
+// a new meaning.
 func ExitCode(err error) int {
 	if err == nil {
 		return 0

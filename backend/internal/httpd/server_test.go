@@ -763,7 +763,8 @@ func TestServerPreservesRequestedStopWhenIPv6ListenerFails(t *testing.T) {
 		closeListeners(srv)
 		t.Skip("IPv6 loopback listener unavailable")
 	}
-	srv.listen6 = &scriptedAcceptListener{Listener: srv.listen6, permanent: errors.New("permanent ipv6 accept failure")}
+	permanentErr := errors.New("permanent ipv6 accept failure")
+	srv.listen6 = &scriptedAcceptListener{Listener: srv.listen6, permanent: permanentErr}
 	srv.shutdownIntent.Store(true)
 
 	errCh := make(chan error, 1)
@@ -772,6 +773,9 @@ func TestServerPreservesRequestedStopWhenIPv6ListenerFails(t *testing.T) {
 	case err := <-errCh:
 		if !errors.Is(err, ErrRequestedShutdownTimeout) {
 			t.Fatalf("Run error = %v, want requested-shutdown outcome", err)
+		}
+		if !errors.Is(err, permanentErr) {
+			t.Fatalf("Run error = %v, want the listener error preserved", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not stop after IPv6 listener failure")
@@ -800,10 +804,17 @@ func TestServerCleanShutdownDuringAcceptBackoff(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	runErr := make(chan error, 1)
 	go func() { runErr <- srv.Run(ctx) }()
 
-	<-firstErr
+	select {
+	case <-firstErr:
+	case err := <-runErr:
+		t.Fatalf("Run returned before the first accept error: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("listener did not report an accept error")
+	}
 	cancel()
 
 	select {
