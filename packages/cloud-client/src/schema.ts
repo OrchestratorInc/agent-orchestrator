@@ -2310,6 +2310,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-account/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Saves which of its creator's accounts an agent the session does not run starts on once the session switches to it. Nothing restarts. Only the session's creator may choose it. 409 AGENT_ACCOUNT_AGENT_RUNNING for the agent the session runs (use switchSessionAgentAccount), 409 INTERFACE_TRANSITION_IN_PROGRESS while a switch runs, 422 AGENT_ACCOUNT_UNUSABLE for an account that is not signed in or is another agent's, 409 CUSTOM_MODEL_BOUND for a session on a custom model connection. */
+        put: operations["setNextSessionAgentAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal": {
         parameters: {
             query?: never;
@@ -12981,6 +13001,11 @@ export interface components {
              */
             boundAt?: string;
         };
+        SetNextSessionAgentAccountInput: {
+            agent: components["schemas"]["CloudAgentHarness"];
+            /** Format: uuid */
+            accountId: string;
+        };
         SwitchSessionAgentAccountInput: {
             /** Format: uuid */
             accountId: string;
@@ -18088,7 +18113,10 @@ export interface operations {
     };
     getSessionAgentAccount: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An agent the session may not run yet: answers the account a switch to it would start on. Without it, the running agent's. A control plane that predates it ignores it and answers the running agent's, which the response's agent tells. */
+                agent?: components["schemas"]["CloudAgentHarness"];
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -18098,7 +18126,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The account the session's agent runs on. */
+            /** @description The account the agent runs on, or would start on. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18135,6 +18163,34 @@ export interface operations {
                     "application/json": {
                         transition: components["schemas"]["SessionInterfaceTransition"];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setNextSessionAgentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetNextSessionAgentAccountInput"];
+            };
+        };
+        responses: {
+            /** @description The account the agent will start on. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAgentAccount"];
                 };
             };
             default: components["responses"]["Error"];

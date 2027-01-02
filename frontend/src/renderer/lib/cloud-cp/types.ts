@@ -2000,6 +2000,9 @@ export interface CloudCpAgentAccountResponse {
 /** PUT /orgs/{orgId}/sessions/{sessionId}/agent-account */
 export type CloudCpSwitchSessionAgentAccountRequest = Schemas["SwitchSessionAgentAccountInput"];
 
+/** PUT /orgs/{orgId}/sessions/{sessionId}/agent-account/next */
+export type CloudCpSetNextSessionAgentAccountRequest = Schemas["SetNextSessionAgentAccountInput"];
+
 /** GET /me/github/repos */
 export interface CloudCpGitHubRepo {
 	name: string;

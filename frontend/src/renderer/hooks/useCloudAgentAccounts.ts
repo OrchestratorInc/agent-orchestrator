@@ -79,6 +79,18 @@ export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId
 	});
 }
 
+/** The account `agent` would start on if the session switched to it. Undefined from a
+ * control plane that cannot tell: it answers for the agent the session runs. */
+export function useCloudNextAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent = "") {
+	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId && sessionId), { bindAccount: true });
+	return useQuery({
+		queryKey: [...cloudSessionAccountKey(baseUrl, userId, orgId ?? "", sessionId ?? "", agent), "next"],
+		enabled: ready && Boolean(orgId && sessionId && agent),
+		queryFn: ({ signal }) => client.getSessionAgentAccount(orgId ?? "", sessionId ?? "", { agent, signal }),
+		select: (account) => account.agent === agent ? account : undefined,
+	});
+}
+
 /** The agents whose live session can move to another account (the control plane's accountSwitchHarnesses). */
 export const CLOUD_ACCOUNT_SWITCH_HARNESSES: readonly string[] = ["claude-code", "codex", "cursor"];
 
@@ -179,6 +191,13 @@ export function useCloudAgentAccountActions() {
 				...(interrupt ? { policy: "interrupt" as const } : {}),
 			});
 			return transition;
+		},
+		/** Saves the account the session uses once it switches to `agent`, an agent it does not run now. */
+		setNextAccount: async (orgId: string, sessionId: string, agent: string, accountId: string) => {
+			const queryKey = [...cloudSessionAccountKey(baseUrl, userId, orgId, sessionId, agent), "next"];
+			const saved = await client.setNextSessionAgentAccount(orgId, sessionId, { agent: agent as CloudCpAgentAccount["agent"], accountId });
+			await queryClient.cancelQueries({ queryKey, exact: true });
+			queryClient.setQueryData(queryKey, saved);
 		},
 		sessionKey: (sessionId: string, orgId: string, agent?: string) => cloudSessionAccountKey(baseUrl, userId, orgId, sessionId, agent),
 	};

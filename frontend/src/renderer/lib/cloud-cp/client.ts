@@ -34,6 +34,7 @@ import type {
 	CloudCpTokenUsageHoursResponse,
 	CloudCpAgentAccountLimitsResponse,
 	CloudCpSessionAgentAccount,
+	CloudCpSetNextSessionAgentAccountRequest,
 	CloudCpSwitchSessionAgentAccountRequest,
 	CloudCpCancelTurnResponse,
 	CloudCpChatEventsQuery,
@@ -974,7 +975,14 @@ export interface CloudCpClient {
 	makeAgentAccountDefault(accountId: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	/** Signs an account in again: the login must be the same one, of the same kind. */
 	replaceAgentAccountCredential(accountId: string, body: CloudCpPutAgentConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	getSessionAgentAccount(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentAccount>;
+	getSessionAgentAccount(orgId: string, sessionId: string, options?: CloudCpRequestOptions & { agent?: string }): Promise<CloudCpSessionAgentAccount>;
+	/** Saves the account an agent the session does not run starts on once it switches to it. */
+	setNextSessionAgentAccount(
+		orgId: string,
+		sessionId: string,
+		body: CloudCpSetNextSessionAgentAccountRequest,
+		options?: CloudCpRequestOptions,
+	): Promise<CloudCpSessionAgentAccount>;
 	/** Moves the session's agent to another of its creator's accounts: an interface transition in the session's current interface. */
 	switchSessionAgentAccount(
 		orgId: string,
@@ -1938,7 +1946,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		replaceAgentAccountCredential: (accountId, body, o) =>
 			requestJson("PUT", `/me/agent-accounts/${seg(accountId)}/credential`, { body, signal: o?.signal }),
 		getSessionAgentAccount: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account`, { signal: o?.signal }),
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account`, { query: o?.agent ? { agent: o.agent } : undefined, signal: o?.signal }),
+		setNextSessionAgentAccount: (orgId, sessionId, body, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account/next`, { body, signal: o?.signal }),
 		switchSessionAgentAccount: (orgId, sessionId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account`, { body, signal: o?.signal }),
 		deleteGitHubPAT: (o) => requestVoid("DELETE", "/me/github-pat", { signal: o?.signal }),
