@@ -2,7 +2,9 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -494,5 +496,49 @@ func TestReportStoreClaimsEachTargetSessionsReportsSeparately(t *testing.T) {
 	orchestrator, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "ao"}, "token-orch", now)
 	if err != nil || len(orchestrator) != 1 || orchestrator[0].ID != "to-orchestrator" {
 		t.Fatalf("orchestrator claim = %+v, err = %v", orchestrator, err)
+	}
+}
+
+func TestReportStoreKeepsReportsPendingWhenTheClaimCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := s.CreateReport(ctx, domain.ReportRecord{
+		ID: "blocked", SessionID: sess.ID, ProjectID: sess.ProjectID, State: domain.ReportNeedsInput, Note: "need a decision",
+		Outputs:   []domain.ReportOutput{{Kind: domain.ReportOutputArtifact, Reference: "result"}},
+		CreatedAt: now, AvailableAt: now, DeliveryState: domain.ReportPending, RepeatCount: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", filepath.Join(dir, "ao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	rename := func(from, to string) {
+		t.Helper()
+		if _, err := raw.ExecContext(ctx, "ALTER TABLE "+from+" RENAME TO "+to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lane := domain.ReportLane{ProjectID: sess.ProjectID}
+	rename("report_outputs", "report_outputs_unreadable")
+	if got, err := s.ClaimPendingReportBatch(ctx, lane, "failed-claim", now); err == nil {
+		t.Fatalf("claim = %+v, want the read error", got)
+	}
+	rename("report_outputs_unreadable", "report_outputs")
+	got, err := s.ClaimPendingReportBatch(ctx, lane, "next-claim", now)
+	if err != nil || len(got) != 1 || got[0].ID != "blocked" || len(got[0].Outputs) != 1 {
+		t.Fatalf("next claim = %+v, err = %v, want the blocked report with its output", got, err)
 	}
 }
