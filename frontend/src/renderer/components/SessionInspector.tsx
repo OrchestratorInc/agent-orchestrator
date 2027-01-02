@@ -31,7 +31,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
-import { Activity, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Activity, memo, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
 	InspectorActivityTimelineView,
 	InspectorPullRequestCardView,
@@ -183,7 +183,9 @@ import {
 	type PRReviewState,
 	type ReviewRunFacts,
 } from "../lib/session-reviews";
+import { cloudWorkerStartingDelay, isCloudWorkerNotReady } from "../lib/cloud-worker-starting";
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
+import { CloudCpError } from "../lib/cloud-cp/errors";
 import { pullRequestDragProps } from "../lib/reference-drag";
 
 const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
@@ -2989,12 +2991,30 @@ type ReviewRequestTarget = { prUrl?: string; focus?: string };
 type ReviewRequest = ReturnType<typeof useReviewRequest>;
 
 const MAX_REVIEW_FOCUS = 4000;
+const SAVED_REVIEWER_READ_LIMIT_MS = 10_000;
+
+/** The commits a request covers. A re-review is confirmed for these, so it is asked again once one changes. */
+function reviewHeads(states: PRReviewState[], request: ReviewRequestTarget): string {
+	return states
+		.filter((review) => !request.prUrl || review.prUrl === request.prUrl)
+		.map((review) => `${review.prUrl}@${review.targetSha}`)
+		.sort()
+		.join("\n");
+}
 
 /** What the next pass covers: one pull request or all of them, and what to focus on. Neither is saved. */
-function useReviewRequest(session: WorkspaceSession, ownerKey: string) {
-	const blank = { ownerKey, prUrl: "", focus: "" };
+function useReviewRequest(session: WorkspaceSession, ownerKey: string, unstarted?: ReviewRequestTarget) {
+	const blank = { ownerKey, prUrl: "", focus: "", spent: {} as ReviewRequestTarget, touched: false };
 	const [state, setState] = useState(blank);
-	const current = state.ownerKey === ownerKey ? state : blank;
+	const own = state.ownerKey === ownerKey ? state : blank;
+	const current = !unstarted
+		? own
+		: !own.touched
+			? { ...own, prUrl: unstarted.prUrl ?? "", focus: unstarted.focus ?? "" }
+			: own.spent.focus && own.spent.focus === unstarted.focus && (!own.spent.prUrl || !unstarted.prUrl || own.spent.prUrl === unstarted.prUrl)
+				? { ...own, focus: own.spent.focus }
+				: own;
+	const edit = (change: { prUrl?: string; focus?: string }) => setState({ ...current, ...change, spent: {}, touched: true });
 	const openPRs = sortedPRs(session).filter((pr) => pr.state === "open" || pr.state === "draft");
 	const focus = current.focus.trim();
 	// A chosen pull request that closed is kept as the choice, so the pass never widens to the others.
@@ -3004,18 +3024,22 @@ function useReviewRequest(session: WorkspaceSession, ownerKey: string) {
 		openPRs,
 		prUrl: current.prUrl,
 		focus: current.focus,
-		target,
 		closed: current.prUrl !== "" && !openPRs.some((pr) => pr.url === current.prUrl),
-		setPR: (next: string) => setState({ ...current, prUrl: next }),
-		setFocus: (next: string) => setState({ ...current, focus: next }),
-		/** A focus lasts for the pass it started. */
+		setPR: (next: string) => edit({ prUrl: next }),
+		setFocus: (next: string) => edit({ focus: next }),
+		/** Keeps what is shown as the choice, whatever happens to the pass it asks for. */
+		submit: () => edit({}),
+		/** A focus lasts for the pass it started; it comes back if that pass never starts. */
 		spend: (request: ReviewRequestTarget) =>
-			setState((latest) => (latest.ownerKey === ownerKey && latest.focus.trim() === (request.focus ?? "") ? { ...latest, focus: "" } : latest)),
-		scope: (states: PRReviewState[]) => {
-			const scoped = prUrl ? states.filter((review) => review.prUrl === prUrl) : states;
+			setState((latest) => (latest.ownerKey === ownerKey && latest.focus.trim() === (request.focus ?? "") ? { ...latest, focus: "", spent: request } : latest)),
+		/** What the button asks for. Beside a reviewed pull request, Retry asks only for the newest one that failed. */
+		scope: (states: PRReviewState[], autoReviewEnabled: boolean) => {
+			const isReviewed = (review: PRReviewState) => review.latestRun?.targetSha === review.targetSha && review.latestRun.status === "completed";
+			const chosen = prUrl ? states.filter((review) => review.prUrl === prUrl) : states;
+			const failed = chosen.some(isReviewed) ? failedReviewRuns(chosen, autoReviewEnabled)[0] : undefined;
 			return {
-				heads: scoped.map((review) => `${review.prUrl}@${review.targetSha}`).sort().join("\n"),
-				reviewed: scoped.some((review) => review.latestRun?.targetSha === review.targetSha && review.latestRun.status === "completed"),
+				reviewed: failed === undefined && chosen.some(isReviewed),
+				target: failed ? { ...target, prUrl: failed.prUrl } : target,
 			};
 		},
 	};
@@ -3042,7 +3066,7 @@ function LocalReviewsSection({
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const reviewsKey = sessionReviewsQueryKey(session.id, hostId);
 	const reviewsEnabled = hasPr || session.autoReviewEnabled === true;
-	const [rerunConfirmation, setRerunConfirmation] = useState<{ ownerKey: string; heads: string } | null>(null);
+	const [rerunConfirmation, setRerunConfirmation] = useState<{ ownerKey: string; heads: string; request: ReviewRequestTarget } | null>(null);
 	const reviewsQuery = useQuery(
 		sessionReviewsQueryOptions(session, reviewsEnabled, undefined, hostId),
 	);
@@ -3062,10 +3086,13 @@ function LocalReviewsSection({
 	const reviewerOwnerKey = sessionUiKey(session.id, hostId);
 	const openReviewStates = openReviewStatesFor(session, reviewsQuery.data?.reviews ?? []);
 	const reviewRequest = useReviewRequest(session, reviewerOwnerKey);
-	const { heads: reviewHeads, reviewed: currentHeadReviewed } = reviewRequest.scope(openReviewStates);
+	const { reviewed: currentHeadReviewed, target: reviewTarget } = reviewRequest.scope(openReviewStates, session.autoReviewEnabled === true);
+	const confirmRerun = (ownerKey: string, request: ReviewRequestTarget) =>
+		setRerunConfirmation({ ownerKey, request, heads: reviewHeads(openReviewStates, request) });
+	const rerunIsCurrent = rerunConfirmation?.ownerKey === reviewerOwnerKey && rerunConfirmation.heads === reviewHeads(openReviewStates, rerunConfirmation.request);
 	useEffect(() => {
-		setRerunConfirmation((current) => current && (current.ownerKey !== reviewerOwnerKey || current.heads !== reviewHeads) ? null : current);
-	}, [reviewerOwnerKey, reviewHeads]);
+		if (!rerunIsCurrent) setRerunConfirmation(null);
+	}, [rerunIsCurrent]);
 	useEnsureAgentReadiness({
 		agentIds: reviewerOverride ? [reviewerOverride] : [],
 		enabled: reviewerOverride !== "",
@@ -3143,11 +3170,11 @@ function LocalReviewsSection({
 			void queryClient.invalidateQueries({ queryKey: requestWorkspaceKey });
 			if (ownerKey !== reviewerOwnerKey) return;
 			const started = data?.reviews?.some((review) => review.status === "running" && review.latestRun);
-			if (!started && reused && !rerun) setRerunConfirmation({ ownerKey, heads: reviewHeads });
+			if (!started && reused && !rerun) confirmRerun(ownerKey, request);
 			else if (started) reviewRequest.spend(request);
 		},
-		onError: (error, { ownerKey, rerun }, context) => {
-			if (!rerun && ownerKey === reviewerOwnerKey && apiErrorCode(error) === "REVIEW_HEAD_ALREADY_REVIEWED") setRerunConfirmation({ ownerKey, heads: reviewHeads });
+		onError: (error, { ownerKey, rerun, request }, context) => {
+			if (!rerun && ownerKey === reviewerOwnerKey && apiErrorCode(error) === "REVIEW_HEAD_ALREADY_REVIEWED") confirmRerun(ownerKey, request);
 			void queryClient.invalidateQueries({ queryKey: context?.reviewsKey ?? reviewsKey });
 		},
 	});
@@ -3325,8 +3352,8 @@ function LocalReviewsSection({
 	// Review now, from the controls or a PR's reviewer list: a commit already
 	// reviewed asks before it is reviewed again.
 	const reviewNow = () => {
-		if (currentHeadReviewed) setRerunConfirmation({ ownerKey: reviewerOwnerKey, heads: reviewHeads });
-		else triggerReview.mutate({ ownerKey: reviewerOwnerKey, request: reviewRequest.target });
+		if (currentHeadReviewed) confirmRerun(reviewerOwnerKey, reviewTarget);
+		else triggerReview.mutate({ ownerKey: reviewerOwnerKey, request: reviewTarget });
 	};
 	return (
 		<>
@@ -3381,15 +3408,15 @@ function LocalReviewsSection({
 				session={session}
 			/>
 			<ConfirmDialog
-				open={rerunConfirmation?.ownerKey === reviewerOwnerKey && rerunConfirmation.heads === reviewHeads}
+				open={rerunIsCurrent}
 				title={t("inspector.rerunReviewTitle")}
 				description={t("inspector.rerunReviewWarning")}
 				confirmLabel={t("inspector.rerunReviewConfirm")}
 				onOpenChange={(open) => { if (!open) setRerunConfirmation(null); }}
 				onConfirm={() => {
-					if (rerunConfirmation?.ownerKey !== reviewerOwnerKey || rerunConfirmation.heads !== reviewHeads) return;
+					if (!rerunConfirmation || !rerunIsCurrent) return;
 					setRerunConfirmation(null);
-					triggerReview.mutate({ ownerKey: reviewerOwnerKey, rerun: true, request: reviewRequest.target });
+					triggerReview.mutate({ ownerKey: reviewerOwnerKey, rerun: true, request: rerunConfirmation.request });
 				}}
 			/>
 
@@ -3438,19 +3465,24 @@ function CloudReviewsSection({
 		lastPrFactsKey.current = prFactsKey;
 		if (ready) void refetchPullRequests();
 	}, [prFactsKey, ready, refetchPullRequests]);
-	const reviewsQuery = useQuery({
+	const reviewsQueryOptions = {
 		queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id],
-		enabled: ready,
-		queryFn: () => client.getSessionReviewState(orgId, session.id),
+		queryFn: (): Promise<CloudReviewState> => client.getSessionReviewState(orgId, session.id),
 		retry: 1,
+	};
+	const reviewsQuery = useQuery({
+		...reviewsQueryOptions,
+		enabled: ready,
 		refetchInterval: (query) =>
-			query.state.data?.reviews.some((review) => review.status === "running") ? 2500 : false,
+			query.state.data?.reviewerUnread || query.state.data?.reviews.some((review) => review.status === "running") ? 2500 : false,
 	});
+	const harnessesKey = ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id];
 	const harnessesQuery = useQuery({
-		queryKey: ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id],
+		queryKey: harnessesKey,
 		enabled: ready && session.runtimeConnected !== false,
 		queryFn: () => client.inspectSessionReviewerHarnesses(orgId, session.id),
-		retry: 1,
+		retry: (failures, error) => isCloudWorkerNotReady(error) || failures < 1,
+		retryDelay: (failures, error) => (isCloudWorkerNotReady(error) ? cloudWorkerStartingDelay(failures + 1, error) : 1_000),
 	});
 	// With no reviewer chosen, the worker's agent maps to its default reviewer
 	// the way a local project's does (WORKER_DEFAULT_REVIEWERS).
@@ -3468,7 +3500,13 @@ function CloudReviewsSection({
 		[session.autoReviewEnabled, session.id],
 	);
 	const scopedReviews = reviewsQuery.data?.scopedReviews === true;
-	const [rerunHeads, setRerunHeads] = useState<string>();
+	const [rerunConfirmation, setRerunConfirmation] = useState<{ heads: string; request: ReviewRequestTarget }>();
+	// A read started before the click would bring back the state from before it, so it is cancelled first.
+	const applyReviewState = async (data: CloudCpSessionReviewState) => {
+		const reviewsKey = ["cloud-session-reviews", baseUrl, orgId, session.id];
+		await queryClient.cancelQueries({ queryKey: reviewsKey });
+		queryClient.setQueryData(reviewsKey, data);
+	};
 	const triggerReview = useMutation({
 		mutationFn: ({ request, rerun }: { request: ReviewRequestTarget; rerun?: boolean }) => {
 			const body = {
@@ -3478,43 +3516,55 @@ function CloudReviewsSection({
 			};
 			return client.triggerSessionReviews(orgId, session.id, Object.keys(body).length > 0 ? body : undefined);
 		},
-		onMutate: () => setReviewNotice(null),
-		onSuccess: (data, { request }) => {
-			queryClient.setQueryData(["cloud-session-reviews", baseUrl, orgId, session.id], data);
-			if (!data.reviews.some((review) => review.status === "running")) {
-				setReviewNotice(t("inspector.reviewAlreadyRanForCommit"));
-			} else {
+		onMutate: () => {
+			setReviewNotice(null);
+			reviewRequest.submit();
+		},
+		onSuccess: async (data, { request }) => {
+			await applyReviewState(data);
+			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+			if (data.reviews.some((review) => review.status === "running")) {
 				reviewRequest.spend(request);
+			} else if (!data.reviews.some((review) => review.status !== "ineligible" && review.latestRun?.failureCode && (!request.prUrl || review.pullRequestUrl === request.prUrl))) {
+				setReviewNotice(t("inspector.reviewAlreadyRanForCommit"));
 			}
+		},
+		// The review can be recorded as failed, or even be running, when the answer is an error.
+		onError: (error, { request, rerun }) => {
+			if (!rerun && error instanceof CloudCpError && error.code === "REVIEW_HEAD_ALREADY_REVIEWED") confirmRerun(request);
+			return queryClient.invalidateQueries({ queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id] });
 		},
 	});
 	const cancelReview = useMutation({
 		mutationFn: () => client.cancelSessionReviews(orgId, session.id),
-		onSuccess: (data) => {
+		onSuccess: async (data) => {
 			setReviewNotice(null);
-			queryClient.setQueryData(["cloud-session-reviews", baseUrl, orgId, session.id], data);
+			await applyReviewState(data);
 		},
 	});
 	// Puts a saved reviewer into the review state. A read started before the save
 	// would bring back the old pick, so it is cancelled first. A newly saved agent's
 	// inherited model and effort are unknown until the review state is read again,
 	// so they are dropped, which hides the Model and Effort rows meanwhile.
-	const applySavedReviewer = async (saved: CloudCpSession, agentChanged: boolean) => {
+	const applySavedReviewer = async (agentChanged: boolean, saved?: CloudCpSession) => {
 		const reviewsKey = ["cloud-session-reviews", baseUrl, orgId, session.id];
 		await queryClient.cancelQueries({ queryKey: reviewsKey });
-		queryClient.setQueryData(reviewsKey, (current: CloudCpSessionReviewState | undefined) =>
+		const applied = queryClient.setQueryData<CloudReviewState>(reviewsKey, (current) =>
 			current
 				? {
 						...current,
-						reviewerHarness: saved.reviewerHarness || defaultReviewer,
-						reviewerModel: saved.reviewerModel ?? "",
-						reviewerEffort: saved.reviewerEffort ?? "",
-						...(agentChanged ? { inheritedReviewerModel: undefined, inheritedReviewerEffort: undefined } : {}),
+						...(saved ? {
+							reviewerHarness: saved.reviewerHarness || (agentChanged ? defaultReviewer : current.reviewerHarness),
+							reviewerModel: saved.reviewerModel ?? "",
+							reviewerEffort: saved.reviewerEffort ?? "",
+							...(agentChanged ? { inheritedReviewerModel: undefined, inheritedReviewerEffort: undefined } : {}),
+						} : {}),
+						...(agentChanged ? { reviewerUnread: true } : {}),
 					}
 				: current,
 		);
-		void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-		if (agentChanged) void queryClient.invalidateQueries({ queryKey: reviewsKey });
+		if (saved) void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+		if (agentChanged || applied?.reviewerUnread) void queryClient.invalidateQueries({ queryKey: reviewsKey });
 	};
 	const updateReviewer = useMutation({
 		// An empty model or effort clears the session's own pick, so the reviewer inherits again.
@@ -3523,16 +3573,38 @@ function CloudReviewsSection({
 				...(harness !== undefined ? { reviewerHarness: harness } : {}),
 				...(config ? { reviewerModel: config.model ?? "", reviewerEffort: config.effort ?? "" } : {}),
 			}),
-		onSuccess: (data, { harness }) => applySavedReviewer(data.session, harness !== undefined),
+		onSuccess: (data, { harness }) => applySavedReviewer(harness !== undefined, data.session),
+		onError: (_error, { harness }) => {
+			if (harness === undefined) return;
+			setSelectedReviewerHarness(effectiveReviewerHarness);
+			return applySavedReviewer(true);
+		},
 	});
 	const savingConfig = updateReviewer.isPending ? updateReviewer.variables.config : undefined;
 	const installReviewerHarness = useMutation({
-		mutationFn: (harness: string) => client.installSessionReviewerHarness(orgId, session.id, harness),
-		onSuccess: async (_status, harness) => {
-			await queryClient.invalidateQueries({
-				queryKey: ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id],
-			});
-			updateReviewer.mutate({ harness: harness === defaultReviewer ? "" : harness });
+		mutationFn: async (harness: string) => {
+			const reviewer = (state?: CloudReviewState) => [state?.reviewerHarness, state?.reviewerModel, state?.reviewerEffort].map((value) => value ?? "").join("\n");
+			const shown = reviewer(reviewsQuery.data);
+			const status = await client.installSessionReviewerHarness(orgId, session.id, harness);
+			// Another window may have saved a reviewer this one has not read yet.
+			await queryClient.cancelQueries({ queryKey: reviewsQueryOptions.queryKey });
+			const saved = await queryClient
+				.fetchQuery({
+					...reviewsQueryOptions,
+					queryFn: (): Promise<CloudReviewState> => client.getSessionReviewState(orgId, session.id, { signal: AbortSignal.timeout(SAVED_REVIEWER_READ_LIMIT_MS) }),
+					staleTime: 0,
+				})
+				.catch(() => undefined);
+			return { status, unchanged: saved !== undefined && reviewer(saved) === shown };
+		},
+		onSuccess: ({ status, unchanged }, harness) => {
+			queryClient.setQueryData<Awaited<ReturnType<typeof client.inspectSessionReviewerHarnesses>>>(harnessesKey, (current) =>
+				current ? { ...current, harnesses: current.harnesses.map((entry) => (entry.harness === harness ? status : entry)) } : current,
+			);
+			void queryClient.invalidateQueries({ queryKey: harnessesKey });
+			// The pick is dropped if the VM goes off meanwhile.
+			if (unchanged && harness === selectedReviewerHarness) updateReviewer.mutate({ harness: harness === defaultReviewer ? "" : harness });
+			else setSelectedReviewerHarness(effectiveReviewerHarness);
 		},
 	});
 	const updateAutoReview = useMutation({
@@ -3551,15 +3623,20 @@ function CloudReviewsSection({
 			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 		},
 	});
-	const selectedHarnessStatus = harnessesQuery.data?.harnesses.find(
-		(entry) => entry.harness === selectedReviewerHarness,
-	);
+	// A VM that is off cannot be inspected: the review waits for it instead.
+	const vmOff = session.runtimeConnected === false || isCloudWorkerNotReady(harnessesQuery.failureReason);
+	const dropUnsavedPick = useEffectEvent(() => setSelectedReviewerHarness(effectiveReviewerHarness));
+	useEffect(() => {
+		if (vmOff) dropUnsavedPick();
+	}, [vmOff]);
+	const harnessStatuses = vmOff ? [] : harnessesQuery.data?.harnesses ?? [];
+	const selectedHarnessStatus = harnessStatuses.find((entry) => entry.harness === selectedReviewerHarness);
 	// The currently running worker proves its own harness binary exists. Keep
 	// review available while the optional inspection request is still loading
 	// (and for older control planes that do not expose it yet).
 	const selectedHarnessReady =
 		selectedHarnessStatus?.status === "ready" ||
-		(selectedHarnessStatus === undefined && selectedReviewerHarness === session.provider);
+		(selectedHarnessStatus === undefined && (vmOff || selectedReviewerHarness === session.provider));
 	const credentialHarnesses = reviewsQuery.data?.availableReviewerHarnesses ?? [];
 	const selectedCredentialReady =
 		credentialHarnesses.includes(selectedReviewerHarness) ||
@@ -3589,19 +3666,33 @@ function CloudReviewsSection({
 		prs: [...listedPRs, ...session.prs.filter((pr) => !listedPRs.some((listed) => listed.url === pr.url))],
 	};
 	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
-	const reviewRequest = useReviewRequest(cloudSession, session.id);
-	const reviewScope = reviewRequest.scope(openReviewStatesFor(cloudSession, reviewState.reviews));
+	const openReviewStates = openReviewStatesFor(cloudSession, reviewState.reviews);
+	const reviewRequest = useReviewRequest(cloudSession, session.id, scopedReviews ? unstartedCloudReview(openReviewStates, reviewsQuery.data?.runs ?? [], autoReviewEnabled) : undefined);
+	const reviewScope = reviewRequest.scope(openReviewStates, autoReviewEnabled);
+	const confirmRerun = (request: ReviewRequestTarget) => setRerunConfirmation({ request, heads: reviewHeads(openReviewStates, request) });
+	const startState = cloudReviewStartState(reviewsQuery.data);
+	const reviewWaits = Boolean(startState);
+	const reviewWaited = useRef(false);
+	const inspectAgain = useEffectEvent(() => {
+		void queryClient.cancelQueries({ queryKey: harnessesKey }).then(() => queryClient.invalidateQueries({ queryKey: harnessesKey }));
+	});
+	useEffect(() => {
+		if (reviewWaited.current && !reviewWaits) inspectAgain();
+		reviewWaited.current = reviewWaits;
+	}, [reviewWaits]);
 	const guest = session.cloud?.shared === true;
 	return (
 		<>
 			<ReviewPanel
 				cloud
+				cloudRuns={reviewsQuery.data?.runs}
+				cloudStartState={startState}
 				readOnly={guest}
 				autoReviewEnabled={autoReviewEnabled}
 				error={
 					pullRequestsQuery.error ??
 					reviewsQuery.error ??
-					harnessesQuery.error ??
+					(vmOff || startState ? null : harnessesQuery.error) ??
 					triggerReview.error ??
 					cancelReview.error ??
 					updateReviewer.error ??
@@ -3634,8 +3725,8 @@ function CloudReviewsSection({
 				// A control plane that reports what the reviewer inherits also saves its
 				// model and effort; an older one picks only the agent.
 				cloudReviewerAgentOnly={reviewsQuery.data?.inheritedReviewerModel === undefined}
-				cloudHarnessStatuses={harnessesQuery.data?.harnesses ?? []}
-				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady}
+				cloudHarnessStatuses={harnessStatuses}
+				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady && !reviewerPending && !reviewsQuery.data?.reviewerUnread}
 				isInstallingCloudHarness={installReviewerHarness.isPending}
 				onCloudInstallHarness={() => installReviewerHarness.mutate(selectedReviewerHarness)}
 				onCloudReviewerChange={(harness, config) => {
@@ -3647,12 +3738,12 @@ function CloudReviewsSection({
 						return;
 					}
 					setSelectedReviewerHarness(agent);
-					const status = harnessesQuery.data?.harnesses.find((entry) => entry.harness === agent);
-					if (named || status?.status === "ready") updateReviewer.mutate({ harness, ...(named ? { config } : {}) });
+					const status = harnessStatuses.find((entry) => entry.harness === agent);
+					if (named || status === undefined || status.status === "ready") updateReviewer.mutate({ harness, ...(named ? { config } : {}) });
 				}}
 				onTrigger={() => {
-					if (scopedReviews && reviewScope.reviewed) setRerunHeads(reviewScope.heads);
-					else triggerReview.mutate({ request: scopedReviews ? reviewRequest.target : {} });
+					if (scopedReviews && reviewScope.reviewed) confirmRerun(reviewScope.target);
+					else triggerReview.mutate({ request: scopedReviews ? reviewScope.target : {} });
 				}}
 				request={scopedReviews ? reviewRequest : undefined}
 				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
@@ -3664,14 +3755,15 @@ function CloudReviewsSection({
 				session={cloudSession}
 			/>
 			<ConfirmDialog
-				open={rerunHeads !== undefined && rerunHeads === reviewScope.heads}
+				open={rerunConfirmation !== undefined && rerunConfirmation.heads === reviewHeads(openReviewStates, rerunConfirmation.request)}
 				title={t("inspector.rerunReviewTitle")}
 				description={t("inspector.rerunReviewWarning")}
 				confirmLabel={t("inspector.rerunReviewConfirm")}
-				onOpenChange={(open) => { if (!open) setRerunHeads(undefined); }}
+				onOpenChange={(open) => { if (!open) setRerunConfirmation(undefined); }}
 				onConfirm={() => {
-					setRerunHeads(undefined);
-					triggerReview.mutate({ request: reviewRequest.target, rerun: true });
+					if (!rerunConfirmation) return;
+					setRerunConfirmation(undefined);
+					triggerReview.mutate({ request: rerunConfirmation.request, rerun: true });
 				}}
 			/>
 			<MergedReviewsSection
@@ -3759,6 +3851,67 @@ function cloudReviewRun(run: CloudCpAOReviewRun, harness: string): ReviewRunFact
 		instructions: run.instructions,
 	};
 }
+
+function newestReviewRuns(states: PRReviewState[]): ReviewRunFacts[] {
+	return states
+		.flatMap((review) => [review.latestRun, review.previousRun])
+		.filter((run): run is ReviewRunFacts => Boolean(run))
+		.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Each reviewable pull request's latest pass that failed, newest first. An automatic one counts only while auto-review is on. */
+function failedReviewRuns(states: PRReviewState[], autoReviewEnabled: boolean): ReviewRunFacts[] {
+	return states
+		.filter((review) => review.status !== "ineligible")
+		.flatMap((review) => newestReviewRuns([review]).slice(0, 1))
+		.filter((run) => run.status === "failed" && (run.triggerSource !== "auto" || autoReviewEnabled))
+		.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/**
+ * What the newest failed review asked for, when it was asked for by hand and never started. A reopened panel
+ * knows only the runs, so it asks for all pull requests only if every one was asked for the same way.
+ */
+function unstartedCloudReview(states: PRReviewState[], runs: CloudCpAOReviewRun[], autoReviewEnabled: boolean): ReviewRequestTarget | undefined {
+	const unstarted = (id?: string) => runs.find((run) => run.id === id && run.failureCode && run.triggerSource === "manual");
+	const run = unstarted(failedReviewRuns(states, autoReviewEnabled)[0]?.id);
+	if (!run) return undefined;
+	const all = states.every((review) => {
+		if (review.status === "ineligible") return true;
+		const other = unstarted(review.latestRun?.id);
+		return other && (other.instructions ?? "") === (run.instructions ?? "");
+	});
+	return { ...(all ? {} : { prUrl: run.pullRequestUrl }), focus: run.instructions };
+}
+
+/** A review state changed here by a reviewer save. The server may run another agent, so Review now waits for its next answer. */
+type CloudReviewState = CloudCpSessionReviewState & { reviewerUnread?: boolean };
+
+/** What the running reviews wait for, unless one of them is already reviewing. */
+function cloudReviewStartState(data: CloudCpSessionReviewState | undefined): string | undefined {
+	const running = data?.reviews.filter((review) => review.status === "running") ?? [];
+	return running.every((review) => review.latestRun?.startState) ? running[0]?.latestRun?.startState : undefined;
+}
+
+const CLOUD_REVIEW_WAIT_KEYS = {
+	waking: "inspector.review.wait.waking",
+	starting: "inspector.review.wait.starting",
+	waiting_capacity: "inspector.review.wait.vm",
+	waiting_provider: "inspector.review.wait.vm",
+	queued: "inspector.review.starting",
+} as const;
+
+const CLOUD_REVIEW_FAILURE_KEYS = {
+	vm_paused: "inspector.review.failure.vmPaused",
+	vm_stopped: "inspector.review.failure.vmStopped",
+	start_timeout: "inspector.review.failure.startTimeout",
+	capacity_unavailable: "inspector.review.failure.capacity",
+	provider_unavailable: "inspector.review.failure.provider",
+	resume_failed: "inspector.review.failure.resumeFailed",
+	review_start_failed: "inspector.review.failure.reviewStart",
+	session_busy: "inspector.review.failure.sessionBusy",
+	vm_lost: "inspector.review.failure.vmLost",
+} as const;
 
 /** AO Cloud keeps its original run vocabulary; read it as the daemon's states. */
 function cloudReviewRunStatus(status: CloudCpAOReviewRun["status"]): ReviewRunFacts["status"] {
@@ -3982,6 +4135,8 @@ const AUTO_REVIEW_DECISION_KEYS = {
 
 function ReviewPanel({
 	cloud = false,
+	cloudRuns,
+	cloudStartState,
 	readOnly = false,
 	notice,
 	cloudReviewerHarnesses = [],
@@ -4073,6 +4228,10 @@ function ReviewPanel({
 	/** Cloud-only: the session's own reviewer model and effort; empty inherits. */
 	cloudReviewerModel?: string;
 	cloudReviewerEffort?: string;
+	/** Cloud-only: the recorded runs, which say why one never started. */
+	cloudRuns?: CloudCpAOReviewRun[];
+	/** Cloud-only: what the review waits for before it starts. */
+	cloudStartState?: string;
 	/** Cloud-only: what an empty reviewer model and effort run with. */
 	cloudReviewerInherited?: ReviewerModelConfig;
 	isInstallingCloudHarness?: boolean;
@@ -4102,23 +4261,23 @@ function ReviewPanel({
 	// With no run for the phase, the label shows alone rather than another run's commit and timer.
 	const runningRun = reviewPhaseRun(openReviewStates, phase, reviewerActivityHarness);
 	// A push since the last pass leaves that pass as previousRun, and it still says when the PR was last reviewed.
-	const newestRun = openReviewStates
-		.flatMap((review) => [review.latestRun, review.previousRun])
-		.filter((run): run is NonNullable<typeof run> => Boolean(run))
-		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-	const latest = runningRun ?? newestRun;
+	const latest = runningRun ?? newestReviewRuns(openReviewStates)[0];
 	// A failed pass after a completed one still leaves the PR reviewed at that earlier pass.
-	const lastCompletedRun = openReviewStates
-		.flatMap((review) => [review.latestRun, review.previousRun])
-		.filter((run): run is NonNullable<typeof run> => run?.status === "completed")
-		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+	const lastCompletedRun = newestReviewRuns(openReviewStates).find((run) => run.status === "completed");
 	const resolvedDefaultHarness = resolveDefaultReviewerHarness(config, session.provider);
 	const selectedHarness = cloud ? cloudReviewerHarness || cloudReviewerDefault : reviewerOverride || resolvedDefaultHarness;
 	const activeReviewerHarness = latest?.harness || selectedHarness;
 	// The daemon records why a run failed as a code for diagnostics; people see
 	// one generic line with Retry review, for manual triggers too. An automatic
 	// pass's failure only shows while auto-review is on.
-	const reviewFailure = newestRun?.status === "failed" && (newestRun.triggerSource !== "auto" || autoReviewEnabled) ? newestRun : null;
+	const failedRuns = failedReviewRuns(openReviewStates, autoReviewEnabled);
+	const reviewFailure = failedRuns[0];
+	const retriesFailure = failedRuns.some((run) => !request?.prUrl || run.prUrl === request.prUrl);
+	const failedPR = openReviewStates.length > 1 ? openReviewStates.find((review) => review.prUrl === reviewFailure?.prUrl) : undefined;
+	const failedPRLabel = failedPR
+		? reviewPRNames(sortedPRs(session).filter((pr) => pr.state === "open" || pr.state === "draft"))({ url: failedPR.prUrl, number: failedPR.prNumber })
+		: undefined;
+	const cloudFailure = reviewFailure ? cloudRuns?.find((run) => run.id === reviewFailure.id) : undefined;
 	const reviewRunning = reviewIsRunning(openReviewStates);
 	// Auto-review does not lock the reviewer or Review now: a manual pass reuses one
 	// already running, and a reviewed head asks before reviewing it again.
@@ -4262,7 +4421,7 @@ function ReviewPanel({
 									type="button"
 									variant="primary"
 								>
-									{reviewFailure
+									{retriesFailure
 											? t("inspector.review.retryReview")
 											: t("inspector.review.reviewNow")}
 								</Button>
@@ -4304,6 +4463,9 @@ function ReviewPanel({
 					<ReviewStatusLine
 						activeHarness={activeReviewerHarness}
 						failed={Boolean(reviewFailure)}
+						failedPR={failedPRLabel}
+						failureCode={cloudFailure?.failureCode}
+						failureMessage={cloudFailure?.failureMessage}
 						hasOpenPR={hasOpenPR}
 						isCancelling={isCancelling}
 						lastCompleted={lastCompletedRun}
@@ -4312,6 +4474,7 @@ function ReviewPanel({
 						phaseRun={runningRun}
 						running={runningStates}
 						selectedHarness={selectedHarness}
+						startState={cloudStartState}
 					/>
 				</div>
 			</div>
@@ -4319,17 +4482,19 @@ function ReviewPanel({
 	);
 }
 
+/** Names a pull request in the Reviews panel: its number, after its repository when several are open across repositories. */
+function reviewPRNames(openPRs: WorkspaceSession["prs"]) {
+	const repositories = prsSpanRepositories(openPRs) ? prRepositoryLabels(openPRs) : undefined;
+	return (pr: { url: string; number: number }) => `${repositories?.get(prRepositoryFromUrl(pr.url) ?? "") ?? ""}#${pr.number}`;
+}
+
 function ReviewRequestFields({ disabled, request, reviewStates }: { disabled: boolean; request: ReviewRequest; reviewStates: PRReviewState[] }) {
 	const { t } = useTranslation();
 	const hintId = useId();
 	const { openPRs } = request;
-	const repositories = prRepositoryLabels(openPRs);
-	const spans = prsSpanRepositories(openPRs);
-	const label = (pr: WorkspaceSession["prs"][number]) => {
-		const repository = spans ? repositories.get(prRepositoryFromUrl(pr.url) ?? "") : undefined;
-		const title = reviewStates.find((review) => review.prUrl === pr.url)?.title;
-		return [`${repository ?? ""}#${pr.number}`, title].filter(Boolean).join(" ");
-	};
+	const name = reviewPRNames(openPRs);
+	const label = (pr: WorkspaceSession["prs"][number]) =>
+		[name(pr), reviewStates.find((review) => review.prUrl === pr.url)?.title].filter(Boolean).join(" ");
 	return (
 		<>
 			{openPRs.length > 1 || request.closed ? (
@@ -4388,6 +4553,9 @@ function useNowWhile(active: boolean): number {
 function ReviewStatusLine({
 	activeHarness,
 	failed,
+	failedPR,
+	failureCode,
+	failureMessage,
 	hasOpenPR,
 	isCancelling,
 	lastCompleted,
@@ -4396,9 +4564,15 @@ function ReviewStatusLine({
 	phaseRun: runningRun,
 	running,
 	selectedHarness,
+	startState,
 }: {
 	activeHarness: string;
 	failed: boolean;
+	/** The pull request the failure belongs to, when several are open. */
+	failedPR?: string;
+	/** Why a Cloud review never started. */
+	failureCode?: string;
+	failureMessage?: string;
 	hasOpenPR: boolean;
 	isCancelling: boolean;
 	/** The newest completed pass, which says when the PR was last reviewed. */
@@ -4409,6 +4583,8 @@ function ReviewStatusLine({
 	phaseRun?: PRReviewState["latestRun"];
 	running: PRReviewState[];
 	selectedHarness: string;
+	/** What a Cloud review waits for before it starts. */
+	startState?: string;
 }) {
 	const { t } = useTranslation();
 	const startedAt = runningRun ? runningRun.startedAt || runningRun.launchingAt || runningRun.createdAt : undefined;
@@ -4416,7 +4592,14 @@ function ReviewStatusLine({
 	const lineClass = "m-0 flex min-h-5 min-w-0 items-center gap-1.5 text-xs leading-normal";
 	if (!hasOpenPR) return <p className={cn(lineClass, "text-muted-foreground")}>{t("inspector.review.noPRStatus")}</p>;
 	if (phase) {
-		const label = isCancelling || phase === "stopping"
+		const waitKey = startState && !isCancelling
+			? Object.hasOwn(CLOUD_REVIEW_WAIT_KEYS, startState)
+				? CLOUD_REVIEW_WAIT_KEYS[startState as keyof typeof CLOUD_REVIEW_WAIT_KEYS]
+				: CLOUD_REVIEW_WAIT_KEYS.queued
+			: undefined;
+		const label = waitKey
+			? t(waitKey)
+			: isCancelling || phase === "stopping"
 			? t("inspector.review.cancelling")
 			: phase === "starting"
 				? t("inspector.review.starting")
@@ -4426,7 +4609,7 @@ function ReviewStatusLine({
 		const facts = [
 			// Name the agent when it is not the one picked above (an agent asked for another).
 			phase === "waiting_input" || activeHarness !== selectedHarness ? agentLabel(activeHarness) : "",
-			runningRun?.targetSha ? runningRun.targetSha.slice(0, 7) : "",
+			runningRun?.targetSha && !waitKey ? runningRun.targetSha.slice(0, 7) : "",
 			startedAt ? formatElapsed(now - Date.parse(startedAt)) : "",
 		].filter(Boolean);
 		const model = [runningRun?.reviewerModel ? agentModelDisplayLabel(activeHarness, runningRun.reviewerModel) : "", runningRun?.reviewerEffort ? formatEffortLabel(runningRun.reviewerEffort, t) : ""].filter(Boolean).join(" · ");
@@ -4443,7 +4626,17 @@ function ReviewStatusLine({
 		);
 	}
 	if (notice) return <p className={cn(lineClass, "text-muted-foreground")} role="status">{notice}</p>;
-	if (failed) return <p className={cn(lineClass, "text-error")} role="status">{t("inspector.review.lastFailed")}</p>;
+	if (failed) {
+		const reason = failureCode && Object.hasOwn(CLOUD_REVIEW_FAILURE_KEYS, failureCode)
+			? t(CLOUD_REVIEW_FAILURE_KEYS[failureCode as keyof typeof CLOUD_REVIEW_FAILURE_KEYS])
+			: failureMessage;
+		return (
+			<p className={cn(lineClass, "text-error", failedPR && !failedPR.startsWith("#") && "flex-wrap gap-y-0")} role="status">
+				<span className="min-w-0">{reason || t("inspector.review.lastFailed")}</span>
+				{failedPR ? <span className="max-w-full shrink-0 wrap-anywhere tabular-nums text-passive">· {failedPR}</span> : null}
+			</p>
+		);
+	}
 	const lastReviewed = lastCompleted;
 	if (!lastReviewed) return <p className={cn(lineClass, "text-muted-foreground")}>{t("inspector.review.notReviewedYet")}</p>;
 	return (
