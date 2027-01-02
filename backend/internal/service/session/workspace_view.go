@@ -333,7 +333,7 @@ func workspaceViewHistory(ctx context.Context, id domain.SessionID, view resolve
 	})
 	g.Go(func() error {
 		// diff --raw lists binary files too, which numstat alone leaves out.
-		statuses, _, counts, err := workspaceDiffStats(gctx, view.root, view.rangeBefore, view.TipSHA)
+		statuses, _, counts, err := workspaceDiffStats(gctx, view.root, "--ignore-submodules=none", view.rangeBefore, view.TipSHA)
 		if err != nil {
 			return err
 		}

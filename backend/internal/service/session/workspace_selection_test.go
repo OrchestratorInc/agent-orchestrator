@@ -276,6 +276,30 @@ func TestCommitSelectionIncludesGitlinkUpdateWhenSubmodulesIgnored(t *testing.T)
 	if len(diffs.Groups) != 1 || !strings.Contains(diffs.Groups[0].Patch, "-Subproject commit "+oldLink) || !strings.Contains(diffs.Groups[0].Patch, "+Subproject commit "+newLink) {
 		t.Fatalf("selection patch = %+v, want both gitlink pins", diffs.Groups)
 	}
+
+	history, err := svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Commits) != 1 || len(history.Commits[0].Files) != 1 || history.Commits[0].Files[0].Path != "lib" || history.Commits[0].Files[0].Status != WorkspaceFileModified || history.Commits[0].Files[0].Additions != 1 || history.Commits[0].Files[0].Deletions != 1 {
+		t.Fatalf("history commits = %+v, want bump commit with lib modified +1/-1", history.Commits)
+	}
+
+	branchHistory, err := branchViewService(repo).GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: "session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if branchHistory.RangeSummary == nil || *branchHistory.RangeSummary != (WorkspaceSummary{Files: 1, Additions: 1, Deletions: 1}) {
+		t.Fatalf("branch history range summary = %+v, want 1 file +1/-1", branchHistory.RangeSummary)
+	}
+
+	snapshot, err := svc.GetWorkspaceSnapshotFile(ctx, "ao-1", WorkspaceSelectionRevisionInput{Snapshot: true, Path: "lib", View: WorkspaceView{ExpectedTipSHA: bump, ExpectedBaseSHA: base}, CommitSHAs: []string{bump}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Status != WorkspaceFileModified || snapshot.Additions != 1 || snapshot.Deletions != 1 || !strings.Contains(snapshot.Diff, "-Subproject commit "+oldLink) || !strings.Contains(snapshot.Diff, "+Subproject commit "+newLink) {
+		t.Fatalf("snapshot file = %+v, want lib modified +1/-1 with both gitlink pins", snapshot)
+	}
 }
 
 func TestCommitSelectionMergedSideBranchIsOneRange(t *testing.T) {
