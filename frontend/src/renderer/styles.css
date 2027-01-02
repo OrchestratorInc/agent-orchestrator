@@ -8089,6 +8089,11 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 		box-shadow var(--duration-fast) var(--ease-out);
 }
 
+.browser-panel__start-search input {
+	background: var(--color-interactive-active);
+}
+
+.browser-panel__start-search input:focus,
 .browser-panel__url-input:focus,
 .browser-panel__url-input:focus-visible {
 	border-color: color-mix(in oklab, var(--ring) 60%, var(--color-border));

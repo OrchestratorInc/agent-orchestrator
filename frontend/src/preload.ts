@@ -131,6 +131,7 @@ import type {
 	BrowserProfileViewState,
 } from "./shared/browser-profiles";
 import type {
+	BrowserHistoryPages,
 	BrowserHistorySuggestion,
 	BrowserImportDiscovery,
 	BrowserImportDiscoveryRequest,
@@ -862,6 +863,8 @@ const api = {
 			ipcRenderer.invoke("browser:navigate", input) as Promise<BrowserNavState>,
 		historySuggestions: (input: { viewId: string; query: string }) =>
 			ipcRenderer.invoke("browser:history:suggest", input) as Promise<BrowserHistorySuggestion[]>,
+		historyPages: (viewId: string) =>
+			ipcRenderer.invoke("browser:history:pages", viewId) as Promise<BrowserHistoryPages>,
 		historyFavicon: (input: { viewId: string; url: string }) =>
 			ipcRenderer.invoke("browser:history:favicon", input) as Promise<string | undefined>,
 		clear: (viewId: string) => ipcRenderer.invoke("browser:clear", viewId) as Promise<BrowserNavState>,

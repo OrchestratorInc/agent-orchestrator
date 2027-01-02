@@ -176,6 +176,7 @@ function setupBridge() {
 		setAgentTurns: vi.fn(async () => undefined),
 		getRuntimeState: vi.fn(async () => ({ connected: false, connecting: false, rejected: false })),
 		historySuggestions: vi.fn(async () => []),
+		historyPages: vi.fn(async () => ({ mostVisited: [], recent: [] })),
 		historyFavicon: vi.fn(async () => undefined),
 		userBrowser: vi.fn(async () => ({ name: "Chrome", chrome: true })),
 		openInUserBrowser: vi.fn(async () => ({ name: "Chrome", chrome: true })),

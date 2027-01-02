@@ -14,6 +14,7 @@ import type {
   BrowserAnnotationSession,
 } from "../../shared/browser-annotations";
 import type { BrowserDownloadActionInput } from "../../shared/browser-downloads";
+import type { BrowserHistoryPages } from "../../shared/browser-profile-import";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import type { UserBrowser } from "../user-browser";
 import type {
@@ -252,6 +253,13 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       return options.browserHistoryStore.suggest(profileId, input.query);
     },
   );
+  handle("browser:history:pages", (event, viewId: string) => {
+    const none: BrowserHistoryPages = { mostVisited: [], recent: [] };
+    if (!isRendererOwned(event, viewId)) return none;
+    const profileId = entries.get(viewId)?.profileId;
+    if (!profileId || !options.browserHistoryStore) return none;
+    return options.browserHistoryStore.pages(profileId);
+  });
   handle(
     "browser:history:favicon",
     (event, input: BrowserHistoryFaviconInput) => {
