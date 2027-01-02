@@ -26,6 +26,18 @@ export function nearestAgentPage(frame: GuardedFrame | null | undefined, isRemot
 }
 
 /**
+ * Whether a request that carries no frame comes from another page than the
+ * app's. Only shared and service workers send these, and no frame is left to
+ * judge them by; an ordinary worker's requests carry its page's frame.
+ */
+export function isOtherPagesFramelessRequest(initiatorOrigin: string | undefined, appOrigin: string): boolean {
+	return initiatorOrigin !== undefined && initiatorOrigin !== appOrigin;
+}
+
+/** Left out of the app's windows (disableBlinkFeatures): the request guard judges by frame, and a shared worker has none. */
+export const UNGUARDED_BLINK_FEATURES = "SharedWorker";
+
+/**
  * Whether a request made from agent page `pageUrl` in the chat may go out. A
  * page may load public addresses and its own files on this computer; nothing
  * else here or on its network: not the daemon's API, not another session's

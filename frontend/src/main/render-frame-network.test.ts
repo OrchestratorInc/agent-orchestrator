@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isAgentPageUrl, isCloudRenderPageUrl } from "../shared/agent-page-url";
-import { agentPageRequestAllowed, nearestAgentPage } from "./render-frame-network";
+import { agentPageRequestAllowed, isOtherPagesFramelessRequest, nearestAgentPage } from "./render-frame-network";
 
 const render = "http://127.0.0.1:3042/api/v1/sessions/p-1/renders/r1";
 const artifact = "http://127.0.0.1:3042/api/v1/sessions/p-1/artifact-files/q3/report.html";
@@ -107,5 +107,15 @@ describe("a cloud session's render page", () => {
 		expect(await agentPageRequestAllowed(local, local)).toBe(true);
 		expect(await agentPageRequestAllowed("http://localhost:8080/api/cloud/v1/me", local)).toBe(false);
 		expect(await agentPageRequestAllowed("http://localhost:3042/api/v1/sessions", local)).toBe(false);
+	});
+});
+
+describe("isOtherPagesFramelessRequest", () => {
+	it("tells another page's worker from the app's own requests", () => {
+		for (const app of ["app://renderer", "http://localhost:5173"]) {
+			expect(isOtherPagesFramelessRequest(app, app)).toBe(false);
+			expect(isOtherPagesFramelessRequest(undefined, app)).toBe(false);
+			for (const other of ["https://docs.example", "http://localhost:3000", "null"]) expect(isOtherPagesFramelessRequest(other, app), other).toBe(true);
+		}
 	});
 });
