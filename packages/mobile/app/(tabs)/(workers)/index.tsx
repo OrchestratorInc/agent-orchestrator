@@ -175,7 +175,8 @@ export default function FleetScreen() {
 	// and project filters while the board is the page in front.
 	useFocusEffect(useCallback(() => setNewTaskHandler(spawnWorker), [spawnWorker]));
 	const listRef = useRef<FlatList<BoardRow>>(null);
-	useScrollToTopOnReselect("(workers)", listRef);
+	const animateReselect = useRef(true);
+	useScrollToTopOnReselect("(workers)", listRef, animateReselect);
 
 	// Sessions people shared with this person work here as their own Cloud
 	// workers do: under Cloud and All machines, in any project filter that
@@ -460,6 +461,7 @@ export default function FleetScreen() {
 				showMachine={!boardMachine}
 				listRef={listRef}
 				keepWarmOnBlur
+				animateReselect={animateReselect}
 				// iOS insets the list by the tab bar already. Android pads it clear
 				// of the floating New button, and of the clear tab bar it runs
 				// on under.

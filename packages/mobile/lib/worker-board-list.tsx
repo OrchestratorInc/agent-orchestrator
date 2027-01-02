@@ -103,11 +103,13 @@ function AndroidBoardCell({ children, onFocusCapture, onLayout, style }: Compone
 
 export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 8, windowSize: 7 } as const;
 const ANDROID_BOARD_LIST_WINDOW = { ...BOARD_LIST_WINDOW, CellRendererComponent: AndroidBoardCell, maxToRenderPerBatch: 4, updateCellsBatchingPeriod: 10 } as const;
+const TOP_OVERSCAN = (ANDROID_BOARD_LIST_WINDOW.windowSize - 1) / 2;
 const FLING_SPEED_DP_PER_MS = 4;
 const MIN_FLING_STEP_DP = 16;
 const ramGiB = (totalMemory ?? 0) / 1024 ** 3;
 const FLING_WINDOW = ramGiB > 12 ? 45 : ramGiB > 6 ? 25 : 13;
 const WARM_WINDOW = 15;
+const JUMP_WINDOW = ramGiB > 12 ? WARM_WINDOW : FLING_WINDOW;
 const WARM_INITIAL_ROWS = 22;
 const ANDROID_SCROLL_BATCH = { maxToRenderPerBatch: 1, updateCellsBatchingPeriod: 128 } as const;
 const ANDROID_FLING_BATCH = ramGiB > 12 ? { maxToRenderPerBatch: 2, updateCellsBatchingPeriod: 1 } : { maxToRenderPerBatch: 6 };
@@ -142,6 +144,7 @@ function WorkerBoard({
 	query = "",
 	listRef,
 	keepWarmOnBlur = false,
+	animateReselect,
 	contentBottomInset,
 	contentInsetAdjustmentBehavior,
 	overlayTopInset = 0,
@@ -170,6 +173,7 @@ function WorkerBoard({
 	query?: string;
 	listRef?: RefObject<FlatList<BoardRow> | null>;
 	keepWarmOnBlur?: boolean;
+	animateReselect?: RefObject<boolean>;
 	contentBottomInset: number;
 	/** "automatic" under a translucent header, which the board tab's large title is. */
 	contentInsetAdjustmentBehavior?: ScrollViewProps["contentInsetAdjustmentBehavior"];
@@ -317,7 +321,7 @@ function WorkerBoard({
 	// A search's matches once its Archive is open; folded, it has none to count
 	// (the archive's total is not a match count).
 	const archiveHeaderCount = !searching ? archiveCount : searchArchiveOpen ? searchedArchive.length : undefined;
-	const [flingWindow, setFlingWindow] = useState<number | null>(null);
+	const [flingWindow, setFlingWindow] = useState<number | "jump" | null>(null);
 	const [scrolling, setScrolling] = useState(false);
 	const [shownIdentity, setShownIdentity] = useState(identityKey);
 	const boardMoved = shownIdentity !== identityKey;
@@ -383,16 +387,25 @@ function WorkerBoard({
 	const restingTop = useRef(0);
 	const scrollY = useRef<number | null>(null);
 	const dragging = useRef(false);
+	useLayoutEffect(() => {
+		if (animateReselect) animateReselect.current = true;
+	}, [animateReselect, identityKey, fontScale]);
 	const trackPosition = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
 		const offset = event.nativeEvent.contentOffset.y;
 		scrollY.current = offset;
-		if (Platform.OS !== "android" || searching) return;
+		if (Platform.OS !== "android") return;
+		if (animateReselect) {
+			const height = event.nativeEvent.layoutMeasurement.height;
+			if (canExpand && !animateReselect.current && offset === 0) setFlingWindow("jump");
+			animateReselect.current = height <= 0 || offset <= height * TOP_OVERSCAN;
+		}
+		if (searching) return;
 		if (offset <= 0) {
 			if (readingOrder) setReadingOrder(null);
 		} else if (!readingOrder && recent?.length) {
 			setReadingOrder(new Set(recent.map(hostedSessionKey)));
 		}
-	}, [readingOrder, recent, searching]);
+	}, [animateReselect, canExpand, readingOrder, recent, searching]);
 	const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
 		if (canExpand) {
 			const delta = event.nativeEvent.contentOffset.y - (scrollY.current ?? 0);
@@ -400,6 +413,8 @@ function WorkerBoard({
 			const velocity = event.nativeEvent.velocity?.y ?? 0;
 			if (flingWindow !== FLING_WINDOW && Math.abs(velocity) > FLING_SPEED_DP_PER_MS && delta * Math.sign(velocity) > MIN_FLING_STEP_DP) {
 				setFlingWindow(FLING_WINDOW);
+			} else if (flingWindow === "jump" && event.nativeEvent.contentOffset.y > 0) {
+				setFlingWindow(JUMP_WINDOW);
 			}
 		}
 		trackPosition(event);
@@ -642,13 +657,16 @@ function WorkerBoard({
 		// insets the list by: the top is where "Show latest" scrolls back to.
 		restingTop.current = insets.top;
 	}, []);
+	const androidBatch = flingWindow === "jump"
+		? { maxToRenderPerBatch: BOARD_LIST_WINDOW.maxToRenderPerBatch }
+		: paceScroll && scrolling ? ANDROID_SCROLL_BATCH : ANDROID_FLING_BATCH;
 	const androidWindow = flingWindow === null && !keepWarm
 		? ANDROID_BOARD_LIST_WINDOW
 		: {
 			...ANDROID_BOARD_LIST_WINDOW,
 			initialNumToRender: keepWarm ? WARM_INITIAL_ROWS : BOARD_LIST_WINDOW.initialNumToRender,
-			...(paceScroll && scrolling ? ANDROID_SCROLL_BATCH : ANDROID_FLING_BATCH),
-			windowSize: flingWindow ?? BOARD_LIST_WINDOW.windowSize,
+			...androidBatch,
+			windowSize: flingWindow === "jump" ? JUMP_WINDOW : flingWindow ?? BOARD_LIST_WINDOW.windowSize,
 		};
 	const insetsForBars = Platform.OS === "ios" && contentInsetAdjustmentBehavior === "automatic";
 	const { indicator, props: scrollbarProps, show: showScrollbar, hide: hideScrollbar } = useWorkerScrollbar(list, listData.length, fontScale, overlayTopInset, contentBottomInset);
