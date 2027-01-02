@@ -56,6 +56,8 @@ describe("session people", () => {
 	it("names people as the desktop's list does", () => {
 		expect(personInitials("Ann Lee")).toBe("AL");
 		expect(personInitials("bo.smith")).toBe("BS");
+		expect(personInitials("𠮷野 Rivera")).toBe("𠮷R");
+		expect(personInitials("ana.𠮷野 Rivera")).toBe("A𠮷");
 		expect(personInitials("  ")).toBe("?");
 		expect(personStateLabel("waiting")).toBe("in line");
 		expect(personName({ userId: ME, name: "Me" }, ME)).toBe("Me (you)");

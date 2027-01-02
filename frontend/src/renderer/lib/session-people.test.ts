@@ -44,6 +44,8 @@ describe("session people", () => {
 	it("takes up to two initials", () => {
 		expect(personInitials("Vaanya Gupta")).toBe("VG");
 		expect(personInitials("vaibhaav")).toBe("V");
+		expect(personInitials("𠮷野 Rivera")).toBe("𠮷R");
+		expect(personInitials("ana.𠮷野 Rivera")).toBe("A𠮷");
 		expect(personInitials("  ")).toBe("?");
 	});
 });
