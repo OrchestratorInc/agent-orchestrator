@@ -21,6 +21,32 @@ ao doctor --json
 
 `ao doctor` checks the config, the data directory and database, and the daemon; Git and which `ao` is on your `PATH`; each installed agent harness (`--verbose` lists the ones that are not installed too); and your GitHub and GitLab tokens. Fix `FAIL` lines; a `WARN` for an agent you don't use needs no action. It exits non-zero when a check fails. It is not required for a normal desktop-only install. The `ao` command ships inside the app; see [where the `ao` command is](/installation#where-ao-is).
 
+## Failed to create workspace parent initial commit
+
+**New orchestrator** commits to its own Git repository (the workspace parent), even with **Add later**. This can fail after a successful clone. An empty child repo is a different issue. Don’t commit or push to the clone to fix this.
+
+The **v0.16.3** dialog shows only the message above. `WORKSPACE_PARENT_COMMIT_FAILED` can also mean a hook or signing failed. Keep those protections enabled. If you have the failed `POST /api/v1/projects` response, read `details.error` privately for Git’s reason. If you only have the message or code, [get help](#still-stuck) with your app version and a redacted error.
+
+On **v0.16.3** and other builds without a fallback, **check Git identity** only if Git reports `Author identity unknown`, `Committer identity unknown` or `unable to auto-detect email address`. Use Bash outside any repository, on the same machine and OS account as Orchestrator. These commands print only exit codes.
+
+```text title="Bash"
+git var GIT_AUTHOR_IDENT \
+  >/dev/null 2>&1
+echo "Author status: $?"
+git var GIT_COMMITTER_IDENT \
+  >/dev/null 2>&1
+echo "Committer status: $?"
+```
+
+Zero means Git found that identity in this shell. A nonzero code means the check failed. The daemon’s environment may differ. If Git confirms a missing identity, choose a team-approved setup. Settings in the clone alone won’t apply.
+
+- **Account settings**. Preserve existing defaults. If no identity is set and policy allows one across repositories, set `user.name` and `user.email` in that OS account’s Git config.
+- **App environment**. Use **Quit Orchestrator Completely**, then launch the desktop executable from a shell that exports `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`. These can override repository settings for other commits. A daemon that’s already running won’t inherit them.
+
+For a confirmed missing identity, you can also [update Orchestrator](/migration#updates) **if a release with [the fallback](https://github.com/OrchestratorInc/agent-orchestrator/pull/13980) is available**. If Git can’t resolve the author or committer, that build supplies `Agent Orchestrator <ao@example.com>` for this commit only. This can replace a lone `user.name` or `user.email`. Explicit author or committer settings and environment variables still take precedence.
+
+After resolving the cause, retry **New orchestrator**. Use **Add a local folder** to reuse any clone already on disk.
+
 ## Desktop and daemon
 
 <Accordions>
