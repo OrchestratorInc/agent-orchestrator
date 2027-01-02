@@ -120,6 +120,7 @@ import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import type { MessageSource } from "./messageFinder";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./messageActions";
+import { useQuickReplyPick } from "./QuickReplyStrip";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { isCloudHost } from "../cloud/mapping";
 import { useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
@@ -830,6 +831,12 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [accountRestarting, config, conversation.react, session.id, wakesOnSend]);
+	// A failed pick goes again as the same message, under its own id.
+	const pickReply = useQuickReplyPick(async (text) => {
+		const failed = conversation.pendingSends.find((item) => item.state === "failed");
+		if (failed && failed.draftText === text) return conversation.retrySend(failed.id);
+		await conversation.acknowledgeSend(await sendThroughPick(text));
+	});
 	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => addResponseToChat(text, source), [addResponseToChat]);
 	const messageActions = useMessageActions({ on: Boolean(orchestratorFace), items: conversation.snapshot?.items, storageKey: composerKey, newId: clientMessageId, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
 	useSwipeToReply(canAnswer);
@@ -1158,6 +1165,12 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		// message is refused as an unresolved one.
 		await acknowledgeResume(id);
 	}, [acknowledgeResume, pendingSends, pendingSwitch, resumeBranchId, resumeConversationId, retrySend, retryTurn, sendThroughPick]);
+	// Off whenever the composer could not send either.
+	const repliesOff = Boolean(conversation.saved || terminated || failedStart || settingUp || conversation.pendingSends.some((item) => item.state !== "failed") || conversation.resolvingSendId || conversation.completedRetry
+		|| machineState?.kind === "unreachable" || machineState?.kind === "offline"
+		|| (!accountMoveQueues && (switchingToTerminal || accountSwitching || mobileInterfaceTransitionIsBusy(interfaceSwitch.transition))));
+	const unresolvedText = conversation.pendingSends.find((item) => item.state === "failed")?.draftText;
+	const quickReplies = useMemo(() => ({ disabled: repliesOff, unresolved: unresolvedText, onPick: pickReply }), [pickReply, repliesOff, unresolvedText]);
 	const turnsAgain = useTurnsAgain(conversation.snapshot, !conversation.saved && !terminated && !interfaceTransitionActive && conversation.snapshot?.controller.state !== "stopped", !conversationActionUnsupported("retry", conversation.actionCodes.retry));
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
@@ -1531,6 +1544,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					composerDeficit={composerDeficit}
 					jumpHidden={composerOpen}
 					sendAnchor={sendAnchor}
+					quickReplies={quickReplies}
 					emptyHeading={emptyHeading}
 				/> : null}
 				</MessageActionsContext.Provider>

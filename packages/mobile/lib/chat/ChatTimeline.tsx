@@ -50,6 +50,9 @@ import { OrchestratorTurnContext, useOrchestratorChat } from "./orchestratorChat
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
+import { offeredReplies, sentSince } from "./quickReplies";
+import { useKeepUnchanged } from "../keepUnchanged";
+import { type QuickReplyActions, QuickRepliesContext, QuickReplyStrip } from "./QuickReplyStrip";
 import { botReplyOf } from "./botMentions";
 import { BotReplyRow } from "./BotReplyRow";
 import { type Join, type Joins, joinsBetween, joinsWithin } from "./bubbleRuns";
@@ -296,6 +299,7 @@ function Timeline({
 	jumpHidden,
 	sendAnchor,
 	liveReplies,
+	quickReplies,
 	emptyHeading,
 }: {
 	snapshot: ConversationSnapshot;
@@ -386,6 +390,8 @@ function Timeline({
 	sendAnchor?: SendAnchor;
 	/** Streaming replies' newer text than `snapshot` has (see useConversation's `liveReplies`). */
 	liveReplies?: LiveReplies;
+	/** Takes a tap on a reply the orchestrator offered. Absent where there is no chat to answer. */
+	quickReplies?: QuickReplyActions;
 	/** What an empty conversation asks for, when not the default "Start with a task" (an orchestrator's). */
 	emptyHeading?: string;
 }) {
@@ -693,6 +699,10 @@ function Timeline({
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
 	}, [anchor, orchestrator.on, orchestrator.botReplies, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
+	// The replies its latest message offers, gone from the moment anything is sent.
+	const offer = useKeepUnchanged(useMemo(() => orchestrator.v2 ? offeredReplies(snapshot, items) : undefined, [items, orchestrator.v2, snapshot]));
+	const offerShown = offer && !sentSince(anchor, offer.sequence) ? offer : undefined;
+	const shownReplies = useMemo(() => offerShown && quickReplies ? { ...quickReplies, offer: offerShown } : undefined, [offerShown, quickReplies]);
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
@@ -1401,6 +1411,7 @@ function Timeline({
 						<QueuedAnswers.Provider value={queuedAnswers}>
 						<RevealFocusedField.Provider value={revealField}>
 						<MessageMenuProvider on={beforeOrchestrator !== undefined} hold={holdForMenu}>
+						<QuickRepliesContext.Provider value={shownReplies}>
 						<ReaderOpens.Provider value={readerOpens}>
 						<FlatList<ConversationGroup>
 							ref={listRef}
@@ -1536,6 +1547,7 @@ function Timeline({
 							/>}
 						/>
 						</ReaderOpens.Provider>
+						</QuickRepliesContext.Provider>
 						</MessageMenuProvider>
 						</RevealFocusedField.Provider>
 						</QueuedAnswers.Provider>
@@ -1696,7 +1708,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 		const roomStyle = roomStyleFor(true);
 		const last = items[items.length - 1];
 		const told = bubbles && !joinBelow ? orchestratorMessageOf(last) : undefined;
-		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
+		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{group.turn && group.endsTurn !== false ? <QuickReplyStrip turnId={group.turn.id} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
 	}
 	const partition = partitionTurnItems(items, group.turn, group.replyStart);
 	if (bubbles) {
@@ -1718,6 +1730,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
 				{ended && group.turn && !joinBelow ? reply ? <TurnActions turn={group.turn} reply={reply} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
+				{group.turn && group.endsTurn !== false ? <QuickReplyStrip turnId={group.turn.id} /> : null}
 				{waiting}
 				{roomEnd(roomStyle)}
 			</View>
@@ -1749,7 +1762,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 		{showsLive || emptyEarlier ? null : <TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />}
 		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work, false)}</FoldBody> : null) : renderRows(work)}
 		{showsLive ? <LiveStatusRow turn={group.turn} step={live.step} stepStartedAt={live.stepStartedAt} blocked={blocked} writing={writing} /> : null}
-		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}{roomEnd(roomStyle)}
+		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}{endsTurn ? <QuickReplyStrip turnId={group.turn.id} /> : null}{roomEnd(roomStyle)}
 	</View>;
 });
 

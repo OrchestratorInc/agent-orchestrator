@@ -2,7 +2,7 @@ import type { DashboardSession, OrchestratorLink, SessionMode } from "../api";
 import { cloudAgentLabel, cloudTaskTitle, defaultCloudAgent } from "./agents";
 import { attachmentSizeLabel, base64Bytes, cloudAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource, type CloudUploadDeps } from "./attachments";
 import { collectPages, type CloudClient } from "./client";
-import { CloudAuthError, CloudError, cloudErrorMessage, PLAN_REFUSAL_CODES } from "./errors";
+import { CloudAuthError, CloudError, cloudErrorMessage, idempotencyConflict, PLAN_REFUSAL_CODES } from "./errors";
 import { cloudOrchestratorLink, cloudSessionRow, cloudStandaloneAgentRow } from "./mapping";
 import { rememberStartApproval } from "./turnSettings";
 import type { CloudApprovalMode, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession, CreateCloudSessionInput, CreateCloudStandaloneAgentInput } from "./types";
@@ -430,11 +430,6 @@ async function oneAtATime<T>(requestId: string | undefined, work: () => Promise<
 	} finally {
 		if (startsInFlight.get(requestId) === done) startsInFlight.delete(requestId);
 	}
-}
-
-/** The control plane's answer to a key reused with a different command. */
-function idempotencyConflict(cause: unknown): boolean {
-	return cause instanceof CloudError && cause.code?.toUpperCase() === "IDEMPOTENCY_CONFLICT";
 }
 
 /**

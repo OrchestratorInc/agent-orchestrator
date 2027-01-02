@@ -476,7 +476,7 @@ export type TurnItemPartition = {
 	final: ConversationItem[];
 };
 
-function isSteerItem(item: ConversationItem): boolean {
+export function isSteerItem(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "steer";
 }
 

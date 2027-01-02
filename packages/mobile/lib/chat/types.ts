@@ -1,4 +1,4 @@
-import type { TurnState, ActivityStatus, PlanStep, DiffFile, TurnDiff, DeliveryState, MessageFile, InputResponse, ConversationUsage } from "../../../shared/cloud/conversation-types";
+import type { TurnState, ActivityStatus, PlanStep, DiffFile, TurnDiff, DeliveryState, MessageFile, InputResponse, ConversationUsage, TurnQuickReplies } from "../../../shared/cloud/conversation-types";
 import type { BotReply } from "./botMentions";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
@@ -70,6 +70,8 @@ export type ConversationTurn = {
 	 * path. Unlike the diff it also lists files written through a shell command.
 	 */
 	artifacts?: TurnArtifactChange[];
+	/** The replies an orchestrator offered with this turn's message. Absent on older hosts. */
+	quickReplies?: TurnQuickReplies;
 	plan?: ConversationPlan;
 	/** Set when the provider refused the turn for a usage limit. */
 	usageLimit?: ConversationUsageLimit;

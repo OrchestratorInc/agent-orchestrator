@@ -183,7 +183,7 @@ export function isDaemonLead(item: ConversationItem | undefined): boolean {
 }
 
 const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";
-const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
+export const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
 
 /** Only a wake the daemon tracks carries a key, and its answer reaches the chat as a message of its own. */
 const WAKE_KEY = /^Why you woke: .*\nWake key: /;
@@ -235,7 +235,8 @@ function isYours(item: ConversationItem): boolean {
 	return item.activityKind === "system" && item.detail?.event === "steer" && !isReactionSteer(item.detail) && !item.detail.senderSessionId;
 }
 
-const isHumanSteer = (item: ConversationItem) => isSteeredByUser(item) && item.kind === "activity" && !isReactionSteer(item.detail);
+/** A message the user wrote into a running turn, not a reaction or another sender's. */
+export const isHumanSteer = (item: ConversationItem) => isSteeredByUser(item) && item.kind === "activity" && !isReactionSteer(item.detail);
 
 const isReaction = (item: ConversationItem): item is ConversationActivity => isSteeredByUser(item) && item.kind === "activity" && isReactionSteer(item.detail);
 

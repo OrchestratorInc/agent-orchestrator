@@ -15,7 +15,7 @@ import type { CloudClient } from "./client";
 import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
 import { appendCloudEvents, cloudConversationProjector, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
-import { CloudError, cloudErrorMessage, isPlanRefusal, planRefusalMessage, planResetCopy } from "./errors";
+import { CloudError, cloudErrorMessage, idempotencyConflict, isPlanRefusal, planRefusalMessage, planResetCopy } from "./errors";
 import { FREE_HOUR_USED_CODE } from "./plan";
 import { userFacingError } from "../connectionError";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, isReleaseCatalog, namedCloudModels, chatCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
@@ -107,6 +107,8 @@ export type CloudSendOptions = {
 	mentions?: readonly BotMention[];
 	/** Carries on with the turn the person stopped, under the one key its Continue sends with. */
 	continuation?: { idempotencyKey: string };
+	/** Sends it once, however often it is asked for under this key. */
+	onceKey?: string;
 };
 
 /**
@@ -869,7 +871,7 @@ export function useCloudConversation(input: {
 		setSending(true);
 		try {
 			const { models, session: current, settings } = sendOptions.afterSwitch ? latest.current : await settingsToSend();
-			await client.sendMessage(orgId, sessionId, {
+			const message = {
 				...(sendOptions.excerpt ? cloudMessageReference(body, sendOptions.excerpt) : { text: body }),
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
 				// The model and effort the composer shows, so a woken worker does not run its own.
@@ -880,7 +882,24 @@ export function useCloudConversation(input: {
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
 				...(sendOptions.continuation ? { continuation: true } : {}),
 				...(sendOptions.mentions?.length ? { mentions: sendOptions.mentions.map(({ projectId }) => ({ kind: "orchestrator" as const, projectId })) } : {}),
-			}, ...(sendOptions.continuation ? [sendOptions.continuation.idempotencyKey] : []));
+			};
+			const post = () => client.sendMessage(orgId, sessionId, message, ...(sendOptions.continuation ? [sendOptions.continuation.idempotencyKey] : sendOptions.onceKey ? [sendOptions.onceKey] : []));
+			await post().catch((cause: unknown) => {
+				// Only the answer may be lost: the same key tells, and never sends it twice.
+				if (!sendOptions.onceKey || !(cause instanceof CloudError) || cause.status !== 0) throw cause;
+				return post();
+			}).catch(async (cause: unknown) => {
+				if (!sendOptions.onceKey || !idempotencyConflict(cause)) throw cause;
+				// An earlier try arrived: this text with other settings, or another text from another device.
+				// Its own read: loadEvents skips when one is already running.
+				const read = await readCloudChatEvents(client, orgId, sessionId, eventsRef.current).catch(() => { throw cause; });
+				const sent = [...eventsRef.current, ...read.events].flatMap((event) => event.type === "chat.user_message" ? event.payload as { clientMessageId?: string; text?: string } : []);
+				const accepted = sent.find((message) => message.clientMessageId === sendOptions.onceKey);
+				if (!accepted) throw cause;
+				if (accepted.text === body) return;
+				await loadEvents();
+				throw new CloudError("Another reply was already sent.", { status: 409, code: "IDEMPOTENCY_CONFLICT", cause });
+			});
 			await loadEvents();
 		} catch (cause) {
 			// A message to a paused session wakes it, so it meets the same plan
