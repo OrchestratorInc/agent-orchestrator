@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -13,7 +14,7 @@ import (
 type objectiveSuggestionStore interface {
 	TakeObjectiveSuggestion(ctx context.Context, id string) error
 	ReturnObjectiveSuggestion(ctx context.Context, id string) error
-	AcceptObjectiveSuggestion(ctx context.Context, id, objective string, prWatch bool) error
+	AcceptObjectiveSuggestion(ctx context.Context, id, objective string, prWatch bool, timezone string) error
 }
 
 // TakeObjectiveSuggestion checks an objective an orchestrator wants to suggest and uses up its one suggestion.
@@ -52,7 +53,7 @@ func (m *Service) AcceptObjectiveSuggestion(ctx context.Context, id domain.Proje
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
 	if err := m.objectiveSuggestion(func(store objectiveSuggestionStore) error {
-		return store.AcceptObjectiveSuggestion(ctx, string(id), objective, prWatch)
+		return store.AcceptObjectiveSuggestion(ctx, string(id), objective, prWatch, clienttz.Read(ctx, m.dataDir))
 	}); err != nil {
 		return err
 	}

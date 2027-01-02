@@ -63,10 +63,24 @@ func (r *Recorder) Observe(ctx context.Context, name string) {
 	r.last = name
 }
 
-// Read returns the zone last recorded under dataDir, or "" when none is.
+type reportKey struct{}
+
+// WithReport keeps this request's zone even if another client reports a different one during the write.
+func WithReport(ctx context.Context, name string) context.Context {
+	name = strings.TrimSpace(name)
+	if !Valid(name) {
+		return ctx
+	}
+	return context.WithValue(ctx, reportKey{}, name)
+}
+
+// Read prefers the current report, then the last zone recorded under dataDir.
 func Read(ctx context.Context, dataDir string) string {
 	if dataDir == "" || ctx.Err() != nil {
 		return ""
+	}
+	if name, ok := ctx.Value(reportKey{}).(string); ok {
+		return name
 	}
 	data, err := os.ReadFile(filepath.Join(dataDir, fileName))
 	if err != nil {

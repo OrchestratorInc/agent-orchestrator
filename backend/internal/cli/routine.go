@@ -30,7 +30,7 @@ type routineListResult struct {
 
 func newRoutineCommand(ctx *commandContext) *cobra.Command {
 	return newRoutineCommandFor(ctx, "ao routine", "project", "Wake a project's orchestrator on a schedule (Orchestrator V2)",
-		"A routine wakes the project's orchestrator on a 5-field cron schedule in its --timezone (default: this machine's),\n"+
+		"A routine wakes the project's orchestrator on a 5-field cron schedule in its --timezone (default: the last time zone reported by the app, otherwise this machine's),\n"+
 			"at most once every 15 minutes. By default a run is skipped when nothing in the project changed since the last one.")
 }
 
@@ -104,7 +104,7 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 	}
 	add.Flags().StringVar(&name, "name", "", "Routine name, such as \"Morning brief\"")
 	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule in --timezone, such as \"0 9 * * *\"")
-	add.Flags().StringVar(&timezone, "timezone", "", "IANA timezone the schedule is in, such as Asia/Kolkata (default: this machine's)")
+	add.Flags().StringVar(&timezone, "timezone", "", "IANA timezone the schedule is in, such as Asia/Kolkata (default: the last time zone reported by the app, otherwise this machine's)")
 	add.Flags().StringVar(&runAs, "run-as", string(domain.RoutineRunAsWorker), "Who runs it: worker (a hidden worker in a fresh checkout reports the result) or orchestrator (the orchestrator does it in its own turn)")
 	// --catch-up is deprecated and ignored, but still accepted so older scripts and agents keep working.
 	add.Flags().StringVar(&catchUp, "catch-up", "", "Deprecated and ignored: a run missed while Orchestrator was off always runs once when it is back, marked late")

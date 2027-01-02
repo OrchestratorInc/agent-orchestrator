@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -73,7 +74,8 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 		return Project{}, err
 	}
 	edit := domain.OrchestratorIdentityEdit{
-		Name: in.Name, Color: in.Color, Objective: in.Objective, ObjectiveTemplate: in.ObjectiveTemplate,
+		RoutineTimezone: clienttz.Read(ctx, m.dataDir),
+		Name:            in.Name, Color: in.Color, Objective: in.Objective, ObjectiveTemplate: in.ObjectiveTemplate,
 		ObjectiveRules: in.ObjectiveRules, PRWatch: in.PRWatch, MorningBrief: in.MorningBrief, SetUp: in.SetUp,
 	}
 	firstSetUp := in.SetUp != nil && *in.SetUp && (row.Config.Identity == nil || !row.Config.Identity.SetUp)

@@ -25,9 +25,11 @@ pause one from the orchestrator's panel.
 Orchestrator V2 name, and `--orchestrator` is an alias of `--project`.
 
 `--schedule` is a 5-field cron expression (minute hour day-of-month month
-day-of-week) in this machine's local time zone, such as `"0 9 * * 1-5"`, or
-in `--timezone` (an IANA name such as `Europe/London`) when the user names
-another zone ("9 am London time"). A routine runs at most once every 15 minutes. The instruction is up to 1000
+day-of-week), such as `"0 9 * * 1-5"`. New routines use the last time zone
+reported by the user's app. Without a report they follow the host's clock.
+Use `--timezone` with an IANA name such as `Europe/London` when the user
+names a zone. Existing routines keep their schedule until replaced.
+A routine runs at most once every 15 minutes. The instruction is up to 1000
 characters.
 
 ## Who runs it

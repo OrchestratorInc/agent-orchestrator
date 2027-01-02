@@ -2,6 +2,7 @@ package domain
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,6 +34,33 @@ type OrchestratorRoutine struct {
 	Paused bool `json:"paused,omitempty"`
 	// ResumedAt is when it was last resumed: runs it missed while paused are not caught up.
 	ResumedAt time.Time `json:"resumedAt,omitzero"`
+}
+
+// SetRoutineTimezones fills omitted zones only. An existing ID keeps its zone, including an empty one.
+func (cfg *ProjectConfig) SetRoutineTimezones(before ProjectConfig, zone string) {
+	if len(cfg.Routines) == 0 {
+		return
+	}
+	known := make(map[string]string, len(before.Routines))
+	if before.Identity != nil && before.Identity.PreviousSetup != nil {
+		for _, r := range before.Identity.PreviousSetup.Routines {
+			known[r.ID] = r.Timezone
+		}
+	}
+	for _, r := range before.Routines {
+		known[r.ID] = r.Timezone
+	}
+	cfg.Routines = slices.Clone(cfg.Routines)
+	for i, r := range cfg.Routines {
+		if r.Timezone != "" {
+			continue
+		}
+		name, exists := known[r.ID]
+		if !exists {
+			name = zone
+		}
+		cfg.Routines[i].Timezone = name
+	}
 }
 
 // SetPaused pauses or resumes the routine; resuming marks the time so the runs it missed are skipped.

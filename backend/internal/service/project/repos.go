@@ -274,6 +274,9 @@ func (m *Service) createOwnedProject(ctx context.Context, in AddInput, id domain
 		row.Config.SeedObjectiveRoutines(identity.ObjectiveTemplate, now)
 	}
 	row.Config.Identity = &identity
+	if err := m.setAddedRoutineTimezones(ctx, id, &row.Config); err != nil {
+		return Project{}, err
+	}
 	repos := make([]domain.WorkspaceRepoRecord, 0, len(in.Repos))
 	for _, input := range in.Repos {
 		repo, err := m.prepareAddedRepo(ctx, row, input, now)
