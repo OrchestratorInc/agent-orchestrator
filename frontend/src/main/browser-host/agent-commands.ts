@@ -56,6 +56,7 @@ import {
   observeActionPostcondition,
 } from "./postconditions";
 import type { ReplSessionManager } from "./repl-sessions";
+import { resetPinchZoom } from "./tab-zoom";
 import {
   assertPanelPainted,
   emulateAgentFocus,
@@ -277,6 +278,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           const targetEntry = agentEntry(session);
           await targetEntry.ready;
           await keepAgentTabPainted(session, targetEntry);
+          if (argv[0] === "drag") await resetPinchZoom(targetEntry);
           if (argv[0] === "tab") {
             session.nativeActiveTabId = undefined;
             session.nativeFrameScoped = undefined;
@@ -841,7 +843,10 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             "target ref is required",
           ),
           ...(args.human === true ? { human: true } : {}),
-        }, signal, args.human === true ? async () => assertPanelPainted(session) : undefined);
+        }, signal, async (target) => {
+          if (args.human === true) assertPanelPainted(session);
+          await resetPinchZoom(target);
+        });
       case "unhighlight":
         return agentURLResult(await unhighlightEntry(entry));
       case "tabs":

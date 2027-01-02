@@ -24,7 +24,7 @@ import {
   browserPageURL,
   sanitizeBrowserTitle,
 } from "../../shared/browser-sanitize";
-import { ensureDebugger } from "./network-capture";
+import { ensureDebugger, unlessUnanswered } from "./network-capture";
 import { scriptFetch } from "./script-fetch";
 import {
   agentEntry,
@@ -64,11 +64,6 @@ function isUntouchedBlankTab(
   if (wc.canGoBack?.() || wc.canGoForward?.()) return false;
   return true;
 }
-
-// The engine cannot see a dialog the page opened while loading, before it
-// attached, and Chromium answers no command until that closes.
-const unlessUnanswered = (command: Promise<void>): Promise<unknown> =>
-  Promise.race([command.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1_000))]);
 
 /**
  * Reports whether the optional `@orchestratorinc/browser-engine` package is

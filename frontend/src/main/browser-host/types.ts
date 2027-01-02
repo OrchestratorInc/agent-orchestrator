@@ -271,6 +271,7 @@ export type BrowserWebContents = Pick<
   isDestroyed?: () => boolean;
   isFocused?: () => boolean;
   setBackgroundThrottling?: (allowed: boolean) => void;
+  setVisualZoomLevelLimits?: WebContents["setVisualZoomLevelLimits"];
   isCurrentlyAudible?: () => boolean;
   session?: Pick<
     Session,
