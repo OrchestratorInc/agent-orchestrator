@@ -2268,8 +2268,6 @@
 	"prLink.state.draft": "Entwurf",
 	"prLink.state.merged": "Gemergt",
 	"prLink.state.closed": "Geschlossen",
-	"prLink.files_one": "{{count}} Datei",
-	"prLink.files_other": "{{count}} Dateien",
 	"pr.unresolvedComments_one": "{{count}} ungelöster Kommentar von {{name}}",
 	"pr.unresolvedComments_other": "{{count}} ungelöste Kommentare von {{name}}",
 	"report.discord": "Discord",

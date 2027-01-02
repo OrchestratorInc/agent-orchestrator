@@ -2250,8 +2250,6 @@
 	"prLink.state.draft": "草稿",
 	"prLink.state.merged": "已合并",
 	"prLink.state.closed": "已关闭",
-	"prLink.files_one": "{{count}} 个文件",
-	"prLink.files_other": "{{count}} 个文件",
 	"pr.unresolvedComments_one": "{{name}}有 {{count}} 条未解决的评论",
 	"pr.unresolvedComments_other": "{{name}}有 {{count}} 条未解决的评论",
 	"report.discord": "Discord",

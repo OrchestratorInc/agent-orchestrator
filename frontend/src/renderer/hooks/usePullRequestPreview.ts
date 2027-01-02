@@ -35,7 +35,7 @@ export function useChatPROwners(current?: WorkspaceSession, sessions?: readonly 
 				return urls?.has(key) ? previous : { scope, urls: new Map(urls).set(key, number) };
 			});
 		},
-		findMention, sessionId: current?.id,
+		findMention, sessionId: current?.id, current,
 	}), [findPR, findMention, current, sessions, baseUrl, merged, scope]);
 }
 
