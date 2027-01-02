@@ -60,6 +60,23 @@ func TestReleasedTurnAnchorLeavesAnOrdinaryTurnAlone(t *testing.T) {
 	}
 }
 
+func TestSnapshotNeverSendsAskToOlderClients(t *testing.T) {
+	marker := domain.ConversationActivity{
+		ID: "switch", Kind: domain.ActivityKindSystem,
+		Detail: []byte(`{"event":"provider_switch","targetHarness":"claude-code","permissionMode":"default","chatPermissionMode":"ask"}`),
+	}
+	response := conversationSnapshotResponse(chatsvc.Snapshot{
+		Conversation: domain.ConversationRecord{Settings: domain.ConversationSettings{ApprovalMode: domain.PermissionModeAsk}},
+		Activities:   []domain.ConversationActivity{marker},
+	})
+	if response.Settings.ApprovalMode != "" || !response.Settings.ReadOnly {
+		t.Fatalf("settings = %+v, want no approval mode and readOnly", response.Settings)
+	}
+	if got := response.Activities[0].Detail["chatPermissionMode"]; got != "default" {
+		t.Fatalf("switch marker's chat mode = %v, want default", got)
+	}
+}
+
 func snapshotOfTurns(turns ...domain.ConversationTurn) chatsvc.Snapshot {
 	return chatsvc.Snapshot{Turns: turns}
 }

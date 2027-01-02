@@ -37,6 +37,43 @@ func TestSideNativeCurrentUsesCapabilitiesAndIndependentHost(t *testing.T) {
 	}
 }
 
+func TestForksOfAReadOnlySessionStartOtherAgentsInTheirDefault(t *testing.T) {
+	h := newSideWorkflow(t, "", domain.HarnessKimi)
+	caps := productionCaps()
+	caps[ports.ChatCapabilityForkCurrent] = true
+	h.conv.setCapabilities(caps)
+	h.source(t)
+	settings := h.ctrl.Settings()
+	settings.ApprovalMode = domain.PermissionModeAsk
+	if err := h.ctrl.SetSettings(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	h.startedSide(t, "ask")
+	rec, _, err := h.st.GetSession(t.Context(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Metadata.Permissions = domain.PermissionModeAsk
+	rec.Metadata.ProviderConversationID = h.conv.ProviderConversationID()
+	source, err := h.svc.SessionForkSource(t.Context(), rec, "")
+	if err != nil || source.PrepareChat == nil {
+		t.Fatalf("fork source = %+v, %v; want a native fork", source, err)
+	}
+	if _, err := source.PrepareChat(t.Context(), ports.ForkTarget{SessionID: "forked", WorkspacePath: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	h.driver.mu.Lock()
+	defer h.driver.mu.Unlock()
+	if len(h.driver.configs) != 2 {
+		t.Fatalf("native forks = %d, want a side chat and a session fork", len(h.driver.configs))
+	}
+	for _, cfg := range h.driver.configs {
+		if cfg.Permissions != domain.PermissionModeDefault {
+			t.Errorf("%s launched in %q, want default", cfg.SessionID, cfg.Permissions)
+		}
+	}
+}
+
 func TestSideNativeCurrentKeepsParentQuiescentAndReleasesFailedFork(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {

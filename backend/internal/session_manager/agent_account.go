@@ -166,7 +166,7 @@ func (m *Manager) preflightAccountTarget(
 	if err != nil {
 		return err
 	}
-	config := restoredAgentConfig(rec, project.Config)
+	config := terminalAgentConfig(rec, project.Config)
 	pinRuntimePermissionEnv(env, config.Permissions)
 	m.augmentAgentRuntimeEnv(agent, env)
 	if err := m.preflightLaunchAuth(ctx, agent, rec, env); err != nil {

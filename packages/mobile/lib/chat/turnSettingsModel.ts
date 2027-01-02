@@ -17,6 +17,14 @@ export type TurnSettingChoice = {
 	permissionMode?: ApprovalMode;
 };
 
+/** The only choice where Codex stays read-only. */
+export const READ_ONLY_CHOICE: TurnSettingChoice = {
+	value: "ask",
+	label: "Read only",
+	description: "Codex stays read only in this session. Start a new session to give it more access.",
+	selected: true,
+};
+
 export type TurnSettingRow = {
 	id: string;
 	label: string;
@@ -274,13 +282,14 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	}
 
 	if (!providerControls || !providerMode) {
+		const readOnly = Boolean(snapshot.settings.readOnly && !snapshot.settings.approvalMode);
 		const approval = snapshot.settings.approvalMode ?? "default";
 		rows.push({
 			id: "approvals",
 			label: "Approvals",
-			value: approvalLabel(approval, snapshot.harness),
+			value: readOnly ? READ_ONLY_CHOICE.label : approvalLabel(approval, snapshot.harness),
 			kind: "select",
-			choices: approvalOrder(snapshot.harness, approval).map((mode) => ({
+			choices: readOnly ? [READ_ONLY_CHOICE] : approvalOrder(snapshot.harness, approval).map((mode) => ({
 				value: mode,
 				label: approvalLabel(mode, snapshot.harness),
 				description: approvalChoiceCopy(snapshot.harness, mode).description,

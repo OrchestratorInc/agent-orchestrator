@@ -808,6 +808,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		chosenPermissions = cfg.Permissions
 	}
+	limitMode, limited := anyMode, false
+	if owner.Kind == domain.ConversationOwnerSession {
+		if limitMode, limited, err = s.permissionLimit(ctx, cfg.SessionID, cfg.Harness); err != nil {
+			return nil, err
+		}
+		cfg.Permissions = domain.AgentPermissionMode(cfg.Harness, limitMode(cfg.Permissions))
+		chosenPermissions = domain.AgentPermissionMode(cfg.Harness, limitMode(chosenPermissions))
+	}
 	if cfg.HistoryMode > ports.ChatHistoryDeferred {
 		return nil, errors.New("invalid Chat history mode")
 	}
@@ -1263,6 +1271,13 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
 			}
 		}
+		cfg.Permissions = domain.AgentPermissionMode(cfg.Harness, limitMode(cfg.Permissions))
+		if (limited || conversation.Settings.ApprovalMode == domain.PermissionModeAsk) && conversation.Settings.ApprovalMode != cfg.Permissions {
+			conversation.Settings.ApprovalMode = cfg.Permissions
+			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
+				return nil, errors.Errorf("record resumed conversation permissions: %w", err)
+			}
+		}
 	}
 	if cfg.ProviderConversationID == "" {
 		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {
@@ -1327,7 +1342,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			PrepareEnv:             prepareEnv,
 			Model:                  cfg.Model,
 			Effort:                 cfg.Effort,
-			Permissions:            cfg.Permissions,
+			Permissions:            domain.AgentPermissionMode(cfg.Harness, cfg.Permissions),
 			ReadOnly:               cfg.ReadOnly,
 			NoFileEdits:            cfg.NoFileEdits,
 			SystemPrompt:           providerSystemPrompt,
@@ -1348,7 +1363,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			PrepareEnv:            prepareEnv,
 			Model:                 cfg.Model,
 			Effort:                cfg.Effort,
-			Permissions:           cfg.Permissions,
+			Permissions:           domain.AgentPermissionMode(cfg.Harness, cfg.Permissions),
 			ReadOnly:              cfg.ReadOnly,
 			NoFileEdits:           cfg.NoFileEdits,
 			SystemPrompt:          providerSystemPrompt,
@@ -1548,6 +1563,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
 	}
 	controller.turnsDispatched = s.turnsDispatched
+	if limited {
+		controller.permissionLimit = s.permissionLimit
+	}
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
 	controller.onTurnFinished = s.notifyTurnFinished
@@ -2741,6 +2759,7 @@ type Snapshot struct {
 	SessionID                        domain.SessionID
 	Harness                          domain.AgentHarness
 	Mode                             domain.SessionMode
+	CodexReadOnly                    bool
 	Controller                       ports.ChatControllerState
 	Turns                            []domain.ConversationTurn
 	Messages                         []domain.ConversationMessage
@@ -2866,10 +2885,11 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		// That is an empty conversation, not a failure — returning an error here
 		// would make a brand-new session look broken.
 		return Snapshot{
-			SessionID:  id,
-			Harness:    record.Harness,
-			Mode:       domain.NormalizeSessionMode(record.Mode),
-			Controller: idleControllerState(record),
+			SessionID:     id,
+			Harness:       record.Harness,
+			Mode:          domain.NormalizeSessionMode(record.Mode),
+			CodexReadOnly: s.shownCodexReadOnly(ctx, record),
+			Controller:    idleControllerState(record),
 		}, nil
 	}
 	if err != nil {
@@ -2908,6 +2928,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		SessionID:                        id,
 		Harness:                          record.Harness,
 		Mode:                             domain.NormalizeSessionMode(record.Mode),
+		CodexReadOnly:                    s.shownCodexReadOnly(ctx, record),
 		Controller:                       state,
 		Turns:                            withDispatchingTurnRunning(rows.Turns, dispatching...),
 		Messages:                         rows.Messages,
@@ -2980,10 +3001,11 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if errors.Is(err, domain.ErrNoConversation) {
 		return Snapshot{
-			SessionID:  id,
-			Harness:    record.Harness,
-			Mode:       domain.NormalizeSessionMode(record.Mode),
-			Controller: idleControllerState(record),
+			SessionID:     id,
+			Harness:       record.Harness,
+			Mode:          domain.NormalizeSessionMode(record.Mode),
+			CodexReadOnly: s.shownCodexReadOnly(ctx, record),
+			Controller:    idleControllerState(record),
 		}, nil
 	}
 	if err != nil {
@@ -3029,6 +3051,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		SessionID:                        id,
 		Harness:                          record.Harness,
 		Mode:                             domain.NormalizeSessionMode(record.Mode),
+		CodexReadOnly:                    s.shownCodexReadOnly(ctx, record),
 		Controller:                       state,
 		Turns:                            withDispatchingTurnRunning(rows.Turns, dispatching...),
 		Messages:                         rows.Messages,
@@ -3189,6 +3212,7 @@ func (s *Service) PermissionModes(ctx context.Context, harness domain.AgentHarne
 // chatAdmissionError keeps preflight and controller admission on the same
 // transport floor and provider-native permission contract.
 func chatAdmissionError(driver ports.ChatDriver, harness domain.AgentHarness, caps ports.ChatCapabilities, permissions ports.PermissionMode) error {
+	permissions = domain.AgentPermissionMode(harness, permissions)
 	if err := capabilityAdmissionError(harness, caps, permissions); err != nil {
 		return err
 	}
@@ -3863,6 +3887,9 @@ func (s *Service) SetTurnSettings(
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
 var ErrReviewerPermissionsFixed = errors.New("reviewer approval permissions are fixed")
 
+// ErrAskModeNotCurrent rejects picking ask mode, which a session only starts in.
+var ErrAskModeNotCurrent = errors.New("ask mode can be kept but not chosen")
+
 // ErrOrchestratorPermissionsFixed rejects changes to a V2 orchestrator's approval mode.
 var ErrOrchestratorPermissionsFixed = errors.New("orchestrator approval permissions are fixed")
 
@@ -3905,7 +3932,7 @@ func (s *Service) subagentModeOutsideV2(ctx context.Context, cfg StartConfig) (p
 		if conversation.ReplacedApprovalMode == nil {
 			return cfg.Permissions, nil
 		}
-		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, record.Metadata.Permissions, ports.PermissionModeAuto))
+		ceiling := domain.PortablePermissionMode(record.Harness, record.Metadata.LimitPermission(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, record.Metadata.Permissions, ports.PermissionModeAuto)))
 		return s.loosestWithin(ctx, cfg.Harness, cfg.Permissions, ceiling)
 	}
 	return cfg.Permissions, nil
@@ -4050,6 +4077,104 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 	return s.setTurnSettings(ctx, controller, owner, settings)
 }
 
+// ErrReadOnlySession refuses Codex more access than the read-only mode its session started in.
+var ErrReadOnlySession = errors.New("this session started read only, so Codex stays read only in it; start a new session to give it more access")
+
+// modeLimit brings a permission mode within what a session allows.
+type modeLimit func(ports.PermissionMode) ports.PermissionMode
+
+func anyMode(mode ports.PermissionMode) ports.PermissionMode { return mode }
+
+// codexReadOnly reports whether Codex may only ever run read-only in a session.
+// Orchestrator V2 sets its orchestrators' mode itself.
+func (s *Service) codexReadOnly(ctx context.Context, record domain.SessionRecord) (bool, error) {
+	if record.Metadata.Permissions != domain.PermissionModeAsk {
+		return false, nil
+	}
+	fixed, err := s.heldByV2(ctx, record, domain.HarnessCodex)
+	return !fixed, err
+}
+
+// shownCodexReadOnly is codexReadOnly for display: an unreadable limit shows read-only, as Codex then runs.
+func (s *Service) shownCodexReadOnly(ctx context.Context, record domain.SessionRecord) bool {
+	limited, err := s.codexReadOnly(ctx, record)
+	return limited || err != nil
+}
+
+// permissionLimit reads how loose Codex may run in a session, and whether anything limits it.
+func (s *Service) permissionLimit(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (modeLimit, bool, error) {
+	if harness != domain.HarnessCodex || s.sessions == nil {
+		return anyMode, false, nil
+	}
+	record, found, err := s.sessions.GetSession(ctx, id)
+	if err != nil {
+		return nil, false, errors.Errorf("read session %s for its permission limit: %w", id, err)
+	}
+	if !found {
+		return anyMode, false, nil
+	}
+	if limited, err := s.codexReadOnly(ctx, record); err != nil {
+		return nil, false, err
+	} else if !limited {
+		return anyMode, false, nil
+	}
+	return func(mode ports.PermissionMode) ports.PermissionMode {
+		return record.Metadata.LimitPermission(harness, mode)
+	}, true, nil
+}
+
+// refuseLooserSwitch refuses a picked mode that is looser than the session allows harness.
+func (s *Service) refuseLooserSwitch(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, mode ports.PermissionMode) error {
+	if mode == "" {
+		return nil
+	}
+	limitMode, _, err := s.permissionLimit(ctx, id, harness)
+	if err != nil {
+		return &domain.ProviderSwitchError{
+			Kind: domain.ProviderSwitchRefusalUnavailable, Detail: "could not read this session's permission limit; try again", Cause: err,
+		}
+	}
+	if limitMode(mode) != mode {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: ErrReadOnlySession.Error(), Cause: ErrReadOnlySession}
+	}
+	return nil
+}
+
+func nativeModeChoice(ctx context.Context, controller *Controller) string {
+	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
+	if !ok {
+		return ""
+	}
+	options, err := configurer.ListConfigOptions(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, option := range options {
+		if option.ID == "mode" {
+			return option.Current.Select
+		}
+	}
+	return ""
+}
+
+// restoreMode puts the agent and the chat back in the mode they had before a request that failed.
+func (s *Service) restoreMode(ctx context.Context, controller *Controller, before domain.ConversationSettings, nativeMode string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
+	var err error
+	if configurer, ok := controller.conv.(ports.ChatConfigOptionController); ok && nativeMode != "" && nativeModeChoice(ctx, controller) != nativeMode {
+		if _, setErr := configurer.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: nativeMode}); setErr != nil {
+			err = errors.Errorf("put back permission mode %q: %w", nativeMode, setErr)
+		}
+	}
+	settings := controller.Settings()
+	settings.ApprovalMode, settings.OpenCodeMode = before.ApprovalMode, before.OpenCodeMode
+	if settings == controller.Settings() {
+		return err
+	}
+	return errors.Join(err, controller.SetSettings(ctx, settings))
+}
+
 func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	if err := controller.settingsGate.lock(ctx); err != nil {
 		return domain.ConversationSettings{}, err
@@ -4058,11 +4183,32 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 	return s.setTurnSettingsLocked(ctx, controller, owner, settings)
 }
 
+func validateChangedSettings(conv ports.ChatConversation, previous, settings domain.ConversationSettings) error {
+	validator, ok := conv.(ports.ChatTurnSettingsValidator)
+	if !ok {
+		return nil
+	}
+	changed := ports.ChatTurnSettings{Fast: settings.FastMode, Plan: settings.PlanMode}
+	if settings.Model != previous.Model {
+		changed.Model = settings.Model
+	}
+	if settings.ReasoningEffort != previous.ReasoningEffort {
+		changed.Effort = settings.ReasoningEffort
+	}
+	if settings.ApprovalMode != previous.ApprovalMode {
+		changed.Approval = settings.ApprovalMode
+	}
+	return validator.ValidateTurnSettings(changed)
+}
+
 func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
 	if settings.ApprovalMode == "" {
 		settings.ApprovalMode = previous.ApprovalMode
+	}
+	if settings.ApprovalMode == domain.PermissionModeAsk && previous.ApprovalMode != domain.PermissionModeAsk {
+		return domain.ConversationSettings{}, ErrAskModeNotCurrent
 	}
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
 		return domain.ConversationSettings{}, ErrReviewerPermissionsFixed
@@ -4087,19 +4233,16 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	if settings.FastMode && !previous.FastMode && !domain.CanUseFastMode(controller.harness) {
 		return domain.ConversationSettings{}, apierr.Invalid("FAST_MODE_UNSUPPORTED", fmt.Sprintf("%s has no Fast mode", controller.harness), nil)
 	}
-	if validator, ok := controller.conv.(ports.ChatTurnSettingsValidator); ok {
-		changed := ports.ChatTurnSettings{Fast: settings.FastMode, Plan: settings.PlanMode}
-		if settings.Model != previous.Model {
-			changed.Model = settings.Model
-		}
-		if settings.ReasoningEffort != previous.ReasoningEffort {
-			changed.Effort = settings.ReasoningEffort
-		}
-		if settings.ApprovalMode != previous.ApprovalMode {
-			changed.Approval = settings.ApprovalMode
-		}
-		if err := validator.ValidateTurnSettings(changed); err != nil {
+	if err := validateChangedSettings(controller.conv, previous, settings); err != nil {
+		return domain.ConversationSettings{}, err
+	}
+	if owner.Kind == domain.ConversationOwnerSession && settings.ApprovalMode != previous.ApprovalMode {
+		limitMode, _, err := s.permissionLimit(ctx, controller.sessionID, controller.harness)
+		if err != nil {
 			return domain.ConversationSettings{}, err
+		}
+		if limitMode(settings.ApprovalMode) != settings.ApprovalMode {
+			return domain.ConversationSettings{}, ErrReadOnlySession
 		}
 	}
 	if err := controller.SetSettings(ctx, settings); err != nil {

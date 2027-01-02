@@ -13,6 +13,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
+func readOnlyTerminalRefusal(harness domain.AgentHarness) string {
+	return fmt.Sprintf("this session started read only, and %s can act in Terminal without asking; start a new session to use it there", harness)
+}
+
+func refuseReadOnlyTerminal(harness domain.AgentHarness, saved domain.PermissionMode) error {
+	if saved != ports.PermissionModeAsk || harness.AsksInTerminal() {
+		return nil
+	}
+	return errors.Errorf("%w: %s", ErrTerminalUnsupported, readOnlyTerminalRefusal(harness))
+}
+
 // SwitchTUIProvider replaces one terminal provider with another in the same AO
 // session and terminal. The target starts a fresh native thread seeded with the
 // handoff note: native histories cannot be merged across harnesses.
@@ -48,6 +59,13 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	}
 	if sameAgent && rec.Metadata.AgentSessionID == "" {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: fmt.Sprintf("%s has no conversation to resume on new settings yet; try again once it has replied", target)}
+	}
+	limited := rec.Metadata.Permissions == ports.PermissionModeAsk
+	if limited && !target.AsksInTerminal() {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: readOnlyTerminalRefusal(target)}
+	}
+	if limited && request.PermissionMode != "" && domain.PortablePermissionMode(target, request.PermissionMode) != ports.PermissionModeDefault {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "this session started read only, so its agents must ask in Terminal; start a new session to give them more access"}
 	}
 	if rec.NeedsImportResume() {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "open the imported chat before switching providers"}
@@ -183,7 +201,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		// replaying the task. Both move with ownership in one write.
 		targetLaunch.HandoffNote = request.HandoffNote
 	}
-	if request.PermissionMode != "" {
+	if request.PermissionMode != "" && !limited {
 		md.Permissions = request.PermissionMode
 	}
 	targetRecord.UpdatedAt = m.clock()
@@ -230,7 +248,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 func tuiSettingsChange(md domain.SessionMetadata, request domain.ProviderSwitchRequest) bool {
 	return (request.Model != "" && !strings.EqualFold(request.Model, md.Model)) ||
 		(request.Effort != "" && !strings.EqualFold(request.Effort, md.Effort)) ||
-		(request.PermissionMode != "" && ports.NormalizePermissionMode(request.PermissionMode) != ports.NormalizePermissionMode(md.Permissions))
+		(request.PermissionMode != "" && ports.NormalizePermissionMode(request.PermissionMode) != ports.NormalizePermissionMode(domain.AgentPermissionMode(request.TargetHarness, md.Permissions)))
 }
 
 // clearHandoffNote drops a switch target's saved note once the target has a

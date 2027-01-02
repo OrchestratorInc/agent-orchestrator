@@ -795,6 +795,14 @@ the project's setting for the role (`<role>.agentConfig.permissions`, then
 may request an equal or stricter mode, but cannot exceed the project setting.
 When the project sets none, an orchestrator's own approval mode is its worker's
 ceiling and default.
+When that ceiling asks before acting (`default`), a Codex worker started without
+`--permission` runs in Codex's read-only sandbox and asks before anything else,
+because Codex's own `default` is full access. Naming a looser mode is refused.
+Codex stays read-only in that session for good: through mode picks, agent
+switches, Chat and Terminal, forks, resumes and restarts. A looser mode for it is
+refused, and the session cannot be moved to another computer. In Terminal this
+covers every agent in the session, and an agent not known to ask there by
+default, such as Pi, cannot run in it. Start a new session for more access.
 Other spawns without a permission setting default to `auto`. An Unreal Agent
 spawn with no permission set at any level defaults to `bypass-permissions`;
 an implicit Unreal spawn is refused if the project or parent ceiling is stricter.

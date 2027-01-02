@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ChatConfigOption } from "../../types/conversation";
+import type { ApprovalMode, ChatConfigOption } from "../../types/conversation";
 import type { PickerSource } from "./AgentSwitchPicker";
 import { OptionMenu, OptionMenuContent, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerModeItems, hasProviderPermissionMode, TurnSettingsBar } from "./TurnSettingsBar";
@@ -2341,6 +2341,37 @@ describe("permissions for the agent picked for the next message", () => {
 			/>,
 		);
 		expect(screen.getByRole("button", { name: "Approval policy for Claude Code" })).toHaveTextContent("Accept edits");
+	});
+
+	it("offers Codex only Read only when the session keeps it read-only", async () => {
+		const user = userEvent.setup();
+		const onPendingChange = vi.fn();
+		render(
+			<TurnSettingsBar
+				harness="claude-code"
+				models={[]}
+				settings={{ approvalMode: "bypass-permissions" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", pending: { harness: "codex" }, codexReadOnly: true, onPendingChange }}
+			/>,
+		);
+		const trigger = screen.getByRole("button", { name: "Approval policy for Codex" });
+		expect(trigger).toHaveTextContent("Read only");
+		await user.click(trigger);
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
+		expect(screen.getByRole("menuitemradio")).toHaveTextContent("Start a new session");
+		await user.click(screen.getByRole("menuitemradio"));
+		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it.each([["sent", { readOnly: true }], ["saved by an earlier build", { approvalMode: "ask" as ApprovalMode }]])("offers a running read-only Codex no looser mode, as %s", async (_, settings) => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<TurnSettingsBar harness="codex" models={[]} settings={settings} onChange={onChange} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
+		await user.click(screen.getByRole("menuitemradio"));
+		expect(onChange).not.toHaveBeenCalled();
 	});
 
 	it("shows the pending agent's modes in place of the running agent's own mode option", async () => {

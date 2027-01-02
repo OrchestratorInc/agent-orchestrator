@@ -3,11 +3,14 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -21,6 +24,8 @@ type switchContinueFakeConversation struct {
 	cfgMu             sync.Mutex
 	options           []ports.ChatConfigOption
 	validateSwitchErr error
+	fixedApproval     domain.PermissionMode // the only mode the running provider takes, when set
+	modeErr           error                 // returned once by a mode change; a deadline means it was applied
 	setOptionErr      map[string]error
 	onSetOption       func(id string)
 	interruptCalls    int
@@ -63,6 +68,13 @@ func (c *switchContinueFakeConversation) SetConfigOption(_ context.Context, id s
 	}
 	c.cfgMu.Lock()
 	defer c.cfgMu.Unlock()
+	var modeErr error
+	if id == "mode" {
+		modeErr, c.modeErr = c.modeErr, nil
+		if modeErr != nil && !errors.Is(modeErr, context.DeadlineExceeded) {
+			return nil, modeErr
+		}
+	}
 	if err := c.setOptionErr[id]; err != nil {
 		return nil, err
 	}
@@ -76,7 +88,7 @@ func (c *switchContinueFakeConversation) SetConfigOption(_ context.Context, id s
 		opt.Choices = slices.Clone(opt.Choices)
 		out[i] = opt
 	}
-	return out, nil
+	return out, modeErr
 }
 
 func (c *switchContinueFakeConversation) ValidateModelSwitch(_ context.Context, model string) error {
@@ -85,6 +97,13 @@ func (c *switchContinueFakeConversation) ValidateModelSwitch(_ context.Context, 
 	c.cfgMu.Unlock()
 	if err != nil {
 		return err
+	}
+	return nil
+}
+
+func (c *switchContinueFakeConversation) ValidateTurnSettings(settings ports.ChatTurnSettings) error {
+	if c.fixedApproval != "" && settings.Approval != "" && settings.Approval != c.fixedApproval {
+		return ports.ErrChatPermissionModeUnsupported
 	}
 	return nil
 }
@@ -617,6 +636,48 @@ func TestSwitchAndContinuePreservesExplicitPermissionOverStaleModeCatalog(t *tes
 	}
 }
 
+func TestSwitchAndContinueKeepsAPermissionPickedWithANativeMode(t *testing.T) {
+	for _, tc := range []struct {
+		native string
+		want   domain.PermissionMode
+	}{
+		{"build", domain.PermissionModeDefault},
+		{"ao-accept-edits", domain.PermissionModeAcceptEdits},
+	} {
+		t.Run(tc.native, func(t *testing.T) {
+			ctx := context.Background()
+			conv := newSwitchContinueFakeConversation()
+			conv.options = append(conv.options, ports.ChatConfigOption{
+				ID: "mode", Category: "mode", Name: "Mode", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "ao-auto"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "build"}, {Value: "ao-default"}, {Value: "ao-accept-edits"}, {Value: "ao-auto"}},
+			})
+			h := newHarnessWithConversationAndStoreForHarness(t, conv, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessOpenCode)
+			if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}); err != nil {
+				t.Fatal(err)
+			}
+			turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "go", Origin: domain.MessageOriginHuman})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+			})
+			res, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+				ExpectedTurnID: turn.ID, IdempotencyKey: tc.native, PermissionMode: domain.PermissionModeDefault,
+				ConfigOptions: map[string]ports.ChatConfigOptionValue{"mode": {Select: tc.native}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Settings.ApprovalMode != tc.want || res.Settings.OpenCodeMode != tc.native {
+				t.Fatalf("settings = %+v, want %s in %s", res.Settings, tc.want, tc.native)
+			}
+		})
+	}
+}
+
 func TestSetModel(t *testing.T) {
 	refused := errors.New("refused")
 	previous := domain.ConversationSettings{Model: "sonnet", ReasoningEffort: "high", ApprovalMode: domain.PermissionModeAuto}
@@ -679,6 +740,135 @@ func TestSetModel(t *testing.T) {
 				t.Fatalf("provider = %s/%s, want %s/%s", options[0].Current.Select, options[1].Current.Select, tc.wantModel, tc.wantEffort)
 			}
 		})
+	}
+}
+
+func TestSwitchAndContinueSavesNothingWhenThePermissionNeedsARestart(t *testing.T) {
+	ctx := context.Background()
+	conv := newSwitchContinueFakeConversation()
+	conv.fixedApproval = domain.PermissionModeDefault
+	h := newHarnessWithConversationAndStoreForHarness(t, conv, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessGrok)
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "sonnet", ApprovalMode: domain.PermissionModeDefault}); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "go", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	})
+	_, err = h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID, IdempotencyKey: "restart", Model: "opus", PermissionMode: domain.PermissionModeAuto,
+	})
+	if !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+		t.Fatalf("switch: %v, want the permission refused", err)
+	}
+	options, _ := conv.ListConfigOptions(ctx)
+	settings := h.ctrl.Settings()
+	if settings.Model != "sonnet" || settings.ApprovalMode != domain.PermissionModeDefault || options[0].Current.Select != "sonnet" || conv.interruptCalls != 0 {
+		t.Fatalf("settings = %+v, provider model = %q, interrupts = %d; want nothing changed", settings, options[0].Current.Select, conv.interruptCalls)
+	}
+}
+
+func TestFailedSwitchAndContinueRestoresTheProviderMode(t *testing.T) {
+	ctx := context.Background()
+	sessions := openStore(t)
+	rec, err := sessions.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		Metadata:  domain.SessionMetadata{Permissions: domain.PermissionModeAsk},
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := newSwitchContinueFakeConversation()
+	conv.options = append(conv.options, ports.ChatConfigOption{
+		ID: "mode", Category: "mode", Name: "Mode", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "default"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "default", Name: "Default"}, {Value: "acceptEdits", Name: "Accept edits"}},
+	})
+	svc := chatsvc.New(chatsvc.Options{
+		Store: sessions, Sessions: sessions, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Log: slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+	})
+	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: rec.ID, ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(), Permissions: domain.PermissionModeDefault,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), rec.ID) })
+	providerMode := func() string {
+		options, _ := conv.ListConfigOptions(ctx)
+		return options[len(options)-1].Current.Select
+	}
+	if err := ctrl.SetSettings(ctx, domain.ConversationSettings{ApprovalMode: domain.PermissionModeDefault}); err != nil {
+		t.Fatal(err)
+	}
+	before := ctrl.Settings()
+
+	turn, err := svc.Send(ctx, rec.ID, ports.ChatUserMessage{Text: "go", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv.cfgMu.Lock()
+	conv.modeErr = errors.New("mode refused")
+	conv.cfgMu.Unlock()
+	if _, err := svc.SwitchAndContinue(ctx, rec.ID, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID, IdempotencyKey: "refused", Model: "opus", PermissionMode: domain.PermissionModeAcceptEdits,
+	}); err == nil || !strings.Contains(err.Error(), "mode refused") {
+		t.Fatalf("switch the provider refused: %v", err)
+	}
+	assertRestored := func(step string) {
+		t.Helper()
+		if got := ctrl.Settings().ApprovalMode; got != before.ApprovalMode || providerMode() != "default" {
+			t.Fatalf("%s: mode = %q, provider mode = %q; want both as before", step, got, providerMode())
+		}
+	}
+	assertRestored("after a refused switch")
+
+	if turn, err = svc.Send(ctx, rec.ID, ports.ChatUserMessage{Text: "again", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SwitchAndContinue(ctx, rec.ID, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID, IdempotencyKey: "unsent", PermissionMode: domain.PermissionModeAcceptEdits,
+	}); err == nil || !strings.Contains(err.Error(), "history reader is unavailable") {
+		t.Fatalf("a continuation that cannot be prepared: %v", err)
+	}
+	assertRestored("after an unsent continuation")
+}
+
+func TestSetModelKeepsAReadOnlyCodexReadOnly(t *testing.T) {
+	ctx := context.Background()
+	sessions := openStore(t)
+	rec, err := sessions.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		Metadata:  domain.SessionMetadata{Permissions: domain.PermissionModeAsk},
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := chatsvc.New(chatsvc.Options{
+		Store: sessions, Sessions: sessions, Drivers: fakeRegistry{driver: fakeDriver{conv: newSwitchContinueFakeConversation()}},
+		Log: slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+	})
+	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: rec.ID, ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), Permissions: domain.PermissionModeAsk,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), rec.ID) })
+	if err := svc.SetModel(ctx, rec.ID, "opus", "", "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctrl.Settings(); got.Model != "opus" || got.ApprovalMode != domain.PermissionModeAsk {
+		t.Fatalf("settings = %+v, want opus, still read-only", got)
 	}
 }
 

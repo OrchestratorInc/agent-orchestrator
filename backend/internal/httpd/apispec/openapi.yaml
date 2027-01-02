@@ -33891,6 +33891,8 @@ components:
           items:
             type: string
           type: array
+        codexReadOnly:
+          type: boolean
         compactedAt:
           type:
           - "null"
@@ -34109,6 +34111,8 @@ components:
         model:
           type: string
         planMode:
+          type: boolean
+        readOnly:
           type: boolean
         reasoningEffort:
           type: string

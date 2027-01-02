@@ -263,6 +263,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	if !in.cfg.AgentConfigResolved {
 		agentConfig = applySpawnAgentConfig(effectiveAgentConfig(in.cfg.Harness, in.cfg.Kind, in.project.Config), in.cfg.AgentConfig)
 	}
+	agentConfig.Permissions = domain.AgentPermissionMode(in.cfg.Harness, agentConfig.Permissions)
 
 	var diffBaseSHA, diffBaseRef string
 	if in.projectKind == domain.ProjectKindSingleRepo {
@@ -775,7 +776,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	}
 	promptKey := m.builtPromptKey(rec.ID)
 	agentConfig := restoredAgentConfig(rec, project.Config)
-	agentConfig.Permissions = m.importedChatPermissions(ctx, rec, agentConfig.Permissions)
+	agentConfig.Permissions = domain.AgentPermissionMode(rec.Harness, m.importedChatPermissions(ctx, rec, agentConfig.Permissions))
 	folderOwner := rec
 	if rec.BorrowsWorkspace() {
 		folderOwner.ID = ws.SessionID

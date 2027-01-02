@@ -102,6 +102,9 @@ func (s *Service) ResumeOnAgent(ctx context.Context, id domain.SessionID, reques
 		return ProviderSwitchSendResult{}, err
 	}
 	defer unlock()
+	if err := s.refuseLooserSwitch(ctx, id, request.TargetHarness, request.PermissionMode); err != nil {
+		return ProviderSwitchSendResult{}, err
+	}
 	turn, err := s.UsageLimitedTurn(ctx, id)
 	if err == nil && turn.ID != request.ResumeTurnID {
 		err = ErrNoUsageLimitedTurn
@@ -340,6 +343,9 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 	record, err := s.requireChatSession(ctx, id)
 	if err != nil || record.Harness != request.TargetHarness {
 		return result, false, err
+	}
+	if err := s.refuseLooserSwitch(ctx, id, request.TargetHarness, request.PermissionMode); err != nil {
+		return result, true, err
 	}
 	turn, err := s.UsageLimitedTurn(ctx, id)
 	if err == nil && turn.ID != request.ResumeTurnID {

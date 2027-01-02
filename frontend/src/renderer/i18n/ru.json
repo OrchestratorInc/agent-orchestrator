@@ -721,6 +721,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}} выполняет одну задачу в терминале и завершает работу. Переключитесь на него в чате, чтобы продолжить работу с ним.",
 	"agentSwitch.modeUnsupported": "{{agent}} не может работать в этом режиме",
 	"agentSwitch.startsInMode": "{{agent}} не может работать в режиме {{mode}}. Будет использован режим {{target}}.",
+	"chat.permissions.readOnly": "Только чтение",
+	"chat.permissions.readOnlyNote": "В этой сессии Codex остаётся в режиме только чтения. Чтобы дать больше доступа, начните новую сессию.",
 	"agentSwitch.switchFailed": "Не удалось переключить агента",
 	"agentSwitch.switchAction": "Переключить",
 	"agentSwitch.switchingNow": "Переключение…",

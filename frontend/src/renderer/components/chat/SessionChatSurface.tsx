@@ -619,11 +619,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// While the agent runs in a mode it needed (Pi only bypassed), a switch away goes back
 	// to the chat's own, which its switch marker keeps.
 	const chatPermissionMode = useMemo(() => {
-		const detail = providerSwitchMarker?.kind === "activity" ? providerSwitchMarker.detail : undefined;
+		const marker = snapshot?.items.findLast((item) =>
+			item.kind === "activity" && (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset"));
+		const detail = marker?.kind === "activity" ? marker.detail : undefined;
 		return detail?.targetHarness === currentHarness && detail?.permissionMode === snapshot?.settings.approvalMode
 			? detail?.chatPermissionMode
 			: undefined;
-	}, [currentHarness, providerSwitchMarker, snapshot?.settings.approvalMode]);
+	}, [currentHarness, snapshot?.items, snapshot?.settings.approvalMode]);
 	// The modes follow the shown switch, so a sent one keeps its starting mode until the chat catches up.
 	const permissionModes = useChatPermissionModes(hostId, displayedSwitch?.harness);
 	// A V2 orchestrator always runs with permissions bypassed, when its agent can run so;
@@ -646,11 +648,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		: agentAccountProviderFor(displayedSwitch?.harness) === agentAccountProviderFor(session.provider) ? account : undefined;
 	const accountError = accountSwitch.error || nextAccount.error;
 	const clearAccountError = accountSwitch.error ? accountSwitch.clearError : nextAccount.clearError;
+	const codexReadOnly = snapshot?.codexReadOnly;
 	const agentSwitch = useMemo(
 		() => shownHarness && !session.cloud && !newWorkDisabled
-			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account, pendingAccount }
+			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, codexReadOnly, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account, pendingAccount }
 			: undefined,
-		[account, autoCompact, chatPermissionMode, choosePendingSwitch, displayedSwitch, hostId, newWorkDisabled, pendingAccount, pendingPermissionModes, session.cloud, session.workspaceId, shownHarness, switchBlocked, ultracode],
+		[account, autoCompact, chatPermissionMode, choosePendingSwitch, codexReadOnly, displayedSwitch, hostId, newWorkDisabled, pendingAccount, pendingPermissionModes, session.cloud, session.workspaceId, shownHarness, switchBlocked, ultracode],
 	);
 	useEffect(() => {
 		if (acceptedLocalTurnObserved && pendingAcceptedTurnId) {
@@ -1319,7 +1322,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// none saved yet it waits, so defaults never pass for the chat's own; the session list
 	// names no model only for a chat on its agent's default.
 	const settingsReady = Boolean(renderSnapshot) && !optimisticArrival && (targetChatControllerReady || agentResuming || savedSettingsOnly) &&
-		(firstRead || !settingsLoading || Boolean(renderSnapshot?.settings?.model || renderSnapshot?.settings?.approvalMode));
+		(firstRead || !settingsLoading || Boolean(renderSnapshot?.settings?.model || renderSnapshot?.settings?.approvalMode || renderSnapshot?.settings?.readOnly));
 	// The session's own settings have taken over; a later restart must not bring the launch chips back.
 	useEffect(() => {
 		if (settingsReady && !settingsLoading && launchSettings) forgetLaunchSettings(queryClient, session.id, hostId);

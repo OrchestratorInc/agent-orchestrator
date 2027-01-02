@@ -4,6 +4,7 @@ import type { ApprovalMode, ChatConfigOption, ChatModel, ConversationSnapshot } 
 
 vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { addListener: () => ({ remove: () => {} }) } }));
 
+import { toSnapshot, type WireSnapshot } from "./wire";
 import { turnSettingsRows, turnSettingWrite } from "./turnSettingsModel";
 import { pendingSwitchChoices, permissionChoices, permissionsFixed, switchBackMode, useChatPermissions } from "./useChatPermissions";
 
@@ -74,8 +75,8 @@ describe("chat permissions", () => {
 		expect(permissions.choices.filter((choice) => choice.label === "Auto-approve").map((choice) => choice.value)).toEqual(["auto"]);
 	});
 
-	// A Codex subagent's read-only "ask", or a mode newer than this app.
-	it.each([["codex", "ask", "Ask"], ["claude-code", "some-new-mode", "Some new mode"]])("shows a %s chat's unrecognised mode %s as the one in force, and keeps it in other saves", (harness, mode, label) => {
+	// A mode newer than this app.
+	it.each([["codex", "some-new-mode", "Some new mode"], ["claude-code", "some-new-mode", "Some new mode"]])("shows a %s chat's unrecognised mode %s as the one in force, and keeps it in other saves", (harness, mode, label) => {
 		const unrecognised = snapshot({ harness, settings: { model: "opus", approvalMode: mode as ApprovalMode } });
 		const { onSettings } = render({ snapshot: unrecognised });
 		expect(permissions.choices).toHaveLength(5);
@@ -89,9 +90,9 @@ describe("chat permissions", () => {
 	});
 
 	it("names an unrecognised mode when the picked agent cannot run in it", () => {
-		const pick = pendingSwitchChoices({ harness: "pi", label: "Pi", modes: ["default"], onPick: () => {} }, "ask" as ApprovalMode);
+		const pick = pendingSwitchChoices({ harness: "pi", label: "Pi", modes: ["default"], onPick: () => {} }, "some-new-mode" as ApprovalMode);
 		expect(pick.mode).toBe("default");
-		expect(pick.note).toBe("Pi can't run in Ask. It will start in Use agent permissions.");
+		expect(pick.note).toBe("Pi can't run in Some new mode. It will start in Use agent permissions.");
 	});
 
 	it("saves a new mode and leaves the one in force alone", () => {
@@ -138,12 +139,38 @@ describe("chat permissions", () => {
 		expect(pendingSwitchChoices({ ...pick, approvalMode: "default" }, "auto").mode).toBe("default");
 	});
 
+	it("offers a read-only Codex no looser mode, running or picked", () => {
+		const readOnly = [expect.objectContaining({ label: "Read only", selected: true })];
+		// What this daemon sends, then what 0.16.2 sends for a Codex subagent.
+		for (const settings of [{ readOnly: true }, { approvalMode: "ask" }]) {
+			render({ snapshot: toSnapshot({ ...snapshot({ harness: "codex" }), settings } as unknown as WireSnapshot) });
+			expect(permissions.choices).toEqual(readOnly);
+			act(() => renderer?.unmount());
+		}
+		const running = render({ snapshot: snapshot({ harness: "codex", codexReadOnly: true, settings: { readOnly: true } }) });
+		expect(permissions.choices).toEqual(readOnly);
+		expect(permissions.note).toContain("Start a new session");
+		act(() => permissions.choose("ask"));
+		expect(running.onSettings).not.toHaveBeenCalled();
+		act(() => renderer?.unmount());
+
+		// No switch marker loaded, and Claude in a mode of its own since.
+		const onPick = vi.fn();
+		render({ snapshot: snapshot({ codexReadOnly: true, settings: { approvalMode: "bypass-permissions" } }), pendingSwitch: { harness: "codex", label: "Codex", onPick } });
+		expect(permissions.choices).toEqual(readOnly);
+		expect(permissions.note).toContain("Start a new session");
+		act(() => permissions.choose("ask"));
+		expect(onPick).not.toHaveBeenCalled();
+	});
+
 	it("offers the mode the chat had before this agent came in, while the agent keeps the one it started in", () => {
 		const marker = (detail: Record<string, unknown>) => ({ kind: "activity" as const, id: "switch", sequence: 1, revision: 1, activityKind: "system" as const, status: "completed" as const, summary: "", createdAt: "", detail: { event: "provider_switch", ...detail } });
 		const items = [marker({ targetHarness: "pi", permissionMode: "bypass-permissions", chatPermissionMode: "default" })];
 		expect(switchBackMode({ harness: "pi", items }, "bypass-permissions")).toBe("default");
 		expect(switchBackMode({ harness: "pi", items }, "auto")).toBeUndefined();
 		expect(switchBackMode({ harness: "codex", items }, "bypass-permissions")).toBeUndefined();
+		const reset = [...items, marker({ event: "context_reset", targetHarness: "pi", permissionMode: "bypass-permissions" })];
+		expect(switchBackMode({ harness: "pi", items: reset }, "bypass-permissions")).toBeUndefined();
 	});
 
 	it("starts an agent that cannot run the chat's mode in its first, and says so", () => {

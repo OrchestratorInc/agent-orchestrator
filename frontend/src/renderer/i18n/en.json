@@ -739,6 +739,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}} answers one task and exits in a terminal. Switch to it in Chat to keep working with it.",
 	"agentSwitch.modeUnsupported": "{{agent}} can't run in this mode",
 	"agentSwitch.startsInMode": "{{agent}} can't run in {{mode}}. It will start in {{target}}.",
+	"chat.permissions.readOnly": "Read only",
+	"chat.permissions.readOnlyNote": "Codex stays read only in this session. Start a new session to give it more access.",
 	"agentSwitch.switchFailed": "Agent switch failed",
 	"agentSwitch.switchAction": "Switch",
 	"agentSwitch.switchingNow": "Switching…",

@@ -1193,7 +1193,7 @@ func (c *ConversationsController) switchAndContinue(w http.ResponseWriter, r *ht
 }
 
 func turnSettingsPayload(settings domain.ConversationSettings) ConversationTurnSettingsPayload {
-	return ConversationTurnSettingsPayload{
+	payload := ConversationTurnSettingsPayload{
 		Model:           settings.Model,
 		ReasoningEffort: settings.ReasoningEffort,
 		ApprovalMode:    string(settings.ApprovalMode),
@@ -1202,6 +1202,11 @@ func turnSettingsPayload(settings domain.ConversationSettings) ConversationTurnS
 		PlanMode:          settings.PlanMode,
 		AutoCompactWindow: settings.AutoCompactWindow,
 	}
+	// Released clients crash on a mode they do not know.
+	if settings.ApprovalMode == domain.PermissionModeAsk {
+		payload.ApprovalMode, payload.ReadOnly = "", true
+	}
+	return payload
 }
 
 func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Request) {
@@ -1816,6 +1821,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrAskModeNotCurrent):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_MODE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReadOnlySession):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_SESSION_READ_ONLY", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrReviewQuestionInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrReviewQuestionUserOnly):
@@ -2131,6 +2140,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 		SessionID:                        string(s.SessionID),
 		Harness:                          string(s.Harness),
 		Mode:                             string(s.Mode),
+		CodexReadOnly:                    s.CodexReadOnly,
 		Controller:                       string(s.Controller),
 		LatestSequence:                   s.Conversation.LatestSequence,
 		OldestSequence:                   s.OldestSequence,
@@ -2515,6 +2525,9 @@ func mcpServersPayload(servers []domain.ConversationMCPServer) []ConversationMCP
 // explain WHY it is partial instead of hedging identically about both.
 func activityDetailPayload(activity domain.ConversationActivity) map[string]any {
 	detail := decodeDetail(activity.Detail)
+	if detail["chatPermissionMode"] == string(domain.PermissionModeAsk) {
+		detail["chatPermissionMode"] = string(domain.PermissionModeDefault)
+	}
 	if activity.CommandOutput != "" {
 		if detail == nil {
 			detail = map[string]any{}

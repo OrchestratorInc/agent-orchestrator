@@ -332,8 +332,10 @@ export function TurnSettingsBar({
 		: harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY
 		: APPROVAL_COPY;
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
-	const activeApprovalMode = shownApprovalMode(harness, settings.approvalMode ?? "default");
-	const approvalLabel = approvalCopy[activeApprovalMode].label;
+	// Chat pages saved by earlier builds can still hold "ask".
+	const readOnly = (settings.approvalMode as string | undefined) === "ask" || Boolean(settings.readOnly && !settings.approvalMode);
+	const activeApprovalMode = readOnly ? undefined : shownApprovalMode(harness, settings.approvalMode ?? "default");
+	const approvalLabel = activeApprovalMode ? approvalCopy[activeApprovalMode].label : t("chat.permissions.readOnly");
 	const approvalUnavailable = (mode: ApprovalMode) =>
 		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${approvalModeLimits.model}` : undefined;
 	const approvalNote = approvalModeLimits?.requested
@@ -410,7 +412,7 @@ export function TurnSettingsBar({
 		grouped.extra.length > 0;
 	const catalogMode = modeOption
 		? modeOption.choices.find((choice) => choice.value === modeOption.currentValue)?.permissionMode
-		: settings.approvalMode ?? "default";
+		: readOnly ? undefined : settings.approvalMode ?? "default";
 	// When the ACP provider reports accept-edits for a session whose AO tier is auto or
 	// bypass-permissions (a many-to-one echo: both map to the same accept-edits choice),
 	// remember the effective AO tier rather than the catalog label. An explicit accept-edits
@@ -482,15 +484,18 @@ export function TurnSettingsBar({
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
 		?? settings.approvalMode ?? "default";
-	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
+	const switchBackMode = agentSwitch?.chatPermissionMode ?? (readOnly ? "ask" : chatMode);
+	const pendingReadOnly = pending?.harness === "codex" && Boolean(agentSwitch?.codexReadOnly || switchBackMode === "ask");
+	const pendingWanted = pending?.approvalMode ?? (switchBackMode === "ask" ? "default" : switchBackMode);
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
 		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
 		: [pending?.harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
-	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
-	const startsInNote = pendingMode !== pendingWanted
+	const pendingShown = pendingReadOnly ? undefined : shownApprovalMode(pending?.harness, pendingMode);
+	const startsInNote = !pendingReadOnly && pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
 		: undefined;
+	const readOnlyRow = <PermissionRow title={t("chat.permissions.readOnly")} description={t("chat.permissions.readOnlyNote")} active onSelect={() => undefined} />;
 	const primaryModelOption = grouped.model.at(0);
 	const fastOption = grouped.toggles.find(isFastOption);
 	const thinkingOption = grouped.toggles.find(isThinkingToggle);
@@ -713,10 +718,10 @@ export function TurnSettingsBar({
 						{children}
 						{showPendingPermissions && pending && agentSwitch ? (
 							<Picker
-								label={pendingCopy[pendingShown].label}
+								label={pendingShown ? pendingCopy[pendingShown].label : t("chat.permissions.readOnly")}
 								title={startsInNote ?? `Approval policy for ${pendingAgent}`}
 								disabled={optionDisabled}
-								leadIcon={permissionIcon(permissionLook(pending.harness, pendingShown))}
+								leadIcon={permissionIcon(pendingShown && permissionLook(pending.harness, pendingShown))}
 								showCaret
 								alert={Boolean(startsInNote)}
 							>
@@ -726,7 +731,7 @@ export function TurnSettingsBar({
 										<span>{startsInNote}</span>
 									</p>
 								) : null}
-								{pendingOrder.map((mode) => (
+								{pendingReadOnly ? readOnlyRow : pendingOrder.map((mode) => (
 									<PermissionRow
 										key={mode}
 										mode={permissionLook(pending.harness, mode)}
@@ -755,13 +760,13 @@ export function TurnSettingsBar({
 													title="Approval policy for the next turn"
 													lockedReason={lockedReason}
 													disabled={optionDisabled}
-								leadIcon={unified ? permissionIcon(permissionLook(harness, activeApprovalMode)) : undefined}
+								leadIcon={unified ? permissionIcon(activeApprovalMode && permissionLook(harness, activeApprovalMode)) : undefined}
 								showCaret
 							>
 								{approvalNote ? (
 									<p role="note" className="px-3 py-2 text-caption leading-snug text-muted-foreground">{approvalNote}</p>
 								) : null}
-								{approvalOrder.filter((mode) => !approvalModes || approvalModes.includes(mode) || approvalUnavailable(mode)).map((mode) => (
+								{readOnly ? readOnlyRow : approvalOrder.filter((mode) => !approvalModes || approvalModes.includes(mode) || approvalUnavailable(mode)).map((mode) => (
 									unified ? (
 										<PermissionRow
 											key={mode}
@@ -797,7 +802,7 @@ export function TurnSettingsBar({
 									</OptionMenuItem>
 									)
 								))}
-								{rememberAction}
+								{readOnly ? null : rememberAction}
 							</Picker>
 						) : null}
 						{showPlanPill ? (

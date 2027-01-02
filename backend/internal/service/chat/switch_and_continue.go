@@ -142,6 +142,9 @@ func (s *Service) SwitchAndContinue(
 	}
 
 	targetHarness := cmp.Or(req.TargetHarness, record.Harness)
+	if err := s.refuseLooserSwitch(ctx, id, targetHarness, req.PermissionMode); err != nil {
+		return SwitchAndContinueResult{}, err
+	}
 	var res SwitchAndContinueResult
 	if targetHarness != record.Harness {
 		res, err = s.switchAgentAndContinue(ctx, id, conversation, req, targetHarness, clientMessageID)
@@ -423,9 +426,10 @@ func (s *Service) switchModelAndContinueSameAgent(
 	if controller.busy() {
 		return SwitchAndContinueResult{}, ErrTurnRunning
 	}
-	updatedSettings, updatedOpts, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, nextSettings)
+	before, nativeMode := controller.Settings(), nativeModeChoice(ctx, controller)
+	updatedOpts, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, nextSettings)
 	if err != nil {
-		return SwitchAndContinueResult{}, err
+		return SwitchAndContinueResult{}, errors.Join(err, s.restoreMode(ctx, controller, before, nativeMode))
 	}
 
 	queuedCount := s.countQueuedTurns(ctx, conversation.ID)
@@ -438,7 +442,7 @@ func (s *Service) switchModelAndContinueSameAgent(
 		_ = controller.drainLocked(ctx, true)
 		return SwitchAndContinueResult{
 			Harness:              record.Harness,
-			Settings:             updatedSettings,
+			Settings:             controller.Settings(),
 			ConfigOptions:        updatedOpts,
 			Outcome:              outcome,
 			Continued:            false,
@@ -453,14 +457,13 @@ func (s *Service) switchModelAndContinueSameAgent(
 		AuthoredByUser:  req.SenderSessionID == "",
 		SenderSessionID: req.SenderSessionID,
 	}, false, nil, nil, nil)
-
 	if sendErr != nil {
-		return SwitchAndContinueResult{}, sendErr
+		return SwitchAndContinueResult{}, errors.Join(sendErr, s.restoreMode(ctx, controller, before, nativeMode))
 	}
 
 	return SwitchAndContinueResult{
 		Harness:              record.Harness,
-		Settings:             updatedSettings,
+		Settings:             controller.Settings(),
 		ConfigOptions:        updatedOpts,
 		Turn:                 &contTurn,
 		Outcome:              "switched_and_continued",
@@ -507,7 +510,7 @@ func (s *Service) SetModel(ctx context.Context, id domain.SessionID, model, effo
 	// "default" is applied only where the provider offers it as a choice.
 	req := SwitchAndContinueRequest{Model: model, ReasoningEffort: cmp.Or(effort, "default"), PermissionMode: previous.ApprovalMode}
 	if model != previous.Model {
-		if _, err := s.validateSameAgentSwitch(ctx, record, controller, req); err != nil {
+		if _, err := s.validateSameAgentSwitch(ctx, record, controller, SwitchAndContinueRequest{Model: model, ReasoningEffort: effort}); err != nil {
 			return err
 		}
 	}
@@ -516,7 +519,7 @@ func (s *Service) SetModel(ctx context.Context, id domain.SessionID, model, effo
 	// A turn must not start on the settings between the two provider writes.
 	controller.sendMu.Lock()
 	defer controller.sendMu.Unlock()
-	_, options, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, next)
+	options, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, next)
 	if err == nil {
 		err = s.keepOfferedEffort(ctx, controller, domain.SessionConversationOwner(id), options)
 	}
@@ -524,7 +527,7 @@ func (s *Service) SetModel(ctx context.Context, id domain.SessionID, model, effo
 		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 		defer cancel()
 		back := SwitchAndContinueRequest{Model: previous.Model, ReasoningEffort: previous.ReasoningEffort, PermissionMode: previous.ApprovalMode}
-		_, _, restoreErr := s.applySameAgentSwitchSettings(restoreCtx, record, controller, back, previous)
+		_, restoreErr := s.applySameAgentSwitchSettings(restoreCtx, record, controller, back, previous)
 		return errors.Join(err, restoreErr)
 	}
 	return nil
@@ -614,6 +617,7 @@ func (s *Service) validateSameAgentSwitch(
 		}
 	}
 
+	effective := next
 	if len(req.ConfigOptions) > 0 {
 		lister, ok := controller.conv.(ports.ChatConfigOptionController)
 		if !ok {
@@ -622,6 +626,9 @@ func (s *Service) validateSameAgentSwitch(
 		options, err := lister.ListConfigOptions(ctx)
 		if err != nil {
 			return domain.ConversationSettings{}, err
+		}
+		if native := nativeModeApproval(record.Harness, options, req.ConfigOptions); native != "" {
+			effective.ApprovalMode = native
 		}
 		for configID, val := range req.ConfigOptions {
 			if record.Harness == domain.HarnessCopilot {
@@ -666,8 +673,25 @@ func (s *Service) validateSameAgentSwitch(
 			}
 		}
 	}
-	_ = owner
+	if err := validateChangedSettings(controller.conv, previous, effective); err != nil {
+		return domain.ConversationSettings{}, err
+	}
 	return next, nil
+}
+
+// nativeModeApproval is the permission mode a picked native mode stands for, or "" when it stands for none.
+func nativeModeApproval(harness domain.AgentHarness, options []ports.ChatConfigOption, picks map[string]ports.ChatConfigOptionValue) domain.PermissionMode {
+	for _, opt := range permissionConfigOptions(harness, options) {
+		if opt.ID != "mode" {
+			continue
+		}
+		for _, choice := range opt.Choices {
+			if choice.Value == picks["mode"].Select {
+				return choice.PermissionMode
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Service) applySameAgentSwitchSettings(
@@ -676,17 +700,19 @@ func (s *Service) applySameAgentSwitchSettings(
 	controller *Controller,
 	req SwitchAndContinueRequest,
 	next domain.ConversationSettings,
-) (domain.ConversationSettings, []ports.ChatConfigOption, error) {
+) ([]ports.ChatConfigOption, error) {
 	owner := domain.SessionConversationOwner(record.ID)
-	updated, err := s.setTurnSettingsLocked(ctx, controller, owner, next)
-	if err != nil {
-		return domain.ConversationSettings{}, nil, err
+	// The mode goes last: it stays as it was when anything before it is refused.
+	next.ApprovalMode = controller.Settings().ApprovalMode
+	if _, err := s.setTurnSettingsLocked(ctx, controller, owner, next); err != nil {
+		return nil, err
 	}
 
 	var opts []ports.ChatConfigOption
 	modelOptionSpecified := false
 	effortOptionSpecified := false
 	modeOptionSpecified := false
+	modeOptionSetsApproval := false
 	if configurer, ok := controller.conv.(ports.ChatConfigOptionController); ok {
 		listed, listErr := configurer.ListConfigOptions(ctx)
 		if listErr == nil {
@@ -707,20 +733,20 @@ func (s *Service) applySameAgentSwitchSettings(
 					break
 				}
 			}
+			modeOptionSetsApproval = nativeModeApproval(record.Harness, listed, req.ConfigOptions) != ""
 			// Sync native model before dependent config options (such as reasoning
 			// effort) so later option writes read the new model from the catalog.
 			if !modelOptionSpecified && req.Model != "" {
 				var changed bool
-				syncOpts, syncUpdated, syncChanged, syncErr := s.syncSelectConfigOption(ctx, record, controller, listed, req.Model, func(opt ports.ChatConfigOption) bool {
+				syncOpts, syncChanged, syncErr := s.syncSelectConfigOption(ctx, record, controller, listed, req.Model, func(opt ports.ChatConfigOption) bool {
 					return opt.Category == "model" || opt.ID == "model"
 				})
 				if syncErr != nil {
-					return domain.ConversationSettings{}, nil, syncErr
+					return nil, syncErr
 				}
 				changed = syncChanged
 				if changed {
 					opts = syncOpts
-					updated = syncUpdated
 					if len(syncOpts) > 0 {
 						listed = syncOpts
 					}
@@ -743,26 +769,25 @@ func (s *Service) applySameAgentSwitchSettings(
 					return cmp.Compare(a, b)
 				})
 				for _, configID := range keys {
-					opts, err = s.setConfigOptionLocked(ctx, record, controller, configID, req.ConfigOptions[configID])
+					set, err := s.setConfigOptionLocked(ctx, record, controller, configID, req.ConfigOptions[configID])
 					if err != nil {
-						return domain.ConversationSettings{}, nil, err
+						return nil, err
 					}
+					opts = set
 				}
-				updated = controller.Settings()
 				if len(opts) > 0 {
 					listed = opts
 				}
 			}
 			if !effortOptionSpecified && req.ReasoningEffort != "" {
-				effortOpts, effortUpdated, effortChanged, effortErr := s.syncSelectConfigOption(ctx, record, controller, listed, req.ReasoningEffort, func(opt ports.ChatConfigOption) bool {
+				effortOpts, effortChanged, effortErr := s.syncSelectConfigOption(ctx, record, controller, listed, req.ReasoningEffort, func(opt ports.ChatConfigOption) bool {
 					return opt.Category == "thought_level" || opt.ID == "thought_level" || opt.ID == "reasoning_effort"
 				})
 				if effortErr != nil {
-					return domain.ConversationSettings{}, nil, effortErr
+					return nil, effortErr
 				}
 				if effortChanged {
 					opts = effortOpts
-					updated = effortUpdated
 					if len(effortOpts) > 0 {
 						listed = effortOpts
 					}
@@ -782,7 +807,7 @@ func (s *Service) applySameAgentSwitchSettings(
 						if opt.Current.Select != choice.Value {
 							modeOpts, modeErr := s.setConfigOptionLocked(ctx, record, controller, opt.ID, ports.ChatConfigOptionValue{Select: choice.Value})
 							if modeErr != nil {
-								return domain.ConversationSettings{}, nil, modeErr
+								return nil, modeErr
 							}
 							if len(modeOpts) > 0 {
 								opts = modeOpts
@@ -793,28 +818,23 @@ func (s *Service) applySameAgentSwitchSettings(
 					}
 					break
 				}
-				current := controller.Settings()
-				if current.ApprovalMode != req.PermissionMode {
-					current.ApprovalMode = req.PermissionMode
-					restored, restoreErr := s.setTurnSettingsLocked(ctx, controller, owner, current)
-					if restoreErr != nil {
-						return domain.ConversationSettings{}, nil, restoreErr
-					}
-					updated = restored
-				} else {
-					updated = current
-				}
 			}
 			if len(opts) == 0 {
 				opts = composerConfigOptions(record.Harness, listed)
 			}
 		} else if len(req.ConfigOptions) > 0 {
-			return domain.ConversationSettings{}, nil, listErr
+			return nil, listErr
 		}
 	} else if len(req.ConfigOptions) > 0 {
-		return domain.ConversationSettings{}, nil, ErrConfigOptionsUnsupported
+		return nil, ErrConfigOptionsUnsupported
 	}
-	return updated, opts, nil
+	if current := controller.Settings(); !modeOptionSetsApproval && req.PermissionMode != "" && current.ApprovalMode != req.PermissionMode {
+		current.ApprovalMode = req.PermissionMode
+		if _, err := s.setTurnSettingsLocked(ctx, controller, owner, current); err != nil {
+			return nil, err
+		}
+	}
+	return opts, nil
 }
 
 func (s *Service) syncSelectConfigOption(
@@ -824,9 +844,9 @@ func (s *Service) syncSelectConfigOption(
 	listed []ports.ChatConfigOption,
 	targetValue string,
 	matches func(ports.ChatConfigOption) bool,
-) ([]ports.ChatConfigOption, domain.ConversationSettings, bool, error) {
+) ([]ports.ChatConfigOption, bool, error) {
 	if targetValue == "" {
-		return nil, controller.Settings(), false, nil
+		return nil, false, nil
 	}
 	for _, opt := range listed {
 		if !matches(opt) || opt.Type != ports.ChatConfigOptionSelect || opt.Current.Select == targetValue {
@@ -837,11 +857,11 @@ func (s *Service) syncSelectConfigOption(
 		}
 		opts, err := s.setConfigOptionLocked(ctx, record, controller, opt.ID, ports.ChatConfigOptionValue{Select: targetValue})
 		if err != nil {
-			return nil, domain.ConversationSettings{}, false, err
+			return nil, false, err
 		}
-		return opts, controller.Settings(), true, nil
+		return opts, true, nil
 	}
-	return nil, controller.Settings(), false, nil
+	return nil, false, nil
 }
 
 func (s *Service) countQueuedTurns(ctx context.Context, conversationID string) int {

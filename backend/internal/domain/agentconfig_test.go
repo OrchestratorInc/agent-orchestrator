@@ -58,3 +58,25 @@ func TestPortablePermissionMode(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionStartedInAskModeKeepsCodexReadOnly(t *testing.T) {
+	const ask, auto, bypass = PermissionModeAsk, PermissionModeAuto, PermissionModeBypassPermissions
+	for _, tc := range []struct {
+		started    PermissionMode
+		harness    AgentHarness
+		mode, want PermissionMode
+	}{
+		{ask, HarnessCodex, "", ask},
+		{ask, HarnessCodex, PermissionModeDefault, ask},
+		{ask, HarnessCodex, PermissionModeAcceptEdits, ask},
+		{ask, HarnessCodex, auto, ask},
+		{ask, HarnessCodex, bypass, ask},
+		{ask, HarnessClaudeCode, bypass, bypass},
+		{auto, HarnessCodex, bypass, bypass},
+		{"", HarnessCodex, "", ""},
+	} {
+		if got := (SessionMetadata{Permissions: tc.started}).LimitPermission(tc.harness, tc.mode); got != tc.want {
+			t.Errorf("%+v: got %q", tc, got)
+		}
+	}
+}

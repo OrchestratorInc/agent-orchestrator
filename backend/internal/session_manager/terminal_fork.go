@@ -77,7 +77,7 @@ func (m *Manager) TerminalForkSource(ctx context.Context, rec domain.SessionReco
 		if err != nil {
 			return ports.ForkTerminalLaunch{}, err
 		}
-		agentConfig := restoredAgentConfig(source, project.Config)
+		agentConfig := terminalAgentConfig(source, project.Config)
 		restoreID, childID := nativeID, ""
 		if source.Harness == domain.HarnessClaudeCode {
 			// Copy the session into the fork's folder first, then resume the

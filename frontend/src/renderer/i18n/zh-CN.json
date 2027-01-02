@@ -705,6 +705,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}} 在终端中只回答一个任务就会退出。请在聊天中切换到它以继续使用。",
 	"agentSwitch.modeUnsupported": "{{agent}} 无法在此模式下运行",
 	"agentSwitch.startsInMode": "{{agent}} 无法在 {{mode}} 下运行，将以 {{target}} 启动。",
+	"chat.permissions.readOnly": "只读",
+	"chat.permissions.readOnlyNote": "Codex 在此会话中始终为只读。如需更多权限，请启动新会话。",
 	"agentSwitch.switchFailed": "切换代理失败",
 	"agentSwitch.switchAction": "切换",
 	"agentSwitch.switchingNow": "正在切换…",

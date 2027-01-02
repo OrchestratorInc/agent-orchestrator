@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -85,6 +86,7 @@ type integrationChatConversation struct {
 	closeOnce  sync.Once
 	mu         sync.Mutex
 	sent       []ports.ChatUserMessage
+	interrupts atomic.Int32
 }
 
 func newIntegrationChatConversation(providerID string) *integrationChatConversation {
@@ -109,7 +111,10 @@ func (c *integrationChatConversation) SendTurn(_ context.Context, message ports.
 	return ports.ChatTurnRef{ProviderTurnID: fmt.Sprintf("provider-turn-%d", len(c.sent))}, nil
 }
 
-func (*integrationChatConversation) Interrupt(context.Context, string) error { return nil }
+func (c *integrationChatConversation) Interrupt(context.Context, string) error {
+	c.interrupts.Add(1)
+	return nil
+}
 func (*integrationChatConversation) ResolveRequest(context.Context, string, ports.ChatDecision) error {
 	return nil
 }

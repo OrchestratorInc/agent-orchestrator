@@ -140,6 +140,9 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	}
 	defer unlock()
 	var result domain.ProviderSwitchResult
+	if err := s.refuseLooserSwitch(ctx, id, request.TargetHarness, request.PermissionMode); err != nil {
+		return result, err
+	}
 	if request.QueueWhenBusy {
 		if !request.TargetHarness.IsKnown() || request.Force || request.ResetContext {
 			return result, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "invalid queued agent selection"}
@@ -218,6 +221,11 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	delivered, err := s.messageDelivered(ctx, id, msg.ClientMessageID)
 	if err != nil {
 		return ProviderSwitchSendResult{}, err
+	}
+	if !delivered {
+		if err := s.refuseLooserSwitch(ctx, id, request.TargetHarness, request.PermissionMode); err != nil {
+			return ProviderSwitchSendResult{}, err
+		}
 	}
 	request.ResumeTurnID = strings.TrimSpace(request.ResumeTurnID)
 	if request.ResumeTurnID != "" {
@@ -813,7 +821,10 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 	}
 	// The target runs under the chat's own permission mode, so an agent that only
 	// runs with permissions bypassed (Pi) can take over a chat that has them.
-	permissions, chatPermissions := s.switchPermissions(ctx, source, request)
+	permissions, chatPermissions, err := s.switchPermissions(ctx, source, request)
+	if err != nil {
+		return err
+	}
 	if err := s.PreflightChat(ctx, request.TargetHarness, permissions); err != nil {
 		kind := domain.ProviderSwitchRefusalUnavailable
 		if errors.Is(err, ports.ErrChatUnsupported) {
@@ -1019,51 +1030,72 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 // run in it. A target that cannot run in the chat's mode starts in the strictest
 // one it can: Kimi in its default, Pi with permissions bypassed, as the picker
 // shows beforehand.
-func (s *Service) switchPermissions(ctx context.Context, source *Controller, request domain.ProviderSwitchRequest) (start, chat ports.PermissionMode) {
-	return s.switchPermissionsFrom(ctx, source.conversation.ID, source.harness, s.sourcePermissions(ctx, source), request)
+func (s *Service) switchPermissions(ctx context.Context, source *Controller, request domain.ProviderSwitchRequest) (start, chat ports.PermissionMode, err error) {
+	return s.switchPermissionsFrom(ctx, source.sessionID, source.conversation.ID, source.harness, s.sourcePermissions(ctx, source), request)
 }
 
 // switchPermissionsFrom is switchPermissions for a source whose current mode is
 // already known, including one with no running controller.
 func (s *Service) switchPermissionsFrom(
 	ctx context.Context,
+	id domain.SessionID,
 	conversationID string,
 	sourceHarness domain.AgentHarness,
 	mode ports.PermissionMode,
 	request domain.ProviderSwitchRequest,
-) (start, chat ports.PermissionMode) {
-	if marker, ok := s.latestSwitchMarker(ctx, conversationID); ok &&
-		marker.TargetHarness == sourceHarness && marker.ChatPermissionMode != "" && marker.PermissionMode == mode {
-		mode = marker.ChatPermissionMode
-	}
+) (start, chat ports.PermissionMode, err error) {
 	if request.PermissionMode != "" {
 		mode = ports.NormalizePermissionMode(request.PermissionMode)
+	} else {
+		marker, ok, err := s.latestSwitchMarker(ctx, conversationID)
+		if err != nil {
+			return "", "", &domain.ProviderSwitchError{
+				Kind: domain.ProviderSwitchRefusalUnavailable, Detail: "could not read this chat's saved permission mode; try again", Cause: err,
+			}
+		}
+		if ok && marker.TargetHarness == sourceHarness && marker.ChatPermissionMode != "" && marker.PermissionMode == mode {
+			mode = marker.ChatPermissionMode
+		}
+	}
+	limitMode, _, err := s.permissionLimit(ctx, id, request.TargetHarness)
+	if err != nil {
+		return "", "", &domain.ProviderSwitchError{
+			Kind: domain.ProviderSwitchRefusalUnavailable, Detail: "could not read this session's permission limit; try again", Cause: err,
+		}
+	}
+	mode = limitMode(mode)
+	start = mode
+	if mode == ports.PermissionModeAsk {
+		if request.TargetHarness == domain.HarnessCodex {
+			return mode, mode, nil
+		}
+		start = ports.PermissionModeDefault
 	}
 	modes, err := s.PermissionModes(ctx, request.TargetHarness)
-	if err != nil || len(modes) == 0 || slices.Contains(modes, mode) {
-		// An agent that cannot run at all is refused by the preflight after this.
-		return mode, mode
+	if err == nil && len(modes) > 0 && !slices.Contains(modes, start) {
+		return modes[0], mode, nil
 	}
-	return modes[0], mode
+	// An agent that cannot run at all is refused by the preflight after this.
+	return start, mode, nil
 }
 
 // latestSwitchMarker is the conversation's newest switch marker: the one that
 // brought in its current agent.
-func (s *Service) latestSwitchMarker(ctx context.Context, conversationID string) (providerSwitchActivityDetail, bool) {
+func (s *Service) latestSwitchMarker(ctx context.Context, conversationID string) (providerSwitchActivityDetail, bool, error) {
 	if s.reader == nil {
-		return providerSwitchActivityDetail{}, false
+		return providerSwitchActivityDetail{}, false, nil
 	}
 	rows, err := s.reader.LoadConversationSnapshot(ctx, conversationID)
 	if err != nil {
-		return providerSwitchActivityDetail{}, false
+		return providerSwitchActivityDetail{}, false, err
 	}
 	for index := len(rows.Activities) - 1; index >= 0; index-- {
 		var marker providerSwitchActivityDetail
 		if json.Unmarshal(rows.Activities[index].Detail, &marker) == nil && (marker.Event == "provider_switch" || marker.Event == "context_reset") {
-			return marker, true
+			return marker, true, nil
 		}
 	}
-	return providerSwitchActivityDetail{}, false
+	return providerSwitchActivityDetail{}, false, nil
 }
 
 func (s *Service) sourcePermissions(ctx context.Context, source *Controller) ports.PermissionMode {

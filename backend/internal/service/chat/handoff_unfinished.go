@@ -121,7 +121,7 @@ func (s *Service) resumeSwitchMessage(ctx context.Context, id domain.SessionID, 
 		if record.Harness == request.TargetHarness {
 			// A retry may find the target already active after an unanswered
 			// switch-and-send. Only the matching Resume handoff authorizes it.
-			marker, found := s.latestSwitchMarker(ctx, conversation.ID)
+			marker, found, _ := s.latestSwitchMarker(ctx, conversation.ID)
 			if !found || marker.BranchID != conversation.ActiveBranchID || marker.ResumeTurnID != request.ResumeTurnID {
 				return refuse("the request to resume no longer belongs to this switch; send a new instruction", nil)
 			}

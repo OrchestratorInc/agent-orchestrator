@@ -11570,6 +11570,7 @@ export interface components {
             branchPoints?: components["schemas"]["ConversationBranchPointResponse"][];
             branchedFromEarlierMessage: boolean;
             capabilities?: string[];
+            codexReadOnly?: boolean;
             compactedAt?: null | string;
             continueTurnId: string;
             /** @enum {string} */
@@ -11650,6 +11651,7 @@ export interface components {
             fastMode?: boolean;
             model?: string;
             planMode?: boolean;
+            readOnly?: boolean;
             reasoningEffort?: string;
         };
         ConversationUsageLimitResponse: {

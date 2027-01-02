@@ -74,6 +74,17 @@ func (h AgentHarness) ChatOnly() bool {
 	return h == HarnessUnreal || h == HarnessDockerAgent
 }
 
+// AsksInTerminal reports whether h is known to ask before acting in a terminal in its default mode. An agent not listed may not.
+func (h AgentHarness) AsksInTerminal() bool {
+	switch h {
+	case HarnessCodex, HarnessClaudeCode, HarnessQwen, HarnessGemini, HarnessKimi, HarnessCursor, HarnessGrok,
+		HarnessCrush, HarnessCopilot, HarnessKiro, HarnessCodewhale, HarnessOpenHands, HarnessMemcode,
+		HarnessMastraCode, HarnessStakpak, HarnessHermes:
+		return true
+	}
+	return false
+}
+
 // OtherOpenCode is the other OpenCode version's harness, or "" for any other agent.
 func OtherOpenCode(h AgentHarness) AgentHarness {
 	switch h {

@@ -2676,7 +2676,7 @@ function ChatWorkspaceContent({
 					appPermissionMode={appPermissionMode}
 					onRememberForAllProjects={onRememberForAllProjects}
 					harness={snapshot.harness}
-					showApprovalMode={(showApprovalMode ?? !session?.cloud) && !(settingsHeld && !stableSettings?.approvalMode)}
+					showApprovalMode={(showApprovalMode ?? !session?.cloud) && !(settingsHeld && !stableSettings?.approvalMode && !stableSettings?.readOnly)}
 					permissionsFixed={permissionsFixed}
 					approvalModes={approvalModes}
 					approvalModeLimits={approvalModeLimits}

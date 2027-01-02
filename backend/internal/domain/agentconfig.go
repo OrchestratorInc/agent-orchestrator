@@ -23,7 +23,8 @@ const (
 	PermissionModeAuto              PermissionMode = "auto"
 	PermissionModeBypassPermissions PermissionMode = "bypass-permissions"
 	// PermissionModeAsk is Codex's read-only sandbox, which asks before anything
-	// else. Only a subagent runs in it: Codex's default grants full access.
+	// else. Only a session started by one that asks runs in it: Codex's default
+	// grants full access. It is never a setting or a mode a caller can request.
 	PermissionModeAsk PermissionMode = "ask"
 )
 
@@ -175,6 +176,22 @@ func PortablePermissionMode(harness AgentHarness, mode PermissionMode) Permissio
 	}
 	if mode == PermissionModeAsk {
 		return PermissionModeDefault
+	}
+	return mode
+}
+
+// AgentPermissionMode is mode as harness takes it: only Codex knows ask, and other agents ask in their default.
+func AgentPermissionMode(harness AgentHarness, mode PermissionMode) PermissionMode {
+	if mode == PermissionModeAsk && harness != HarnessCodex {
+		return PermissionModeDefault
+	}
+	return mode
+}
+
+// LimitPermission keeps Codex in ask in a session that started in ask mode.
+func (m SessionMetadata) LimitPermission(harness AgentHarness, mode PermissionMode) PermissionMode {
+	if harness == HarnessCodex && m.Permissions == PermissionModeAsk {
+		return PermissionModeAsk
 	}
 	return mode
 }

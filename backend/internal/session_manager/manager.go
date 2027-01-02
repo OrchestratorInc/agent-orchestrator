@@ -1638,13 +1638,18 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				}
 			}
 			requested := cfg.AgentConfig.Permissions
+			NoteSpawnPermissions(ctx, requested, ceiling)
 			if requested == "" && resolvedHarness == domain.HarnessUnreal {
 				requested = ports.PermissionModeBypassPermissions
 			}
 			if isOrchestrator && !v2Worker && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
-				cfg.AgentConfig.Permissions = parentPermission
+				if parentPermission != "" {
+					if cfg.AgentConfig.Permissions, err = clampPermission(resolvedHarness, "", parentPermission, ceiling, nil); err != nil {
+						return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+					}
+				}
 				if requested == "" {
-					requested = parentPermission
+					requested = cfg.AgentConfig.Permissions
 				}
 			}
 			if isOrchestrator && v2Worker && requested == "" && projectPermission == "" && appPermissions != "" &&
@@ -1654,7 +1659,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			if requested != "" && ceiling != "" {
 				mode := domain.PortablePermissionMode(resolvedHarness, requested)
 				if permissionRank(mode) > permissionRank(ceiling) {
-					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, mode, ceiling)
+					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", permissionRefusal(resolvedHarness, requested, ceiling))
 				}
 			}
 		}
@@ -1792,6 +1797,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			cfg.AgentConfigResolved = true
 		}
 	}
+	if mode == domain.SessionModeTUI {
+		if err := refuseReadOnlyTerminal(cfg.Harness, agentConfig.Permissions); err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+		}
+	}
 	if refuser, refuses := spawnAgent.(ports.AgentStartRefuser); refuses && mode == domain.SessionModeTUI {
 		if err := refuser.RefuseTerminalStart(); err != nil {
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
@@ -1824,6 +1834,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// adapter so `ao spawn --agent amp --model high` launches Amp with `--mode
 	// high`, while metadata keeps the original resolved Model for the API view.
 	adapterConfig := normalizeAgentConfigForHarness(cfg.Harness, agentConfig)
+	adapterConfig.Permissions = domain.AgentPermissionMode(cfg.Harness, adapterConfig.Permissions)
 
 	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 	resolvedSelection := agentConfig
@@ -3056,6 +3067,9 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	if err != nil {
 		return "", "", false, false, errors.Errorf("load parent session %s: %w", parentID, err)
 	}
+	if ok {
+		NoteSpawnParent(ctx, parent.Kind)
+	}
 	if !ok || parent.ProjectID != projectID {
 		return "", "", false, false, nil
 	}
@@ -3081,7 +3095,7 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 		return "", "", false, false, err
 	}
 	if mode != "" {
-		return parent.Harness, mode, true, true, nil
+		return parent.Harness, parent.Metadata.LimitPermission(parent.Harness, mode), true, true, nil
 	}
 	return parent.Harness, parent.Metadata.Permissions, true, true, nil
 }
@@ -3822,6 +3836,13 @@ func restoredAgentConfig(rec domain.SessionRecord, cfg domain.ProjectConfig) por
 	if rec.Metadata.Permissions != "" {
 		merged.Permissions = rec.Metadata.Permissions
 	}
+	return merged
+}
+
+// terminalAgentConfig is restoredAgentConfig with the mode the agent's CLI takes. The session keeps its own.
+func terminalAgentConfig(rec domain.SessionRecord, cfg domain.ProjectConfig) ports.AgentConfig {
+	merged := restoredAgentConfig(rec, cfg)
+	merged.Permissions = domain.AgentPermissionMode(rec.Harness, merged.Permissions)
 	return merged
 }
 
@@ -5614,6 +5635,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		return RestoreResult{}, err
 	}
 	defer releaseMove()
+	if err := refuseReadOnlyTerminal(rec.Harness, rec.Metadata.Permissions); err != nil {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
+	}
 	launch := launchSource{env: project.Config.Env}
 	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
 	if preparedImportEnv && forceFresh {
@@ -5636,7 +5660,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		}
 		m.augmentAgentRuntimeEnv(agent, env)
 		m.applyImportedConfigEnv(ctx, rec, env)
-		pinRuntimePermissionEnv(env, restoredAgentConfig(rec, project.Config).Permissions)
+		pinRuntimePermissionEnv(env, terminalAgentConfig(rec, project.Config).Permissions)
 	}
 	rec, launchPath, err := m.importLaunch(ctx, operation, rec, ws.Path, env, preparedImportEnv)
 	if err != nil {
@@ -5660,7 +5684,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		return RestoreResult{}, relaunchFailed("system prompt file", errors.Errorf("%s %s: system prompt file: %w", operation, rec.ID, err))
 	}
 
-	agentConfig := restoredAgentConfig(rec, project.Config)
+	agentConfig := terminalAgentConfig(rec, project.Config)
 	agentConfig.Launch = m.sessionLaunchOptions(ctx, rec.ID)
 	// Only a provider switch passes its own prompt; it rolls back a failed start itself.
 	switching := promptOverride != nil

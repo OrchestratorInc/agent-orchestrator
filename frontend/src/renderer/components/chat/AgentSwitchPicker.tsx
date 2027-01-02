@@ -134,6 +134,8 @@ export interface AgentSwitchProps {
 	pendingPermissionModes?: ApprovalMode[];
 	/** The chat's own permission mode while its agent runs in another it needed, as Pi needs Bypass. */
 	chatPermissionMode?: ApprovalMode;
+	/** Codex only ever runs read-only in this session. */
+	codexReadOnly?: boolean;
 	onPendingChange: (next: PendingAgentSwitch | undefined) => void;
 	/** Switching is refused while the agent is working. */
 	disabled?: boolean;

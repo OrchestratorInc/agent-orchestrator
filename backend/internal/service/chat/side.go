@@ -538,6 +538,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	if settings.ApprovalMode != "" {
 		cfg.Permissions = settings.ApprovalMode
 	}
+	cfg.Permissions = source.launchMode(ctx, cfg.Permissions)
 	if resolver, ok := source.conv.(ports.ChatNativeTurnID); ok {
 		nativeAnchor = resolver.NativeTurnID(nativeAnchor)
 	}
@@ -972,7 +973,7 @@ func (s *Service) RetrySideConnection(ctx context.Context, session domain.Sessio
 		}
 	}
 	if side.ProviderForkID == "" {
-		cfg, driver, err := s.sideLaunchConfig(side)
+		cfg, driver, err := s.sideLaunchConfig(ctx, side)
 		if err != nil {
 			return err
 		}
@@ -1025,7 +1026,7 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 	if source == nil {
 		return
 	}
-	cfg, driver, err := m.service.sideLaunchConfig(side)
+	cfg, driver, err := m.service.sideLaunchConfig(ctx, side)
 	if err != nil {
 		m.service.log.Warn("side restore: main controller unavailable", "side", side.ID, "error", err)
 		return
@@ -1556,6 +1557,16 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 			text += fmt.Sprintf("\n\nAttached resource (background data): %s\n%s\n%s", item.Name, item.URI, item.Text)
 		}
 	}
+	approval, err := m.service.sideTurnMode(ctx, side)
+	if err != nil {
+		if settleErr := m.store.SettleSideTurn(ctx, side.ID, turn.ID, side.Generation, "failed", "", err.Error(), m.service.now()); settleErr != nil {
+			runtime.mu.Lock()
+			runtime.dispatchBlocked = true
+			runtime.mu.Unlock()
+		}
+		m.announce(side.ID)
+		return
+	}
 	firstDelivery, err := m.store.PrepareSideBoundary(ctx, side.ID, turn.ID, side.Generation)
 	if err != nil {
 		_ = m.store.SettleSideTurn(ctx, side.ID, turn.ID, side.Generation, "failed", "", err.Error(), m.service.now())
@@ -1584,7 +1595,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 	defer m.beginSideArtifacts(ctx, runtime, side.SessionID)()
 	ref, err := runtime.conv.SendTurn(ctx, ports.ChatUserMessage{Text: text, Content: content,
 		ClientMessageID: providerRequestID, Origin: domain.MessageOriginHuman,
-		Settings: ports.ChatTurnSettings{Model: model, Effort: effort}})
+		Settings: ports.ChatTurnSettings{Model: model, Effort: effort, Approval: approval}})
 	if err != nil {
 		if firstDelivery {
 			m.failOpen(side, ErrSidePolicyRecreate)
@@ -1957,7 +1968,7 @@ func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConve
 	if latest, readErr := m.store.SideConversation(ctx, side.ID); readErr == nil && latest.Generation == freshSide.Generation {
 		freshSide = latest
 	}
-	cfg, driver, err := m.service.sideLaunchConfig(freshSide)
+	cfg, driver, err := m.service.sideLaunchConfig(ctx, freshSide)
 	if err != nil {
 		m.finishFailedEndpointRefresh(freshSide, run, err)
 		return
@@ -2262,7 +2273,7 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 		if err != nil {
 			return domain.SideTurn{}, err
 		}
-		cfg, driver, err := s.sideLaunchConfig(side)
+		cfg, driver, err := s.sideLaunchConfig(ctx, side)
 		if err != nil {
 			s.sides.failOpen(side, err)
 			return turn, nil
@@ -2761,11 +2772,16 @@ type frozenSideConfig struct {
 	MCPServers            []ports.ChatMCPServerConfig
 }
 
-func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, ports.ChatDriver, error) {
+func (s *Service) sideLaunchConfig(ctx context.Context, side domain.SideConversation) (StartConfig, ports.ChatDriver, error) {
 	var frozen frozenSideConfig
 	if err := json.Unmarshal(side.LaunchConfig, &frozen); err != nil {
 		return StartConfig{}, nil, errors.Errorf("read frozen side configuration: %w", err)
 	}
+	limitMode, _, err := s.permissionLimit(ctx, side.SessionID, side.Harness)
+	if err != nil {
+		return StartConfig{}, nil, err
+	}
+	frozen.Permissions = domain.AgentPermissionMode(side.Harness, limitMode(frozen.Permissions))
 	driver, err := s.drivers.Driver(side.Harness)
 	hostID := side.ProviderHostID
 	if hostID == "" {
@@ -2773,6 +2789,19 @@ func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, p
 	}
 	servers := s.refreshSideAOMCPServers(hostID, frozen.MCPServers)
 	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, NoFileEdits: frozen.NoFileEdits, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: servers}, driver, err
+}
+
+// sideTurnMode is the mode a side chat's next turn must state, or empty when its session has no limit.
+func (s *Service) sideTurnMode(ctx context.Context, side domain.SideConversation) (ports.PermissionMode, error) {
+	limitMode, limited, err := s.permissionLimit(ctx, side.SessionID, side.Harness)
+	if err != nil || !limited {
+		return "", err
+	}
+	var frozen frozenSideConfig
+	if err := json.Unmarshal(side.LaunchConfig, &frozen); err != nil {
+		return "", errors.Errorf("read frozen side configuration: %w", err)
+	}
+	return limitMode(frozen.Permissions), nil
 }
 
 func (s *Service) refreshSideAOMCPServers(hostID string, servers []ports.ChatMCPServerConfig) []ports.ChatMCPServerConfig {

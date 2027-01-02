@@ -665,6 +665,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}}, terminalde tek bir görevi yanıtlayıp kapanır. Çalışmaya devam etmek için Sohbet'te bu aracıya geçin.",
 	"agentSwitch.modeUnsupported": "{{agent}} bu modda çalışamıyor",
 	"agentSwitch.startsInMode": "{{agent}}, {{mode}} modunda çalışamıyor. {{target}} modunda başlayacak.",
+	"chat.permissions.readOnly": "Salt okunur",
+	"chat.permissions.readOnlyNote": "Codex bu oturumda salt okunur kalır. Daha fazla erişim vermek için yeni bir oturum başlatın.",
 	"agentSwitch.switchFailed": "Aracı değiştirilemedi",
 	"agentSwitch.switchAction": "Geçiş yapın",
 	"agentSwitch.switchingNow": "Geçiş yapılıyor…",

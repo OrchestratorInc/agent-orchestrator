@@ -4841,6 +4841,8 @@ type ConversationTurnSettingsPayload struct {
 	Model           string `json:"model,omitempty"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	ApprovalMode    string `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	// ReadOnly says Codex runs read-only, which has no ApprovalMode. Requests ignore it.
+	ReadOnly bool `json:"readOnly,omitempty"`
 	// The rest are described on domain.ConversationSettings.
 	FastMode          bool   `json:"fastMode,omitempty"`
 	PlanMode          bool   `json:"planMode,omitempty"`
@@ -5212,6 +5214,8 @@ type ConversationSnapshotResponse struct {
 	SessionID         string                               `json:"sessionId"`
 	Harness           string                               `json:"harness,omitempty"`
 	Mode              string                               `json:"mode" enum:"chat,tui"`
+	// CodexReadOnly says Codex only ever runs read-only in this session, whichever agent runs now.
+	CodexReadOnly bool `json:"codexReadOnly,omitempty"`
 	// Controller is reported separately from history so a client can tell "no
 	// messages yet" apart from "the agent is not running".
 	Controller     string `json:"controller" enum:"connecting,ready,busy,recovering,hibernated,stopped"`
