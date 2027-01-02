@@ -12231,6 +12231,55 @@ paths:
         kept for 24 hours
       tags:
       - secrets
+  /api/v1/secrets/read:
+    post:
+      operationId: readSecret
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecretReference'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadSecretResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Read a value from 1Password for the app to give to a Cloud session
+      tags:
+      - secrets
   /api/v1/session-folders:
     get:
       operationId: listSessionFolders
@@ -39299,6 +39348,13 @@ components:
           type: string
       required:
       - url
+      type: object
+    ReadSecretResponse:
+      properties:
+        value:
+          type: string
+      required:
+      - value
       type: object
     ReceiveTransferRequest:
       properties:

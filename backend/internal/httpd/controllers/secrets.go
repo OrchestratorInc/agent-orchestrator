@@ -20,6 +20,7 @@ type SecretsService interface {
 	SaveAccount(ctx context.Context, id, name, account string) (secrets.Account, error)
 	RemoveAccount(ctx context.Context, id string) error
 	SaveFile(ctx context.Context, value string, reference *domain.SecretReference) (string, error)
+	ReadForUser(ctx context.Context, reference domain.SecretReference) (string, error)
 }
 
 // SecretsController owns the 1Password accounts and the private secret files.
@@ -34,6 +35,7 @@ func (c *SecretsController) Register(r chi.Router) {
 	r.Put("/secrets/accounts/{accountId}", c.saveAccount)
 	r.Delete("/secrets/accounts/{accountId}", c.removeAccount)
 	r.Post("/secrets/files", c.saveFile)
+	r.Post("/secrets/read", c.read)
 }
 
 func (c *SecretsController) ready(w http.ResponseWriter, r *http.Request, path string) bool {
@@ -98,6 +100,22 @@ func (c *SecretsController) saveFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SaveSecretFileResponse{Path: path})
+}
+
+func (c *SecretsController) read(w http.ResponseWriter, r *http.Request) {
+	if !c.ready(w, r, "/api/v1/secrets/read") {
+		return
+	}
+	var reference domain.SecretReference
+	if !decodeSecretBody(w, r, &reference) {
+		return
+	}
+	value, err := c.Svc.ReadForUser(r.Context(), reference)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ReadSecretResponse{Value: value})
 }
 
 func decodeSecretBody(w http.ResponseWriter, r *http.Request, into any) bool {

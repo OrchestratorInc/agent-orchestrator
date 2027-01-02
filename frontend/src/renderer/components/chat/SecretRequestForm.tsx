@@ -9,10 +9,9 @@ import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import type { InputAction } from "./ElicitationDock";
 
-export function SecretRequestForm({ activity, hostId, cloud, submitting, disabled, onResolve }: {
+export function SecretRequestForm({ activity, hostId, submitting, disabled, onResolve }: {
 	activity: ConversationActivity;
 	hostId?: string;
-	cloud?: boolean;
 	submitting: boolean;
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
@@ -24,7 +23,7 @@ export function SecretRequestForm({ activity, hostId, cloud, submitting, disable
 	const fields = Object.entries(schema?.properties ?? {});
 	const required = new Set(schema?.required ?? []);
 	const single = fields.length === 1;
-	const accounts = useSecretSources(hostId, single && !cloud);
+	const accounts = useSecretSources(hostId, single);
 	const [accountId, setAccountId] = useState("");
 	const [reference, setReference] = useState("");
 	const [values, setValues] = useState<Record<string, string>>({});

@@ -49,14 +49,12 @@ export function ElicitationDock({
 	activity,
 	harness,
 	hostId,
-	cloud,
 	draftScope,
 	currentPendingRequestIdRef,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	hostId?: string;
-	cloud?: boolean;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;
 	draftScope?: ChatDraftScope;
@@ -102,7 +100,7 @@ export function ElicitationDock({
 			className="elicitation-dock outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
 			{secretRequest(activity) ? (
-				<SecretRequestForm activity={activity} hostId={hostId} cloud={cloud} submitting={submitting} disabled={submitting || unavailable} onResolve={resolve} />
+				<SecretRequestForm activity={activity} hostId={hostId} submitting={submitting} disabled={submitting || unavailable} onResolve={resolve} />
 			) : activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (

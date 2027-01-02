@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { saveSecretFile, useSecretSources } from "../../hooks/useSecretAccounts";
+import { readSecret, saveSecretFile, useSecretSources } from "../../hooks/useSecretAccounts";
 import { SECRET_REFERENCE_PLACEHOLDER, SecretInput, SecretSourceMenu } from "../SecretFields";
 import { Button } from "../ui/button";
 import {
@@ -27,7 +27,7 @@ export function AddSecretDialog({ hostId, onSaveValue, initialValue, takenNames,
 }) {
 	const { t } = useTranslation();
 	const id = useId();
-	const accounts = useSecretSources(hostId, !onSaveValue);
+	const accounts = useSecretSources(hostId);
 	const [accountId, setAccountId] = useState("");
 	const [reference, setReference] = useState("");
 	const [value, setValue] = useState(initialValue);
@@ -42,9 +42,10 @@ export function AddSecretDialog({ hostId, onSaveValue, initialValue, takenNames,
 		setBusy(true);
 		setError("");
 		try {
+			const linked = accountId ? { accountId, reference: reference.trim() } : undefined;
 			const path = onSaveValue
-				? await onSaveValue(value.trim())
-				: await saveSecretFile(accountId ? { reference: { accountId, reference: reference.trim() } } : { value: value.trim() }, hostId);
+				? await onSaveValue(linked ? await readSecret(linked) : value.trim())
+				: await saveSecretFile(linked ? { reference: linked } : { value: value.trim() }, hostId);
 			onAdd(trimmed, secretMention(trimmed, path));
 			onClose();
 		} catch (reason) {

@@ -17,6 +17,7 @@ import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
+import { readSecret, type SecretReference } from "../../hooks/useSecretAccounts";
 import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, SECRET_FILES_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { quotesComment } from "../../lib/worker-message";
 import { useCloudChatControls } from "./useCloudChatControls";
@@ -3606,7 +3607,8 @@ export function CloudSessionChatSurface({
 			onResolveInput={readOnly ? undefined : async (requestId, action, content) => {
 				if (!cloud) throw new AoError("CLOUD_CHAT_INPUT_NO_SESSION", "Cloud session context is unavailable.");
 				try {
-					await client.resolveChatInput(cloud.orgId, session.id, requestId, { action, ...(content ? { content } : {}) });
+					const given = content?.onePassword ? { secret_0: await readSecret(content.onePassword as SecretReference) } : content;
+					await client.resolveChatInput(cloud.orgId, session.id, requestId, { action, ...(given ? { content: given } : {}) });
 				} catch (error) {
 					if (cloudTurnEnded(error) || (error instanceof CloudCpError && error.code === "STALE_TURN")) throw new AoError("CLOUD_CHAT_INPUT_TURN_ENDED", appI18n.t("chat.input.turnEnded"));
 					throw error;

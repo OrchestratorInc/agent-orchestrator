@@ -50,6 +50,12 @@ export async function removeSecretAccount(accountId: string, hostId?: string): P
 	if (error) throw apiErrorException(error);
 }
 
+export async function readSecret(reference: SecretReference): Promise<string> {
+	const { data, error } = await clientForSessionHost(LOCAL_HOST).POST("/api/v1/secrets/read", { body: reference });
+	if (error || !data) throw apiErrorException(error);
+	return data.value;
+}
+
 export async function saveSecretFile(secret: { value: string } | { reference: SecretReference }, hostId?: string): Promise<string> {
 	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/secrets/files", { body: secret });
 	if (error || !data) throw apiErrorException(error);

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
@@ -169,6 +170,15 @@ func (s *Service) Read(ctx context.Context, reference domain.SecretReference) (s
 		return "", apierr.Unavailable("SECRET_REFERENCE_UNREADABLE", `Could not read the secret from "`+accounts[index].Name+`". Unlock 1Password and check the reference, then try again.`)
 	}
 	return values[0], nil
+}
+
+// ReadForUser reads one reference for the app, which gives the value to a Cloud
+// session. Agents, tokens and paired devices only ever get a file's path.
+func (s *Service) ReadForUser(ctx context.Context, reference domain.SecretReference) (string, error) {
+	if access.CallerFrom(ctx).Kind != access.CallerUser {
+		return "", apierr.Forbidden("SECRET_READ_FORBIDDEN", "Only the user can read a value from 1Password, in the app on this computer. Ask for it with request_secret.")
+	}
+	return s.Read(ctx, reference)
 }
 
 // ReadAll reads many references with one 1Password approval per account. A

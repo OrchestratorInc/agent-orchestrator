@@ -122,6 +122,8 @@ const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefine
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ ready: true, client: cloudMocks, baseUrl: cloudSetup.baseUrl, userId: "user-1" }),
 }));
+const readSecret = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/useSecretAccounts", async (original) => ({ ...await original<typeof import("../../hooks/useSecretAccounts")>(), readSecret }));
 vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => cloudSetup.meUserId }));
 const restoreSession = vi.hoisted(() => vi.fn());
 vi.mock("../../hooks/useRestoreSession", () => ({ useRestoreSession: () => restoreSession }));
@@ -6625,6 +6627,16 @@ AssertionError: expected refusal telemetry to match
 		})));
 		await cloudMocks.chatProps.mock.lastCall?.[0].onResolveInput("input-1", "accept", { db: "pg" });
 		expect(cloudMocks.resolveChatInput).toHaveBeenCalledWith("org-1", session.id, "input-1", { action: "accept", content: { db: "pg" } });
+
+		cloudMocks.resolveChatInput.mockClear();
+		const onePassword = { accountId: "work", reference: "op://Work/Shop/password" };
+		readSecret.mockRejectedValueOnce(new Error("Unlock 1Password"));
+		await expect(cloudMocks.chatProps.mock.lastCall?.[0].onResolveInput("input-1", "accept", { onePassword })).rejects.toThrow("Unlock 1Password");
+		expect(cloudMocks.resolveChatInput).not.toHaveBeenCalled();
+		readSecret.mockResolvedValueOnce("hunter2");
+		await cloudMocks.chatProps.mock.lastCall?.[0].onResolveInput("input-1", "accept", { onePassword });
+		expect(readSecret).toHaveBeenLastCalledWith(onePassword);
+		expect(cloudMocks.resolveChatInput).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "input-1", { action: "accept", content: { secret_0: "hunter2" } });
 	});
 
 	it("saves a /secret value for the Cloud session, only where the control plane takes one", async () => {

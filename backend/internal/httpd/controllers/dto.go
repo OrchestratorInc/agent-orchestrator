@@ -4988,6 +4988,12 @@ type SaveSecretFileResponse struct {
 	Path string `json:"path"`
 }
 
+// ReadSecretResponse is a value read from 1Password, for the app to give to a
+// Cloud session.
+type ReadSecretResponse struct {
+	Value string `json:"value"`
+}
+
 // CompactConversationResponse reports a compaction the provider accepted.
 //
 // Accepted, not finished. The provider takes the request and does the work as its

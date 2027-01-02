@@ -1077,6 +1077,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSaveSecretAccountRequest":          "SaveSecretAccountRequest",
 	"ControllersSaveSecretFileRequest":             "SaveSecretFileRequest",
 	"ControllersSaveSecretFileResponse":            "SaveSecretFileResponse",
+	"ControllersReadSecretResponse":                "ReadSecretResponse",
 	"ControllersRequestConversationSecretRequest":  "RequestConversationSecretRequest",
 	"ControllersRequestConversationSecretResponse": "RequestConversationSecretResponse",
 	"ControllersConversationSecretField":           "ConversationSecretField",
@@ -3749,6 +3750,12 @@ func secretOperations() []operation {
 			summary: "Save a typed secret, or one read from 1Password, in a private file kept for 24 hours",
 			reqBody: controllers.SaveSecretFileRequest{},
 			resps:   append([]respUnit{{http.StatusOK, controllers.SaveSecretFileResponse{}}}, failures(http.StatusBadRequest, http.StatusNotFound)...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/secrets/read", id: "readSecret", tag: "secrets",
+			summary: "Read a value from 1Password for the app to give to a Cloud session",
+			reqBody: domain.SecretReference{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.ReadSecretResponse{}}}, failures(http.StatusBadRequest, http.StatusNotFound)...),
 		},
 	}
 }

@@ -2814,14 +2814,13 @@ function ChatWorkspaceContent({
 						activity={stablePendingUserInput}
 						harness={snapshot.harness}
 						hostId={activeRemoteHostId}
-						cloud={Boolean(session?.cloud)}
 						draftScope={draftPersistenceAvailable ? draftScope : undefined}
 						currentPendingRequestIdRef={currentPendingRequestIdRef}
 						onResolve={onResolveInput}
 					/>
 				</ComposerLinkProvider>
 			) : undefined,
-		[activeRemoteHostId, draftPersistenceAvailable, draftScope, draftScopeKey, onResolveInput, questionInChat, session?.cloud, snapshot.harness, stablePendingUserInput],
+		[activeRemoteHostId, draftPersistenceAvailable, draftScope, draftScopeKey, onResolveInput, questionInChat, snapshot.harness, stablePendingUserInput],
 	);
 	const workingPastQuestion =
 		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);
