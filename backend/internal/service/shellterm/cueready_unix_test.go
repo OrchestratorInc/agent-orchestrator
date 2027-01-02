@@ -261,8 +261,18 @@ func TestCueReadinessFromInteractiveUnixShell(t *testing.T) {
 }
 
 func TestCueShellRunsCommandAtFirstPromptWithoutInput(t *testing.T) {
-	for _, name := range []string{"bash", "zsh", "fish"} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct{ name, shell, bashrc string }{
+		{name: "bash", shell: "bash"},
+		{name: "bashrc replaces PROMPT_COMMAND", shell: "bash", bashrc: "PROMPT_COMMAND='history -a'\n"},
+		{name: "bashrc PROMPT_COMMAND ends in semicolon", shell: "bash", bashrc: "PROMPT_COMMAND='history -a;'\n"},
+		{name: "bashrc with set -e ends in a failed check", shell: "bash", bashrc: "set -e\n[ -f ~/missing ] && . ~/missing\n"},
+		{name: "bashrc with set -u replaces PROMPT_COMMAND", shell: "bash", bashrc: "set -u\nPROMPT_COMMAND='history -a'\n"},
+		{name: "bashrc PROMPT_COMMAND array runs before the command", shell: "bash", bashrc: "PROMPT_COMMAND=(true 'rm -f ~/ran')\n"},
+		{name: "zsh", shell: "zsh"},
+		{name: "fish", shell: "fish"},
+	} {
+		name := test.shell
+		t.Run(test.name, func(t *testing.T) {
 			path, err := exec.LookPath(name)
 			if err != nil {
 				t.Skipf("%s unavailable: %v", name, err)
@@ -272,6 +282,9 @@ func TestCueShellRunsCommandAtFirstPromptWithoutInput(t *testing.T) {
 			t.Setenv("ZDOTDIR", "")
 			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 			marker := filepath.Join(home, "ran")
+			if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte(test.bashrc), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			dataDir := t.TempDir()
 			argv := []string{path}
 			delivery, err := prepareCueCommand(dataDir, argv, "printf ran > "+shellSingleQuote(marker))
