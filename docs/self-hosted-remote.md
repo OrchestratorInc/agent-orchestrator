@@ -78,8 +78,9 @@ The file holds how sessions start, default agents, models and permission modes,
 notifications, and each project's branch, rules, agents, reviewers and setup
 commands. It never holds sign-ins, tokens, keys, the values of environment
 variables, connectors, automations or routines, nor text that looks like a secret
-or names a folder of your computer. `ao config export` lists the setup commands
-that it copied, for you to check, and what it left out, so that you can set it by
+or names a folder of your computer. `ao config export` says how
+many setup commands each project has in it, without the commands themselves, so
+read those in the file. It also says what it left out, so that you can set it by
 hand. A project's settings go to the project with the same repository,
 so add the project first. Import only a file you made yourself: a project's setup
 commands in it run on that machine.

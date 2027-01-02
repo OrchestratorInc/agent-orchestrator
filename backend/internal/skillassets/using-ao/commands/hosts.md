@@ -97,7 +97,9 @@ user's account, signs `gh` in, gives Git the user's name and email when it has n
 adds the project, copies the settings of `ao config export`, and ends with what
 is left for the user. It copies no sign-in, stored token, key or password. A project's setup commands
 are copied unless one of them looks like it holds a secret or names a folder of this computer. Setup
-ends with those it copied and with what it left out: tell the user both. `-i` takes only the key's path: never
+ends with how many it copied for each project and with what it left out. Tell the
+user both, and to check those commands in the project's settings; do not repeat
+the commands yourself. `-i` takes only the key's path: never
 read the key.
 
 Before you run it, tell the user that it adds their user on the machine to the
