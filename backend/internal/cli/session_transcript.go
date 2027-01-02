@@ -226,9 +226,13 @@ func buildTranscriptView(id, project, target string, req transcriptRequest, snap
 		}
 		if cursor >= 1 {
 			doc.OldestSequence = cursor
+			var pageCap *int
+			if req.cap != transcriptCapDefault {
+				pageCap = intPtr(req.cap)
+			}
 			doc.Next = &transcriptNext{
 				Before:  cursor,
-				Command: transcriptCommand(id, req.n, cursor, nil, project, target),
+				Command: transcriptCommand(id, req.n, cursor, pageCap, project, target),
 			}
 		} else {
 			doc.HasMoreBefore = false
