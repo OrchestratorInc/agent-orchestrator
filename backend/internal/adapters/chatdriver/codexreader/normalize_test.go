@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -96,6 +97,34 @@ func TestCodexAuthRecoveryRequiresNativeSignal(t *testing.T) {
 		if errors.Is(event.Err, ports.ErrChatAuthRequired) != tc.auth {
 			t.Fatalf("info=%s: auth=%v, want %v", tc.info, errors.Is(event.Err, ports.ErrChatAuthRequired), tc.auth)
 		}
+	}
+}
+
+func TestCodexFailureKeepsItsTypedReason(t *testing.T) {
+	const refusedModel = "The 'gpt-5.2-codex' model is not supported when using Codex with a ChatGPT account"
+	for _, tc := range []struct {
+		name, message, info, shown string
+		want                       ports.ChatProviderReason
+	}{
+		{"kind name", "Request failed", `"contextWindowExceeded"`, "Request failed", ports.ChatProviderReason{Code: "context_window_exceeded"}},
+		{"kind with status", "Request failed", `{"httpConnectionFailed":{"httpStatusCode":401}}`, "Request failed", ports.ChatProviderReason{Code: "http_connection_failed", HTTPStatus: 401}},
+		{"kind without status", "Request failed", `{"responseStreamDisconnected":{"httpStatusCode":null}}`, "Request failed", ports.ChatProviderReason{Code: "response_stream_disconnected"}},
+		{"uncategorized by Codex", "Request failed", `"other"`, "Request failed", ports.ChatProviderReason{Code: "provider_other"}},
+		{"kind from a newer Codex", "Request failed", `"private text"`, "Request failed", ports.ChatProviderReason{Code: "provider_unrecognized"}},
+		{"refused model", refusedModel, `"other"`, refusedModel + "\n\n" + codexagent.UnavailableModelHint, ports.ChatProviderReason{Code: "model_unavailable"}},
+		{"usage limit without copy", "", `"usageLimitExceeded"`, "Usage limit exceeded", ports.ChatProviderReason{Code: "usage_limit_exceeded"}},
+		{"usage limit with generic copy", "Usage limit", `"usageLimitExceeded"`, "Usage limit exceeded\n\nUsage limit", ports.ChatProviderReason{Code: "usage_limit_exceeded"}},
+		{"no kind", "Request failed", `null`, "Request failed", ports.ChatProviderReason{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := normalizeOne(t, "error", `{"threadId":"th1","turnId":"tu1","error":{"message":"`+tc.message+`","codexErrorInfo":`+tc.info+`}}`)
+			if got, _ := ports.ChatProviderReasonOf(event.Err); got != tc.want {
+				t.Fatalf("reason = %+v, want %+v", got, tc.want)
+			}
+			if event.Err.Error() != tc.shown {
+				t.Fatalf("shown error = %q, want %q", event.Err, tc.shown)
+			}
+		})
 	}
 }
 
