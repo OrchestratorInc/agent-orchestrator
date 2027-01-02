@@ -2,14 +2,16 @@ import { useWorkerLabels } from "./WorkerLabelContext";
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, ArrowRightLeft, Cloud, Code2, Columns2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play, Rows2 } from "@/components/app-icons";
+import { Archive, ArrowRightLeft, Cloud, Code2, Coffee, Columns2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play, Rows2 } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { useCanMoveSessionHere } from "../hooks/useCanMoveSessionHere";
 import { useCloudGate } from "../hooks/useCloudGate";
+import { useCloudOffering } from "../hooks/useCloudOffering";
 import { conversationQueryKey } from "../hooks/useConversation";
 import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
+import { KEEP_AWAKE_MINUTES, keptAwake, useKeepSessionAwake } from "../hooks/useKeepSessionAwake";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -17,6 +19,7 @@ import { aoBridge } from "../lib/bridge";
 import { withMoveStateText } from "../lib/cloud-move-state";
 import { moveKey, useMoveStore } from "../lib/move-runner";
 import { canMoveToCloud } from "../lib/cloud-suggestions/hooks";
+import { KEEP_AWAKE_FEATURE } from "../lib/cloud-offering";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionPaneTargetFor } from "../lib/session-pane-target";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -93,6 +96,8 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// its organization's Cloud can push a session's branch.
 	const canMoveHere = useCanMoveSessionHere(session);
 	const leaveSupported = useLeaveShareSupported();
+	const keepAwakeOffering = useCloudOffering(Boolean(session?.cloud), session?.cloud?.orgId);
+	const { mutate: keepAwake } = useKeepSessionAwake();
 	if (!session) return [];
 
 	const branch = sessionBranchPresentation(session).branch;
@@ -161,6 +166,20 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				accelerator: "p",
 			},
 		);
+	}
+	// Keep awake holds an active Cloud session's sandbox from its idle pause
+	// for a while, where its control plane offers it. Only callers who may send
+	// to the session may set it, so a session shared with this user (whose role
+	// the menu does not know) does not offer it, as it offers no other writes.
+	if (session.cloud?.shared === false && sessionIsActive(session) && keepAwakeOffering.features.includes(KEEP_AWAKE_FEATURE)) {
+		const awake = keptAwake(session);
+		entries.push({
+			kind: "item",
+			id: "session-keep-awake",
+			icon: <Coffee aria-hidden="true" />,
+			label: awake ? t("shell.stopKeepingAwake") : t("shell.keepAwake"),
+			onSelect: () => keepAwake({ session, minutes: awake ? null : KEEP_AWAKE_MINUTES }),
+		});
 	}
 	if (canResume) {
 		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });

@@ -106,14 +106,14 @@ for (const width of [390, 1440]) {
 		await expect.poll(async () => (await overflow(inline)).root).toBeGreaterThan(0);
 		await expect.poll(async () => (await overflow(inline)).wrapper).toBeGreaterThan(0);
 		const authoredHeight = await inlineRoot.locator(".report").evaluate((report) => Math.ceil(report.getBoundingClientRect().height));
-		await expect.poll(() => inline.evaluate((frame) => frame.getBoundingClientRect().height)).toBe(authoredHeight);
-		const originalHeight = await inline.evaluate((frame) => frame.getBoundingClientRect().height);
+		const inlineHeight = () => inline.evaluate((frame) => frame.getBoundingClientRect().height);
+		await expect.poll(inlineHeight).toBe(authoredHeight);
 		const wrap = page.getByRole("button", { name: "Wrap content", exact: true });
 		await expect(wrap).toHaveAttribute("aria-pressed", "false");
 		await wrap.click();
 		await expect(wrap).toHaveAttribute("aria-pressed", "true");
 		await expect.poll(() => overflow(inline)).toEqual({ root: 0, wrapper: 0 });
-		await expect.poll(() => inline.evaluate((frame) => frame.getBoundingClientRect().height)).toBeGreaterThan(originalHeight);
+		await expect.poll(inlineHeight).toBeGreaterThan(authoredHeight);
 		await expect(inlineRoot).toHaveAttribute("data-load-id", "1");
 		expect(renderLoads).toBe(1);
 		for (const id of ["diagram", "code-lines", "line-breaks", "pre-lines"]) {
@@ -167,6 +167,7 @@ for (const width of [390, 1440]) {
 		await expect(wrap).toHaveAttribute("aria-pressed", "false");
 		await expect.poll(async () => (await overflow(inline)).root).toBeGreaterThan(0);
 		await expect.poll(async () => (await overflow(inline)).wrapper).toBeGreaterThan(0);
+		await expect.poll(inlineHeight).toBe(authoredHeight);
 		await expect(inlineRoot).toHaveAttribute("data-load-id", "1");
 		expect(renderLoads).toBe(2);
 
@@ -183,11 +184,16 @@ for (const width of [390, 1440]) {
 		}));
 		const authoredSizes = Array.from({ length: 3 }, () => ({ width: 1200, height: 600 }));
 		await expect.poll(mediaSizes).toEqual(authoredSizes);
+		await expect.poll(inlineHeight).toBeGreaterThan(authoredHeight);
+		const heightWithMedia = await inlineHeight();
 		await wrap.click();
+		await expect(wrap).toHaveAttribute("aria-pressed", "true");
 		await expect.poll(async () => (await mediaSizes()).every(({ width, height }) =>
 			width > 0 && width < 1200 && Math.abs(width / height - 2) < 0.01,
 		)).toBe(true);
+		await expect.poll(inlineHeight).toBeLessThan(heightWithMedia);
 		await wrap.click();
+		await expect(wrap).toHaveAttribute("aria-pressed", "false");
 		await expect.poll(mediaSizes).toEqual(authoredSizes);
 	});
 }

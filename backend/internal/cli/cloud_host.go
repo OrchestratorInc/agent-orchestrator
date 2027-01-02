@@ -333,6 +333,7 @@ func cloudPages[T any](ctx context.Context, c *commandContext, rel string, param
 
 type cloudSessionWire struct {
 	ID                     string  `json:"id"`
+	KeepAwakeUntil         string  `json:"keepAwakeUntil,omitempty"`
 	ProjectID              string  `json:"projectId"`
 	Kind                   string  `json:"kind"`
 	Harness                string  `json:"harness"`
@@ -372,8 +373,9 @@ func (s cloudSessionWire) dto(org string) sessionDTO {
 	}
 	dto := sessionDTO{
 		ID: s.ID, ProjectID: s.ProjectID, Kind: s.Kind, Harness: s.Harness, Model: model, Effort: s.CurrentReasoningEffort,
-		URL:         "https://orchestrator.inc/open/session/" + url.PathEscape(s.ProjectID) + "/" + url.PathEscape(s.ID) + "?" + url.Values{"host": {"cloud"}, "org": {org}}.Encode(),
-		DisplayName: s.DisplayName, Activity: sessionActivity{State: activity, LastActivityAt: s.UpdatedAt},
+		KeepAwakeUntil: s.KeepAwakeUntil,
+		URL:            "https://orchestrator.inc/open/session/" + url.PathEscape(s.ProjectID) + "/" + url.PathEscape(s.ID) + "?" + url.Values{"host": {"cloud"}, "org": {org}}.Encode(),
+		DisplayName:    s.DisplayName, Activity: sessionActivity{State: activity, LastActivityAt: s.UpdatedAt},
 		IsTerminated: s.IsTerminated, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Status: s.Status, Branch: s.Branch,
 		PRs: append([]sessionPRDTO{}, s.PRs...), Mode: s.InterfaceMode, ArtifactFiles: s.ArtifactFiles, ProvisionState: "ready",
 	}

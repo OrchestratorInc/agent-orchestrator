@@ -828,6 +828,7 @@ export function toCloudWorkspaceSession(
 	session: CloudCpSession,
 	project: Pick<CloudCpProject, "id" | "displayName" | "orchestratorMode">,
 	orgId: string,
+	shared?: boolean,
 ): WorkspaceSession {
 	const kind = session.kind === "orchestrator" ? "orchestrator" : "worker";
 	return {
@@ -890,6 +891,7 @@ export function toCloudWorkspaceSession(
 		// CP (ticket + sandbox WebSocket) instead of the local daemon mux.
 		cloud: {
 			orgId,
+			shared,
 			...(project.orchestratorMode === "v2" && kind === "orchestrator" ? { orchestratorV2: true as const } : {}),
 			permissionMode: session.mode === "read-only" || session.mode === "standard" || session.mode === "trusted" ? session.mode : undefined,
 			...(session.currentApprovalMode ? { currentApprovalMode: session.currentApprovalMode } : {}),
@@ -910,6 +912,7 @@ export function toCloudWorkspaceSession(
 			...(session.createdByUserId ? { createdByUserId: session.createdByUserId } : {}),
 			...(session.automationRunId ? { automationRunId: session.automationRunId } : {}),
 			...(session.agentUsageLimit ? { agentUsageLimit: session.agentUsageLimit } : {}),
+			...(session.keepAwakeUntil ? { keepAwakeUntil: session.keepAwakeUntil } : {}),
 			...(session.sideChats ? { sideChats: session.sideChats } : {}),
 		},
 		outputType: session.outputType,
@@ -959,7 +962,7 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 		path: "",
 		sessions: sessions
 			.filter((session) => session.projectId === project.id)
-			.map((session) => toCloudWorkspaceSession(session, project, orgId)),
+			.map((session) => toCloudWorkspaceSession(session, project, orgId, false)),
 	};
 }
 
@@ -1751,7 +1754,7 @@ export function useWorkspaceSession(sessionId: string, hostId?: string, localLoo
 		const session = cloudSessions.data.find((candidate) => candidate.id === sessionId);
 		if (!session) return undefined;
 		const project = cloud.data.find((candidate) => candidate.id === session.projectId);
-		return project ? toCloudWorkspaceSession(session, project, org.id) : undefined;
+		return project ? toCloudWorkspaceSession(session, project, org.id, false) : undefined;
 	}, [cloud.data, cloudSessions.data, org?.id, ready, sessionId]);
 	useEffect(() => {
 		if (hostId || !localLookupEnabled) return;

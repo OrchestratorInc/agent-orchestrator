@@ -105,6 +105,7 @@ type sessionDTO struct {
 	ProvisionState  string `json:"provisionState,omitempty"`
 	ProvisionError  string `json:"provisionError,omitempty"`
 	StatusReadiness string `json:"statusReadiness,omitempty"`
+	KeepAwakeUntil  string `json:"keepAwakeUntil,omitempty"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID string `json:"parentSessionId,omitempty"`
 	// StartedByUser marks, on a subagent, a chat the user opened in a tab.
@@ -310,6 +311,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionExitAgentCommand(ctx))
 	cmd.AddCommand(newSessionResumeAgentCommand(ctx))
 	cmd.AddCommand(newSessionRenameCommand(ctx))
+	cmd.AddCommand(newSessionKeepAwakeCommand(ctx))
 	cmd.AddCommand(newSessionCleanupCommand(ctx))
 	cmd.AddCommand(newSessionDeleteCommand(ctx))
 	cmd.AddCommand(newSessionClaimPRCommand(ctx))
@@ -1743,6 +1745,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO, report *sessionRep
 		{"role", sessionRole(sess)},
 		{"status", sess.Status},
 		{"activity", sess.Activity.State},
+		{"kept awake until", sess.KeepAwakeUntil},
 		{"start failed", startFailure},
 		{"last turn failed", readableTurnError(sess.LastTurnError)},
 		{"harness", sess.Harness},

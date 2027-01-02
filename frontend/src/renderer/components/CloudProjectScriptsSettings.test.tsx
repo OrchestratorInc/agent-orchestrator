@@ -9,13 +9,16 @@ import { TooltipProvider } from "./ui/tooltip";
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
 	patch: vi.fn(),
+	status: vi.fn(),
 	defaultProvider: "coder",
+	features: [] as string[],
+	offering: vi.fn(),
 	org: { id: "org-1", role: "admin" } as { id: string; role?: string },
 }));
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch }, ready: true, baseUrl: "https://cloud.test" }),
+	useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, getProjectSetupSnapshot: mocks.status }, ready: true, baseUrl: "https://cloud.test" }),
 }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ defaultProvider: mocks.defaultProvider }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: (...args: unknown[]) => { mocks.offering(...args); return { defaultProvider: mocks.defaultProvider, features: mocks.features }; } }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org }) }));
 
 const project = (config: Record<string, unknown>) => ({
@@ -31,8 +34,11 @@ const stored = {
 
 beforeEach(() => {
 	mocks.defaultProvider = "coder";
+	mocks.features = [];
+	mocks.offering.mockReset();
 	mocks.org = { id: "org-1", role: "admin" };
 	mocks.get.mockReset().mockResolvedValue({ project: project(stored) });
+	mocks.status.mockReset().mockResolvedValue({ state: "none" });
 	mocks.patch.mockReset().mockImplementation((_org: string, _id: string, body: { config: Record<string, unknown> }) =>
 		Promise.resolve({ project: project({ ...stored, ...body.config }) }));
 });
@@ -42,7 +48,7 @@ function renderScripts(onSaveState?: (state: { phase: string; dirty?: boolean })
 	return render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>, { wrapper: TooltipProvider });
 }
 
-it("edits a Cloud project's Setup and Cleanup and saves only the two lists", async () => {
+it("saves Setup without writing back unchanged Cleanup", async () => {
 	renderScripts();
 	expect(await screen.findByLabelText("Step 1")).toHaveValue("npm ci");
 	expect(screen.getByText(/before the agent begins working/)).toBeInTheDocument();
@@ -59,7 +65,6 @@ it("edits a Cloud project's Setup and Cleanup and saves only the two lists", asy
 	expect(mocks.patch).toHaveBeenCalledWith("org-1", "p", {
 		config: {
 			postCreate: ["npm ci", "docker compose -p \"ao-$AO_SESSION_ID\" up -d"],
-			preRemove: ["docker compose -p \"ao-$AO_SESSION_ID\" down"],
 		},
 	});
 	expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
@@ -71,7 +76,7 @@ it("clears a list by saving it empty", async () => {
 	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "" } });
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
-	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { postCreate: ["npm ci"], preRemove: [] } });
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { preRemove: [] } });
 });
 
 it("does not say Cleanup is skipped for a project on Freestyle or Docker, which run it", async () => {
@@ -280,4 +285,244 @@ it("keeps a repository step's time limit outside its folder wrapper", async () =
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
 	expect(mocks.patch.mock.calls[0][2].config.postCreate).toEqual(["# ao-timeout: 30m\n(\ncd -- '../web' || exit 1\nnpm ci --prefer-offline\n)"]);
+});
+
+it("saves only edited snapshot fields where the control plane offers setup snapshots", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refresh: ["pnpm install --prefer-offline"], refreshIntervalMinutes: 30 } }) });
+	const { unmount } = renderScripts();
+	await screen.findByLabelText("Step 1");
+	expect(screen.queryByRole("tab", { name: "Snapshot" })).toBeNull();
+	unmount();
+	mocks.features = ["setup-snapshots"];
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(mocks.offering).toHaveBeenCalledWith(true, "org-1");
+	expect(screen.getByRole("switch", { name: "Start sessions from a setup snapshot" })).toBeChecked();
+	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install --prefer-offline");
+	await userEvent.click(screen.getByRole("button", { name: "Add service" }));
+	fireEvent.change(screen.getByLabelText("Name 1"), { target: { value: "db" } });
+	fireEvent.change(screen.getByLabelText("Command 1"), { target: { value: "docker compose up db" } });
+	await userEvent.click(screen.getByRole("button", { name: "Add command" }));
+	fireEvent.change(screen.getAllByLabelText("Name 1")[1], { target: { value: "Bad Name" } });
+	fireEvent.change(screen.getAllByLabelText("Command 1")[1], { target: { value: "pnpm test" } });
+	expect(screen.getByRole("alert")).toHaveTextContent(/Use lowercase letters/);
+	fireEvent.blur(screen.getAllByLabelText("Command 1")[1]);
+	expect(mocks.patch).not.toHaveBeenCalled();
+	fireEvent.change(screen.getAllByLabelText("Name 1")[1], { target: { value: "test" } });
+	fireEvent.blur(screen.getAllByLabelText("Name 1")[1]);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2]).toEqual({
+		config: {
+			setupSnapshot: {
+				services: [{ name: "db", command: "docker compose up db" }],
+				commands: [{ name: "test", command: "pnpm test" }],
+			},
+		},
+	});
+});
+
+it("keeps a stored rebuild interval that is not one of the offered ones until it is changed", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refreshIntervalMinutes: 45, enabled: true, commands: [{ name: "test", command: "npm test" }] } };
+	mocks.get.mockResolvedValue({ project: project(config) });
+	mocks.patch.mockImplementation((_org, _id, body) => Promise.resolve({ project: project({ ...config, ...body.config }) }));
+	renderScripts();
+	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config).not.toHaveProperty("setupSnapshot");
+	await userEvent.click(screen.getByRole("tab", { name: "Snapshot" }));
+	const rebuild = screen.getByRole("button", { name: "Rebuild" });
+	expect(rebuild).toHaveTextContent("Every 45 minutes");
+	await userEvent.click(rebuild);
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Every 2 hours" }));
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
+	expect(mocks.patch.mock.calls[1][2].config).toEqual({ setupSnapshot: { refreshIntervalMinutes: 120 } });
+});
+
+it("adds the Snapshot tab once the offering includes setup snapshots, keeping unsaved edits", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refresh: ["pnpm install --prefer-offline"] } }) });
+	const states: { phase: string; dirty?: boolean }[] = [];
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	const ui = () => <QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={(state) => states.push(state)} /></QueryClientProvider>;
+	const { rerender } = render(ui(), { wrapper: TooltipProvider });
+	expect(await screen.findByLabelText("Step 1")).toHaveValue("npm ci");
+	expect(screen.queryByRole("tab", { name: "Snapshot" })).toBeNull();
+	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	await waitFor(() => expect(states.at(-1)?.dirty).toBe(true));
+	mocks.features = ["setup-snapshots"];
+	rerender(ui());
+	await screen.findByRole("tab", { name: "Snapshot" });
+	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install");
+	await waitFor(() => expect(states.at(-1)?.dirty).toBe(true));
+	await userEvent.click(screen.getByRole("tab", { name: "Snapshot" }));
+	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install --prefer-offline");
+	await userEvent.click(screen.getByRole("tab", { name: "Setup" }));
+	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install");
+});
+
+it("keeps a multiline service command's lines", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { services: [{ name: "db", command: "echo one\necho two" }] } }) });
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	const command = screen.getByLabelText("Command 1");
+	expect(command).toHaveValue("echo one\necho two");
+	fireEvent.change(command, { target: { value: "echo one\necho three" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config.setupSnapshot.services).toEqual([{ name: "db", command: "echo one\necho three" }]);
+});
+
+it("stays saved when the offering adds snapshots while a save is on its way", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refresh: ["pnpm install"] } };
+	mocks.get.mockResolvedValue({ project: project(config) });
+	let answer!: () => void;
+	mocks.patch.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ project: project(config) }); }));
+	const states: { phase: string; dirty?: boolean }[] = [];
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	const ui = () => <QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={(state) => states.push(state)} /></QueryClientProvider>;
+	const { rerender } = render(ui(), { wrapper: TooltipProvider });
+	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config).not.toHaveProperty("setupSnapshot");
+	mocks.features = ["setup-snapshots"];
+	rerender(ui());
+	await screen.findByRole("tab", { name: "Snapshot" });
+	await act(async () => answer());
+	await waitFor(() => expect(states.at(-1)).toMatchObject({ phase: "saved", dirty: false }));
+});
+
+it("queues a snapshot change behind a script save and sends only the edited fields each time", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { enabled: true, services: [{ name: "db", command: "docker compose up db" }] } };
+	mocks.get.mockResolvedValue({ project: project(config) });
+	mocks.patch.mockImplementation((_org, _id, body) => Promise.resolve({ project: project({ ...config, ...body.config }) }));
+	let finishSetup!: () => void;
+	mocks.patch.mockImplementationOnce((_org, _id, body) => new Promise((resolve) => {
+		finishSetup = () => resolve({ project: project({ ...config, ...body.config }) });
+	}));
+	renderScripts();
+	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	fireEvent.blur(screen.getByLabelText("Step 1"));
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config).toEqual({ postCreate: ["pnpm install"] });
+	await userEvent.click(screen.getByRole("tab", { name: "Snapshot" }));
+	await userEvent.click(screen.getByRole("switch", { name: "Start sessions from a setup snapshot" }));
+	expect(mocks.patch).toHaveBeenCalledOnce();
+	await act(async () => finishSetup());
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
+	expect(mocks.patch.mock.calls[1][2].config).toEqual({ setupSnapshot: { enabled: false } });
+});
+
+it("shows why the last setup snapshot build failed and when it is tried again, to an admin", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle" }) });
+	mocks.status.mockResolvedValue({
+		state: "failed",
+		failure: { failedAt: new Date(Date.now() - 5 * 60_000).toISOString(), reason: "setup step 2 exited 1:\nnpm ERR! missing script: build", retryAfter: new Date(Date.now() + 55 * 60_000).toISOString() },
+	});
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(await screen.findByText(/The last build failed 5 minutes ago/)).toBeInTheDocument();
+	expect(screen.getByText(/missing script: build/)).toBeInTheDocument();
+	expect(screen.getByText(/It is tried again after/)).toBeInTheDocument();
+	expect(mocks.status).toHaveBeenCalledWith("org-1", "p", expect.anything());
+});
+
+it("does not ask a member for the setup snapshot's state", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.org = { id: "org-1", role: "member" };
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle" }) });
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(screen.queryByText("Not built yet. It is built when a session starts or Setup is saved.")).toBeNull();
+	expect(mocks.status).not.toHaveBeenCalled();
+});
+
+it("does not show a member the setup snapshot state an admin left in the cache", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle" }) });
+	mocks.status.mockResolvedValue({ state: "failed", failure: { failedAt: new Date().toISOString(), reason: "npm ERR! missing script: build", retryAfter: new Date(Date.now() + 3_600_000).toISOString() } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	const ui = () => <QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>;
+	const { unmount } = render(ui(), { wrapper: TooltipProvider });
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(await screen.findByText(/missing script: build/)).toBeInTheDocument();
+	unmount();
+	mocks.org = { id: "org-1", role: "member" };
+	render(ui(), { wrapper: TooltipProvider });
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(screen.queryByText(/missing script: build/)).toBeNull();
+	expect(screen.queryByText(/The last build failed/)).toBeNull();
+});
+
+it("does not write back snapshot settings it did not change when the project was refetched", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", repos: [{ url: "https://github.com/acme/api" }] };
+	mocks.get.mockResolvedValue({ project: project({ ...config, setupSnapshot: { enabled: true, backgroundRepositories: true, refreshIntervalMinutes: 30 } }) });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>, { wrapper: TooltipProvider });
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(screen.getByRole("switch", { name: "Prepare other repositories in the background" })).toBeChecked();
+	// Another admin turned both off since the form opened.
+	mocks.get.mockResolvedValue({ project: project({ ...config, setupSnapshot: { enabled: true, backgroundRepositories: false, refreshIntervalMinutes: 60 } }) });
+	await act(() => client.invalidateQueries());
+	await userEvent.click(screen.getByRole("button", { name: "Add service" }));
+	await userEvent.type(screen.getByRole("textbox", { name: "Name 1" }), "db");
+	await userEvent.type(screen.getByRole("textbox", { name: "Command 1" }), "pg_ctl start");
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	const sent = mocks.patch.mock.calls[0][2].config.setupSnapshot;
+	expect(sent.services).toEqual([{ name: "db", command: "pg_ctl start" }]);
+	expect(sent).not.toHaveProperty("backgroundRepositories");
+	expect(sent).not.toHaveProperty("refreshIntervalMinutes");
+});
+
+it("offers background preparation only to a multi-repository project, and sends it only once changed", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle" }) });
+	const { unmount } = renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(await screen.findByText("Not built yet. It is built when a session starts or Setup is saved.")).toBeInTheDocument();
+	expect(screen.queryByRole("switch", { name: "Prepare other repositories in the background" })).toBeNull();
+	unmount();
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", repos: [{ url: "https://github.com/acme/api" }] };
+	mocks.get.mockResolvedValue({ project: project(config) });
+	mocks.patch.mockImplementation((_org, _id, body) => Promise.resolve({ project: project({ ...config, ...body.config }) }));
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	const background = screen.getByRole("switch", { name: "Prepare other repositories in the background" });
+	expect(background).not.toBeChecked();
+	await userEvent.click(background);
+	await userEvent.click(screen.getByRole("tab", { name: "Setup" }));
+	expect(screen.getByText(/Main repository steps run before the agent starts/)).toBeInTheDocument();
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config).toEqual({ setupSnapshot: { backgroundRepositories: true } });
+});
+
+it("keeps the Setup draft and refuses to save if another admin changed checkout order", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", repos: [{ url: "https://github.com/acme/api" }] };
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project(config) });
+	renderScripts();
+	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "make -C ../api" } });
+	mocks.get.mockResolvedValue({ project: project({ ...config, setupSnapshot: { backgroundRepositories: true } }) });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(await screen.findByText(/repository checkout order changed/)).toBeInTheDocument();
+	expect(mocks.patch).not.toHaveBeenCalled();
+	expect(screen.getByLabelText("Step 1")).toHaveValue("make -C ../api");
 });

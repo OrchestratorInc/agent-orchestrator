@@ -154,6 +154,8 @@ ao session get <id> [flags]
 `branch`, `url`, `link`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
 `review`, `mergeability`). This is where to find a worker's PR URL.
 
+With `--host cloud`, a reported idle-pause hold appears as `kept awake until` or `session.keepAwakeUntil` in JSON. If a keep-awake request was interrupted, first run `ao session get <id> --host cloud --org <org>`. Setting a hold again replaces the deadline and starts the duration from now.
+
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
 
 Without `--transcript`, a worker's newest report shows as `latest report:`, with its outputs, and as `latestReport` with `--json`. The report is left out when it cannot be read, for example from a host that does not serve reports, so a missing `latest report:` does not prove the worker never reported.
@@ -352,6 +354,32 @@ ao session rename <id> <name> [flags]
 ```bash
 # Rename session mer-3 to a new display name
 ao session rename mer-3 "fix-auth-bug"
+```
+
+---
+
+### ao session keep-awake
+
+Keep an AO Cloud session's sandbox from pausing when idle, for a dev server or a long job nobody is watching. It still pauses when paused by hand, when it ends, or when its plan's limits stop it, and the time is billed as usual. Needs `--host cloud`; a session on this computer never pauses when idle.
+
+**Syntax:**
+```
+ao session keep-awake <id> --host cloud [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--for duration` | How long, in whole minutes from 5m to 24h | `4h` |
+| `--off` | Let it pause when idle again | - |
+| `--json` | Print `{sessionId, keepAwakeUntil}`; with `--off`, only `{sessionId}` | - |
+
+**Examples:**
+
+```bash
+ao session keep-awake 3f2c9a1e-0000-4000-8000-000000000000 --host cloud --for 8h
+ao session keep-awake 3f2c9a1e-0000-4000-8000-000000000000 --host cloud --off
 ```
 
 ---

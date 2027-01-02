@@ -1079,6 +1079,8 @@ export interface CloudCpSession {
 	pinned?: boolean;
 	/** When the caller pinned the session; present only while pinned. */
 	pinnedAt?: string;
+	/** Until when the sandbox is kept from its idle pause (keep-awake); absent when it pauses as usual. */
+	keepAwakeUntil?: string;
 	/** How far the caller read its chat on any of their devices. Absent when never read, and from older control planes. */
 	readAt?: string;
 	/** Whether the caller can open side chats here. Absent from older control planes: none are offered. */
@@ -1152,6 +1154,12 @@ export interface CloudCpSideChatEventPage {
 	hasMore: boolean;
 	nextAfter: number;
 }
+
+/** GET /orgs/{orgId}/projects/{projectId}/setup-snapshot (owners and admins). */
+export type CloudCpProjectSetupSnapshotStatus = Schemas["ProjectSetupSnapshotStatus"];
+
+/** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/keep-awake */
+export type CloudCpSessionKeepAwakeResponse = Schemas["SessionKeepAwakeResponse"];
 
 /** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/pin */
 export type CloudCpSessionPinResponse = Schemas["SessionPinResponse"];

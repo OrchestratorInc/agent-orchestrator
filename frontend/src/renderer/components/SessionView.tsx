@@ -866,7 +866,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			id: cloudSessionWorkspace?.id ?? cloudRouteSession.data.projectId,
 			displayName: cloudSessionWorkspace?.name ?? "Cloud project",
 			orchestratorMode: cloudSessionWorkspace?.cloudOrchestratorMode,
-		}, routeCloudOrgId))
+		}, routeCloudOrgId, cloudSessionWorkspace?.shared ? true : ownCloudOrg ? routeCloudOrgId !== ownCloudOrg.id : undefined))
 		: undefined;
 	const fallbackSession = !projectId || workspaceSessionQuery.data?.workspaceId === projectId
 		? workspaceSessionQuery.data : undefined;

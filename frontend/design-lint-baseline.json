@@ -406,7 +406,7 @@
 		"src/renderer/components/PRStack.tsx": 4,
 		"src/renderer/components/PRTabPane.tsx": 50,
 		"src/renderer/components/PageToolbar.tsx": 5,
-		"src/renderer/components/ProjectScriptsSettings.tsx": 11,
+		"src/renderer/components/ProjectScriptsSettings.tsx": 3,
 		"src/renderer/components/QuitConfirmDialog.tsx": 6,
 		"src/renderer/components/RemoteDirectoryPicker.tsx": 6,
 		"src/renderer/components/RemoteHostsSection.tsx": 14,
