@@ -38,6 +38,19 @@ func TestRunInstallCancellationKillsProcessGroup(t *testing.T) {
 	assertProcessExited(t, childPID, "installer descendant")
 }
 
+func TestRunInstallSucceedsWhenABackgroundProcessKeepsItsOutput(t *testing.T) {
+	t.Parallel()
+	var output lockedBuffer
+	err := (Adapter{}).RunInstall(context.Background(), ports.InstallCommand{
+		Argv: []string{"sh", "-c", "sleep 30 & echo $!"},
+	}, &output, &output)
+	childPID := waitForChildPID(t, &output)
+	t.Cleanup(func() { _ = syscall.Kill(childPID, syscall.SIGKILL) })
+	if err != nil {
+		t.Fatalf("RunInstall error = %v, want success", err)
+	}
+}
+
 func TestRunCancellationKillsProcessGroup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -95,7 +95,8 @@ func (Adapter) RunInstall(ctx context.Context, command ports.InstallCommand, std
 	}
 	env = append(env, command.Env...)
 	cmd.Env = env
-	if err := cmd.Run(); err != nil {
+	// ErrWaitDelay means the command succeeded but a process it left running still held its output.
+	if err := cmd.Run(); err != nil && (ctx.Err() != nil || !errors.Is(err, exec.ErrWaitDelay)) {
 		return err
 	}
 	// Windows installers persist PATH changes outside the already-running
