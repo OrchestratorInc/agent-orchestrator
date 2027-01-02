@@ -143,9 +143,21 @@ func (c *commandContext) moveSession(ctx context.Context, out io.Writer, id, to,
 type projectRepoList struct {
 	Projects []struct {
 		ID             string `json:"id"`
+		Name           string `json:"name"`
 		RepoKey        string `json:"repoKey"`
 		CurrentRepoKey string `json:"currentRepoKey"`
 	} `json:"projects"`
+}
+
+// withRepo returns the ids of the projects whose repository has one of keys.
+func (l projectRepoList) withRepo(keys ...string) []string {
+	var ids []string
+	for _, p := range l.Projects {
+		if domain.RepoKeysMatch(keys, []string{p.RepoKey, p.CurrentRepoKey}) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
 }
 
 // matchingProject is the destination's one project with the repository of projectID here.

@@ -37,7 +37,7 @@ import { OrchestratorModeSection } from "./OrchestratorModeSection";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { labelForHost } from "../../lib/host-clients";
 import { cloudHostOrg, LOCAL_HOST } from "../../lib/hosts";
-import { useSettings, useUpdateBackgroundCI, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateMoreArtifacts, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateBackgroundCI, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateMoreArtifacts, useUpdateTestSuite, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -614,6 +614,7 @@ export function GeneralSettingsSection({
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <BackgroundCIRows />}
+				{developerMode && <TestSuiteRow />}
 				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
@@ -832,6 +833,25 @@ function SplitPanesRow() {
 	return (
 		<SettingsRow label={t("settings.splitPanes")} description={t("settings.splitPanesHint")}>
 			<Switch aria-label={t("settings.splitPanes")} checked={splitPanes} onCheckedChange={setSplitPanes} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the Test suite (hooks/useTestSuite). Off by default. */
+function TestSuiteRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateTestSuite();
+	return (
+		<SettingsRow
+			label={t("settings.testSuite")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.testSuiteSaveFailed") : t("settings.testSuiteHint")}
+				</span>
+			}
+		>
+			<Switch aria-label={t("settings.testSuite")} checked={settings?.testSuite ?? false} disabled={saving || !settings} onCheckedChange={update} />
 		</SettingsRow>
 	);
 }

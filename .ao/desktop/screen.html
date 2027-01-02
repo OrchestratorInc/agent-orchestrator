@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>Desktop app</title>
+<style>
+html,body{margin:0;height:100%;background:#17181b;overflow:hidden}
+#screen{height:100%}
+</style>
+<div id="screen"></div>
+<script type="module">
+import RFB from "./core/rfb.js";
+const connect = () => {
+	const rfb = new RFB(document.getElementById("screen"), `ws://${location.host}/websockify`);
+	rfb.scaleViewport = true;
+	rfb.addEventListener("connect", () => { document.body.dataset.ready = "yes"; });
+	rfb.addEventListener("disconnect", () => { document.body.dataset.ready = ""; setTimeout(connect, 500); });
+};
+connect();
+</script>

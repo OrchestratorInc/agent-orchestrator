@@ -22,6 +22,9 @@ UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1;
 -- name: SetMoreArtifacts :exec
 UPDATE app_settings SET more_artifacts = ?, updated_at = ? WHERE id = 1;
 
+-- name: SetTestSuite :exec
+UPDATE app_settings SET test_suite = ?, updated_at = ? WHERE id = 1;
+
 -- name: SetSkillSharing :exec
 UPDATE app_settings SET skill_sharing = ?, updated_at = ? WHERE id = 1;
 
@@ -69,6 +72,9 @@ UPDATE app_settings SET standalone_default = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetNotificationsRevamp :exec
 UPDATE app_settings SET notifications_revamp = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetNewAgentsHost :exec
+UPDATE app_settings SET new_agents_host = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetOrchestratorNotifications :exec
 UPDATE app_settings

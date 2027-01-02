@@ -1,6 +1,7 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWindowZoomFactor } from "../hooks/useWindowZoomFactor";
+import { useSyncNewAgentsHost } from "../hooks/useSyncNewAgentsHost";
 import { useSyncNotificationsRevamp } from "../hooks/useSyncNotificationsRevamp";
 import { useAutoSpawnPauseNotice } from "../hooks/useAutoSpawnPauseNotice";
 import { evictArtifactFramesForCloud, evictArtifactFramesForHost, keepArtifactFrameHosts } from "../lib/artifact-frame-cache";
@@ -140,7 +141,7 @@ import { useCloudAccountSwitchReset } from "../hooks/useCloudAccountSwitchReset"
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openNewTask } from "../lib/open-new-task";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { pageHasTopbar } from "../lib/shell-topbar";
 import { forgetRemoteHost, syncRemoteCache } from "../lib/remote-chat-cache";
 import { watchRemoteUnpins } from "../lib/remote-session-unpins";
@@ -252,7 +253,7 @@ async function readWorkspacesForShell(queryClient: QueryClient) {
 function useRoutedProjectIsCloud(): boolean {
 	const params = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
 	const search = useRouterState({ select: (state) => state.location.search as { project?: unknown; host?: unknown } });
-	const hostId = params.hostId ?? (typeof search.host === "string" ? search.host : undefined);
+	const hostId = params.hostId ?? (typeof search.host === "string" && search.host !== LOCAL_HOST ? search.host : undefined);
 	const projectId = params.projectId ?? (typeof search.project === "string" ? search.project : undefined);
 	const scope = useWorkspaceScope(projectId, params.sessionId, hostId);
 	// The scope shows Cloud records only once the local list has loaded, so a
@@ -517,6 +518,7 @@ function ShellLayout() {
 	useEffect(() => aoBridge.updates.shellShown(), []);
 	useWorkspacePolling();
 	useSyncNotificationsRevamp();
+	useSyncNewAgentsHost();
 	const workspaceQuery = useWorkspaceQuery();
 	const workspaces = workspaceQuery.data ?? [];
 	const { hosts: remoteHosts, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();

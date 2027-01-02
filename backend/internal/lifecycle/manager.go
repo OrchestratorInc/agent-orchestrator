@@ -7,6 +7,7 @@ package lifecycle
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -270,10 +271,13 @@ type Manager struct {
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
-	deferredWG           sync.WaitGroup
-	deferredRetryDelay   time.Duration
-	teardownAdmitted     map[domain.SessionID]*domain.SessionControllerOwner
-	desktopMerges        map[domain.SessionID]int
+	// stopApp ends the app that a session keeps running to show its pull
+	// request. Late-bound, as above; nil when nothing runs any.
+	stopApp            func(context.Context, domain.SessionID)
+	deferredWG         sync.WaitGroup
+	deferredRetryDelay time.Duration
+	teardownAdmitted   map[domain.SessionID]*domain.SessionControllerOwner
+	desktopMerges      map[domain.SessionID]int
 	// heldFeedback is the last observation of each PR whose comment-only
 	// review waits for AO's review pass; the review sweep re-runs it from
 	// stored state. Guarded by mu.
@@ -371,6 +375,40 @@ func New(store sessionStore, messenger ports.AgentMessenger, opts ...Option) *Ma
 		m.guard.SetStartupSignalGate(m.startupSignalGatesInput)
 	}
 	return m
+}
+
+// SetAppStopper wires how the app that a session keeps running for its pull
+// request is stopped, once no pull request of the session is open or the
+// session ends.
+func (m *Manager) SetAppStopper(stop func(context.Context, domain.SessionID)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopApp = stop
+}
+
+// endApp stops the session's app beside the caller: its stop command can take
+// a minute.
+func (m *Manager) endApp(ctx context.Context, id domain.SessionID) {
+	m.mu.Lock()
+	stop := m.stopApp
+	m.mu.Unlock()
+	if stop == nil {
+		return
+	}
+	m.deferredWG.Go(func() { stop(context.WithoutCancel(ctx), id) })
+}
+
+// endAppWithoutOpenPR stops the session's app when its last open pull request
+// was merged or closed.
+func (m *Manager) endAppWithoutOpenPR(ctx context.Context, id domain.SessionID) {
+	prs, err := m.store.ListPRsBySession(ctx, id)
+	if err != nil {
+		slog.Default().Warn("lifecycle: list pull requests to stop a session's app", "session", id, "err", err)
+		return
+	}
+	if !slices.ContainsFunc(prs, func(pr domain.PullRequest) bool { return !pr.Merged && !pr.Closed }) {
+		m.endApp(ctx, id)
+	}
 }
 
 // SetCompletionTerminator wires merge completion to the same teardown path as
@@ -2343,6 +2381,8 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 // guessing - the package's stated bias is to spare on ambiguity, not to reap on
 // it.
 func (m *Manager) reapSessionContainers(ctx context.Context, id domain.SessionID) {
+	// AO started this app itself, so no project setting keeps it.
+	m.endApp(ctx, id)
 	if m.containers == nil {
 		return
 	}

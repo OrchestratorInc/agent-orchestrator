@@ -67,6 +67,8 @@ var userSettingRoutes = map[string]string{
 	"PATCH /api/v1/settings/orchestrator-mode":            "changing the orchestrator mode",
 	"PATCH /api/v1/settings/computer-use":                 "changing computer use",
 	"PATCH /api/v1/settings/claude-in-chrome":             "changing browser access",
+	"PATCH /api/v1/settings/new-agents-host":              "choosing the machine of new agents",
+	"PATCH /api/v1/settings/test-suite":                   "switching the Test suite",
 	"PUT /api/v1/received-skills/{device}/{folder}":       "changing the skills shared with this computer",
 	"DELETE /api/v1/received-skills/{device}/{folder}":    "changing the skills shared with this computer",
 	"DELETE /api/v1/received-skills/{device}":             "changing the skills shared with this computer",

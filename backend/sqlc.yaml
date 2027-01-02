@@ -265,6 +265,8 @@ sql:
             go_type: "bool"
           - column: "app_settings.more_artifacts"
             go_type: "bool"
+          - column: "app_settings.test_suite"
+            go_type: "bool"
           - column: "app_settings.notifications_revamp"
             go_type: "bool"
           - column: "app_settings.orchestrator_needs_you_notifications"

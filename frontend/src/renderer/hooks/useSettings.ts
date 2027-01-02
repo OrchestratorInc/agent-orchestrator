@@ -56,6 +56,8 @@ export interface Settings {
 	/** Orchestrator attribution beta: new sessions credit Orchestrator on commits and PRs. */
 	commitAttribution?: boolean;
 	moreArtifacts?: boolean;
+	/** The daemon's Test suite switch; useTestSuite() is whether the preview is on. */
+	testSuite?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
 	skillSharing?: boolean;
 	/** Agents can run scripts in the Browser panel. Absent where the switch would do nothing. */
@@ -72,6 +74,8 @@ export interface Settings {
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
+	/** The daemon's copy of the machine that new agents start on; empty is this one. Absent on a daemon that predates it. */
+	newAgentsHost?: string;
 	localOnly?: boolean;
 	localOnlyForced?: boolean;
 }
@@ -128,6 +132,7 @@ export function settingsQueryOptions(hostId?: string) {
 				// A daemon that predates the beta never adds attribution.
 				commitAttribution: data?.commitAttribution ?? false,
 				moreArtifacts: data?.moreArtifacts ?? false,
+				testSuite: data?.testSuite ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
 				skillSharing: data?.skillSharing,
 				browserScripts: data?.browserScripts ?? undefined,
@@ -143,6 +148,8 @@ export function settingsQueryOptions(hostId?: string) {
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
+				// Absent on a daemon that predates it, which has nothing to sync.
+				newAgentsHost: data?.newAgentsHost,
 				localOnly: data?.localOnly,
 				localOnlyForced: data?.localOnlyForced,
 			};
@@ -343,7 +350,7 @@ export function useUpdateCommitAttribution() {
 	};
 }
 
-function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts" | "/api/v1/settings/more-artifacts") {
+function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts" | "/api/v1/settings/more-artifacts" | "/api/v1/settings/test-suite") {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
@@ -372,6 +379,9 @@ export const useUpdateBrowserScripts = () => useSettingSwitch("/api/v1/settings/
 
 /** Switches the More Artifacts preview. Sessions started afterwards are told how to write slides. */
 export const useUpdateMoreArtifacts = () => useSettingSwitch("/api/v1/settings/more-artifacts");
+
+/** Switches the Test suite preview. Sessions started afterwards test their change before they open a pull request. */
+export const useUpdateTestSuite = () => useSettingSwitch("/api/v1/settings/test-suite");
 
 /** Switches archiving worker sessions once all their pull requests merge; a
  * saved change is reported with where it was made. */

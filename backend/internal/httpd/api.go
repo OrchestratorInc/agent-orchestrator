@@ -520,7 +520,10 @@ func (a *API) Register(root chi.Router) {
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/projects/clone" ||
 						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" ||
 						// Setting up a repo pushes the whole folder to GitHub.
-						pattern == "/api/v1/repo-setup/apply" || pattern == "/api/v1/repo-setup/apply/stream" {
+						pattern == "/api/v1/repo-setup/apply" || pattern == "/api/v1/repo-setup/apply/stream" ||
+						// Starting a session's app may build its container images. The
+						// app's own configuration limits the wait.
+						pattern == "/api/v1/sessions/{sessionId}/preview/server" {
 						clone.ServeHTTP(w, req)
 						return
 					}

@@ -97,6 +97,13 @@ if "$upgrade" && [[ ! -L "$host_root/current" || ! -x "$host_root/run-daemon.sh"
 	printf '%s\n' '--upgrade needs a host installed as a service by this script.' >&2; exit 1
 fi
 
+# The service was installed with these. A shell that runs the upgrade may not have them.
+if "$upgrade"; then
+	while IFS= read -r line; do
+		[[ ! "$line" =~ ^export\ (AO_DATA_DIR|AO_RUN_FILE|AO_PORT)= ]] || eval "$line"
+	done < "$host_root/run-daemon.sh"
+fi
+
 extract_host_package() {
 	python3 - "$1" <<'PY'
 import posixpath, sys, tarfile
@@ -267,6 +274,30 @@ if "$install_only"; then
 	exit 0
 fi
 
+# A new release can change the database, and the previous one then refuses it. So a failed update needs the old database too.
+database="${AO_DATA_DIR:-$HOME/.ao/data}/ao.db"
+database_copy="${database%/*}/backups/ao-before-host-update.db"
+keep_database() {
+	[[ -n "$previous_target" && -f "$database" ]] || return 0
+	mkdir -p "${database_copy%/*}"
+	rm -f -- "$database_copy"
+	(umask 077 && python3 - "$database" "$database_copy" <<'PY'
+import pathlib, sqlite3, sys
+source = sqlite3.connect(pathlib.Path(sys.argv[1]).absolute().as_uri() + '?mode=ro', uri=True)
+target = sqlite3.connect(sys.argv[2])
+source.backup(target)
+target.close()
+PY
+	) || { rm -f -- "$database_copy"; return 1; }
+}
+restore_database() {
+	[[ -f "$database_copy" ]] || return 0
+	rm -f -- "$database-wal" "$database-shm"
+	mv -f -- "$database_copy" "$database"
+}
+rm -f -- "$database_copy"
+no_copy='Not updated: the database could not be copied first. Check the free disk space.'
+
 runner="$host_root/run-daemon.sh"
 if ! "$upgrade"; then
 # A daemon launched by a service must see the same harness tools as this shell.
@@ -302,11 +333,17 @@ if [[ "$platform" == Linux ]]; then
 			rm -- "$host_root/current"
 			return
 		fi
+		systemctl --user stop ao-self-hosted.service || true
+		restore_database
 		ln -sfn "$previous_target" "$host_root/current"
 		if ! systemctl --user restart ao-self-hosted.service; then
 			printf 'Previous Orchestrator release restored at %s/current, but its service did not restart.\n' "$host_root" >&2
 		fi
 	}
+	if [[ -n "$previous_target" ]]; then
+		systemctl --user stop ao-self-hosted.service || true
+		keep_database || { restore_previous_service; printf '%s\n' "$no_copy" >&2; exit 1; }
+	fi
 	ln -sfn "$release" "$host_root/current"
 	if ! systemctl --user restart ao-self-hosted.service; then
 		restore_previous_service
@@ -340,13 +377,15 @@ PY
 			rm -- "$host_root/current" "$plist"
 			return
 		fi
+		restore_database
 		ln -sfn "$previous_target" "$host_root/current"
 		if ! launchctl bootstrap "gui/$(id -u)" "$plist"; then
 			printf 'Previous Orchestrator release restored at %s/current, but its LaunchAgent did not start.\n' "$host_root" >&2
 		fi
 	}
-	ln -sfn "$release" "$host_root/current"
 	launchctl bootout "gui/$(id -u)" "$plist" >/dev/null 2>&1 || true
+	keep_database || { restore_previous_launch_agent; printf '%s\n' "$no_copy" >&2; exit 1; }
+	ln -sfn "$release" "$host_root/current"
 	if ! launchctl bootstrap "gui/$(id -u)" "$plist"; then
 		restore_previous_launch_agent
 		printf '%s\n' 'Orchestrator LaunchAgent start failed; inspect its logs.' >&2
@@ -357,8 +396,9 @@ fi
 ready_attempts=20
 "$upgrade" && ready_attempts=180
 for ((attempt = 1; attempt <= ready_attempts; attempt++)); do
-	status="$("$host_root/current/resources/daemon/ao" status --json)"
-	state="$(printf '%s' "$status" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))')"
+	# One that cannot answer is not ready; it must not end this script before the previous release is back.
+	status="$("$host_root/current/resources/daemon/ao" status --json)" || status=""
+	state="$(printf '%s' "$status" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))' 2>/dev/null)" || state=""
 	[[ "$state" == ready ]] && break
 	sleep 1
 done
@@ -371,6 +411,7 @@ done
 	printf '%s\n' 'Orchestrator service did not become ready; inspect the service logs.' >&2
 	exit 1
 }
+rm -f -- "$database_copy"
 if "$upgrade"; then
 	install_cli_link
 	prune_old_releases

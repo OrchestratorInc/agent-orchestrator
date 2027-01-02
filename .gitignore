@@ -28,8 +28,12 @@ agent-orchestrator.yaml
 session-events.jsonl
 session-events.jsonl.*
 
-# Agent Orchestrator local session state
-.ao/
+# Agent Orchestrator local session state, apart from how `ao verify` runs this app
+**/.ao/*
+!/.ao/verify.json
+!/.ao/verify.md
+!/.ao/desktop/
+/.ao/desktop/__pycache__/
 
 # Local scratch workspace (icon generation, throwaway scripts)
 .cache/

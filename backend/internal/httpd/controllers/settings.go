@@ -22,12 +22,14 @@ type SettingsService interface {
 	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetNewAgentsHost(ctx context.Context, hostID string) (settingssvc.Snapshot, error)
 	SetBrowserScripts(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetBackgroundCI(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCommitAttribution(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetMoreArtifacts(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetTestSuite(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSessionRetentionDays(ctx context.Context, days int) (settingssvc.Snapshot, error)
 	SetAccountHandoff(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetArchiveOnMerge(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -65,6 +67,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
+	r.Patch("/settings/new-agents-host", c.setNewAgentsHost)
 	r.Patch("/settings/browser-scripts", c.setBrowserScripts)
 	c.registerSharedSkills(r)
 	r.Patch("/settings/background-ci", c.setBackgroundCI)
@@ -77,6 +80,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/claude-in-chrome", c.setClaudeInChrome)
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
 	r.Patch("/settings/more-artifacts", c.setMoreArtifacts)
+	r.Patch("/settings/test-suite", c.setTestSuite)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
@@ -162,6 +166,28 @@ func (c *SettingsController) setSkillSharing(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	snapshot, err := c.Svc.SetSkillSharing(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setNewAgentsHost(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/new-agents-host")
+		return
+	}
+	var req UpdateNewAgentsHostRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.HostID == nil || len(*req.HostID) > maxHostIDLength {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"NEW_AGENTS_HOST_INVALID", "hostId must be a host's ID, or empty for this computer", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetNewAgentsHost(r.Context(), *req.HostID)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -567,10 +593,12 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ClaudeInChrome:         claudeInChromeModeToWire(snapshot.ClaudeInChrome),
 		CommitAttribution:      snapshot.CommitAttribution,
 		MoreArtifacts:          snapshot.MoreArtifacts,
+		TestSuite:              snapshot.TestSuite,
 		SkillSharing:           snapshot.SkillSharing,
 		BrowserScripts:         c.browserScripts(snapshot),
 		BackgroundCI:           snapshot.BackgroundCI,
 		NotificationsRevamp:    snapshot.NotificationsRevamp,
+		NewAgentsHost:          snapshot.NewAgentsHost,
 		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
 		OrchestratorNotifications: OrchestratorNotificationSettings{
 			NeedsYou: snapshot.OrchestratorNotifications.NeedsYou,
@@ -657,6 +685,28 @@ func (c *SettingsController) setCommitAttribution(w http.ResponseWriter, r *http
 		return
 	}
 	snapshot, err := c.Svc.SetCommitAttribution(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setTestSuite(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/test-suite")
+		return
+	}
+	var req UpdateTestSuiteRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"TEST_SUITE_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetTestSuite(r.Context(), *req.Enabled)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

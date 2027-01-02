@@ -7869,6 +7869,62 @@ func TestSpawnWorker_ProjectRulesInSystemPrompt(t *testing.T) {
 	}
 }
 
+func TestSystemPrompt_WorkerIsToldToVerify(t *testing.T) {
+	recipe := func(dir string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, ".ao"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".ao", "verify.json"), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	with, without, workspace := t.TempDir(), t.TempDir(), t.TempDir()
+	recipe(with)
+	recipe(filepath.Join(workspace, "web"))
+	st := newFakeStore()
+	st.projects["with"] = domain.ProjectRecord{ID: "with", Path: with}
+	st.projects["without"] = domain.ProjectRecord{ID: "without", Path: without}
+	st.projects["workspace"] = domain.ProjectRecord{ID: "workspace", Path: workspace, Kind: domain.ProjectKindWorkspace}
+	st.workspaceRepo["workspace"] = []domain.WorkspaceRepoRecord{{ProjectID: "workspace", Name: "site", RelativePath: "web"}}
+	st.sessions["with-9"] = domain.SessionRecord{ID: "with-9", ProjectID: "with", Kind: domain.KindSubagent}
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}})
+	testSuite := true
+	m.SetTestSuiteEnabled(func(context.Context) bool { return testSuite })
+	for _, tc := range []struct {
+		project domain.ProjectID
+		session domain.SessionID
+		kind    domain.SessionKind
+		want    bool
+	}{
+		{"with", "with-1", domain.KindWorker, true},
+		{"workspace", "workspace-1", domain.KindWorker, true},
+		{"without", "without-1", domain.KindWorker, true},
+		{"", "none-1", domain.KindWorker, false},
+		{"with", "with-2", domain.KindOrchestrator, false},
+		{"with", "with-9", domain.KindSubagent, false},
+	} {
+		prompt, err := m.buildSystemPrompt(ctx, tc.kind, tc.project, tc.session, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(prompt, "Run `ao verify` before you open a pull request"); got != tc.want {
+			t.Errorf("%s in project %q is told to verify: %v, want %v", tc.kind, tc.project, got, tc.want)
+		}
+		if got := strings.Contains(prompt, "Once the pull request is open, run `ao preview start`"); got != tc.want {
+			t.Errorf("%s in project %q is told to keep its app running: %v, want %v", tc.kind, tc.project, got, tc.want)
+		}
+		if got := strings.Contains(prompt, "When that file is missing, write it") && strings.Contains(prompt, "skills/test-suite-setup/SKILL.md`, which sets it up"); got != tc.want {
+			t.Errorf("%s in project %q is told to set up what is missing: %v, want %v", tc.kind, tc.project, got, tc.want)
+		}
+	}
+	testSuite = false
+	prompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "with", "with-3", "", false)
+	if err != nil || strings.Contains(prompt, "ao verify") || strings.Contains(prompt, "verify.json") || strings.Contains(prompt, "ao preview forward") {
+		t.Errorf("with Test suite off, a worker is told of it: %v\n%s", err, prompt)
+	}
+}
+
 func TestSpawnWorker_IssueContextStaysInTaskPrompt(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}

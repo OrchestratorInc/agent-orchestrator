@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -241,10 +242,7 @@ func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool)
 	if cloudBase == "" {
 		return accountLink{}, errors.New("no Orchestrator Cloud connection is configured on this machine")
 	}
-	clientID := strings.TrimSpace(os.Getenv("AO_WORKOS_CLIENT_ID"))
-	if clientID == "" {
-		clientID = defaultWorkOSClientID
-	}
+	clientID := workOSClientID()
 	session, err := c.signInWithDeviceCode(ctx, out, clientID, showQR)
 	if err != nil {
 		return accountLink{}, err
@@ -558,13 +556,23 @@ func (c *commandContext) waitForTunnelAddress(ctx context.Context, fixed bool) (
 	}
 }
 
+func workOSClientID() string {
+	return cmp.Or(strings.TrimSpace(os.Getenv("AO_WORKOS_CLIENT_ID")), defaultWorkOSClientID)
+}
+
+func startDeviceSignIn(ctx context.Context, clientID string) (workOSDeviceAuthorization, error) {
+	var device workOSDeviceAuthorization
+	body, _ := json.Marshal(map[string]string{"client_id": clientID})
+	err := workOSPost(ctx, &http.Client{Timeout: 30 * time.Second}, "/user_management/authorize/device", "application/json", bytes.NewReader(body), &device)
+	return device, err
+}
+
 // signInWithDeviceCode runs WorkOS's device authorization flow: the user
 // approves the printed code on any signed-in browser or phone.
 func (c *commandContext) signInWithDeviceCode(ctx context.Context, out io.Writer, clientID string, showQR bool) (workOSDeviceSession, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
-	var device workOSDeviceAuthorization
-	body, _ := json.Marshal(map[string]string{"client_id": clientID})
-	if err := workOSPost(ctx, client, "/user_management/authorize/device", "application/json", bytes.NewReader(body), &device); err != nil {
+	device, err := startDeviceSignIn(ctx, clientID)
+	if err != nil {
 		return workOSDeviceSession{}, fmt.Errorf("start sign-in: %w", err)
 	}
 	link := device.VerificationURIComplete

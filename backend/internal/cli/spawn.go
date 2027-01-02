@@ -56,17 +56,19 @@ type spawnOptions struct {
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
 // POST /api/v1/sessions. The CLI keeps its own copy so it need not import httpd.
 type spawnRequest struct {
-	ClientRequestID     string `json:"clientRequestId,omitempty"`
-	ProjectID           string `json:"projectId,omitempty"`
-	IssueID             string `json:"issueId,omitempty"`
-	ParentSessionID     string `json:"parentSessionId,omitempty"`
-	SenderSessionID     string `json:"senderSessionId,omitempty"`
-	TrackerProvider     string `json:"trackerProvider,omitempty"`
-	Kind                string `json:"kind,omitempty"`
-	Mode                string `json:"mode,omitempty"`
-	Harness             string `json:"harness,omitempty"`
-	Branch              string `json:"branch,omitempty"`
-	BaseBranch          string `json:"baseBranch,omitempty"`
+	ClientRequestID string `json:"clientRequestId,omitempty"`
+	ProjectID       string `json:"projectId,omitempty"`
+	IssueID         string `json:"issueId,omitempty"`
+	ParentSessionID string `json:"parentSessionId,omitempty"`
+	SenderSessionID string `json:"senderSessionId,omitempty"`
+	TrackerProvider string `json:"trackerProvider,omitempty"`
+	Kind            string `json:"kind,omitempty"`
+	Mode            string `json:"mode,omitempty"`
+	Harness         string `json:"harness,omitempty"`
+	Branch          string `json:"branch,omitempty"`
+	BaseBranch      string `json:"baseBranch,omitempty"`
+	// Review is for a Cloud session: there the worker starts before the switches below are off.
+	Review              bool   `json:"review,omitempty"`
 	Prompt              string `json:"prompt,omitempty"`
 	Model               string `json:"model,omitempty"`
 	Effort              string `json:"effort,omitempty"`
@@ -238,6 +240,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				Mode:                opts.mode,
 				Branch:              opts.branch,
 				BaseBranch:          strings.TrimSpace(opts.baseBranch),
+				Review:              opts.review,
 				Prompt:              opts.prompt,
 				Model:               strings.TrimSpace(opts.model),
 				Effort:              strings.TrimSpace(opts.effort),

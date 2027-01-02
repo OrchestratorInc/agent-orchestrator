@@ -332,6 +332,7 @@ this grant is read, and session.send needs operate
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused: by the grant or the token, or by a rule of the command, such as `ao artifact share` on a link only the user may change. Do not retry; tell the person what was refused. |
+| `77` | `ao verify` only: nothing could be tested, for lack of Docker or of the chosen machine, or because a pull request of `--with` comes from a fork and `--trust` does not name it. No test failed; the message says what is missing. |
 
 A failed command prints its error on stderr. When the error is a mistyped
 command, subcommand or flag, `Did you mean this?` follows with the closest
@@ -414,6 +415,8 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | `ao logout` | Forget the sign-in and unlink this machine, so your account's other devices and Cloud agents can no longer open it. It stays listed as offline, and devices paired with a code or link stay paired. The link is left alone while the app on the machine is signed in to the same account, or when another account holds it. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
 | `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
+| `ao remote setup USER@HOST` | [Preview](#test-suite). Set up a Linux machine over SSH in one command: Docker, Orchestrator, both sign-ins, the project and your settings. See [Set up a VM](../self-hosted-remote.md#set-up-a-vm). |
+| `ao config export`, `ao config import` | [Preview](#test-suite). Copy this machine's settings to another one, without any secret. See [Copy your settings](../self-hosted-remote.md#copy-your-settings). |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -617,6 +620,8 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
 | `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
 | `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
+| `ao remote setup <user@host>` / `--json` | No daemon route of its own: run the embedded `remote_setup.sh` on a Linux machine through the system `ssh`, one checked step at a time (Docker, `scripts/bootstrap-self-hosted.sh`, `ao remote on`, `gh auth login`, `git clone` and `ao project add`), then pipe `ao config export` into `ao config import` there. Exit 0 set up, 10 needs a person, 1 failed, 2 usage. |
+| `ao config export [file]`, `ao config import <file\|->` | Read or save an allow list of `GET /api/v1/settings` and of each project's config through their own routes. `--dry-run` writes nothing. |
 | `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
 | `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
 
@@ -749,6 +754,11 @@ the report. Re-running skips rows that already exist.
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
+| `ao preview forward <session> [--host <name>]` | `GET /api/v1/sessions/{id}`; with `--host` then one `GET /api/v1/loopback-tunnel?port=` WebSocket on that machine for each connection to the printed address, until interrupted |
+| `ao verify [--base <branch>] [--as-is] [--with <branch or pull request>] [--trust <pull request>] [--repo <name>=<folder>] [--url <address>] [--on <machine>] [--size <width>x<height>] [--with-me] [-- <test>]` | `GET /settings` for the chosen machine and, in a session, `GET /projects/{id}` for its base branch; merges the newest base branch into a copy; runs locally, or on a remote host over one `/verify-run` WebSocket; adds its report to the session's artifacts |
+| `ao verify say <subtitle>` | runs locally, in the test of `ao verify`: starts a scene of its video |
+| `ao verify cut` | runs locally, in the test of `ao verify`: leaves out what follows |
+| `ao verify ask <step>` | runs locally, in the test of `ao verify --with-me`: hands a step to the person who takes part |
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
 | `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
 | `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
@@ -954,6 +964,42 @@ PR actions are available through `ao pr merge` and
 `stop`), and `ao review submit`. `ao review ls --unsubmitted` adds the full last
 message of each Chat review that ended without submitting; it is not a review
 result.
+
+### Test suite
+
+`ao verify`, `ao remote setup`, `ao config`, `ao preview forward` and `ao preview start`
+without `.ao/launch.json` are a preview. They work only while Developer mode and
+**Test suite** are on in the app (Settings > General). Until then they are hidden,
+a command that is run anyway says where to switch it on and does nothing else
+(exit code 77 for `ao verify`, 5 for the others), and no agent is told of them: the
+installed `using-ao` guide and the workers' instructions leave them out, and the
+`test-suite-setup` skill is not installed. Sessions
+that are open when the switch changes keep their instructions; the commands follow
+at once.
+
+The app keeps the switch in the daemon (`PATCH /api/v1/settings/test-suite`), turns
+it off with Developer mode, and sends it to the connected remote hosts and to
+Orchestrator Cloud, whose sessions follow at the next start of their worker. A host
+tests for another computer only while the switch is on there: otherwise that `ao verify`
+says so and ends with exit code 77. An older host or control plane ignores it. `AO_TEST_SUITE=1` stands for the switch
+where no app can be asked: in a Cloud session, and while `ao remote setup` sets up
+a machine.
+
+Workers write `.ao/verify.json` when their project has none. When a test lacks
+something, such as Docker, they follow the `test-suite-setup` skill
+(`<data dir>/skills/test-suite-setup/SKILL.md`): it installs what is missing on a remote
+host, and on a person's own computer only after they agreed (`ao verify --install` on
+Linux, Homebrew on macOS).
+
+Without `.ao/launch.json`, `ao preview start` keeps the app of `.ao/verify.json`
+running, for people who look at a pull request. A hidden `ao preview-host`
+process holds it, with a port and a Docker Compose project apart from those of
+`ao verify`. It stops the app when the daemon closes its standard input: on
+`ao preview stop`, when the session ends, when the session's last open pull
+request is merged or closed, and when the daemon quits or crashes. After a
+restart of the machine the next daemon runs the stop command that was cut off;
+neither case starts the app again. `ao preview forward` runs on the developer's
+own computer and gives the app an address there.
 
 ## Configuration
 

@@ -246,6 +246,11 @@ function subscribeSharedAttachmentWork(
 	};
 }
 
+/** Whether a draft holds files, or is still reading some. */
+export function hasFileAttachments(key: string): boolean {
+	return sharedAttachmentPending(key) || Boolean(sharedAttachmentEntries.get(key)?.attachments?.length);
+}
+
 function sharedAttachmentPending(key: string | undefined): boolean {
 	return Boolean(key && (sharedAttachmentEntries.get(key)?.pending.size ?? 0) > 0);
 }

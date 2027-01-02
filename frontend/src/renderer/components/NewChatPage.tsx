@@ -7,11 +7,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useRemoteHostWorkspacesQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useDefaultMachine, type DefaultMachine } from "../hooks/useDefaultMachine";
+import { useDefaultHost } from "../hooks/useTestSuite";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
-import { useHostConnection } from "../hooks/useHostConnection";
+import { useConnectedHosts, useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
-import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
+import { hasFileAttachments, purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
@@ -72,6 +74,46 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { Input } from "./ui/input";
 import { folderScope, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 
+type NewChatPageProps = { projectId: string; hostId?: string; report?: boolean; home?: boolean };
+
+/**
+ * The new chat page on the computer its address names. One that names none goes
+ * to the host chosen in Settings, before the page shows when that host is ready.
+ * A chat already said to start here stays once something is typed. One that went
+ * there comes back when Settings no longer name that host.
+ */
+export function NewChatPage({ projectId, hostId: namedHost, report, home = false }: NewChatPageProps) {
+	// Reads the saved draft while rendering.
+	"use no memo";
+	const { t } = useTranslation();
+	const navigate = useNavigate();
+	const hostId = namedHost === LOCAL_HOST ? undefined : namedHost;
+	const machine = useDefaultMachine(projectId, hostId);
+	const sending = useUiStore((state) => state.newChatSending);
+	const [saidHere, setSaidHere] = useState<string>();
+	if ((machine?.problem === "offline" || machine?.problem === "noProject") && saidHere !== projectId) setSaidHere(projectId);
+	const sentTo = useUiStore((state) => state.newChatSentTo);
+	const chosen = useDefaultHost();
+	const back = hostId !== undefined && sentTo?.hostId === hostId && sentTo.projectId === projectId && chosen !== hostId && !sending && newChatDraftCanMove(false, hostId);
+	const there = !namedHost && !report && !sending && machine?.projectId !== undefined && newChatDraftCanMove(saidHere === projectId) ? machine : undefined;
+	const moves = back || there !== undefined;
+	const targetHost = there?.hostId;
+	const targetProject = back ? sentTo.from : there?.projectId;
+	useEffect(() => {
+		if (!moves) return;
+		if (!moveNewChatDraft(hostId, targetHost)) useUiStore.getState().showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
+		if (targetHost && targetProject) useUiStore.setState({ newChatSentTo: { hostId: targetHost, projectId: targetProject, from: projectId } });
+		void navigate({ to: home ? "/" : "/new", search: { project: targetProject, host: targetHost }, replace: true });
+	}, [home, hostId, moves, navigate, projectId, t, targetHost, targetProject]);
+	// The mark is for that one visit: a chat opened there later is the person's own choice.
+	const left = !moves && sentTo !== undefined && (sentTo.hostId !== hostId || sentTo.projectId !== projectId);
+	useEffect(() => {
+		if (left) useUiStore.setState({ newChatSentTo: undefined });
+	}, [left]);
+	if (moves) return null;
+	return <NewChat projectId={projectId} hostId={hostId} namedHost={namedHost} defaultMachine={report ? undefined : machine} report={report} home={home} />;
+}
+
 /**
  * New task as a chat that has no session yet. The first send creates the
  * session; the page keeps the brief on screen and hands it to the session's own
@@ -79,7 +121,8 @@ import { folderScope, useProjectFolders, type FolderScope, type ListedFolder } f
  */
 // A page opened from Report a problem is `report`: its agent runs on Scratchpad only.
 // `home` is the same page as Home ("/"), with the recent orchestrators under the composer.
-export function NewChatPage({ projectId, hostId, report, home = false }: { projectId: string; hostId?: string; report?: boolean; home?: boolean }) {
+// `namedHost` is `hostId` as the address gives it: "local" once this computer was picked for this chat.
+function NewChat({ projectId, hostId, namedHost, defaultMachine, report, home = false }: NewChatPageProps & { namedHost?: string; defaultMachine?: DefaultMachine }) {
 	useTelemetrySurface("new_chat");
 	const { t } = useTranslation();
 	const navigate = useNavigate();
@@ -142,26 +185,25 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const noteComposerInput = useCallback((text: string) => {
 		if (text && text !== restoredDraft.text) noteBriefTyped();
 	}, [noteBriefTyped, restoredDraft.text]);
-	// Drafts are kept per computer, so the typed brief follows the switch and
-	// joins any brief already waiting there. Staged attachments live on the
-	// computer that staged them and stay behind.
+	// Drafts are kept per computer, so the typed brief follows the switch. Staged
+	// attachments live on the computer that staged them and stay behind.
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const switchHost = (nextHost: string | undefined, nextProject: string) => {
+	const choosesDefaultHost = useDefaultHost() !== LOCAL_HOST;
+	const switchHost = (nextHost: string | undefined, nextProject: string, pickedHere = false) => {
 		if (composerRef.current?.hasUnsavedText?.()) {
 			showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
 			return;
 		}
 		if (nextHost !== hostId) {
-			const { text, attachments } = readChatSessionDraft(draftScope).composer;
-			const nextScope = newChatDraftScope(nextHost);
-			const waiting = readChatSessionDraft(nextScope).composer.text;
-			if (text && waiting !== text && !writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text).ok) {
+			const { attachments } = readChatSessionDraft(draftScope).composer;
+			if (!moveNewChatDraft(hostId, nextHost)) {
 				showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
 				return;
 			}
 			if (attachments.length > 0) showGlobalToast(t("newTask.attachmentsStay", { count: attachments.length }));
 		}
-		void navigate({ to: pagePath, search: { project: nextProject, host: nextHost }, replace: true });
+		const staysHere = choosesDefaultHost && (pickedHere || namedHost === LOCAL_HOST);
+		void navigate({ to: pagePath, search: { project: nextProject, host: nextHost ?? (staysHere ? LOCAL_HOST : undefined) }, replace: true });
 	};
 	const [echo, setEcho] = useState<ConversationLocalEcho>();
 	// A follow-up typed while the session is created goes on to the session's composer.
@@ -321,10 +363,10 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		if (!pendingLaunch || pendingLaunch.projectId === projectId) return;
 		void navigate({
 			to: pagePath,
-			search: { project: pendingLaunch.projectId === STANDALONE_WORKSPACE_ID ? undefined : pendingLaunch.projectId, host: hostId, report },
+			search: { project: pendingLaunch.projectId === STANDALONE_WORKSPACE_ID ? undefined : pendingLaunch.projectId, host: namedHost, report },
 			replace: true,
 		});
-	}, [hostId, navigate, pagePath, pendingLaunch, projectId, report]);
+	}, [namedHost, navigate, pagePath, pendingLaunch, projectId, report]);
 	// A request placed before the Cloud lists answered, or an old link, can name
 	// a Cloud standalone agent's project. An agent takes no new task: once the
 	// lists know it, the page moves to where one starts, another agent beside the
@@ -375,9 +417,9 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	// A Coder project keeps the New Task dialog and its own start-up: a link here hands over to it.
 	useEffect(() => {
 		if (!task.isCoderCloudProject) return;
-		void navigate({ to: pagePath, search: { host: hostId }, replace: true });
+		void navigate({ to: pagePath, search: { host: namedHost }, replace: true });
 		useUiStore.getState().requestNewTask(projectId, hostId);
-	}, [hostId, navigate, pagePath, projectId, task.isCoderCloudProject]);
+	}, [hostId, namedHost, navigate, pagePath, projectId, task.isCoderCloudProject]);
 
 	useEffect(
 		() => scheduleAfterPaint(() => {
@@ -465,6 +507,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			id: clientMessageId,
 			name: briefName(text) || t("newTask.untitledBrief"),
 			projectId: targetRef.current.projectId,
+			namedHost,
 			report: Boolean(report),
 			hadFiles: Boolean(attachments?.length),
 			retry: false,
@@ -772,7 +815,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 								onChange={folder.choose}
 							/>
 						) : null}
-						{developerMode && !orchestrators ? <NewChatHostPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} /> : null}
+						{defaultMachine || (developerMode && !orchestrators) ? <NewChatHostPicker projectId={projectId} hostId={hostId} defaultMachine={defaultMachine} disabled={frozen || report} onChange={(host, project) => switchHost(host, project, true)} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}
@@ -905,6 +948,7 @@ type LiveSend = {
 	id: string;
 	name: string;
 	projectId: string;
+	namedHost?: string;
 	report: boolean;
 	hadFiles: boolean;
 	retry: boolean;
@@ -924,6 +968,25 @@ function briefName(text: string): string {
 // Each host's open new chat composer, so a restore never replaces typing that was not saved.
 const openNewChatComposers = new Map<string, RefObject<ChatComposerHandle | null>>();
 
+/** Whether a computer's new chat holds nothing but text: files, and a send still unanswered, stay where they are. */
+function newChatDraftCanMove(keepTyped: boolean, hostId?: string): boolean {
+	const scope = newChatDraftScope(hostId);
+	const { attachments, delivery } = readChatSessionDraft(scope).composer;
+	if (delivery || attachments.length > 0 || hasFileAttachments(chatDraftScopeKey(scope))) return false;
+	return !keepTyped || openNewChatComposers.get(hostId ?? "local")?.current?.isEmpty() !== false;
+}
+
+/** Moves the typed brief to another computer's draft, below any brief already waiting there. */
+function moveNewChatDraft(from: string | undefined, to: string | undefined): boolean {
+	const { text } = readChatSessionDraft(newChatDraftScope(from)).composer;
+	if (!text) return true;
+	const nextScope = newChatDraftScope(to);
+	const waiting = readChatSessionDraft(nextScope).composer.text;
+	if (waiting !== text && !writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text).ok) return false;
+	writeChatComposerText(newChatDraftScope(from), "");
+	return true;
+}
+
 function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown, blocked = false): void {
 	const scope = newChatDraftScope(hostId);
 	const uncertain = sendIsUncertain(error);
@@ -937,7 +1000,7 @@ function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: stri
 			return;
 		}
 		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
-		useUiStore.getState().requestNewTask(live.projectId, hostId, { report: live.report });
+		useUiStore.getState().requestNewTask(live.projectId, live.namedHost, { report: live.report });
 	};
 	useUiStore.getState().showGlobalToast(
 		t(uncertain ? "newTask.backgroundStartMaybe" : "newTask.backgroundStartFailed", { name: live.name }),
@@ -1006,7 +1069,7 @@ function catalogModelFor(choice: { value: string; name: string }, harness: strin
 		models.find((item) => agentModelDisplayLabel(harness, item.displayName) === choice.name);
 }
 
-function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onChange }: { orchestrators: boolean; projectId: string; hostId?: string; disabled?: boolean; onChange: (hostId: string | undefined, projectId: string) => void }) {
+function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onChange }: { orchestrators: boolean; projectId: string; hostId?: string; disabled?: boolean; onChange: (hostId: string | undefined, projectId: string, pickedHere: boolean) => void }) {
 	const { t } = useTranslation();
 	const savedHosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	const localWorkspaces = useWorkspaceQuery().data ?? [];
@@ -1084,7 +1147,10 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 			options={filter ? options.filter((option) => option.machine === filter) : options}
 			onChange={(key) => {
 				const option = byKey.get(key);
-				if (option) onChange(option.host, option.id);
+				if (!option) return;
+				// This computer's copy of the project already open on a host: only the computer changes.
+				const sameProject = hostId !== undefined && (option.id === projectId || hostsWithRepo(localWorkspaces, remoteWorkspaces, option.project).some((copy) => copy.hostId === hostId && copy.projectId === projectId));
+				onChange(option.host, option.id, !option.host && (filter === LOCAL_HOST || sameProject));
 			}}
 			onCloseAutoFocus={() => setMachine("")}
 			menuHeader={showFilter && (
@@ -1308,19 +1374,36 @@ function NewFolderDialog({ folders, open, onOpenChange, onConfirm }: { folders: 
 	);
 }
 
-/** Picks which computer runs the task, among those with a project for this repository. */
-function NewChatHostPicker({ projectId, hostId, disabled, onChange }: { projectId: string; hostId?: string; disabled?: boolean; onChange: (hostId: string | undefined, projectId: string) => void }) {
+/**
+ * Picks which computer runs the task, among those with a project for this repository.
+ * With a host chosen for new chats it always shows, with why that host does not run this one.
+ */
+function NewChatHostPicker({ projectId, hostId, defaultMachine, disabled, onChange }: { projectId: string; hostId?: string; defaultMachine?: DefaultMachine; disabled?: boolean; onChange: (hostId: string | undefined, projectId: string) => void }) {
 	const { t } = useTranslation();
 	const local = useWorkspaceQuery().data ?? [];
 	const remote = useRemoteWorkspaces().data ?? [];
+	const connected = useConnectedHosts();
 	const current = hostId ?? LOCAL_HOST;
 	const source = (hostId ? remote.filter((workspace) => workspace.hostId === hostId) : local).find((workspace) => workspace.id === projectId);
-	const hosts = hostsWithRepo(local, remote, source);
-	if (hosts.length < 2) return null;
-	const label = (host: string) => (host === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(host) ?? host);
+	// Every computer has a Scratchpad.
+	const hosts = defaultMachine && projectId === STANDALONE_WORKSPACE_ID
+		? [LOCAL_HOST, ...connected].map((host) => ({ hostId: host, projectId }))
+		: hostsWithRepo(local, remote, source);
+	const label = (host: string) => (host === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(host) ?? (host === defaultMachine?.hostId ? defaultMachine.label : host));
+	const note = hostId || !defaultMachine?.problem ? undefined
+		: defaultMachine.problem === "connecting" ? t("remote.connecting", { label: defaultMachine.label })
+			: t(defaultMachine.problem === "offline" ? "newTask.defaultHostOffline" : "newTask.defaultHostNoProject", { host: defaultMachine.label });
+	const content = (
+		<span className="inline-flex min-w-0 items-center gap-1.5">
+			<Monitor aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+			<span className="min-w-0 truncate">{label(current)}</span>
+			{note ? <span className="min-w-0 truncate text-muted-foreground">· {note}</span> : null}
+		</span>
+	);
+	if (hosts.length < 2) return defaultMachine ? <span role="status" className="inline-flex h-7 min-w-0 items-center px-3 text-control text-muted-foreground">{content}</span> : null;
 	return (
 		<SettingsOptionMenu
-			aria-label={t("newTask.runOn", { host: label(current) })}
+			aria-label={[t("newTask.runOn", { host: label(current) }), note].filter(Boolean).join(" · ")}
 			value={current}
 			options={hosts.map((host) => ({ value: host.hostId, label: label(host.hostId) }))}
 			onChange={(value) => {
@@ -1332,12 +1415,7 @@ function NewChatHostPicker({ projectId, hostId, disabled, onChange }: { projectI
 			menuClassName="w-56 max-h-72"
 			triggerClassName={cn(TRIGGER_CLASS, "w-fit shrink-0")}
 			showCaret={false}
-			renderTrigger={() => (
-				<span className="inline-flex min-w-0 items-center gap-1.5">
-					<Monitor aria-hidden="true" className="size-icon-sm text-muted-foreground" />
-					<span className="min-w-0 truncate">{label(current)}</span>
-				</span>
-			)}
+			renderTrigger={() => content}
 		/>
 	);
 }

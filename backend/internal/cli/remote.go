@@ -88,7 +88,7 @@ func newRemoteCommand(ctx *commandContext) *cobra.Command {
 		Short: "Turn remote access off",
 		RunE:  func(cmd *cobra.Command, _ []string) error { return ctx.runRemoteOff(cmd) },
 	}
-	root.AddCommand(on, off, newRemotePairCommand(ctx), newRemoteDevicesCommand(ctx), newRemoteViewOnlyCommand(ctx))
+	root.AddCommand(ctx.testSuiteCommand(newRemoteSetupCommand(ctx), exitRefused), on, off, newRemotePairCommand(ctx), newRemoteDevicesCommand(ctx), newRemoteViewOnlyCommand(ctx))
 	return root
 }
 

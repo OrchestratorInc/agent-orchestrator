@@ -16,11 +16,11 @@ import (
 // program, change this machine, or grant access. A new command belongs here or in localshell's list.
 var orchestratorRefusedCommands = []string{
 	"account default", "agent-process", "browser batch", "browser chrome",
-	"browser-host", "chat-bridge", "chat-host", "claude-login", "codex-login", "completion", "connector add",
+	"browser-host", "chat-bridge", "chat-host", "claude-login", "codex-login", "completion", "config", "connector add",
 	"connector connect", "connector disable", "connector disconnect", "connector enable", "connector import",
 	"connector remove", "connector test", "daemon", "dev", "device setup", "hooks", "import", "launch", "login", "logout",
-	"mcp", "opencode-v2-auth", "pane run", "pane send", "pty-host", "remote", "remote-host", "repo-request", "review post-github", "secrets", "serve",
-	"service", "setup", "skills", "start", "stop", "token create", "token revoke", "triage", "unreal-provider", "update", "worker",
+	"mcp", "opencode-v2-auth", "pane run", "pane send", "preview-host", "pty-host", "remote", "remote-host", "repo-request", "review post-github", "secrets", "serve",
+	"service", "setup", "skills", "start", "stop", "token create", "token revoke", "triage", "unreal-provider", "update", "verify", "verify-host", "worker",
 }
 
 func TestEveryCommandIsAllowedOrRefusedForAnOrchestrator(t *testing.T) {

@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { takeComposerHandoff, watchComposerHandoff } from "../lib/chat-context-bus";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
@@ -115,7 +116,10 @@ vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces, cloudSources: { own: "ready", shared: "ready" } }),
 	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
-	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces, pendingHostIds: [], failedHostIds: [], loadedSessionHostIds: h.remoteWorkspaces.flatMap((workspace: { hostId?: string }) => workspace.hostId ?? []) }),
+	useRemoteWorkspaces: () => {
+		const hostIds = [...new Set(h.remoteWorkspaces.flatMap((workspace: { hostId?: string }) => workspace.hostId ?? []))];
+		return { data: h.remoteWorkspaces, pendingHostIds: [], failedHostIds: [], loadedProjectHostIds: hostIds, loadedSessionHostIds: hostIds };
+	},
 	useRemoteHostWorkspacesQuery: (_hostId: string, options: { enabled?: boolean }) => {
 		h.remoteHostWorkspaceQuery(options);
 		return { data: h.remoteWorkspaces };
@@ -964,6 +968,228 @@ describe("NewChatPage", () => {
 		expect(outcome).toMatchObject({ code: "AGENT_AUTH_REQUIRED" });
 		expect(JSON.parse(window.localStorage.getItem("ao.newTask.pendingLaunch.v1") ?? "{}").local).toMatchObject({ clientMessageId: "cid-1", projectId: "proj-1" });
 		expect(screen.getByRole("alert")).toHaveTextContent("Claude Code needs you to sign in again.");
+	});
+});
+
+describe("New chats on the host chosen in Settings", () => {
+	const REPO = "github.com/acme/app";
+	type Search = { project?: string; host?: string };
+	let testSuite = true;
+	let client: QueryClient;
+
+	/** The page at an address, following its own navigations as the /new route does. */
+	function openAt(start: Search) {
+		client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(["settings"], { testSuite });
+		function Address() {
+			const [search, setSearch] = useState(start);
+			h.navigate.mockImplementation(({ search: next }: { search: Search }) => setSearch(next));
+			return <NewChatPage key={search.host ?? "local"} projectId={search.project ?? STANDALONE_WORKSPACE_ID} hostId={search.host} />;
+		}
+		const view = render(<QueryClientProvider client={client}><Address /></QueryClientProvider>);
+		let tray: ReturnType<typeof render> | undefined;
+		return {
+			refresh: () => view.rerender(<QueryClientProvider client={client}><Address /></QueryClientProvider>),
+			tray: () => {
+				tray?.unmount();
+				tray = render(<QueryClientProvider client={client}>{h.workspace?.composerTray}</QueryClientProvider>);
+				return tray.container;
+			},
+		};
+	}
+	const host = (status: "connecting" | "connected" | "offline") => act(() => publishSavedRemoteHosts([{ hostId: "box", label: "Build box", status }]));
+	const type = (text: string) => {
+		writeChatComposerText(draftScope, text);
+		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => !text, setDraft: vi.fn(), takeDraft: vi.fn() };
+	};
+	const draftOn = (hostId: string) => readChatSessionDraft({ sessionId: `new-chat:${hostId}`, incarnation: `new-chat:${hostId}` }).composer.text;
+
+	beforeEach(() => {
+		h.workspaces = [
+			{ id: "proj-1", name: "App", kind: "project", repoKey: REPO, sessions: [] },
+			{ id: "local-only", name: "Notes", kind: "project", repoKey: "github.com/acme/notes", sessions: [] },
+		];
+		h.remoteWorkspaces = [{ id: "app-there", name: "App", kind: "project", hostId: "box", repoKey: REPO, sessions: [] }];
+		testSuite = true;
+		useUiStore.setState({ defaultHost: "box", developerMode: true });
+		host("connected");
+	});
+	afterEach(() => {
+		useUiStore.setState({ defaultHost: "local", developerMode: false, newChatSentTo: undefined });
+		act(() => publishSavedRemoteHosts([]));
+		h.navigate.mockReset();
+	});
+
+	it("changes nothing while this computer is the choice, or once the chosen host is gone", () => {
+		useUiStore.setState({ defaultHost: "local" });
+		const page = openAt({ project: "proj-1" });
+		// Developer mode's own picker, which says nothing of a chosen host.
+		expect(within(page.tray()).getByRole("button", { name: "Run on This computer" })).toBeInTheDocument();
+		expect(within(page.tray()).queryByRole("status")).toBeNull();
+		act(() => {
+			publishSavedRemoteHosts([]);
+			useUiStore.setState({ defaultHost: "box" });
+		});
+		expect(within(page.tray()).getByRole("button", { name: "Run on This computer" })).toBeInTheDocument();
+		expect(within(page.tray()).queryByRole("status")).toBeNull();
+		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["Test suite is off", { testSuite: false, developerMode: true }],
+		["Developer mode is off, with Test suite still on", { testSuite: true, developerMode: false }],
+	])("starts here while %s, whatever host was chosen", (_, off) => {
+		testSuite = off.testSuite;
+		useUiStore.setState({ developerMode: off.developerMode });
+		const page = openAt({ project: "proj-1" });
+		expect(h.navigate).not.toHaveBeenCalled();
+		expect(h.workspace?.remoteHostId).toBeUndefined();
+		host("offline");
+		expect(page.tray()).not.toHaveTextContent("Build box");
+	});
+
+	it("opens on the host's copy of the repository with the typed brief, never showing this computer's page", () => {
+		writeChatComposerText(draftScope, "Fix the build");
+		const page = openAt({ project: "proj-1" });
+		expect(h.navigate.mock.calls).toEqual([[{ to: "/new", search: { project: "app-there", host: "box" }, replace: true }]]);
+		expect(h.workspace?.remoteHostId).toBe("box");
+		expect(h.remoteHostWorkspaceQuery).not.toHaveBeenCalledWith({ enabled: false, subscribed: false });
+		// Moved, not copied: a brief sent from the host must not come back with the next new chat.
+		expect([draftOn("box"), draftOn("local")]).toEqual(["Fix the build", ""]);
+		page.tray();
+		expect(screen.getByRole("button", { name: "Run on Build box" })).toBeInTheDocument();
+	});
+
+	it.each([
+		["Test suite is switched off", () => client.setQueryData(["settings"], { testSuite: false })],
+		["Developer mode is switched off", () => useUiStore.setState({ developerMode: false })],
+		["this computer is chosen again", () => useUiStore.setState({ defaultHost: "local" })],
+	])("comes back with the typed brief when %s", async (_, change) => {
+		writeChatComposerText(draftScope, "Fix the build");
+		openAt({ project: "proj-1" });
+		expect(h.workspace?.remoteHostId).toBe("box");
+		act(() => { change(); });
+		await waitFor(() => expect(h.navigate).toHaveBeenLastCalledWith({ to: "/new", search: { project: "proj-1", host: undefined }, replace: true }));
+		expect(h.workspace?.remoteHostId).toBeUndefined();
+		expect([draftOn("box"), draftOn("local")]).toEqual(["", "Fix the build"]);
+		expect(h.navigate).toHaveBeenCalledTimes(2);
+	});
+
+	it("stays on the same host's project once the person opens it there, after a chat came back from it", async () => {
+		openAt({ project: "proj-1" });
+		act(() => useUiStore.setState({ developerMode: false }));
+		await waitFor(() => expect(h.workspace?.remoteHostId).toBeUndefined());
+		cleanup();
+		h.navigate.mockClear();
+
+		openAt({ project: "app-there", host: "box" });
+		expect(h.workspace?.remoteHostId).toBe("box");
+		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
+	it("stays there too when the person asked for that project while its page was open", () => {
+		openAt({ project: "proj-1" });
+		expect(h.workspace?.remoteHostId).toBe("box");
+		act(() => useUiStore.getState().requestNewTask("app-there", "box"));
+		h.navigate.mockClear();
+		act(() => useUiStore.setState({ developerMode: false }));
+		expect(h.workspace?.remoteHostId).toBe("box");
+		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
+	it("stays on a host that the person opened, or with files on it, when Test suite is switched off", () => {
+		openAt({ project: "app-there", host: "box" });
+		act(() => useUiStore.setState({ developerMode: false }));
+		expect(h.workspace?.remoteHostId).toBe("box");
+		cleanup();
+
+		useUiStore.setState({ developerMode: true });
+		openAt({ project: "proj-1" });
+		writeChatAttachments({ sessionId: "new-chat:box", incarnation: "new-chat:box" }, [{ id: "a", path: ".ao/attachments/a.png", name: "a.png", mimeType: "image/png", bytes: 1 }]);
+		act(() => useUiStore.setState({ developerMode: false }));
+		expect(h.workspace?.remoteHostId).toBe("box");
+	});
+
+	it("keeps this computer once it is picked for the chat, whichever project the chat then moves to", async () => {
+		const user = userEvent.setup();
+		const page = openAt({ project: "proj-1" });
+		page.tray();
+		await user.click(screen.getByRole("button", { name: "Run on Build box" }));
+		await user.click(screen.getByRole("menuitem", { name: "This computer" }));
+		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/new", search: { project: "proj-1", host: "local" }, replace: true });
+		expect(h.workspace?.remoteHostId).toBeUndefined();
+		page.tray();
+		await user.click(screen.getByRole("button", { name: "Project: App" }));
+		await user.click(screen.getByRole("menuitem", { name: "Notes" }));
+		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/new", search: { project: "local-only", host: "local" }, replace: true });
+		page.refresh();
+		expect(h.navigate).toHaveBeenCalledTimes(3);
+	});
+
+	it("takes this computer's copy of the open project as a pick of this computer, and another project as no pick", async () => {
+		const user = userEvent.setup();
+		const page = openAt({});
+		expect(h.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ search: { project: STANDALONE_WORKSPACE_ID, host: "box" } }));
+		page.tray();
+		await user.click(screen.getByRole("button", { name: /^Project: Standalone session/ }));
+		await user.click(screen.getByRole("menuitem", { name: "App" }));
+		expect(h.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ search: { project: "app-there", host: "box" } }));
+		page.tray();
+		await user.click(screen.getByRole("button", { name: "Project: App" }));
+		await user.click(screen.getByRole("menuitem", { name: "App" }));
+		expect(h.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ search: { project: "proj-1", host: "local" } }));
+		expect(h.workspace?.remoteHostId).toBeUndefined();
+	});
+
+	it("leaves a chat on the computer its address names", () => {
+		openAt({ project: "proj-1", host: "studio" });
+		expect(h.workspace?.remoteHostId).toBe("studio");
+		cleanup();
+		openAt({ project: "proj-1", host: "local" });
+		expect(h.workspace?.remoteHostId).toBeUndefined();
+		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
+	it("starts here and says why when the host is offline or lacks the repository", () => {
+		host("offline");
+		const offline = openAt({ project: "proj-1" });
+		expect(offline.tray()).toHaveTextContent("This computer· Build box is offline");
+		cleanup();
+		host("connected");
+		const missing = openAt({ project: "local-only" });
+		expect(missing.tray()).toHaveTextContent("This computer· Project not on Build box");
+		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
+	it("moves once a host still connecting is there, but not a brief typed after the page said it starts here", () => {
+		host("connecting");
+		const page = openAt({ project: "proj-1" });
+		expect(page.tray()).toHaveTextContent("This computer· Connecting to Build box…");
+		type("Fix the build");
+		host("connected");
+		expect(h.workspace?.remoteHostId).toBe("box");
+		expect(draftOn("box")).toBe("Fix the build");
+		cleanup();
+		h.navigate.mockClear();
+		host("offline");
+		openAt({ project: "proj-1" });
+		type("Add tests");
+		host("connected");
+		expect(h.navigate).not.toHaveBeenCalled();
+		expect(draftOn("local")).toBe("Add tests");
+	});
+
+	it("does not leave a starting send or a brief with files behind", async () => {
+		host("connecting");
+		h.launch.mockReturnValue(new Promise(() => undefined));
+		openAt({ project: "proj-1" });
+		await act(async () => { void h.workspace?.onSend?.("Fix the build", undefined, "cid-1"); });
+		host("connected");
+		expect(h.navigate).not.toHaveBeenCalled();
+		cleanup();
+		writeChatAttachments(draftScope, [{ id: "a", path: ".ao/attachments/a.png", name: "a.png", mimeType: "image/png", bytes: 1 }]);
+		openAt({ project: "proj-1" });
+		expect(h.navigate).not.toHaveBeenCalled();
 	});
 });
 

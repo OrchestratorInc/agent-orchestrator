@@ -39,6 +39,9 @@ type AppSettings struct {
 	// MoreArtifacts is the More Artifacts preview: slides are edited in the
 	// artifact viewer, and new sessions are told how to write them.
 	MoreArtifacts bool
+	// TestSuite is the Test suite preview: agents test their change in the running
+	// app before they open it.
+	TestSuite bool
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool
 	// BrowserScripts lets agents run scripts in the Browser panel. On by default.
@@ -50,6 +53,9 @@ type AppSettings struct {
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Developer mode). Off by default.
 	NotificationsRevamp bool
+	// NewAgentsHost is the ID of the host new chats and tests run on, or empty
+	// for this computer.
+	NewAgentsHost string
 	// OrchestratorMode is which interface the app shows.
 	OrchestratorMode domain.OrchestratorMode
 	// OrchestratorNotifications is which V2 orchestrator messages notify the user.
@@ -90,11 +96,13 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		ClaudeInChrome:      domain.ClaudeInChromeMode(row.ClaudeInChrome),
 		CommitAttribution:   row.CommitAttribution,
 		MoreArtifacts:       row.MoreArtifacts,
+		TestSuite:           row.TestSuite,
 		SkillSharing:        row.SkillSharing,
 		BrowserScripts:      row.BrowserScripts,
 		Canvas:              row.Canvas,
 		BackgroundCI:        row.BackgroundCI,
 		NotificationsRevamp: row.NotificationsRevamp,
+		NewAgentsHost:       row.NewAgentsHost,
 		OrchestratorMode:    domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		OrchestratorNotifications: domain.OrchestratorNotifications{
 			NeedsYou: row.OrchestratorNeedsYouNotifications,
@@ -189,6 +197,16 @@ func (s *Store) SetMoreArtifacts(ctx context.Context, enabled bool, now time.Tim
 	return nil
 }
 
+// SetTestSuite persists the Test suite preview switch.
+func (s *Store) SetTestSuite(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetTestSuite(ctx, gen.SetTestSuiteParams{TestSuite: enabled, UpdatedAt: now}); err != nil {
+		return errors.Errorf("set test suite: %w", err)
+	}
+	return nil
+}
+
 // SetArchiveOnMerge persists whether worker sessions archive once their pull requests merge.
 func (s *Store) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
 	s.writeMu.Lock()
@@ -198,6 +216,19 @@ func (s *Store) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Ti
 		UpdatedAt:      now,
 	}); err != nil {
 		return errors.Errorf("set archive on merge: %w", err)
+	}
+	return nil
+}
+
+// SetNewAgentsHost persists the host new chats and tests run on.
+func (s *Store) SetNewAgentsHost(ctx context.Context, hostID string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetNewAgentsHost(ctx, gen.SetNewAgentsHostParams{
+		NewAgentsHost: hostID,
+		UpdatedAt:     now,
+	}); err != nil {
+		return errors.Errorf("set the host of new agents: %w", err)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
+	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
 // previewExitSessions is the slice of the session service the managed preview
@@ -40,6 +41,41 @@ func managedPreviewExitFunc(sessions previewExitSessions, log *slog.Logger) prev
 		}
 		if _, err := sessions.SetPreview(ctx, id, ""); err != nil {
 			log.Warn("clear preview URL after managed preview crash", "session", id, "err", err)
+		}
+	}
+}
+
+type recipeStopper interface {
+	StopRecipe(context.Context, domain.SessionID) (previewserver.Status, error)
+}
+
+// sessionAppStopper stops the app of .ao/verify.json that a session keeps
+// running, and clears it from the session's Browser panel. A dev server of
+// .ao/launch.json is left to the session.
+func sessionAppStopper(managedPreview recipeStopper, sessions previewExitSessions, log *slog.Logger) func(context.Context, domain.SessionID) {
+	clearURL := managedPreviewExitFunc(sessions, log)
+	return func(ctx context.Context, id domain.SessionID) {
+		stopped, err := managedPreview.StopRecipe(ctx, id)
+		if err != nil {
+			log.Warn("stop a session's app", "session", id, "err", err)
+		}
+		if stopped.URL != "" {
+			clearURL(ctx, id, stopped)
+		}
+	}
+}
+
+// testSuiteSwitch brings the agents' guides in line with the Test suite switch. Off also stops the apps that sessions keep running.
+func testSuiteSwitch(dataDir string, running func() []domain.SessionID, stopApp func(context.Context, domain.SessionID), log *slog.Logger) func(context.Context, bool) {
+	return func(ctx context.Context, on bool) {
+		if err := skillassets.SwitchTestSuite(dataDir, on); err != nil {
+			log.Warn("write the guides for the Test suite switch", "err", err)
+		}
+		if on {
+			return
+		}
+		for _, id := range running() {
+			go stopApp(context.WithoutCancel(ctx), id)
 		}
 	}
 }

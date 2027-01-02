@@ -109,7 +109,8 @@ const exitSchemaNewer = 65
 // ExitCode maps a CLI error to a process exit code. One table holds for every
 // command: 0 done, 1 failed, 2 wrong usage, 3 a person must act, 4 still going
 // when the wait ended, 5 refused by the caller's grant or agent token, 10 not
-// set up (`ao setup`), 75 another AO process owns the data dir, 65 a newer AO
+// set up (`ao setup`), 75 another AO process owns the data dir, 77 nothing
+// could be tested (`ao verify`), 65 a newer AO
 // already migrated the database. A new command uses this table, and a new
 // number needs a new meaning.
 func ExitCode(err error) int {
@@ -374,6 +375,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.SetOut(deps.Out)
 	root.SetErr(deps.Err)
 	root.CompletionOptions.DisableDefaultCmd = true
+	ctx.showTestSuiteInHelp(root)
 	root.PersistentFlags().BoolVar(&ctx.json, "json", false, "Print the result as one JSON value on stdout, and a failure as one JSON error object on stderr")
 	// Tag flag-parse failures as usage errors so the entrypoint can exit 2 for
 	// misuse versus 1 for runtime failures. Subcommands inherit this func.
@@ -408,6 +410,9 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newSlackCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
+	root.AddCommand(newPreviewHostCommand())
+	root.AddCommand(newVerifyHostCommand(ctx))
+	root.AddCommand(ctx.testSuiteCommand(newVerifyCommand(ctx), exitNotTested))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newCloudCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
@@ -441,6 +446,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
 	root.AddCommand(newConnectorCommand(ctx))
+	root.AddCommand(ctx.testSuiteCommand(newConfigCommand(ctx), exitRefused))
 	root.AddCommand(newSearchCommand(ctx))
 	root.AddCommand(newTokenCommand(ctx))
 	root.AddCommand(newWhoamiCommand(ctx))
@@ -478,6 +484,7 @@ type commandContext struct {
 	browserResultObserver func(action string, result map[string]any)
 	local                 *localDaemon
 	noTaskRoute           bool
+	testSuiteHelp         []testSuiteHelp
 }
 
 func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
@@ -488,9 +495,9 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 	switch commandPath {
 	// "ao daemon"/"ao start"/"ao serve" are supervisor-driven bootstrapping, and
 	// "ao completion"/"ao help" are shell setup and self-documentation.
-	// "ao pty-host", "ao browser-host", "ao agent-process", and "ao mcp" are internal runtime
+	// "ao pty-host", "ao browser-host", "ao preview-host", "ao agent-process", and "ao mcp" are internal runtime
 	// processes. None reflect user activity.
-	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao chat-bridge", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
+	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao preview-host", "ao verify-host", "ao unreal-provider", "ao chat-bridge", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
 		return false
 	default:
 		return true

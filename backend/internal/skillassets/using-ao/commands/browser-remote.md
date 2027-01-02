@@ -7,7 +7,12 @@ the app's actual runtime URL with `ao browser open`.
 Orchestrator's `browser` MCP tool sends the same commands, e.g. `{"action":"get","args":["url"]}`.
 
 In the current remote-host setup, sessions share tabs, cookies, and logins in
+<!-- test suite: on -->
+one browser. Coordinate browser use with other agents. While an `ao verify`
+records there, other commands end up in its video.
+<!-- test suite: off -->
 one browser. Coordinate browser use with other agents.
+<!-- test suite: end -->
 
 ```bash
 ao browser get url

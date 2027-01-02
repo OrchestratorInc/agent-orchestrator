@@ -421,3 +421,72 @@ func TestSettingsBrowserScriptsSwitchAndHiding(t *testing.T) {
 		t.Fatal("the switch must be absent without a script engine")
 	}
 }
+
+type newAgentsHostSettingsService struct {
+	hibernationSettingsService
+	host string
+}
+
+func (s *newAgentsHostSettingsService) SetNewAgentsHost(_ context.Context, hostID string) (settingssvc.Snapshot, error) {
+	s.host = hostID
+	s.calls++
+	return settingssvc.Snapshot{NewAgentsHost: hostID}, nil
+}
+
+func TestSettingsNewAgentsHostTakesAnIDOrThisComputer(t *testing.T) {
+	svc := &newAgentsHostSettingsService{}
+	c := &SettingsController{Svc: svc}
+	patch := func(body string) (int, SettingsResponse) {
+		w := httptest.NewRecorder()
+		c.setNewAgentsHost(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/new-agents-host", strings.NewReader(body)))
+		var got SettingsResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		return w.Code, got
+	}
+	for _, body := range []string{`{}`, `{"hostId":null}`, `{"hostId":1}`, `{"hostId":"` + strings.Repeat("h", maxHostIDLength+1) + `"}`} {
+		if code, _ := patch(body); code != http.StatusBadRequest || svc.calls != 0 {
+			t.Errorf("body=%.40s status=%d calls=%d", body, code, svc.calls)
+		}
+	}
+	for _, host := range []string{"h_box", ""} {
+		if code, got := patch(`{"hostId":"` + host + `"}`); code != http.StatusOK || svc.host != host || got.NewAgentsHost != host {
+			t.Errorf("host=%q status=%d stored=%q answer=%q", host, code, svc.host, got.NewAgentsHost)
+		}
+	}
+}
+
+type testSuiteSettingsService struct {
+	hibernationSettingsService
+	on bool
+}
+
+func (s *testSuiteSettingsService) SetTestSuite(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
+	s.on = enabled
+	s.calls++
+	return settingssvc.Snapshot{TestSuite: enabled}, nil
+}
+
+func TestSettingsTestSuiteRequiresBoolean(t *testing.T) {
+	svc := &testSuiteSettingsService{}
+	c := &SettingsController{Svc: svc}
+	patch := func(body string) (int, SettingsResponse) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c.setTestSuite(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/test-suite", strings.NewReader(body)))
+		var got SettingsResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return w.Code, got
+	}
+	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`} {
+		if code, _ := patch(body); code != http.StatusBadRequest || svc.calls != 0 {
+			t.Fatalf("body=%s status=%d calls=%d", body, code, svc.calls)
+		}
+	}
+	for _, enabled := range []bool{true, false} {
+		if code, got := patch(`{"enabled":` + strconv.FormatBool(enabled) + `}`); code != http.StatusOK || svc.on != enabled || got.TestSuite != enabled {
+			t.Fatalf("enabled=%v status=%d stored=%v response=%v", enabled, code, svc.on, got.TestSuite)
+		}
+	}
+}

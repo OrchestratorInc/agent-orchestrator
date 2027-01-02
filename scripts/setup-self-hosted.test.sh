@@ -8,7 +8,7 @@ mkdir -p "$tmp/bin" "$tmp/pkg/resources/daemon" "$tmp/pkg/resources/acp-runtime/
 	"$tmp/pkg/resources/acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist"
 
 # Keep systemctl absent even when the test runner has it installed.
-for tool in chmod cp date dirname git gzip ln mkdir mktemp python3 readlink rm rmdir sleep tar; do
+for tool in chmod cp date dirname git gzip ln mkdir mktemp mv python3 readlink rm rmdir sleep tar; do
 	ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
 done
 printf '%s\n' '#!/bin/sh' 'case "$1" in' \
@@ -29,6 +29,7 @@ printf '%s\n' '#!/bin/sh' 'case "$1" in' \
 	'    if [ -n "${TEST_AO_READY_FOR_TARGET:-}" ] && [ "$(readlink "$TEST_AO_HOST_ROOT/current")" = "$TEST_AO_READY_FOR_TARGET" ]; then' \
 	'      TEST_AO_STATE=ready TEST_AO_EXE="$TEST_AO_HOST_ROOT/current/resources/daemon/ao"' \
 	'    fi' \
+	'    if [ "${TEST_AO_STATE:-}" != ready ]; then case "${TEST_AO_BROKEN_STATUS:-}" in exit) exit 1 ;; text) echo "panic: no database"; exit 0 ;; esac; fi' \
 	'    printf '\''{"state":"%s","executablePath":"%s"}\n'\'' "${TEST_AO_STATE:-stopped}" "${TEST_AO_EXE:-}" ;;' \
 	'  remote|remote-host)' \
 	'    [ "$1" = remote ] && [ -n "${TEST_AO_LEGACY:-}" ] && exit 1' \
@@ -120,12 +121,13 @@ PY
 	bootstrap-nightly)
 		bootstrap="${script%/*}/bootstrap-self-hosted.sh"
 		ln -s /bin/bash "$tmp/bin/bash"
-		for tool in apt-get sudo systemctl cloudflared; do
+		for tool in apt-get dpkg sudo systemctl cloudflared; do
 			printf '%s\n' '#!/bin/sh' 'exit 0' > "$tmp/bin/$tool"
 			chmod +x "$tmp/bin/$tool"
 		done
+		printf '%s\n' '#!/bin/sh' '[ "$1" != tee ] || /bin/cat > /dev/null' > "$tmp/bin/sudo"
 		printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$@" > "$TEST_INSTALL_ARGS"' > "$tmp/installer"
-		printf '%s\n' '#!/bin/sh' 'cp "$TEST_INSTALLER" "$4"' > "$tmp/bin/curl"
+		printf '%s\n' '#!/bin/sh' '[ -z "${4:-}" ] || cp "$TEST_INSTALLER" "$4"' > "$tmp/bin/curl"
 		chmod +x "$tmp/bin/curl"
 		for mode in stable nightly nightly-lan; do
 			args=()
@@ -201,15 +203,16 @@ PY
 		for tool in head sort; do
 			ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
 		done
-		for tool in apt-get sudo systemctl cloudflared; do
+		for tool in apt-get dpkg sudo systemctl cloudflared; do
 			printf '%s\n' '#!/bin/sh' 'exit 0' > "$tmp/bin/$tool"
 			chmod +x "$tmp/bin/$tool"
 		done
+		printf '%s\n' '#!/bin/sh' '[ "$1" != tee ] || /bin/cat > /dev/null' > "$tmp/bin/sudo"
 		printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$@" > "$TEST_INSTALL_ARGS"' > "$tmp/installer"
 		# The installer download succeeds; a branch build stops at its first toolchain download.
 		printf '%s\n' '#!/bin/sh' 'echo "$2" >> "$TEST_CURL_LOG"' \
 			'case "$2" in https://go.dev/*|https://nodejs.org/*) exit 1 ;; esac' \
-			'cp "$TEST_INSTALLER" "$4"' > "$tmp/bin/curl"
+			'[ -z "${4:-}" ] || cp "$TEST_INSTALLER" "$4"' > "$tmp/bin/curl"
 		chmod +x "$tmp/bin/curl"
 		for machine in x86_64 aarch64 riscv64; do
 			run_bootstrap() {
@@ -403,6 +406,62 @@ PY
 		[[ "$(readlink "$tmp/host/current")" == "$good" ]] || { printf '%s\n' 'unready release left the new release active' >&2; exit 1; }
 		[[ "$(grep -c '^restart$' "$tmp/restarts.log")" == 2 ]] || { printf '%s\n' 'unready release did not restart the previous service' >&2; exit 1; }
 		;;
+	upgrade-database)
+		# The new release changes the database as it starts. The previous one is ready only with the database it knows.
+		data="$tmp/other data"
+		mkdir -p "$data" "$tmp/host" "$tmp/home"
+		printf '%s\n' '#!/bin/sh' '[ "$2" = stop ] && echo stop >> "$TEST_SYSTEMCTL_LOG"' \
+			'if [ "$2" = restart ]; then' \
+			'  echo "restart $(columns)" >> "$TEST_SYSTEMCTL_LOG"' \
+			'  [ "$(readlink "$TEST_AO_HOST_ROOT/current")" = "$TEST_GOOD" ] || python3 "$TEST_DB_TOOL" "$TEST_DB" change' \
+			'fi' 'exit 0' > "$tmp/bin/systemctl"
+		printf '%s\n' '#!/bin/sh' 'python3 "$TEST_DB_TOOL" "$TEST_DB" columns' > "$tmp/bin/columns"
+		cat > "$tmp/db.py" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute('PRAGMA journal_mode=WAL')
+if sys.argv[2] == 'create':
+    db.executescript("CREATE TABLE sessions (id); INSERT INTO sessions VALUES ('kept');")
+elif sys.argv[2] == 'change':
+    db.executescript("ALTER TABLE sessions ADD COLUMN new; INSERT INTO sessions VALUES ('later', 1);")
+else:
+    print(len(db.execute('PRAGMA table_info(sessions)').fetchall()), db.execute('SELECT count(*) FROM sessions').fetchone()[0])
+PY
+		rm "$tmp/bin/sleep"
+		printf '%s\n' '#!/bin/sh' 'exit 0' > "$tmp/bin/sleep"
+		chmod +x "$tmp/bin/systemctl" "$tmp/bin/columns" "$tmp/bin/sleep"
+		COPYFILE_DISABLE=1 tar -czf "$bundle" -C "$tmp/pkg" resources
+		run() { env HOME="$tmp/home" PATH="$tmp/bin" AO_HOST_INSTALL_DIR="$tmp/host" TEST_AO_HOST_ROOT="$tmp/host" TEST_GOOD="${good:-}" TEST_DB="$data/ao.db" \
+			TEST_DB_TOOL="$tmp/db.py" TEST_SYSTEMCTL_LOG="$tmp/systemctl.log" "$@" /bin/bash "$script" --bundle "$bundle" "${args[@]}" > "$tmp/out" 2>&1; }
+		args=()
+		run AO_DATA_DIR="$data" TEST_AO_READY_AFTER_INSTALL=1 || { cat "$tmp/out" >&2; exit 1; }
+		good="$(readlink "$tmp/host/current")"
+		copy="$data/backups/ao-before-host-update.db"
+		args=(--upgrade)
+		for outcome in fails exit text works; do
+			rm -f "$tmp/systemctl.log" "$data"/ao.db*
+			python3 "$tmp/db.py" "$data/ao.db" create
+			result=0
+			# The shell of the upgrade does not know the data folder: the installed service does.
+			if [[ "$outcome" != works ]]; then run TEST_AO_READY_FOR_TARGET="$good" TEST_AO_BROKEN_STATUS="$outcome" || result=$?; else run TEST_AO_READY_AFTER_INSTALL=1 || result=$?; fi
+			now="$(python3 "$tmp/db.py" "$data/ao.db" columns)"
+			log="$(tr '\n' ',' < "$tmp/systemctl.log")"
+			if [[ "$outcome" != works ]]; then
+				[[ "$result" != 0 && "$(readlink "$tmp/host/current")" == "$good" ]] || { cat "$tmp/out" >&2; printf 'the failed release stayed\n' >&2; exit 1; }
+				[[ "$now" == "1 1" && "$log" == "stop,restart 1 1,stop,restart 1 1," ]] || { printf 'a failed upgrade left the changed database: %s, %s\n' "$now" "$log" >&2; exit 1; }
+			else
+				[[ "$result" == 0 && "$now" == "2 2" && "$(readlink "$tmp/host/current")" != "$good" ]] || { cat "$tmp/out" >&2; printf 'an upgrade lost the database: %s\n' "$now" >&2; exit 1; }
+			fi
+			[[ ! -e "$copy" ]] || { printf 'the copy of the database was left behind\n' >&2; exit 1; }
+		done
+		# No room for the copy: nothing changes.
+		good="$(readlink "$tmp/host/current")"
+		rm -rf "$data/backups" && : > "$data/backups"
+		result=0
+		run TEST_AO_READY_AFTER_INSTALL=1 || result=$?
+		[[ "$result" != 0 && "$(readlink "$tmp/host/current")" == "$good" && "$(python3 "$tmp/db.py" "$data/ao.db" columns)" == "2 2" ]] && grep -q 'could not be copied' "$tmp/out" ||
+			{ cat "$tmp/out" >&2; printf 'an upgrade went on without a copy of the database\n' >&2; exit 1; }
+		;;
 	failed-mac-bootstrap|failed-mac-readiness)
 		rm "$tmp/bin/uname"
 		printf '%s\n' '#!/bin/sh' 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac' > "$tmp/bin/uname"
@@ -590,6 +649,6 @@ PY
 			! grep -q 'Pair this host' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
 		fi
 		;;
-	*) printf 'Usage: %s {release-channels|bootstrap-nightly|release-arm64|bootstrap-arch|bootstrap-dnf|no-systemd|inactive-systemd|prune|symlinked-home|failed-restarts|failed-first-install|failed-readiness|failed-mac-bootstrap|failed-mac-readiness|failed-mac-first|relative-current|concurrent|interrupted|piped|tunnel-pairing|tunnel-pairing-code|tunnel-pairing-legacy|tunnel-unavailable|tunnel-linked}\n' "$0" >&2; exit 2 ;;
+	*) printf 'Usage: %s {release-channels|bootstrap-nightly|release-arm64|bootstrap-arch|bootstrap-dnf|no-systemd|inactive-systemd|prune|symlinked-home|failed-restarts|failed-first-install|failed-readiness|upgrade-database|failed-mac-bootstrap|failed-mac-readiness|failed-mac-first|relative-current|concurrent|interrupted|piped|tunnel-pairing|tunnel-pairing-code|tunnel-pairing-legacy|tunnel-unavailable|tunnel-linked}\n' "$0" >&2; exit 2 ;;
 esac
 printf 'PASS %s\n' "$1"

@@ -1,8 +1,18 @@
+<!-- test suite: on -->
+# ao login, ao hosts, ao remote, ao config
+<!-- test suite: off -->
 # ao login, ao hosts, ao remote
+<!-- test suite: end -->
 
+<!-- test suite: on -->
+Set up another machine over SSH, sign this machine in to the user's
+Orchestrator account, list the account's machines, run commands on one of them,
+let the user's other devices reach this machine, and copy its settings.
+<!-- test suite: off -->
 Sign this machine in to the user's Orchestrator account, list the account's
 machines, run commands on one of them, and let the user's other devices reach
 this machine.
+<!-- test suite: end -->
 
 ## Syntax
 
@@ -12,6 +22,11 @@ ao logout
 ao hosts
 ao <task|session|project|send|orchestrator|pr|review|automation|search|artifact> ... --host NAME
 ao <session|spawn|send|task|project|folder|artifact> ... --host cloud [--org ORG]
+<!-- test suite: on -->
+ao remote setup USER@HOST [-i KEYFILE] [--port N] [--project PATH]... [--json]
+ao config export [FILE]
+ao config import FILE|- [--dry-run]
+<!-- test suite: end -->
 ao remote [--show-password]
 ao remote on [--lan | --lan-only] [--label NAME] [--no-qr]
 ao remote off
@@ -30,6 +45,11 @@ ao remote view-only on|off
 | `hosts` | List the account's machines with `online` or `offline`. Needs `login` first. |
 | `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. |
 | `--host cloud` | Run the command on Orchestrator Cloud with the `login` sign-in: session `ls`, `get` (with `--transcript`), `history`, `wait`, `interrupt`, `answer` and `kill`; subagent `start` (with `--session`), `ls` and `wait`; `send` (no `--recover-only`); orchestrator `ls`; `spawn` for a worker (`--project` required; no `--base`, `--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`); folder `list` and, outside an agent session, its changes; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
+<!-- test suite: on -->
+| `remote setup` | Run on the user's own computer: make a Linux machine ready over SSH. See [below](#set-up-a-machine-over-ssh). |
+| `config export` | Write this machine's settings and its projects' settings as JSON, to a file or to standard output. Never sign-ins, stored tokens or keys, the values of environment variables, connectors or automations. A setup command with text that looks like a secret is left out too, but an unusual secret can pass: read the file before you share it. `notCopied` in the file names what was left out. |
+| `config import` | Apply such a file, or standard input with `-`. It sets only what differs and matches a project by its repository, so add the project first. `--dry-run` shows the changes and writes nothing. Import only a file the user made: a project's setup commands in it run on this machine. |
+<!-- test suite: end -->
 | `remote` | Show whether remote access is on, this machine's host ID and addresses, and whether the address is fixed. `--show-password` also prints the pairing password. |
 | `remote on` | Serve this machine through a Cloudflare tunnel and add it to the account with a fixed `https://h-….useao.dev` address. Signs in first when needed, like `login`. `--lan` also opens it on the local network; `--lan-only` opens only the local network and needs no account. Both are refused while **Use Tailscale** keeps the machine off the local network; the user turns it off first in Settings → Mobile. `--label` names the machine on the user's devices. Prints a one-time pairing code. Safe to run again. |
 | `remote off` | Turn off remote access. Sessions keep running, and the sign-in stays. |
@@ -55,11 +75,65 @@ On a machine where `ao remote --help` fails, use those names; there
 - `login` and `remote on` block until the sign-in finishes. Without a terminal,
   run them in the background and read the log.
 
+<!-- test suite: on -->
+## Set up a machine over SSH
+<!-- test suite: off -->
 ## Set up a fresh VM over SSH
+<!-- test suite: end -->
 
+<!-- test suite: on -->
+The machine needs Linux on x64 or arm64 with glibc 2.34 or newer and `apt-get`
+or `dnf` (for example Ubuntu 24.04 or Amazon Linux 2023), outbound internet, and a
+non-root user with `sudo`. No inbound ports except SSH.
+
+Run this on the user's own computer, in the repository they want there:
+
+```bash
+ao remote setup USER@HOST -i /path/to/key.pem
+```
+
+It installs Docker with Compose, a browser that records tests and Orchestrator, links the machine to the
+user's account, signs `gh` in, gives Git the user's name and email when it has none, clones and
+adds the project, copies the settings of `ao config export`, and ends with what
+is left for the user. It copies no sign-in, stored token, key or password. A project's setup commands
+are copied unless one of them looks like it holds a secret or names a folder of this computer. Setup
+ends with how many it copied for each project and with what it left out. Tell the
+user both, and to check those commands in the project's settings; do not repeat
+the commands yourself. `-i` takes only the key's path: never
+read the key.
+
+Before you run it, tell the user that it adds their user on the machine to the
+`docker` group, which equals root on that machine, and that everything that runs
+there shares that user, its GitHub sign-in and the agents' sign-ins.
+
+Without a terminal it does not wait. Exit code 10 means a person must act:
+
+- **Links and codes**: give the user both links with their codes. They open each
+  one, check or enter the code, and approve. The account link lasts 5 minutes,
+  the GitHub code 15. When they confirm, run the same command again; it goes on
+  from there and shows a new link for one that expired.
+- **sudo asks for a password**: ask the user to run the command in their own
+  terminal.
+
+Any other failure names its step. Fix it and run the same command again: it
+skips what is done. If this computer does not trust the machine's SSH key yet,
+the user runs the `ssh` command that setup prints, with its port and key file,
+once in a terminal and accepts the key; never turn off host key checking.
+
+A coding agent is the one thing it cannot sign in. Ask the user to open
+**Settings → Agents** in the desktop app, select the machine, install the agent
+and sign in there. The machine appears in the app within about 30 seconds.
+
+It installs stable from a stable `ao` and nightly from a nightly one, and keeps an
+Orchestrator that already runs there. For an unreleased branch, or a machine
+that may not use a Cloudflare tunnel, use the steps below.
+
+## Set up a machine by hand
+<!-- test suite: off -->
 The VM needs Linux on x64 or arm64 with glibc 2.34 or newer and `apt-get` or
 `dnf` (for example Ubuntu 24.04 or Amazon Linux 2023), outbound internet, and a
 non-root user with `sudo`. No inbound ports.
+<!-- test suite: end -->
 
 1. Check the machine. Expect `x86_64` or `aarch64`, glibc 2.34 or newer, a
    package manager path, and `sudo ok`:

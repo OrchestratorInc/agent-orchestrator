@@ -7855,6 +7855,23 @@ export interface paths {
         patch: operations["updateMoreArtifacts"];
         trace?: never;
     };
+    "/api/v1/settings/new-agents-host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose the host that new chats and tests of this computer run on */
+        patch: operations["updateNewAgentsHost"];
+        trace?: never;
+    };
     "/api/v1/settings/notifications-revamp": {
         parameters: {
             query?: never;
@@ -7972,6 +7989,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/test-suite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Switch the Test suite preview, in which agents test their change in the running app */
+        patch: operations["updateTestSuite"];
         trace?: never;
     };
     "/api/v1/settings/version-refresh": {
@@ -15089,6 +15123,8 @@ export interface components {
             localOnlyForced: boolean;
             /** @description Artifacts v2 preview: slides are edited in the artifact viewer, new sessions are told how to write them, and heavy videos get a lighter copy when ffmpeg is installed (Settings, General, in Developer mode). */
             moreArtifacts: boolean;
+            /** @description ID of the remote host that new chats and ao verify on this computer run on (Settings, Remote hosts). Empty is this computer. The app keeps it in step with its own choice. */
+            newAgentsHost: string;
             /** @description Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user. */
             notificationsRevamp: boolean;
             /**
@@ -15104,6 +15140,8 @@ export interface components {
             skillSharing: boolean;
             /** @description The agent, model and effort a session without a project starts with when the spawn names none (Settings, Agents). An empty agent leaves the client's last-used agent in place. */
             standaloneDefault: components["schemas"]["StandaloneDefault"];
+            /** @description Preview: agents test their change in the running app, with ao verify, before they open a pull request (Settings, General, in Developer mode). Off, no agent is told of it and its commands only say where to turn it on. A host whose settings have no testSuite predates it. */
+            testSuite: boolean;
             trackerIntakeEnabled: boolean;
             /** @description After a harness update, idle open sessions restart on the new release instead of running the old one until they happen to restart. */
             versionRefresh: boolean;
@@ -15888,6 +15926,10 @@ export interface components {
         UpdateMoreArtifactsRequest: {
             enabled: null | boolean;
         };
+        UpdateNewAgentsHostRequest: {
+            /** @description A remote host's ID, or empty for this computer. */
+            hostId: null | string;
+        };
         UpdateNotificationsRevampRequest: {
             enabled: null | boolean;
         };
@@ -15932,6 +15974,9 @@ export interface components {
             agent: string;
             effort?: string;
             model?: string;
+        };
+        UpdateTestSuiteRequest: {
+            enabled: null | boolean;
         };
         UpdateVersionRefreshRequest: {
             enabled: null | boolean;
@@ -47057,6 +47102,57 @@ export interface operations {
             };
         };
     };
+    updateNewAgentsHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNewAgentsHostRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     updateNotificationsRevamp: {
         parameters: {
             query?: never;
@@ -47373,6 +47469,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateStandaloneDefaultRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateTestSuite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTestSuiteRequest"];
             };
         };
         responses: {

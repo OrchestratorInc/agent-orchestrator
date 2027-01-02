@@ -17,6 +17,16 @@ func tryLock(file *os.File) error {
 	return lockError(unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 }
 
+// waitLock is tryLock that sleeps until the holder lets go.
+func waitLock(file *os.File) error {
+	for {
+		err := unix.Flock(int(file.Fd()), unix.LOCK_EX)
+		if !errors.Is(err, unix.EINTR) {
+			return lockError(err)
+		}
+	}
+}
+
 // lockError maps flock's result: EWOULDBLOCK/EAGAIN means another process holds
 // the lock, and ENOTSUP, EOPNOTSUPP or ENOLCK means the filesystem cannot lock.
 func lockError(err error) error {

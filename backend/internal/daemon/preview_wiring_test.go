@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
+	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
 type fakePreviewExitSessions struct {
@@ -120,5 +123,45 @@ func TestManagedPreviewExitLogsSetPreviewFailure(t *testing.T) {
 
 	if out := buf.String(); !strings.Contains(out, "clear preview URL after managed preview crash") || !strings.Contains(out, "store read-only") {
 		t.Fatalf("log output %q does not mention the SetPreview failure", out)
+	}
+}
+
+type fakeRecipeStopper map[domain.SessionID]string
+
+func (f fakeRecipeStopper) StopRecipe(_ context.Context, id domain.SessionID) (previewserver.Status, error) {
+	return previewserver.Status{SessionID: id, State: previewserver.StateStopped, URL: f[id]}, nil
+}
+
+func TestSessionAppStopperClearsOnlyTheAppItStopped(t *testing.T) {
+	const address = "http://127.0.0.1:20001/"
+	fake := &fakePreviewExitSessions{sessions: map[domain.SessionID]domain.Session{
+		"ao-1": fakePreviewSession("ao-1", address),
+		"ao-2": fakePreviewSession("ao-2", "http://127.0.0.1:4173/"),
+	}}
+	stop := sessionAppStopper(fakeRecipeStopper{"ao-1": address}, fake, testLogger(&bytes.Buffer{}))
+	stop(context.Background(), "ao-1")
+	stop(context.Background(), "ao-2")
+	if len(fake.clearedIDs) != 1 || fake.clearedIDs[0] != "ao-1" {
+		t.Fatalf("cleared = %v, want [ao-1]", fake.clearedIDs)
+	}
+}
+
+func TestTestSuiteSwitchStopsKeptAppsAndBringsGuidesInLine(t *testing.T) {
+	t.Cleanup(func() { skillassets.SetTestSuite(false) })
+	dataDir, stopped := t.TempDir(), make(chan domain.SessionID, 2)
+	guide := filepath.Join(skillassets.Dir(dataDir), "commands", "verify.md")
+	change := testSuiteSwitch(dataDir, func() []domain.SessionID { return []domain.SessionID{"ao-1", "ao-2"} },
+		func(_ context.Context, id domain.SessionID) { stopped <- id }, testLogger(&bytes.Buffer{}))
+
+	change(context.Background(), true)
+	if _, err := os.Stat(guide); err != nil || len(stopped) > 0 {
+		t.Fatalf("on: guide %v, %d apps stopped", err, len(stopped))
+	}
+	change(context.Background(), false)
+	if _, err := os.Stat(guide); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("off: guide %v", err)
+	}
+	if got := map[domain.SessionID]bool{<-stopped: true, <-stopped: true}; !got["ao-1"] || !got["ao-2"] {
+		t.Fatalf("stopped %v", got)
 	}
 }

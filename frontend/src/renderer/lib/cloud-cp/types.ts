@@ -1637,6 +1637,9 @@ export interface CloudCpDataRetention {
 /** PUT /me/default-interface: the user's current default worker session interface. */
 export type CloudCpPutDefaultInterfaceRequest = Schemas["PutDefaultInterfaceInput"];
 
+/** PUT /me/test-suite: whether the user's Cloud workers use the Test suite preview. */
+export type CloudCpPutTestSuiteRequest = Schemas["PutTestSuiteInput"];
+
 /** PUT /me/data-retention. */
 export type CloudCpPutDataRetentionRequest = Schemas["PutDataRetentionInput"];
 

@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError, updateArchiveOnMergeMock } = vi.hoisted(() => ({
+const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError, updateArchiveOnMergeMock, updateTestSuiteMock, testSuiteError } = vi.hoisted(() => ({
+	updateTestSuiteMock: vi.fn(),
+	testSuiteError: { current: undefined as string | undefined },
 	updateSkillSharingMock: vi.fn(),
 	updateArchiveOnMergeMock: vi.fn(),
 	skillSharingError: { current: undefined as string | undefined },
@@ -25,6 +27,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
 	useUpdateMoreArtifacts: () => ({ update: vi.fn(), saving: false, error: undefined }),
+	useUpdateTestSuite: () => ({ update: updateTestSuiteMock, saving: false, error: testSuiteError.current }),
 	useUpdateBackgroundCI: (hostId?: string) => ({ ...idle, update: (enabled: boolean) => backgroundCI(hostId, enabled) }),
 	useUpdateArchiveOnMerge: () => ({ update: updateArchiveOnMergeMock, saving: false, error: undefined }),
 }));
@@ -134,6 +137,31 @@ describe("Orchestrator attribution beta switch", () => {
 		expect(toggle).not.toBeChecked();
 		await userEvent.click(toggle);
 		expect(updateCommitAttributionMock).toHaveBeenCalledWith(true);
+	});
+});
+
+describe("Test suite switch", () => {
+	it("only appears in Developer Mode, above Notifications revamp", () => {
+		settingsMock.mockReturnValue(settings({ testSuite: true }));
+		useUiStore.setState({ developerMode: false });
+		renderSection();
+		expect(screen.queryByRole("switch", { name: "Test suite" })).not.toBeInTheDocument();
+		act(() => useUiStore.setState({ developerMode: true }));
+		const names = screen.getAllByRole("switch").map((control) => control.getAttribute("aria-label"));
+		expect(names[names.indexOf("Test suite") + 1]).toBe("Notifications revamp");
+	});
+
+	it("is off by default, saves a change to the daemon and says when that failed", async () => {
+		settingsMock.mockReturnValue(settings({}));
+		useUiStore.setState({ developerMode: true });
+		testSuiteError.current = "daemon unavailable";
+		renderSection();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't save. Try again.");
+		testSuiteError.current = undefined;
+		const toggle = screen.getByRole("switch", { name: "Test suite" });
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		expect(updateTestSuiteMock).toHaveBeenCalledWith(true);
 	});
 });
 

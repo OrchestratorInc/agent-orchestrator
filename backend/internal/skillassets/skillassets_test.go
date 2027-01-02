@@ -1,6 +1,7 @@
 package skillassets
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -537,5 +538,95 @@ func TestEmbeddedOrchestratorV2CatalogIsScoped(t *testing.T) {
 		if strings.Contains(text, unwanted) {
 			t.Errorf("orchestrator-v2.md lists %q, which a V2 orchestrator does not use", unwanted)
 		}
+	}
+}
+
+func TestGuidesNameTheTestSuiteOnlyWhenItIsOn(t *testing.T) {
+	t.Cleanup(func() { SetTestSuite(false) })
+	SetTestSuite(false)
+	dataDir := t.TempDir()
+	if err := Install(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	guides := func() (all string) {
+		t.Helper()
+		err := filepath.WalkDir(Dir(dataDir), func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			body, err := os.ReadFile(path)
+			all += string(body)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	check := func(on bool) {
+		t.Helper()
+		if _, err := os.Stat(TestSuiteSetupFile(dataDir)); (err == nil) != on {
+			t.Errorf("with Test suite on=%v, the setup skill: %v", on, err)
+		}
+		text := guides()
+		if strings.Contains(text, "<!-- test suite") {
+			t.Error("a guide shows its marks")
+		}
+		for _, name := range []string{"ao verify", "verify.md", "verify.json", "ao remote setup", "remote setup", "ao config", "config import", "preview forward", "New agents start on", "test-suite-setup"} {
+			if strings.Contains(text, name) != on {
+				t.Errorf("with Test suite on=%v, the guides name %q: %v", on, name, !on)
+			}
+		}
+		for _, name := range []string{"ao hosts", "ao remote on", "ao preview start", "Set up a fresh VM over SSH"} {
+			if want := !on || name != "Set up a fresh VM over SSH"; strings.Contains(text, name) != want {
+				t.Errorf("with Test suite on=%v, the guides name %q: %v", on, name, !want)
+			}
+		}
+	}
+	off := guides()
+	check(false)
+	if err := SwitchTestSuite(dataDir, true); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := SwitchTestSuite(dataDir, false); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if guides() != off {
+		t.Error("switching it on and off changed the guides")
+	}
+}
+
+func TestGuideMarksAreWellFormed(t *testing.T) {
+	err := fs.WalkDir(files, SkillName, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := files.ReadFile(path)
+		open := false
+		for n, line := range strings.Split(string(body), "\n") {
+			if !strings.Contains(line, "<!-- test suite") {
+				continue
+			}
+			switch line {
+			case "<!-- test suite: on -->", "<!-- test suite: off -->":
+				open = true
+			case "<!-- test suite: end -->":
+				if !open {
+					t.Errorf("%s:%d ends nothing", path, n+1)
+				}
+				open = false
+			default:
+				t.Errorf("%s:%d is no mark: %s", path, n+1, line)
+			}
+		}
+		if open {
+			t.Errorf("%s: a part has no end", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

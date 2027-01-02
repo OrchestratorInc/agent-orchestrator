@@ -257,7 +257,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
 	"ControllersUpdateMoreArtifactsRequest":                "UpdateMoreArtifactsRequest",
+	"ControllersUpdateTestSuiteRequest":                    "UpdateTestSuiteRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
+	"ControllersUpdateNewAgentsHostRequest":                "UpdateNewAgentsHostRequest",
 	"ControllersUpdateBrowserScriptsRequest":               "UpdateBrowserScriptsRequest",
 	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
 	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
@@ -2469,6 +2471,17 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/settings/new-agents-host", id: "updateNewAgentsHost", tag: "settings",
+			summary: "Choose the host that new chats and tests of this computer run on",
+			reqBody: controllers.UpdateNewAgentsHostRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/browser-scripts", id: "updateBrowserScripts", tag: "settings",
 			summary: "Turn agents' browser scripts on or off",
 			reqBody: controllers.UpdateBrowserScriptsRequest{},
@@ -2664,6 +2677,16 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/more-artifacts", id: "updateMoreArtifacts", tag: "settings",
 			summary: "Switch the Artifacts v2 preview, which edits slides in the artifact viewer and makes lighter copies of heavy videos",
 			reqBody: controllers.UpdateMoreArtifactsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		}, {
+			method: http.MethodPatch, path: "/api/v1/settings/test-suite", id: "updateTestSuite", tag: "settings",
+			summary: "Switch the Test suite preview, in which agents test their change in the running app",
+			reqBody: controllers.UpdateTestSuiteRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

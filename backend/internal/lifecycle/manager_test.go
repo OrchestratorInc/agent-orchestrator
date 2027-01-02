@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -6792,5 +6793,45 @@ func TestConversationCommentMessageNotesATruncatedBody(t *testing.T) {
 	}
 	if strings.Contains(formatConversationCommentMessage(domain.PullRequestConversationComment{Author: "bob", Body: "whole"}), "truncated") {
 		t.Fatal("a whole body was marked truncated")
+	}
+}
+
+func TestSessionAppStopsWithItsLastOpenPRAndWithItsSession(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prs  []domain.PullRequest
+		act  func(*Manager) error
+		want bool
+	}{
+		{"merged", []domain.PullRequest{{URL: "pr1", Merged: true}}, func(m *Manager) error {
+			return m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true})
+		}, true},
+		{"closed", []domain.PullRequest{{URL: "pr1", Closed: true}}, func(m *Manager) error {
+			return m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Closed: true})
+		}, true},
+		{"another is open", []domain.PullRequest{{URL: "pr1", Merged: true}, {URL: "pr2"}}, func(m *Manager) error {
+			return m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true})
+		}, false},
+		{"still open", []domain.PullRequest{{URL: "pr1"}}, func(m *Manager) error {
+			return m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"})
+		}, false},
+		{"the session ends", nil, func(m *Manager) error { return m.MarkTerminated(ctx, "mer-1") }, true},
+	} {
+		m, st, _ := newManager()
+		st.sessions["mer-1"] = working("mer-1")
+		st.prs["mer-1"] = tc.prs
+		var stopped atomic.Int32
+		m.SetAppStopper(func(_ context.Context, id domain.SessionID) {
+			if id == "mer-1" {
+				stopped.Add(1)
+			}
+		})
+		if err := tc.act(m); err != nil {
+			t.Fatal(err)
+		}
+		m.deferredWG.Wait()
+		if got := stopped.Load() > 0; got != tc.want {
+			t.Errorf("%s: the app stopped = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

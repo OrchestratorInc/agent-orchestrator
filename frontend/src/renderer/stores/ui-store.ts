@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey, type HostId } from "../lib/hosts";
 import { markCloudTried } from "../lib/cloud-tried";
 import { skipIntroScreens } from "../lib/skip-intro-screens";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
@@ -341,6 +341,8 @@ export type UiState = {
 	isCommandPaletteOpen: boolean;
 	/** The new chat page has sent its first message and is waiting to hand off to the session. */
 	newChatSending: boolean;
+	/** The new chat page that the choice under New agents start on moved to a host, and the project it came from. */
+	newChatSentTo?: { hostId: HostId; projectId: string; from: string };
 	startingStandaloneTitle?: string;
 	settingsModal: SettingsModal | null;
 	accountLogin: string | null;
@@ -357,6 +359,8 @@ export type UiState = {
 	remoteHostsPageOpen: boolean;
 	/** Updating a harness from the update notice also updates it on connected hosts that have it. Default off. */
 	syncHarnessUpdates: boolean;
+	/** The computer new chats start on: this one, or a saved host. */
+	defaultHost: HostId;
 	/** Sends this computer's skills to every connected remote host. Default off. */
 	shareSkillsWithRemoteHosts: boolean;
 	/** Memory and CPU monitoring (card chips, memory light, Diagnostics page). Only takes effect in Developer mode. Default off. */
@@ -501,6 +505,7 @@ export type UiState = {
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
 	setRemoteHostsPageOpen: (open: boolean) => void;
 	setSyncHarnessUpdates: (enabled: boolean) => void;
+	setDefaultHost: (hostId: HostId) => void;
 	setShareSkillsWithRemoteHosts: (enabled: boolean) => void;
 	setDiagnostics: (enabled: boolean) => void;
 	setDictation: (enabled: boolean) => void;
@@ -653,6 +658,7 @@ const quickDetailsStorageKey = "ao.quickDetails.open";
 const remoteHostsStorageKey = "ao.remoteHosts";
 const autoUpdateRemoteHostsStorageKey = "ao.autoUpdateRemoteHosts";
 const syncHarnessUpdatesStorageKey = "ao.syncHarnessUpdates";
+const defaultHostStorageKey = "ao.defaultHost";
 const shareSkillsWithRemoteHostsStorageKey = "ao.shareSkillsWithRemoteHosts";
 const diagnosticsStorageKey = "ao.diagnostics";
 const dictationStorageKey = "ao.dictation";
@@ -938,6 +944,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	remoteHostsPageOpen: false,
 	syncHarnessUpdates: getLocalStorage()?.getItem(syncHarnessUpdatesStorageKey) === "true",
+	defaultHost: getLocalStorage()?.getItem(defaultHostStorageKey) || LOCAL_HOST,
 	shareSkillsWithRemoteHosts: getLocalStorage()?.getItem(shareSkillsWithRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	dictation: getLocalStorage()?.getItem(dictationStorageKey) !== "false",
@@ -1110,6 +1117,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Best effort: the choice still applies for this run.
 		}
 		set({ syncHarnessUpdates });
+	},
+	setDefaultHost: (defaultHost) => {
+		getLocalStorage()?.setItem(defaultHostStorageKey, defaultHost);
+		set({ defaultHost });
 	},
 	setShareSkillsWithRemoteHosts: (shareSkillsWithRemoteHosts) => {
 		try {
@@ -1805,7 +1816,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set((state) => {
 			newTaskRequestNonce = Math.max(newTaskRequestNonce, state.newTaskRequest?.nonce ?? 0) + 1;
-			return { newTaskRequest: { projectId, hostId, cloudProject: options?.cloudProject, report: options?.report, nonce: newTaskRequestNonce } };
+			return { newTaskRequest: { projectId, hostId, cloudProject: options?.cloudProject, report: options?.report, nonce: newTaskRequestNonce }, newChatSentTo: undefined };
 		});
 	},
 	clearNewTaskRequest: () => set((state) => (state.newTaskRequest ? { newTaskRequest: null } : state)),

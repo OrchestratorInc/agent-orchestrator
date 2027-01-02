@@ -1,0 +1,33 @@
+# The real Electron app and its own daemon on a virtual screen, shown as a page on 127.0.0.1. Start it with compose.sh.
+name: ${COMPOSE_PROJECT_NAME:-ao-desktop}
+services:
+  app:
+    build: .
+    image: ao-desktop-verify
+    init: true
+    command: bash /src/.ao/desktop/start.sh
+    ports: ["127.0.0.1:${AO_VERIFY_PORT:-6080}:6080"]
+    environment:
+      # Never the real Cloud: port 9 answers nothing.
+      AO_CLOUD_CONTROL_PLANE_URL: ${AO_CLOUD_CONTROL_PLANE_URL:-http://127.0.0.1:9}
+      # Ports on the app's own 127.0.0.1 that lead to other containers: "8081=server:8080 9000=files:9000".
+      AO_DESKTOP_FORWARD: ${AO_DESKTOP_FORWARD:-}
+      # A file with one more certificate authority that the browser trusts.
+      AO_DESKTOP_CA: ${AO_DESKTOP_CA:-}
+      # What `ao config export` wrote, without projects. Empty starts the app with its defaults.
+      AO_DESKTOP_SETTINGS: ${AO_DESKTOP_SETTINGS:-}
+      # The size of the video: 1280x720 at its density.
+      AO_DESKTOP_SCREEN: ${AO_DESKTOP_SCREEN:-1920x1080}
+      AO_DESKTOP_SCALE: ${AO_DESKTOP_SCALE:-1.5}
+    cpus: 2
+    mem_limit: 7g
+    shm_size: 1g
+    volumes:
+      - ../..:/src
+      - modules:/src/frontend/node_modules
+      - product-ui-modules:/src/packages/product-ui/node_modules
+      - cache:/cache
+volumes:
+  modules: { name: "${AO_DESKTOP_MODULES:-ao-desktop-modules}" }
+  product-ui-modules: { name: "${AO_DESKTOP_MODULES:-ao-desktop-modules}-product-ui" }
+  cache: { name: ao-desktop-cache }

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "start": ".ao/desktop/compose.sh up --build --no-log-prefix --abort-on-container-failure",
+  "url": "http://127.0.0.1:${AO_VERIFY_PORT}/",
+  "test": "python3 .ao/desktop/test.py",
+  "stop": ".ao/desktop/compose.sh down",
+  "readyTimeoutSeconds": 900
+}

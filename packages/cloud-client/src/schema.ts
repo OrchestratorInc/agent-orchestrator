@@ -37,6 +37,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/test-suite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Records whether the caller uses the desktop's Test suite preview, in which worker sessions test their change in the running app before they open a pull request. It is off until it is recorded as on, and applies to the caller's sessions from the next start of their worker. */
+        put: operations["putTestSuite"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/data-retention": {
         parameters: {
             query?: never;
@@ -9970,6 +9987,9 @@ export interface components {
         PutDefaultInterfaceInput: {
             interfaceMode: components["schemas"]["SessionInterfaceMode"];
         };
+        PutTestSuiteInput: {
+            enabled: boolean;
+        };
         /** @enum {string} */
         SessionInterfaceTransitionPolicy: "drain" | "interrupt";
         /** @enum {string} */
@@ -13391,6 +13411,49 @@ export interface operations {
                 };
             };
             /** @description validation_error. interfaceMode is not tui or chat. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putTestSuite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutTestSuiteInput"];
+            };
+        };
+        responses: {
+            /** @description The recorded choice. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutTestSuiteInput"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description validation_error. enabled is not true or false. */
             422: {
                 headers: {
                     [name: string]: unknown;

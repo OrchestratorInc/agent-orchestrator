@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -46,6 +47,9 @@ func (*hibernationSettingsStore) SetBrowserScripts(context.Context, bool, time.T
 func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetNewAgentsHost(context.Context, string, time.Time) error {
+	return nil
+}
 
 func (*hibernationSettingsStore) SetBackgroundCI(context.Context, bool, time.Time) error {
 	return nil
@@ -55,6 +59,9 @@ func (*hibernationSettingsStore) SetCommitAttribution(context.Context, bool, tim
 	return nil
 }
 
+func (*hibernationSettingsStore) SetTestSuite(context.Context, bool, time.Time) error {
+	return nil
+}
 func (*hibernationSettingsStore) SetMoreArtifacts(context.Context, bool, time.Time) error {
 	return nil
 }
@@ -392,5 +399,48 @@ func TestSetArchiveOnMergeTellsTheObserverOnlyWhenTurnedOn(t *testing.T) {
 	}
 	if turnedOn != 1 {
 		t.Fatalf("observer calls = %d, want 1 (on only)", turnedOn)
+	}
+}
+
+type testSuiteStore struct {
+	hibernationSettingsStore
+	on bool
+}
+
+func (s *testSuiteStore) GetAppSettings(context.Context) (Snapshot, error) {
+	return Snapshot{TestSuite: s.on}, s.err
+}
+
+func (s *testSuiteStore) SetTestSuite(_ context.Context, enabled bool, _ time.Time) error {
+	if s.err == nil {
+		s.on = enabled
+	}
+	return s.err
+}
+
+func TestTestSuiteTellsWhatIsSaved(t *testing.T) {
+	store := &testSuiteStore{}
+	svc := New(store, nil, Offering{}, nil)
+	var told []bool
+	svc.SetTestSuiteChanged(func(ctx context.Context, enabled bool) {
+		if svc.TestSuiteEnabled(ctx) != enabled {
+			t.Error("told before it was saved")
+		}
+		told = append(told, enabled)
+	})
+	for _, enabled := range []bool{true, false, true} {
+		if snapshot, err := svc.SetTestSuite(context.Background(), enabled); err != nil || snapshot.TestSuite != enabled {
+			t.Fatalf("snapshot = %v, %v", snapshot.TestSuite, err)
+		}
+	}
+	store.err = errors.New("no disk")
+	if _, err := svc.SetTestSuite(context.Background(), false); err == nil {
+		t.Error("a failed save must be told to the person")
+	}
+	if svc.TestSuiteEnabled(context.Background()) {
+		t.Error("a setting that cannot be read must count as off")
+	}
+	if !slices.Equal(told, []bool{true, false, true}) {
+		t.Errorf("told %v", told)
 	}
 }

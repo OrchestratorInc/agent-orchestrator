@@ -18,6 +18,7 @@ import { useSettingsPolling } from "./hooks/useSettings";
 import { useMoreArtifactsFollowsDeveloperMode } from "./hooks/useMoreArtifacts";
 import { CloudNotificationRuntime } from "./components/CloudNotificationRuntime";
 import { CloudDefaultInterfaceSync } from "./components/CloudDefaultInterfaceSync";
+import { TestSuiteSync } from "./components/TestSuiteSync";
 import { TelemetryIdentityRuntime } from "./components/TelemetryIdentityRuntime";
 import { CloudSignInLinkPrompt } from "./components/CloudSignInLinkPrompt";
 import { applyAnalyticsOptOut, applyRendererTelemetryPolicy, bindRendererErrorHandlers, clearRendererTelemetryQueues, initTelemetry, isDeniedEvent } from "./lib/telemetry";
@@ -167,6 +168,7 @@ async function renderApp(): Promise<void> {
 					<CloudNotificationRuntime />
 					<TelemetryIdentityRuntime />
 					<CloudDefaultInterfaceSync />
+					<TestSuiteSync />
 					<RouterProvider router={router} />
 					<CloudSignInLinkPrompt />
 					<CloudOnboardingGate />

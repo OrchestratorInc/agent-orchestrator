@@ -32,12 +32,14 @@ type Store interface {
 	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error
 	SetMoreArtifacts(ctx context.Context, enabled bool, now time.Time) error
+	SetTestSuite(ctx context.Context, enabled bool, now time.Time) error
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
 	SetBrowserScripts(ctx context.Context, enabled bool, now time.Time) error
 	SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
+	SetNewAgentsHost(ctx context.Context, hostID string, now time.Time) error
 	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error
 }
 
@@ -65,6 +67,9 @@ type Snapshot struct {
 	// MoreArtifacts is the Artifacts v2 preview (Settings, General, in
 	// Developer mode). Off by default.
 	MoreArtifacts bool
+	// TestSuite is the Test suite preview (Settings, General, in Developer mode):
+	// agents test their change in the running app before they open it. Off by default.
+	TestSuite bool
 	// SkillSharing gives every agent the user's skills it does not load itself
 	// (Settings, General). Off by default.
 	SkillSharing bool
@@ -77,6 +82,10 @@ type Snapshot struct {
 	// switch. Off by default. While it is off the daemon records no
 	// session-reply notifications.
 	NotificationsRevamp bool
+	// NewAgentsHost is the ID of the host new chats and `ao verify` run on
+	// (Settings, Remote hosts), or empty for this computer. The app keeps it in
+	// step with its own choice.
+	NewAgentsHost string
 	// OrchestratorMode is which interface the app shows over the same
 	// projects. It gates nothing in the daemon.
 	OrchestratorMode domain.OrchestratorMode
@@ -169,6 +178,10 @@ type Service struct {
 	claudeInChromeGen uint64
 	claudeInChrome    *domain.ClaudeInChromeMode
 	modeChanged       atomic.Pointer[func(context.Context, domain.OrchestratorMode)]
+	// testSuiteChanged is told after Test suite is saved. testSuiteMu keeps saving
+	// and telling one step, so that the last one told is the one saved.
+	testSuiteMu      sync.Mutex
+	testSuiteChanged atomic.Pointer[func(context.Context, bool)]
 }
 
 // SetOrchestratorModeChanged supplies what runs after the mode is saved.
@@ -344,6 +357,32 @@ func (s *Service) SetMoreArtifacts(ctx context.Context, enabled bool) (Snapshot,
 	return s.Get(ctx)
 }
 
+// TestSuiteEnabled reports the Test suite preview switch. A read failure counts
+// as off.
+func (s *Service) TestSuiteEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.TestSuite
+}
+
+// SetTestSuiteChanged supplies what runs after the switch is saved.
+func (s *Service) SetTestSuiteChanged(changed func(ctx context.Context, enabled bool)) {
+	s.testSuiteChanged.Store(&changed)
+}
+
+// SetTestSuite switches the Test suite preview. Sessions already running keep
+// the instructions they started with; its commands follow at once.
+func (s *Service) SetTestSuite(ctx context.Context, enabled bool) (Snapshot, error) {
+	s.testSuiteMu.Lock()
+	defer s.testSuiteMu.Unlock()
+	if err := s.store.SetTestSuite(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	if changed := s.testSuiteChanged.Load(); changed != nil {
+		(*changed)(ctx, enabled)
+	}
+	return s.Get(ctx)
+}
+
 // ArchiveOnMergeEnabled reports whether merged worker sessions are archived. It
 // is read at each merge; a read failure counts as off, so nothing is archived
 // on an unreadable setting.
@@ -379,6 +418,15 @@ func (s *Service) SkillSharingEnabled(ctx context.Context) bool {
 // follow at once; the folders an agent loaded follow at its next resume.
 func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetSkillSharing(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// SetNewAgentsHost saves the host new chats and tests run on. Empty is this
+// computer.
+func (s *Service) SetNewAgentsHost(ctx context.Context, hostID string) (Snapshot, error) {
+	if err := s.store.SetNewAgentsHost(ctx, strings.TrimSpace(hostID), s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

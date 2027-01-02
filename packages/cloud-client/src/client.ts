@@ -86,6 +86,7 @@ import type {
   PutAgentProviderConnectionInput,
   PutDataRetentionInput,
   PutDefaultInterfaceInput,
+  PutTestSuiteInput,
   RedactedProviderConnection,
   RequestOptions,
   SavedTerminal,
@@ -229,6 +230,13 @@ export class CloudClient {
    */
   putDefaultInterface(input: PutDefaultInterfaceInput, options: RequestOptions = {}): Promise<PutDefaultInterfaceInput> {
     return this.request("/api/cloud/v1/me/default-interface", {
+      method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  /** Records whether the caller's worker sessions use the Test suite preview. */
+  putTestSuite(input: PutTestSuiteInput, options: RequestOptions = {}): Promise<PutTestSuiteInput> {
+    return this.request("/api/cloud/v1/me/test-suite", {
       method: "PUT", body: input, signal: options.signal,
     });
   }

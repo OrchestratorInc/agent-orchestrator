@@ -62,18 +62,9 @@ func Acquire(ctx context.Context, dataDir string, wait time.Duration) (*Lock, er
 // operation that must not run twice at once without excluding the daemon
 // (which holds daemon.lock for as long as it runs).
 func AcquireNamed(ctx context.Context, dataDir, name string, wait time.Duration) (*Lock, error) {
-	if strings.TrimSpace(dataDir) == "" {
-		return nil, errors.Errorf("data dir lock: data dir is required")
-	}
-	if err := os.MkdirAll(dataDir, 0o750); err != nil {
-		return nil, errors.Errorf("data dir lock: create %s: %w", dataDir, err)
-	}
-	path := filepath.Join(dataDir, name)
-	// O_RDWR (not O_TRUNC): the PID line is rewritten only after the lock is
-	// held, so a failed acquire leaves the current owner's PID readable.
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	file, path, err := openLockFile(dataDir, name)
 	if err != nil {
-		return nil, errors.Errorf("data dir lock: open %s: %w", path, err)
+		return nil, err
 	}
 	deadline := time.Now().Add(wait)
 	err = tryLock(file)
@@ -97,7 +88,59 @@ func AcquireNamed(ctx context.Context, dataDir, name string, wait time.Duration)
 		}
 		return nil, errors.Errorf("%w: %s", ErrLocked, dataDir)
 	}
-	// The lock is ours: record our PID for anyone who later inspects the file.
+	return own(file)
+}
+
+// WaitNamed is AcquireNamed for a turn that can take minutes: it sleeps in the
+// OS until the holder is done or dies, and only ctx ends the wait early.
+// queued is called with the holder's PID, 0 when unknown, if there is a wait.
+func WaitNamed(ctx context.Context, dataDir, name string, queued func(pid int)) (*Lock, error) {
+	file, path, err := openLockFile(dataDir, name)
+	if err != nil {
+		return nil, err
+	}
+	if err = tryLock(file); errors.Is(err, ErrLocked) {
+		queued(readHolderPID(file))
+		locked := make(chan error, 1)
+		go func() { locked <- waitLock(file) }()
+		select {
+		case err = <-locked:
+		case <-ctx.Done():
+			// Nothing interrupts the OS call, so the lock is given back once it comes.
+			go func() {
+				<-locked
+				_ = file.Close()
+			}()
+			return nil, ctx.Err()
+		}
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, errors.Errorf("data dir lock: %s: %w", path, err)
+	}
+	return own(file)
+}
+
+func openLockFile(dataDir, name string) (file *os.File, path string, err error) {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil, "", errors.Errorf("data dir lock: data dir is required")
+	}
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return nil, "", errors.Errorf("data dir lock: create %s: %w", dataDir, err)
+	}
+	path = filepath.Join(dataDir, name)
+	// O_RDWR (not O_TRUNC): the PID line is rewritten only after the lock is
+	// held, so a failed acquire leaves the current owner's PID readable.
+	file, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, "", errors.Errorf("data dir lock: open %s: %w", path, err)
+	}
+	return file, path, nil
+}
+
+// own records our PID in the file we just locked, for anyone who later
+// inspects it.
+func own(file *os.File) (*Lock, error) {
 	if err := writeHolderPID(file, os.Getpid()); err != nil {
 		_ = unlock(file)
 		_ = file.Close()

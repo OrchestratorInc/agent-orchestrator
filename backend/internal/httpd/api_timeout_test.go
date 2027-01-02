@@ -74,6 +74,11 @@ func (s *timeoutProbeSessionService) GetRecord(ctx context.Context, _ domain.Ses
 	return domain.SessionRecord{}, errors.New("probe only")
 }
 
+func (s *timeoutProbeSessionService) Get(ctx context.Context, _ domain.SessionID) (domain.Session, error) {
+	s.previewBudget <- remainingRequestBudget(ctx)
+	return domain.Session{}, errors.New("probe only")
+}
+
 func (s *timeoutProbeSessionService) ArtifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 	rec, err := s.GetRecord(ctx, id)
 	return rec, false, err
@@ -181,6 +186,26 @@ func TestManagedPreviewAppProxyHasNoRequestTimeout(t *testing.T) {
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/sessions/ao-1/preview/app/_next/webpack-hmr", nil))
 	if budget := svc.recordBudget(t); budget != 0 {
 		t.Fatalf("managed preview budget = %s, want no deadline", budget)
+	}
+}
+
+// Starting a session's app builds its container images first, which takes minutes.
+func TestPreviewServerRoutesUseExtendedTimeout(t *testing.T) {
+	svc := &timeoutProbeSessionService{previewBudget: make(chan time.Duration, 1)}
+	router := NewRouterWithControl(
+		config.Config{RequestTimeout: 250 * time.Millisecond},
+		discardLogger(),
+		nil,
+		APIDeps{Sessions: svc, SessionCapabilities: struct {
+			controllers.SessionCapabilityValidator
+		}{}, PreviewServer: struct {
+			controllers.ManagedPreviewServer
+		}{}},
+		ControlDeps{},
+	)
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/sessions/ao-1/preview/server", strings.NewReader("{}")))
+	if budget := svc.recordBudget(t); budget < 29*time.Minute || budget > 30*time.Minute {
+		t.Fatalf("preview server budget = %s, want about 30 minutes", budget)
 	}
 }
 

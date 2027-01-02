@@ -92,6 +92,42 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/test-suite:
+    put:
+      operationId: putTestSuite
+      tags: [Account]
+      description: >-
+        Records whether the caller uses the desktop's Test suite preview, in
+        which worker sessions test their change in the running app before they
+        open a pull request. It is off until it is recorded as on, and applies
+        to the caller's sessions from the next start of their worker.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutTestSuiteInput"
+      responses:
+        "200":
+          description: The recorded choice.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PutTestSuiteInput"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: validation_error. enabled is not true or false.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/data-retention:
     get:
       operationId: getDataRetention
@@ -20677,6 +20713,13 @@ components:
       properties:
         interfaceMode:
           $ref: "#/components/schemas/SessionInterfaceMode"
+    PutTestSuiteInput:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
     SessionInterfaceTransitionPolicy:
       type: string
       enum: [drain, interrupt]

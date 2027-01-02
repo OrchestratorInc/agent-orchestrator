@@ -20,16 +20,17 @@ const lockOffset = 1 << 30
 // the lock when the owning process's handle is closed on exit, so a crashed
 // holder does not wedge the data directory.
 func tryLock(file *os.File) error {
+	return lock(file, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY)
+}
+
+// waitLock is tryLock that sleeps until the holder lets go.
+func waitLock(file *os.File) error {
+	return lock(file, windows.LOCKFILE_EXCLUSIVE_LOCK)
+}
+
+func lock(file *os.File, flags uint32) error {
 	ol := &windows.Overlapped{Offset: lockOffset}
-	err := windows.LockFileEx(
-		windows.Handle(file.Fd()),
-		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
-		0,
-		1,
-		0,
-		ol,
-	)
-	return lockError(err)
+	return lockError(windows.LockFileEx(windows.Handle(file.Fd()), flags, 0, 1, 0, ol))
 }
 
 // lockError maps LockFileEx's result: ERROR_LOCK_VIOLATION means another process

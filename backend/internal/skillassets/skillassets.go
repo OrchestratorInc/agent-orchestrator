@@ -1,5 +1,6 @@
-// Package skillassets embeds the using-ao skill (the ao CLI catalog) and the
-// bug-triage skill, and installs both into the AO data dir at daemon boot. Worker sessions run in a
+// Package skillassets embeds the using-ao skill (the ao CLI catalog), the
+// bug-triage skill and the test-suite-setup skill of the Test suite preview, and
+// installs them into the AO data dir at daemon boot. Worker sessions run in a
 // worktree of whatever project they were spawned in, so a repo-relative
 // skills/ path only resolves when that project happens to be the AO repo
 // itself. Installing under the data dir gives every session, in any project, a
@@ -20,14 +21,65 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"embed"
 )
 
-//go:embed using-ao bug-triage
+//go:embed using-ao bug-triage test-suite-setup
 var files embed.FS
+
+// testSuite is whether installed guides cover the Test suite preview.
+var testSuite atomic.Bool
+
+// SetTestSuite sets what the guides installed from now on cover.
+func SetTestSuite(on bool) { testSuite.Store(on) }
+
+// SwitchTestSuite also brings the guides that Install wrote in line, without removing them from agents that read them now.
+func SwitchTestSuite(dataDir string, on bool) error {
+	SetTestSuite(on)
+	return errors.Join(write(SkillName, Dir(dataDir)), writeTestSuiteSetup(dataDir))
+}
+
+const testSuiteSetupSkill = "test-suite-setup"
+
+// TestSuiteSetupFile is the skill that sets up what a test lacks. It is there only while the preview is on.
+func TestSuiteSetupFile(dataDir string) string {
+	return filepath.Join(dataDir, "skills", testSuiteSetupSkill, "SKILL.md")
+}
+
+func writeTestSuiteSetup(dataDir string) error {
+	dir := filepath.Dir(TestSuiteSetupFile(dataDir))
+	if testSuite.Load() {
+		return materialize(testSuiteSetupSkill, dir)
+	}
+	return os.RemoveAll(dir)
+}
+
+const testSuiteGuide = "using-ao/commands/verify.md"
+
+// forTestSuite leaves out the lines of a guide that are for the other state of the preview.
+func forTestSuite(guide []byte, on bool) []byte {
+	var kept strings.Builder
+	keep := true
+	for line := range strings.Lines(string(guide)) {
+		switch strings.TrimSpace(line) {
+		case "<!-- test suite: on -->":
+			keep = on
+		case "<!-- test suite: off -->":
+			keep = !on
+		case "<!-- test suite: end -->":
+			keep = true
+		default:
+			if keep {
+				kept.WriteString(line)
+			}
+		}
+	}
+	return []byte(kept.String())
+}
 
 // SkillName is the installed skill's directory name under <dataDir>/skills.
 const SkillName = "using-ao"
@@ -48,7 +100,7 @@ func Install(dataDir string) error {
 	if err := Materialize(Dir(dataDir)); err != nil {
 		return err
 	}
-	return MaterializeBugTriage(BugTriageDir(dataDir))
+	return errors.Join(MaterializeBugTriage(BugTriageDir(dataDir)), writeTestSuiteSetup(dataDir))
 }
 
 // Materialize writes the embedded using-ao skill into destDir (the skill root
@@ -94,6 +146,11 @@ func materialize(name, destDir string) error {
 	if err := os.RemoveAll(destDir); err != nil {
 		return errors.Errorf("clear skill dir %q: %w", destDir, err)
 	}
+	return write(name, destDir)
+}
+
+func write(name, destDir string) error {
+	on := testSuite.Load()
 	// embed.FS always uses forward-slash paths rooted at the skill name; strip
 	// that prefix and map each entry onto destDir with the platform separator.
 	return fs.WalkDir(files, name, func(p string, d fs.DirEntry, err error) error {
@@ -109,11 +166,14 @@ func materialize(name, destDir string) error {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o750)
 		}
+		if p == testSuiteGuide && !on {
+			return os.RemoveAll(target)
+		}
 		b, err := files.ReadFile(p)
 		if err != nil {
 			return errors.Errorf("read embedded %q: %w", p, err)
 		}
-		if err := os.WriteFile(target, b, 0o600); err != nil {
+		if err := os.WriteFile(target, forTestSuite(b, on), 0o600); err != nil {
 			return errors.Errorf("write %q: %w", target, err)
 		}
 		return nil

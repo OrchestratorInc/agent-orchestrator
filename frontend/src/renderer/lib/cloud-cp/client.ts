@@ -82,6 +82,7 @@ import type {
 	CloudCpDataRetentionChange,
 	CloudCpPutDataRetentionRequest,
 	CloudCpPutDefaultInterfaceRequest,
+	CloudCpPutTestSuiteRequest,
 	CloudCpOrgMembersResponse,
 	CloudCpBillingInterval,
 	CloudCpBillingLinkResponse,
@@ -601,6 +602,7 @@ export interface CloudCpClient {
 	 * answers 404 or 405.
 	 */
 	putDefaultInterface(body: CloudCpPutDefaultInterfaceRequest, options?: CloudCpRequestOptions): Promise<CloudCpPutDefaultInterfaceRequest>;
+	putTestSuite(body: CloudCpPutTestSuiteRequest, options?: CloudCpRequestOptions): Promise<CloudCpPutTestSuiteRequest>;
 	/** Saves the org's bring-your-own-Coder connection. Omit the token to keep the stored one. */
 	putOrgCoderConfig(
 		orgId: string,
@@ -1538,6 +1540,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		getDataRetention: (o) => requestJson("GET", "/me/data-retention", { signal: o?.signal }),
 		putDataRetention: (body, o) => requestJson("PUT", "/me/data-retention", { body, signal: o?.signal }),
 		putDefaultInterface: (body, o) => requestJson("PUT", "/me/default-interface", { body, signal: o?.signal }),
+		putTestSuite: (body, o) => requestJson("PUT", "/me/test-suite", { body, signal: o?.signal }),
 		putOrgCoderConfig: (orgId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/coder-config`, { body, signal: o?.signal }),
 		deleteOrgCoderConfig: (orgId, o) =>

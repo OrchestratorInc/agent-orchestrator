@@ -373,6 +373,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// Refresh the embedded using-ao skill into the data dir so worker sessions
 	// in any project can read the ao CLI catalog from a stable absolute path.
 	// Non-fatal: the skill is an enhancement over `ao --help`, not required.
+	if saved, err := store.GetAppSettings(context.Background()); err == nil {
+		skillassets.SetTestSuite(saved.TestSuite)
+	}
 	if err := skillassets.Install(cfg.DataDir); err != nil {
 		log.Warn("install AO skills", "err", err)
 	}
@@ -1049,6 +1052,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 
 	// servers isn't clobbered. See preview_wiring.go (issue #4500).
 	wireManagedPreviewExit(managedPreview, sessionSvc, log)
+	stopApp := sessionAppStopper(managedPreview, sessionSvc, log)
+	lcStack.LCM.SetAppStopper(stopApp)
+	managedPreview.UseRecipes(settingsSvc.TestSuiteEnabled)
+	settingsSvc.SetTestSuiteChanged(testSuiteSwitch(cfg.DataDir, managedPreview.RecipeSessions, stopApp, log))
 	sessMgr.SetTerminalInputGate(termMgr)
 	sessionImportSvc := sessionimport.New(store, cfg.DataDir, chatDrivers.SupportsChat)
 	sessionImportSvc.SetImportVersionCheck(func(ctx context.Context, harness domain.AgentHarness) error {
@@ -1067,6 +1074,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// first poll spawns already sees the setting.
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
 	sessMgr.SetMoreArtifactsEnabled(settingsSvc.MoreArtifactsEnabled)
+	sessMgr.SetTestSuiteEnabled(settingsSvc.TestSuiteEnabled)
 	sessionSvc.PlaybackCopies().Start(settingsSvc.MoreArtifactsEnabled)
 	settingsSvc.SetMoreArtifactsObserver(sessionSvc.PlaybackCopies().Cancel)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
@@ -2017,6 +2025,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if tcp, ok := srv.Addr().(*net.TCPAddr); ok {
 		lan.SetDaemonPort(tcp.Port)
 	}
+	lan.UseVerifyHost(managedPreview.TestForAnotherComputer, settingsSvc.TestSuiteEnabled)
 	bs.LAN = lan
 
 	// Restore Connect Mobile across a daemon restart: if the bridge was left

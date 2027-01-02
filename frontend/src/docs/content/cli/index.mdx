@@ -456,6 +456,36 @@ Selects what the desktop Browser panel displays for the session identified by `A
 
 `.ao/launch.json` is optional project configuration. Orchestrator does not infer or scaffold development servers, and static files do not require one.
 
+### `ao verify`
+
+Start this project's app, test it, and keep the proof: a video of the browser, the logs and a one-page report. The command fails when the app does not start or the test fails.
+
+This is part of a preview. With Developer mode on, switch on **Test suite** in Settings > General to use it. While it is off, agents are not told of `ao verify`, and the command only says where to switch it on. Cloud sessions that start or wake up afterwards follow the same switch.
+
+Commit a `.ao/verify.json` that says how to start and test the app:
+
+```json
+{
+  "version": 1,
+  "start": "docker compose up --build",
+  "url": "http://127.0.0.1:${AO_VERIFY_PORT}/",
+  "test": "npm run test:e2e",
+  "stop": "docker compose down -v"
+}
+```
+
+`AO_VERIFY_PORT` is a free port, picked for each run, so several sessions can test on one machine at the same time. Let the app listen on it, for example with `"127.0.0.1:${AO_VERIFY_PORT:-3000}:3000"` in `compose.yaml`. With a fixed port in `url`, runs take turns. Each checkout also gets its own Docker Compose project, so a test never touches the containers and data of your own copy of the app.
+
+| Command | What it does |
+| --- | --- |
+| `ao verify` | Start the app, run its test while the browser is recorded, then stop it. |
+| `ao verify -- <command>` | Run this command as the test instead. It gets the app's address in `AO_VERIFY_URL`. |
+| `ao verify --with <branch>` | Merge other branches into a throwaway checkout and test them together. Repeat it for more branches. Your own checkout does not change. |
+| `ao verify --url <address>` | Test an app that already runs at this address. Nothing is started or stopped. |
+| `ao verify --out <folder>` | Save the report, video and logs in this folder. |
+
+In a Cloud session the report and the video appear in the session's artifacts. On another machine you get the video when `agent-browser`, Google Chrome and `ffmpeg` are installed there: each run then has a browser of its own, which the test's `ao browser` commands use. Without them you get the report and the logs. Agents run `ao verify` before they open a pull request in a project that has this file.
+
 ### `ao browser`
 
 Controls the live, session-isolated Electron browser owned by the desktop app. It also resolves its target from `AO_SESSION_ID`; the desktop app must be open.
