@@ -947,8 +947,14 @@ func TestSpawnAsyncChat_PublishesTheWorktreeBeforeTheController(t *testing.T) {
 	deferred := deferredBackground(m)
 
 	var publishedPath string
+	var gateFree, cleanupRefuses bool
 	launcher.beforeStart = func(start ChatStart) {
 		publishedPath = st.sessions[start.SessionID].Metadata.WorkspacePath
+		if gate := m.workspaceGate(chatTestProject); gate.TryLock() {
+			gateFree = true
+			gate.Unlock()
+		}
+		cleanupRefuses, _ = m.isWorkspaceInUse(context.Background(), chatTestProject, publishedPath, "")
 	}
 	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
 	if err != nil {
@@ -960,6 +966,9 @@ func TestSpawnAsyncChat_PublishesTheWorktreeBeforeTheController(t *testing.T) {
 	// path visible to StartChat — exactly the window the desktop polls through.
 	if publishedPath == "" {
 		t.Fatal("the worktree was not published before controller startup")
+	}
+	if !gateFree || !cleanupRefuses {
+		t.Fatalf("during agent start: project free for other starts = %v, cleanup refuses the worktree = %v; want both", gateFree, cleanupRefuses)
 	}
 	stored := st.sessions[rec.ID]
 	if stored.Metadata.WorkspacePath != "" || stored.Metadata.Branch != "" {
