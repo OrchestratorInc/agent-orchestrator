@@ -838,6 +838,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			} catch (error) {
 				if (closing || unreachable(error)) answerUpstreamFailure(res, error as Error, req.method, path, preview?.kind);
 				else answerIdentityFailure(res, error, req.method, path, preview?.kind);
+				releaseStream();
+				return;
 			}
 			// Only a request sent over the session keeps its slot.
 			if (!session || left || res.writableEnded) releaseStream();

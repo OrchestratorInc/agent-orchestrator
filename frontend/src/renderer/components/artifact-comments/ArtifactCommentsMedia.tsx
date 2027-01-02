@@ -330,6 +330,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		// A scrub sends a seek per pointer move; only the latest waits behind the one decoding.
 		if (hold) holdSeek(video, at);
 		else if (Math.max(Math.abs(seekTarget(video) - at), Math.abs(video.currentTime - at)) > 0.01) seekVideo(video, at);
+		else dropQueuedSeek(video);
 	};
 	const seekRef = useRef(seek);
 	seekRef.current = seek;

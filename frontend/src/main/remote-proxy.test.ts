@@ -886,6 +886,21 @@ describe("startRemoteProxy", () => {
 		expect(await read("bytes=4096-")).toBe("dropped");
 	});
 
+	it("sends no credential for a read from the middle of a file when the identity check finds no host", async () => {
+		const seen: { url?: string; auth?: string }[] = [];
+		upstream = createServer((request) => {
+			seen.push({ url: request.url, auth: request.headers.authorization });
+			request.socket.destroy();
+		});
+		await new Promise<void>((resolve) => upstream!.listen(0, "127.0.0.1", () => resolve()));
+		const { port } = upstream.address() as AddressInfo;
+		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw", hostId: "h_workbox" });
+		await expect(fetch(`${proxy.base}/api/v1/clip.mp4`, { headers: { range: "bytes=4096-" } })).rejects.toThrow();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(seen.length).toBeGreaterThan(0);
+		expect(seen.filter((request) => request.url !== "/api/v1/identity" || request.auth !== undefined)).toEqual([]);
+	});
+
 	it("warns which upstream failed when it answers 502, naming no secret", async () => {
 		const { port } = await startUpstream(() => ({ status: 200, body: "{}" }));
 		await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
