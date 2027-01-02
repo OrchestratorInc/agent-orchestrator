@@ -15,6 +15,15 @@ describe("fillers", () => {
 		["The the build is green.", "The build is green."],
 		["Leave it with uh um uh the ramp down.", "Leave it with the ramp down."],
 		["Um", ""],
+		["Fix it, um.", "Fix it."],
+		["What do you think, uh?", "What do you think?"],
+		["Wait, um!", "Wait!"],
+		["Fix it, um", "Fix it"],
+		["Fix it, um, uh.", "Fix it."],
+		["Fix it um uh.", "Fix it."],
+		["Hello.\nUm, world.", "Hello.\nWorld."],
+		["Fix it. Um.\nNext.", "Fix it.\nNext."],
+		["Fix it, um, new line, run tests.", "Fix it\nRun tests."],
 	])("%s", (spoken, written) => expect(format(spoken)).toBe(written));
 
 	it.each([

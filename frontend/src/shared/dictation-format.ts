@@ -31,13 +31,19 @@ function removeFillers(text: string): string {
 			done += whole;
 			continue;
 		}
+		// Keep a line break that surrounded the filler instead of folding it into a space.
+		const breaks = (space + (/^[.!?,\s]*/.exec(rest)?.[0] ?? "")).replace(/[^\n]/g, "");
 		if (startsSentence(done)) {
 			rest = capitalize(rest.replace(/^[.!?,\s]+/, ""));
-			if (done && !/\s$/.test(done)) done += " ";
+			if (breaks) done = done.replace(/[ \t]+$/, "") + breaks;
+			else if (done && !/\s$/.test(done)) done += " ";
 		} else {
-			if (comma && !trailing) done += ",";
 			rest = rest.replace(/^\s+/, "");
-			if (rest && !/^[.!?,;:]/.test(rest) && !/\s$/.test(done)) done += " ";
+			const ends = !rest || /^[.!?,;:]/.test(rest);
+			// Nothing follows the filler but punctuation, so drop the comma and space left before it.
+			if (ends) done = done.replace(/[ \t]+$/, "");
+			else if (comma && (!trailing || /^new (?:line|paragraph)\b/i.test(rest))) done += ",";
+			if (!ends && !/\s$/.test(done)) done += breaks || " ";
 		}
 	}
 	return (done + rest).replace(/\b(the|a|an|I|we|to|and|of)(?: \1\b)+(?!['’-])/gi, "$1");
