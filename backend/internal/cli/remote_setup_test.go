@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,7 +83,7 @@ gh)
 	*" auth status "*) has github ;;
 	*" auth login "*)
 		say "! First copy your one-time code: GHUB-1234"
-		say "Open this URL to continue in your web browser: https://github.com/login/device"
+		say "Open this URL to continue in your web browser: $(cat "$MACHINE/github-page" 2>/dev/null || echo https://github.com/login/device)"
 		read -r <"$MACHINE/approve-github" && touch "$MACHINE/github" ;;
 	*" auth setup-git "*) git config --global credential.https://github.com.helper '!gh auth git-credential' ;;
 	*" api user "*) say octo ;;
@@ -96,7 +98,7 @@ ao)
 		has saved-login && {
 			has remote-off && { say "Pairing code: PAIR-SECRET"; say "Your Orchestrator could not be reached"; exit 1; }
 			touch "$MACHINE/account"; say "Remote access is on: https://calm-fox.tunnel.example"; say "Pairing code: PAIR-SECRET"; exit; }
-		printf 'To sign in, open this link:\n\n  https://example.com/device?user_code=ACCT-1234\n\nCheck that the page shows the code ACCT-1234.\n'
+		printf 'To sign in, open this link:\n\n  %s?user_code=ACCT-1234\n\nCheck that the page shows the code ACCT-1234.\n' "$(cat "$MACHINE/account-page" 2>/dev/null || echo https://example.com/device)"
 		read -r <"$MACHINE/approve-account" && touch "$MACHINE/account"
 		say "Pairing code: PAIR-SECRET" ;;
 	" call project.list ") has project && say '{"projects":[{"id":"calc","repoKey":"github.com/example/calc"}]}' || say '{"projects":[]}' ;;
@@ -150,6 +152,13 @@ func newRemoteMachine(t *testing.T) *remoteMachine {
 	daemon := configDaemon{settings: map[string]any{"skillSharing": true}, config: map[string]any{"env": map[string]any{"KEY": "env-secret"},
 		"postCreate": []any{"npm ci", "sudo -n docker run --user app:app image", "docker run --user app:app image"}, "agentRules": "docker login " + "-u docker -p " + "user-secret registry.example.test", "preRemove": []any{"sudo -n docker login " + "-u ci -p " + "docker-secret registry.example.test"}, "symlinks": []any{"curl " + "-u 123:" + "curl-secret https://example.test/"}}}
 	daemon.serve(t)
+	workos := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"device_code":"d","user_code":"HERE-1234","verification_uri":"https://example.com/device"}`)
+	}))
+	t.Cleanup(workos.Close)
+	previous := workOSAPIBase
+	workOSAPIBase = workos.URL
+	t.Cleanup(func() { workOSAPIBase = previous })
 
 	home, repo := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
@@ -221,7 +230,7 @@ func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
 		t.Fatalf("exit code = %d, want %d: %v\n%s", ExitCode(err), setupExitNeedsHuman, err, out)
 	}
 	m.wants(out, "equals root on that machine", "Docker: 29.1.3, with Compose 5.8.1", "Orchestrator: 1.2.3",
-		"https://example.com/device?user_code=ACCT-1234", "https://github.com/login/device", "GHUB-1234", "run the same command again")
+		"to sign in dev@machine, open https://example.com/device?user_code=ACCT-1234", "to sign in dev@machine, open https://github.com/login/device", "GHUB-1234", "run the same command again")
 	m.wants(m.read("ssh.log"), "BatchMode=yes", "-i "+key, "-p 2222", "-- dev@machine")
 	m.wants(m.read("daemon.json"), `"ip": "127.0.0.1"`, `"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"`)
 
@@ -257,6 +266,26 @@ func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
 	m.wants(out, `"machine": "dev@machine"`, "Settings: the same")
 	if commands := m.read("commands"); strings.Contains(commands, "'do'") {
 		t.Errorf("a finished machine was changed:\n%s", commands)
+	}
+}
+
+func TestRemoteSetupShowsOnlyKnownSignInPages(t *testing.T) {
+	for step, page := range map[string]string{"account": "https://example.com.login.test/device", "github": "https://github.com/login/oauth/authorize"} {
+		t.Run(step, func(t *testing.T) {
+			m := newRemoteMachine(t)
+			for _, state := range []string{"docker-installed", "docker-group", "manager-restarted"} {
+				m.set(state, "")
+			}
+			if step == "github" {
+				m.set("account", "")
+			}
+			m.set(step+"-page", page)
+			out, err := m.setup()
+			if ExitCode(err) != 1 || !strings.Contains(out, "Do not sign in there") || strings.Contains(out, "to sign in dev@machine") {
+				t.Errorf("a sign-in at %s: %v\n%s", page, err, out)
+			}
+			m.set("approve-"+step, "\n")
+		})
 	}
 }
 

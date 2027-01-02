@@ -318,6 +318,9 @@ func (s *remoteSetup) signIns(ctx context.Context) error {
 			return s.failed(step.name, step.title, err)
 		}
 		if link != "" {
+			if link, err = s.signInLink(ctx, step.name, link); err != nil {
+				return s.failed(step.name, step.title, err)
+			}
 			waiting = append(waiting, setupStep{Step: step.name, Status: setupNeedsHuman, Detail: step.title + ": " + link})
 			if s.terminal {
 				s.say(step.title + ": " + link)
@@ -356,6 +359,29 @@ func (s *remoteSetup) signIns(ctx context.Context) error {
 		s.report(step.name, setupFixed, step.title+": "+detail)
 	}
 	return nil
+}
+
+var signInLine = regexp.MustCompile(`^open (\S+) and check or enter the code ([A-Za-z0-9-]+)$`)
+
+// signInLink is what a person is told to open. The machine names the page, so
+// only GitHub's and the one of this computer's own account pass.
+func (s *remoteSetup) signInLink(ctx context.Context, step, line string) (string, error) {
+	found := signInLine.FindStringSubmatch(line)
+	if found == nil {
+		return "", fmt.Errorf("the machine gave no sign-in link and code, but %q", line)
+	}
+	link, code, want := found[1], found[2], "https://github.com/login/device"
+	if step == "account" {
+		device, err := startDeviceSignIn(ctx, workOSClientID())
+		if err != nil {
+			return "", fmt.Errorf("check the machine's sign-in link: %w", err)
+		}
+		want = device.VerificationURI
+	}
+	if link != want && link != want+"?user_code="+code {
+		return "", fmt.Errorf("the machine asks you to sign in at %q, which is not %s. Do not sign in there", link, want)
+	}
+	return fmt.Sprintf("to sign in %s, open %s and check or enter the code %s", s.dest, link, code), nil
 }
 
 func (c *commandContext) gitIdentity(ctx context.Context) (name, email string) {
