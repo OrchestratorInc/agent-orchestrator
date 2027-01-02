@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
@@ -836,5 +837,63 @@ func TestLANBlocksAOMCPEndpoint(t *testing.T) {
 				t.Fatalf("%s %s: got %d want 404", method, path, resp.StatusCode)
 			}
 		}
+	}
+}
+
+type recordedHold struct{ on bool }
+
+func (h *recordedHold) AwakeHoldStatus() controllers.KeepAwakeStatus {
+	return controllers.KeepAwakeStatus{Supported: true, Enabled: h.on, Active: h.on}
+}
+func (h *recordedHold) SetAwakeHold(on, _ bool) error { h.on = on; return nil }
+
+func TestPairedDeviceMayOnlySwitchStayAwake(t *testing.T) {
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, _ := access.NewGrant(access.LevelManage, nil, time.Time{})
+	_, agent, err := registry.Create("bot", grant, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	hold := &recordedHold{}
+	router := NewRouterWithControl(config.Config{}, log, nil, APIDeps{Access: registry, AwakeHold: hold}, ControlDeps{})
+	lan := NewLANManager(router, &authState{agents: registry}, 0, log, nil)
+	lan.SetPasswordHash(mobilebridge.HashPassword("secret12"))
+	port, err := lan.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lan.Stop(context.Background()) }()
+	call := func(method, token, body string) int {
+		t.Helper()
+		req, _ := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d/api/v1/stay-awake", port), strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	if got := call(http.MethodPut, "secret12", `{"on":true}`); got != http.StatusOK || !hold.on {
+		t.Fatalf("phone turning it on: %d, on=%v", got, hold.on)
+	}
+	for name, token := range map[string]string{"no credential": "", "agent token": agent} {
+		if got := call(http.MethodPut, token, `{"on":false}`); got == http.StatusOK || !hold.on {
+			t.Fatalf("%s turned it off: %d", name, got)
+		}
+	}
+	lan.SetViewOnly(true)
+	if got := call(http.MethodGet, "secret12", ""); got != http.StatusOK {
+		t.Fatalf("view only read: %d", got)
+	}
+	if got := call(http.MethodPut, "secret12", `{"on":false}`); got != http.StatusForbidden || !hold.on {
+		t.Fatalf("view only turned it off: %d", got)
 	}
 }

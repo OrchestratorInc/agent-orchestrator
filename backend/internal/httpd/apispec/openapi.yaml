@@ -25596,6 +25596,61 @@ paths:
       summary: ""
       tags:
       - conversations
+  /api/v1/stay-awake:
+    get:
+      operationId: getStayAwake
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StayAwakeResponse'
+          description: OK
+      summary: Read this computer's Stay Awake switch
+      tags:
+      - settings
+    put:
+      operationId: setStayAwake
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetStayAwakeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StayAwakeResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn Stay Awake on or off, from this computer or a paired device
+      tags:
+      - settings
   /api/v1/storage:
     get:
       operationId: getStorage
@@ -31798,6 +31853,12 @@ components:
           type: string
         lidSupported:
           type: boolean
+        pauseReason:
+          enum:
+          - low_battery
+          - critical_heat
+          - battery_unknown
+          type: string
         supported:
           type: boolean
       required:
@@ -42729,6 +42790,15 @@ components:
       - key
       - record
       type: object
+    SetStayAwakeRequest:
+      properties:
+        "on":
+          type:
+          - "null"
+          - boolean
+      required:
+      - "on"
+      type: object
     SetTaskAgentRequest:
       properties:
         accountId:
@@ -43951,6 +44021,28 @@ components:
       - ok
       - sessionId
       - transition
+      type: object
+    StayAwakeResponse:
+      properties:
+        active:
+          type: boolean
+        needsLidOpen:
+          type: boolean
+        "on":
+          type: boolean
+        pauseReason:
+          enum:
+          - low_battery
+          - critical_heat
+          - battery_unknown
+          type: string
+        supported:
+          type: boolean
+      required:
+      - supported
+      - "on"
+      - active
+      - needsLidOpen
       type: object
     SteerConversationRequest:
       properties:

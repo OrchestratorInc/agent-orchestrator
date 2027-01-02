@@ -54,6 +54,7 @@ type APIDeps struct {
 	SessionStatesQuit func(ctx context.Context, method string, hidden bool)
 	ActiveWorkers     func(context.Context) ([]string, error)
 	Awake             controllers.AwakeService
+	AwakeHold         controllers.AwakeHold
 	Agents            controllers.AgentCatalog
 	CodexAccounts     controllers.CodexAccountService
 	AgentAccounts     controllers.AgentAccountService

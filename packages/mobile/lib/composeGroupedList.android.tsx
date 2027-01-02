@@ -1,5 +1,5 @@
-import { Column, ListItem, Text } from "@expo/ui/jetpack-compose";
-import { alpha, clickable, clip, combinedClickable, fillMaxWidth, padding, Shapes, testID as testTag } from "@expo/ui/jetpack-compose/modifiers";
+import { Column, ListItem, Switch, Text } from "@expo/ui/jetpack-compose";
+import { alpha, clickable, clip, combinedClickable, fillMaxWidth, padding, Shapes, testID as testTag, toggleable } from "@expo/ui/jetpack-compose/modifiers";
 import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { groupedRowPosition, groupedRowRadii, type GroupedRowPosition } from "./groupedRow";
 import { useTheme } from "./ThemeProvider";
@@ -43,7 +43,7 @@ export function GroupedSection({ title, footer, footerColor, children }: {
 }
 
 /** One row of a GroupedSection. A row with `onPress` is clickable across its width and ripples. */
-export function GroupedRow({ headline, supporting, leading, trailing, onPress, onLongPress, disabled = false, destructive = false, testID, position = "only" }: {
+export function GroupedRow({ headline, supporting, leading, trailing, onPress, onLongPress, toggle, disabled = false, destructive = false, testID, position = "only" }: {
 	headline: string;
 	supporting?: string;
 	leading?: ReactNode;
@@ -51,6 +51,7 @@ export function GroupedRow({ headline, supporting, leading, trailing, onPress, o
 	onPress?: () => void;
 	/** A long press too, as a settings row that copies its value answers one. */
 	onLongPress?: () => void;
+	toggle?: { value: boolean; onValueChange: (value: boolean) => void };
 	/** Dims the row and stops it taking taps, for an action that can't run right now. */
 	disabled?: boolean;
 	/** Draws the headline in the error colour, for an action that removes something. */
@@ -60,7 +61,7 @@ export function GroupedRow({ headline, supporting, leading, trailing, onPress, o
 	position?: GroupedRowPosition;
 }) {
 	const t = useTheme();
-	const press = disabled ? [] : onLongPress ? [combinedClickable({ onClick: onPress, onLongClick: onLongPress })] : onPress ? [clickable(onPress)] : [];
+	const press = disabled ? [] : toggle ? [toggleable(toggle.value, () => toggle.onValueChange(!toggle.value), { role: "switch" })] : onLongPress ? [combinedClickable({ onClick: onPress, onLongClick: onLongPress })] : onPress ? [clickable(onPress)] : [];
 	return (
 		<ListItem
 			colors={{
@@ -82,7 +83,9 @@ export function GroupedRow({ headline, supporting, leading, trailing, onPress, o
 			<ListItem.HeadlineContent><Text>{headline}</Text></ListItem.HeadlineContent>
 			{supporting ? <ListItem.SupportingContent><Text>{supporting}</Text></ListItem.SupportingContent> : null}
 			{leading ? <ListItem.LeadingContent>{leading}</ListItem.LeadingContent> : null}
-			{trailing != null ? (
+			{toggle ? (
+				<ListItem.TrailingContent><Switch value={toggle.value} enabled={!disabled} onCheckedChange={disabled ? undefined : toggle.onValueChange} /></ListItem.TrailingContent>
+			) : trailing != null ? (
 				<ListItem.TrailingContent>{typeof trailing === "string" ? <Text>{trailing}</Text> : trailing}</ListItem.TrailingContent>
 			) : null}
 		</ListItem>

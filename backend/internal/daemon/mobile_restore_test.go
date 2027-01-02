@@ -96,6 +96,7 @@ func (f *restoreWake) ConfigureLid(on, setup bool) error {
 	return nil
 }
 func (f *restoreWake) LidStatus() (bool, bool, string) { return true, f.lid, "" }
+func (f *restoreWake) PauseReason() string             { return "" }
 
 func TestRestoreWakeWithoutEnablingMobile(t *testing.T) {
 	for _, lid := range []bool{false, true} {

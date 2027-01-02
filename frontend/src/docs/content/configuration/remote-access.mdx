@@ -157,15 +157,22 @@ Turn off **Keep this Mac awake** or the sidebar awake button to release both mod
 The saved awake preference is restored after a daemon restart even when mobile
 access is off.
 
+A paired phone can turn the same **Stay Awake** switch on or off, over any
+connection, from **Settings → the machine's page**. The Mac must still be awake:
+a phone cannot reach one that is already asleep, so turn it on before you close
+the lid. Devices with view only access can see the switch but not change it.
+
 Explicit opt-in registers a local recovery helper without an administrator
 password. Short daemon leases and launchd restart recovery handle abandoned
 requests. The UI distinguishes saved intent, an armed native control, and
 safety/recovery stops. macOS authentication stays in effect; an external display
 is not required by the implementation.
 
-Keep the Mac on a ventilated surface, not in a closed bag. Lid wakefulness stops
-below 10% battery, on unknown battery state or at critical thermal pressure.
-After charging/cooling, turn **Keep this Mac awake** off and on to restart. Do not run
+Keep the Mac on a ventilated surface, not in a closed bag. Stay Awake stops
+below 10% battery, so the Mac can sleep, and resumes by itself after the battery
+charges. With closed-lid wake on, it also stops on unknown battery state or at
+critical thermal pressure; after either, turn **Keep this Mac awake** off and on
+to restart. Do not run
 another lid utility concurrently; macOS's lid control is global.
 
 A reviewer verified basic lid-close operation and continued phone connectivity

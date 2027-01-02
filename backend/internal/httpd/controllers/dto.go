@@ -4260,6 +4260,7 @@ type KeepAwakeStatus struct {
 	LidSupported bool   `json:"lidSupported,omitempty"`
 	LidActive    bool   `json:"lidActive,omitempty"` // native control armed for this daemon's live lease
 	LidReason    string `json:"lidReason,omitempty"`
+	PauseReason  string `json:"pauseReason,omitempty" enum:"low_battery,critical_heat,battery_unknown"` // why an enabled hold is released
 }
 
 // SetKeepAwakeRequest is the body of POST /api/v1/mobile/keep-awake.

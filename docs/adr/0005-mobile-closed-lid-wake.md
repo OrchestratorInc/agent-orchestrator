@@ -88,8 +88,10 @@ sleep and screen-lock authentication remain macOS behavior.
 
 Below 10% battery, unknown battery state, or critical thermal state, release lid
 ownership and latch the lease. Renewals and helper restart do not clear a stop;
-an explicit off/on creates a new identity. The ordinary idle assertion remains
-separate. While lid-closed and undocked, a bounded `pmset displaysleepnow`
+an explicit off/on creates a new identity. The daemon's `AwakeGuard` follows the
+same stop for the ordinary idle assertion, which has none of its own, and reads
+the battery itself when no lid lease is active. It takes a new lease and restores
+both holds once a low battery recovers; the other stops wait for off/on. While lid-closed and undocked, a bounded `pmset displaysleepnow`
 request darkens the display once per transition into an owned closed/undocked
 state; failure stops lid control. Brightness restoration,
 audio, Low Power Mode customization and app freezing remain phase two.

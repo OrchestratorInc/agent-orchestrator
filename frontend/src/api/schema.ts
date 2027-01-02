@@ -8178,6 +8178,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stay-awake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read this computer's Stay Awake switch */
+        get: operations["getStayAwake"];
+        /** Turn Stay Awake on or off, from this computer or a paired device */
+        put: operations["setStayAwake"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/storage": {
         parameters: {
             query?: never;
@@ -10712,6 +10730,8 @@ export interface components {
             lidClosed?: boolean;
             lidReason?: string;
             lidSupported?: boolean;
+            /** @enum {string} */
+            pauseReason?: "low_battery" | "critical_heat" | "battery_unknown";
             supported: boolean;
         };
         ControllersKeptArtifactsView: {
@@ -15033,6 +15053,9 @@ export interface components {
             key: string;
             record: components["schemas"]["ShareLinkRecord"];
         };
+        SetStayAwakeRequest: {
+            on: null | boolean;
+        };
         SetTaskAgentRequest: {
             accountId?: string;
             agent?: string;
@@ -15511,6 +15534,14 @@ export interface components {
             resumeTurnId?: string;
             sessionId: string;
             transition: components["schemas"]["SessionInterfaceTransition"];
+        };
+        StayAwakeResponse: {
+            active: boolean;
+            needsLidOpen: boolean;
+            on: boolean;
+            /** @enum {string} */
+            pauseReason?: "low_battery" | "critical_heat" | "battery_unknown";
+            supported: boolean;
         };
         SteerConversationRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
@@ -48082,6 +48113,86 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getStayAwake: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StayAwakeResponse"];
+                };
+            };
+        };
+    };
+    setStayAwake: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStayAwakeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StayAwakeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

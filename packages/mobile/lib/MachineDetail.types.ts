@@ -1,6 +1,7 @@
 import type { ServerConfig } from "./config";
 import type { EnvironmentStatus } from "./environmentView";
 import type { Host } from "./hosts";
+import type { StayAwake } from "./stayAwake";
 import type { ToastController } from "./Toast.types";
 
 export type MachineDetailProps = {
@@ -23,6 +24,8 @@ export type MachineDetailProps = {
 	/** Asks before anything is forgotten. */
 	onForget: () => void;
 	onEdit: () => void;
+	stayAwake: StayAwake | null;
+	onStayAwake: (on: boolean) => void;
 	/** Opens what this machine's orchestrators notify about; only for a V2 machine. */
 	onOrchestratorNotifications?: () => void;
 	/** Says something briefly, such as a copied address, in the page's toast. */

@@ -17,6 +17,7 @@ import { useTheme } from "../../../../lib/ThemeProvider";
 import { ToastHost } from "../../../../lib/Toast";
 import { EmptyState } from "../../../../lib/ui";
 import { useMachineConnectionTest } from "../../../../lib/useMachineConnectionTest";
+import { useStayAwake } from "../../../../lib/useStayAwake";
 import { useToast } from "../../../../lib/useToast";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorBoundary";
@@ -35,6 +36,7 @@ export default function MachineDetailScreen() {
 	const { hostStates, configForHost, switchHost, reloadConfig, reloadHostMetadata, phoneOffline } = useApp();
 	const toast = useToast();
 	const connectionTest = useMachineConnectionTest(toast.show);
+	const stayAwake = useStayAwake(id === null ? null : configForHost(id), toast.show);
 	const [host, setHost] = useState<Host | null | undefined>(undefined);
 	const [defaultHostId, setDefaultHostId] = useState<string | null>(null);
 	const [switching, setSwitching] = useState(false);
@@ -178,6 +180,8 @@ export default function MachineDetailScreen() {
 				onReconnect={() => router.push({ pathname: "/pair", params: { repairHostId: machine.id } })}
 				onForget={requestForget}
 				onEdit={edit}
+				stayAwake={stayAwake.state}
+				onStayAwake={stayAwake.toggle}
 				onOrchestratorNotifications={v2 ? () => router.push({ pathname: "/settings/machine/[id]/orchestrators", params: machineRouteParams({ id: machine.id, unidentifiedKey: machine.unidentifiedKey }) }) : undefined}
 				notify={toast.show}
 			/>

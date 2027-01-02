@@ -374,6 +374,7 @@ type KeepAwakeController interface {
 	HasBattery() bool
 	ConfigureLid(on, allowSetup bool) error
 	LidStatus() (supported, active bool, reason string)
+	PauseReason() string
 }
 
 // BridgeService is the production mobileBridge. It persists state and drives
@@ -855,10 +856,11 @@ func (b *BridgeService) keepAwakeStatus(on, lidClosed bool) KeepAwakeStatus {
 		return KeepAwakeStatus{}
 	}
 	res := KeepAwakeStatus{
-		Supported:  true,
-		Enabled:    on,
-		Active:     b.KeepAwake.Active(),
-		HasBattery: b.KeepAwake.HasBattery(),
+		Supported:   true,
+		Enabled:     on,
+		Active:      b.KeepAwake.Active(),
+		HasBattery:  b.KeepAwake.HasBattery(),
+		PauseReason: b.KeepAwake.PauseReason(),
 	}
 	res.LidClosed = lidClosed
 	res.LidSupported, res.LidActive, res.LidReason = b.KeepAwake.LidStatus()
@@ -912,37 +914,57 @@ func (b *BridgeService) SetKeepAwake(on bool) (MobileStatusResponse, error) {
 func (b *BridgeService) SetKeepAwakeLid(on, lidClosed bool) (MobileStatusResponse, error) {
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
+	if err := b.setKeepAwakeLidLocked(on, lidClosed); err != nil {
+		return MobileStatusResponse{}, err
+	}
+	return b.Status(), nil
+}
+
+// AwakeHoldStatus reports the hold alone: Status also probes the network.
+func (b *BridgeService) AwakeHoldStatus() KeepAwakeStatus {
+	st, _ := mobilebridge.Load(b.ConfigPath)
+	return b.keepAwakeStatus(st.KeepAwake, st.KeepAwakeLid)
+}
+
+// SetAwakeHold is SetKeepAwakeLid without the full status read.
+func (b *BridgeService) SetAwakeHold(on, lidClosed bool) error {
+	b.transitionMu.Lock()
+	defer b.transitionMu.Unlock()
+	return b.setKeepAwakeLidLocked(on, lidClosed)
+}
+
+func (b *BridgeService) setKeepAwakeLidLocked(on, lidClosed bool) error {
 	if b.KeepAwake == nil {
-		return MobileStatusResponse{}, errors.New("keeping this machine awake is only supported on macOS")
+		return errors.New("keeping this machine awake is only supported on macOS")
 	}
 	if lidClosed {
 		supported, _, reason := b.KeepAwake.LidStatus()
 		if !supported {
 			if reason == "isolated_data_dir" {
-				return MobileStatusResponse{}, errors.New("closed-lid wakefulness is disabled for custom or isolated AO_DATA_DIR directories; use the default ~/.ao/data directory to enable it")
+				return errors.New("closed-lid wakefulness is disabled for custom or isolated AO_DATA_DIR directories; use the default ~/.ao/data directory to enable it")
 			}
-			return MobileStatusResponse{}, errors.New("closed-lid wakefulness requires a supported Apple Silicon MacBook (macOS 13–27) and the desktop helper")
+			return errors.New("closed-lid wakefulness requires a supported Apple Silicon MacBook (macOS 13–27) and the desktop helper")
 		}
 	}
 	st, err := mobilebridge.Load(b.ConfigPath)
 	if err != nil && !os.IsNotExist(err) {
-		return MobileStatusResponse{}, err
+		return err
 	}
 	// Register before committing a new opt-in; failure preserves both preferences.
 	if lidClosed && !st.KeepAwakeLid {
 		if err := b.KeepAwake.ConfigureLid(false, true); err != nil {
-			return MobileStatusResponse{}, err
+			return err
 		}
 	}
 	previous := st
 	st.KeepAwake, st.KeepAwakeLid = on, lidClosed
 	if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
-		return MobileStatusResponse{}, err
+		return err
 	}
 	if err := b.applyKeepAwakeLocked(on, st.KeepAwakeLid); err != nil {
-		return MobileStatusResponse{}, errors.Join(err, mobilebridge.Save(b.ConfigPath, previous))
+		return errors.Join(err, mobilebridge.Save(b.ConfigPath, previous))
 	}
-	return b.Status(), nil
+	return nil
 }
 
 // SetSecurePairing turns TLS-over-Tailscale pairing on or off, persisting the
