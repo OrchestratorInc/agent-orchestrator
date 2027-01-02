@@ -40,7 +40,7 @@ describe("cn", () => {
 	});
 
 	it("knows every icon size in the tokens, in the renderer and product-ui alike", () => {
-		const sizes = [...read("src/styles/tokens.css").matchAll(/^\s*--size-icon-([a-z0-9-]+):/gm)].map((match) => `icon-${match[1]}`).sort();
+		const sizes = [...read("src/styles/foundations.generated.css").matchAll(/^\s*--size-icon-([a-z0-9-]+):/gm)].map((match) => `icon-${match[1]}`).sort();
 		expect(sizes.length).toBeGreaterThan(0);
 		expect(mergeSizeKeys(read("src/renderer/lib/utils.ts"))).toEqual([...new Set(sizes)]);
 		expect(mergeSizeKeys(read("../packages/product-ui/src/utils.ts"))).toEqual([...new Set(sizes)]);

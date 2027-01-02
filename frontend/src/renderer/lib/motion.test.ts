@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { BELL_RING_SPRING, BELL_RING_VELOCITY, EASE_DRAWER, EASE_IN_OUT, EASE_OUT, MOTION_MS, cssEase, springSwing, stepSpring, type SpringState } from "./motion";
 
 // Paths from the frontend root, where vitest runs.
-const tokens = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
+const tokens = readFileSync(resolve(process.cwd(), "src/styles/foundations.generated.css"), "utf8");
 const styles = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8");
 
 function cssValue(source: string, name: string): string {
@@ -22,9 +22,9 @@ describe("motion tokens", () => {
 	});
 
 	it("mirrors the CSS easing curves", () => {
-		expect(cssValue(styles, "--ease-out")).toBe(cssEase(EASE_OUT));
-		expect(cssValue(styles, "--ease-in-out")).toBe(cssEase(EASE_IN_OUT));
-		expect(cssValue(styles, "--ease-drawer")).toBe(cssEase(EASE_DRAWER));
+		expect(cssValue(tokens, "--ease-out")).toBe(cssEase(EASE_OUT));
+		expect(cssValue(tokens, "--ease-in-out")).toBe(cssEase(EASE_IN_OUT));
+		expect(cssValue(tokens, "--ease-drawer")).toBe(cssEase(EASE_DRAWER));
 	});
 
 	it("exposes every duration step to Tailwind's duration-* utilities", () => {

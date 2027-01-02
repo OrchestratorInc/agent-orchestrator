@@ -41,8 +41,7 @@ export type ThemeDefinition = {
 
 export const THEMES = [
 	{
-		// Owned by tokens.css on desktop and by the hand-tuned palette in
-		// packages/mobile/lib/theme.ts; these values only feed the picker swatch.
+		// Picker swatches only. Desktop uses foundations.ts and mobile still uses lib/theme.ts.
 		id: "orchestrate",
 		label: "Orchestrate",
 		dark: {

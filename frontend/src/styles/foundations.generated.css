@@ -1,0 +1,228 @@
+:root,
+:root.dark,
+.dark {
+	--background: oklch(0.222 0.002 75);
+	--foreground: oklch(0.970 0.002 85);
+	--card: oklch(0.260 0.002 75);
+	--card-foreground: oklch(0.970 0.002 85);
+	--popover: oklch(0.308 0.002 75);
+	--popover-foreground: oklch(0.970 0.002 85);
+	--primary: oklch(0.905 0.002 85);
+	--primary-foreground: oklch(0.222 0.002 75);
+	--secondary: oklch(0.303 0.002 75);
+	--secondary-foreground: oklch(0.970 0.002 85);
+	--muted: oklch(0.303 0.002 75);
+	--muted-foreground: oklch(0.730 0.003 80);
+	--accent: oklch(0.303 0.002 75);
+	--accent-foreground: oklch(0.970 0.002 85);
+	--destructive: #fb4934;
+	--border: oklch(1 0 0 / 7%);
+	--input: oklch(1 0 0 / 4%);
+	--ring: oklch(0.620 0.002 75);
+	--chart-1: oklch(0.84 0 0);
+	--chart-2: oklch(0.6 0 0);
+	--chart-3: oklch(0.48 0 0);
+	--chart-4: oklch(0.4 0 0);
+	--chart-5: oklch(0.29 0 0);
+	--sidebar: oklch(0.192 0.002 75);
+	--sidebar-foreground: oklch(0.970 0.002 85);
+	--sidebar-primary: oklch(0.905 0.002 85);
+	--sidebar-primary-foreground: oklch(0.222 0.002 75);
+	--sidebar-accent: oklch(0.303 0.002 75);
+	--sidebar-accent-foreground: oklch(0.970 0.002 85);
+	--sidebar-border: var(--border);
+	--sidebar-ring: oklch(0.62 0 0);
+	--color-text-passive: oklch(0.62 0.003 80);
+	--color-brand-logo: #338ad3;
+	--color-brand-logo-bright: #66a4de;
+	--color-brand-logo-foreground: #ffffff;
+	--color-brand-logo-text: #66a4de;
+	--color-status-working: #60a5fa;
+	--color-status-needs-you: #f06445;
+	--color-status-validating: #e58bb5;
+	--color-status-in-review: #f59e0b;
+	--color-status-ready: #4ade80;
+	--color-status-merged: #c084fc;
+	--color-status-idle: var(--muted-foreground);
+	--color-status-exited: var(--destructive);
+	--color-status-unknown: var(--chart-4);
+	--font-family-base: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
+	--font-family-document: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
+	--font-family-mono: "Geist Mono Variable", "Geist Mono", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font",
+		"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "MesloLGS NF", ui-monospace, SFMono-Regular, Menlo, Monaco,
+		Consolas, "Liberation Mono", "Courier New", monospace;
+	--font-size-caption: 11px;
+	--font-size-sm: 12px;
+	--font-size-base: 13px;
+	--font-size-md: 14px;
+	--font-size-subtitle: 16px;
+	--font-size-brand: 16px;
+	--font-size-heading-sm: 18px;
+	--font-size-dialog-title: 18px;
+	--font-size-heading: 22px;
+	--font-size-heading-lg: 22px;
+	--font-size-nano: 8px;
+	--font-size-glyph-xs: 7px;
+	--font-size-glyph: 9px;
+	--font-size-command-input: 16px;
+	--font-size-settings-title: 28px;
+	--font-size-import-title: 20px;
+	--font-size-reading: 16px;
+	--font-size-composer-input: 16px;
+	--font-weight-medium: 500;
+	--font-weight-semibold: 600;
+	--line-height-normal: 1.5;
+	--line-height-snug: 1.42;
+	--line-height-row: 1.25rem;
+	--line-height-body-md: 1.55;
+	--line-height-relaxed: 1.6;
+	--line-height-loose: 1.7;
+	--tracking-tight-xl: -0.025em;
+	--tracking-tight-lg: -0.015em;
+	--tracking-tight: -0.01em;
+	--tracking-wide-xs: 0.04em;
+	--tracking-wide-sm: 0.05em;
+	--tracking-wide: 0.06em;
+	--tracking-wide-md: 0.08em;
+	--tracking-wide-lg: 0.09em;
+	--tracking-wide-xl: 0.12em;
+	--duration-quick: 80ms;
+	--duration-fast: 120ms;
+	--duration-normal: 150ms;
+	--duration-moderate: 200ms;
+	--duration-slow: 250ms;
+	--duration-panel: 280ms;
+	--duration-shell: 200ms;
+	--space-0_5: 2px;
+	--space-0_75: 3px;
+	--space-1: 4px;
+	--space-1_25: 5px;
+	--space-1_5: 6px;
+	--space-1_75: 7px;
+	--space-2: 8px;
+	--space-2_25: 9px;
+	--space-2_5: 10px;
+	--space-2_75: 11px;
+	--space-3: 12px;
+	--space-3_25: 13px;
+	--space-3_5: 14px;
+	--space-3_75: 15px;
+	--space-4: 16px;
+	--space-4_5: 18px;
+	--space-5: 20px;
+	--space-5_5: 22px;
+	--space-6: 24px;
+	--space-8: 32px;
+	--space-10: 40px;
+	--radius: 0.625rem;
+	--radius-xs: calc(var(--radius) * 0.4);
+	--radius-sm: calc(var(--radius) * 0.6);
+	--radius-md: calc(var(--radius) * 0.8);
+	--radius-lg: var(--radius);
+	--radius-control: var(--radius-md);
+	--radius-panel: calc(var(--radius) * 1.4);
+	--radius-chat-bubble: calc(var(--radius-md) + 6px);
+	--radius-full: 999px;
+	--radius-swatch: 2px;
+	--size-center-panel-inset-mac: 6px;
+	--radius-window: 18px;
+	--radius-center-panel: calc(var(--radius-window) - var(--size-center-panel-inset-mac));
+	--radius-chat-composer: 20px;
+	--radius-command-item: 6px;
+	--radius-settings-row: 16px;
+	--radius-settings-action: 16px;
+	--radius-settings-dialog-lg: 24px;
+	--radius-topbar-control: 7px;
+	--size-icon-xs: 12px;
+	--size-icon-sm: 14px;
+	--size-icon-md: 16px;
+	--size-icon-lg: 18px;
+	--size-icon-glyph: 10px;
+	--size-icon-display: 24px;
+}
+
+:root[data-ao-platform="darwin"] {
+	--font-family-base: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+	--font-family-mono: "SF Mono", SFMono-Regular, ui-monospace, "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font",
+		"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "MesloLGS NF", Menlo, monospace;
+}
+
+:root[data-theme="light"] {
+	--background: oklch(0.985 0.002 85);
+	--foreground: oklch(0.180 0.002 70);
+	--card: oklch(1.000 0.000 0);
+	--card-foreground: oklch(0.180 0.002 70);
+	--popover: oklch(1.000 0.000 0);
+	--popover-foreground: oklch(0.180 0.002 70);
+	--primary: oklch(0.240 0.002 70);
+	--primary-foreground: oklch(0.970 0.002 85);
+	--secondary: oklch(0.955 0.002 80);
+	--secondary-foreground: oklch(0.180 0.002 70);
+	--muted: oklch(0.955 0.002 80);
+	--muted-foreground: oklch(0.480 0.003 70);
+	--accent: oklch(0.945 0.002 80);
+	--accent-foreground: oklch(0.180 0.002 70);
+	--destructive: #9d0006;
+	--border: oklch(0 0 0 / 8%);
+	--input: oklch(0 0 0 / 4%);
+	--ring: oklch(0.64 0 0);
+	--chart-1: oklch(0.72 0 0);
+	--chart-2: oklch(0.52 0 0);
+	--chart-3: oklch(0.4 0 0);
+	--chart-4: oklch(0.32 0 0);
+	--chart-5: oklch(0.24 0 0);
+	--sidebar: oklch(0.968 0.002 80);
+	--sidebar-foreground: oklch(0.180 0.002 70);
+	--sidebar-primary: oklch(0.240 0.002 70);
+	--sidebar-primary-foreground: oklch(0.970 0.002 85);
+	--sidebar-accent: oklch(0.940 0.002 80);
+	--sidebar-accent-foreground: oklch(0.180 0.002 70);
+	--sidebar-border: var(--border);
+	--sidebar-ring: oklch(0.64 0 0);
+	--color-text-passive: oklch(0.55 0.003 70);
+	--color-brand-logo: #338ad3;
+	--color-brand-logo-bright: #2f6da4;
+	--color-brand-logo-foreground: #ffffff;
+	--color-brand-logo-text: #2f6da4;
+	--color-status-working: #2563eb;
+	--color-status-needs-you: #c2412d;
+	--color-status-validating: #9b4871;
+	--color-status-in-review: #d97706;
+	--color-status-ready: #16a34a;
+	--color-status-merged: #892fdb;
+	--color-status-idle: var(--muted-foreground);
+	--color-status-exited: var(--destructive);
+	--color-status-unknown: var(--chart-4);
+}
+
+html[data-new-desktop-ui] {
+	--radius-chat-composer: 18px;
+	--radius-control: var(--radius-center-panel);
+	--radius-topbar-control: var(--radius-center-panel);
+	--radius-overlay-row: var(--radius-control);
+	--radius-overlay: calc(var(--radius-overlay-row) + 5px);
+	--radius-dialog: 14px;
+	--radius-control-nested: var(--radius-md);
+}
+
+html[data-new-desktop-ui][data-ao-platform="darwin"] {
+	--size-center-panel-inset-mac: 8px;
+}
+
+@theme {
+	--spacing: 0.25rem;
+	--text-xs--line-height: calc(1 / 0.75);
+	--text-sm--line-height: calc(1.25 / 0.875);
+	--text-2xl: 1.5rem;
+	--text-2xl--line-height: calc(2 / 1.5);
+	--text-3xl: 1.875rem;
+	--text-3xl--line-height: calc(2.25 / 1.875);
+	--font-weight-normal: 400;
+	--font-weight-bold: 700;
+}
+
+@theme inline {
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}

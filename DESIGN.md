@@ -69,7 +69,7 @@ Use these files to inspect the approved references. They show current behavior a
 | Home landing | [New chat page](frontend/src/renderer/components/NewChatPage.tsx) with [HomeRecents](frontend/src/renderer/components/HomeRecents.tsx), [NavRowHighlight](frontend/src/renderer/components/NavRowHighlight.tsx) |
 | Sidebar, sidebar buttons, project rows | [Sidebar](frontend/src/renderer/components/Sidebar.tsx), [sidebar primitive](frontend/src/renderer/components/ui/sidebar.tsx), [Button](frontend/src/renderer/components/ui/button.tsx), [NavRowHighlight](frontend/src/renderer/components/NavRowHighlight.tsx) |
 | Shell resize grips | [ResizeHandle](frontend/src/renderer/components/ResizeHandle.tsx), [useResizable](frontend/src/renderer/hooks/useResizable.ts) |
-| Tokens, themes, typography | [tokens](frontend/src/styles/tokens.css), [renderer semantic styles](frontend/src/renderer/styles.css), [docs tokens](frontend/src/docs/src/styles/tokens.css) |
+| Tokens, themes, typography | [foundations](packages/shared/theme/foundations.ts), [desktop aliases](frontend/src/styles/tokens.css), [renderer semantic styles](frontend/src/renderer/styles.css), [docs tokens](frontend/src/docs/src/styles/tokens.css) |
 | Tooltips, icons, buttons | [Tooltip](frontend/src/renderer/components/ui/tooltip.tsx), [Button](frontend/src/renderer/components/ui/button.tsx), [icon usage](frontend/src/renderer/components/icons.tsx) |
 | Shared dialog and field primitives | [Dialog](frontend/src/renderer/components/ui/dialog.tsx), [Input](frontend/src/renderer/components/ui/input.tsx), [Label](frontend/src/renderer/components/ui/label.tsx) |
 | New Task and its selectors | [New chat page](frontend/src/renderer/components/NewChatPage.tsx), [New Task dialog, cloud projects only for now](frontend/src/renderer/components/NewTaskDialog.tsx), [turn settings bar](frontend/src/renderer/components/chat/TurnSettingsBar.tsx), [task launch hook](frontend/src/renderer/components/TaskComposer.tsx), [settings option menu](frontend/src/renderer/components/settings/SettingsOptionMenu.tsx) |
@@ -183,6 +183,8 @@ Status is derived from durable runtime, PR, CI, and review facts. The renderer c
 
 ### Semantic mapping
 
+The hex values below show dark Orchestrate. The [shared palette](packages/shared/theme/foundations.ts) also defines the deeper light-mode shades. Idle uses muted text. The legacy `--color-status-unknown` still resolves to `--chart-4`.
+
 | Meaning | Token / visual treatment | Use |
 | --- | --- | --- |
 | Working | `--color-status-working` / #60a5fa | active spinner, live activity, progress that is currently observed |
@@ -216,7 +218,7 @@ Do not show multiple competing status chips on a session card or sidebar row. Te
 
 ## 6. Tokens: source of truth
 
-Do not introduce one-off hex values, arbitrary radius, or unreviewed spacing. Use `frontend/src/styles/tokens.css` and the semantic aliases in `frontend/src/renderer/styles.css`.
+[Shared foundations](packages/shared/theme/foundations.ts) define Orchestrate in dark and light and the scales used across themes. [Regenerate the outputs](packages/shared/theme/README.md) when a foundation changes. Desktop imports the generated CSS through `frontend/src/styles/tokens.css`, which keeps its component aliases and theme switching. Use the semantic utilities in `frontend/src/renderer/styles.css`. Do not introduce one-off hex values, arbitrary radius, or unreviewed spacing.
 
 ### Surface stack
 
@@ -244,6 +246,8 @@ Contrast rules (hard):
 - An icon takes the strength of the label it sits with. An icon-only control at rest is `text-muted-foreground` or stronger, and a tab's close or menu button is `text-foreground`.
 
 ### Accent rules
+
+- Use `--color-brand-logo` (#338ad3) for the mark and solid brand fills. Small labels, links and inline code use `--color-brand-logo-text` (#66a4de dark, #2f6da4 light).
 
 - `--color-accent` is for the live edge: primary action, focus ring, meaningful selected state, or progress.
 - Success, warning, and destructive colors never decorate neutral UI.
@@ -296,7 +300,7 @@ The base unit is 4px. Use the token scale, with 4/6/8/10/12/14/16/18px as the no
 
 ### The shell gap
 
-The shell has one gap, the window inset (`--size-center-panel-inset-mac`, 8px in Interface v2). Every gap to the window's frame equals it: a panel to the window edge, the top bar's controls to the panels below them, and the space above the top bar's controls. The one exception is between the session panel and the inspector panel (`--split-panel-gap`), which is half the inset: the two are halves of one surface, and a full inset between them reads as two windows. Where two gaps cross, they must read as one grid: a top-bar control that ends above a panel's edge ends on that edge, so the horizontal gap between the two top-bar groups is the same gap that separates the panels under them. Do not introduce any other fraction of the inset as a structural gap; inside a panel, use the spacing scale above.
+The shell has one gap, the window inset (`--size-center-panel-inset-mac`, 8px on macOS in Interface v2, 6px elsewhere). Every gap to the window's frame equals it: a panel to the window edge, the top bar's controls to the panels below them, and the space above the top bar's controls. The one exception is between the session panel and the inspector panel (`--split-panel-gap`), which is half the inset: the two are halves of one surface, and a full inset between them reads as two windows. Where two gaps cross, they must read as one grid: a top-bar control that ends above a panel's edge ends on that edge, so the horizontal gap between the two top-bar groups is the same gap that separates the panels under them. Do not introduce any other fraction of the inset as a structural gap; inside a panel, use the spacing scale above.
 
 ### Fixed dimensions
 
@@ -448,15 +452,16 @@ When several peer objects are primarily chosen or scanned—projects, settings s
 
 Motion is functional and modest.
 
-- Every UI transition takes a step from the duration scale in `frontend/src/styles/tokens.css`. In Tailwind use `duration-<step>`; in CSS use `var(--duration-<step>)`. Code that can't read CSS variables (framer-motion, `element.animate`, the annotation overlay injected into web pages) imports the mirror in `frontend/src/renderer/lib/motion.ts`, which `motion.test.ts` keeps in sync:
+- Every UI transition takes a step from the duration scale in `packages/shared/theme/foundations.ts`. In Tailwind use `duration-<step>`; in CSS use `var(--duration-<step>)`. Code that can't read CSS variables (framer-motion, `element.animate`, the annotation overlay injected into web pages) imports the generated values through `frontend/src/renderer/lib/motion.ts`.
   - `quick` 80ms: exits and overlay fades.
   - `fast` 120ms: hover, color, icon, and small opacity changes.
   - `normal` 150ms: small state changes, menus opening.
   - `moderate` 200ms: entries such as toasts, rows, and accordions.
   - `slow` 250ms: larger entries and fades, docks.
+  - `shell` 200ms for the Interface v2 sidebar spring and accompanying chrome.
   - `panel` 280ms: the sidebar and shell settling, where layout must stay spatially legible.
 - Never write a literal duration (`180ms`, `duration-200`, `duration: 0.18`) or curve (`cubic-bezier(...)`, `ease`, `"easeOut"`) for UI motion. Easing comes from `--ease-out`, `--ease-in-out` or `--ease-drawer` (`ease-out` and `ease-in-out` in Tailwind; `EASE_OUT`, `EASE_IN_OUT`, `EASE_DRAWER` in TS). Keep standard UI under 300ms. Loops (pulses, shimmers, sweeps), springs, and the onboarding illustrations keep their own rhythm timings.
-- Panels the user toggles repeatedly (both sidebars) open and close on `SHELL_SPRING` in `motion.ts`, a critically damped spring that settles in about `panel`, not on a duration and curve: a click mid-motion keeps the velocity, so the panel slows, turns and lands instead of snapping (a reversed CSS transition replays in a fraction of its time). The inspector rail never slides: it stays at its open position and a clip sweeps across it with the gap, so its content does not move. A toggle re-renders only the rail and its button, never the chat beside it.
+- Panels the user toggles repeatedly (both sidebars) open and close on `SHELL_SPRING` in `motion.ts`, a critically damped spring that settles in about `shell`, not on a duration and curve: a click mid-motion keeps the velocity, so the panel slows, turns and lands instead of snapping (a reversed CSS transition replays in a fraction of its time). The inspector rail never slides: it stays at its open position and a clip sweeps across it with the gap, so its content does not move. A toggle re-renders only the rail and its button, never the chat beside it.
 - A bot's chat (bubbles) never scrolls smoothly: a reader following the end jumps straight to it, a send and Jump to latest included. A sent message lands under the last one, just above the composer, with no room opened under it, and the view stays on the end as the reply comes in. Its bubbles keep their entrance. A send is optimistic: the sent bubble and the working row ("Thinking") show on the send's first frame, before the daemon has the turn and while the agent is still stopped or starting; a send to a stopped agent resumes it, so the composer stays open. An Orchestrator V2 orchestrator's chat shows the working row only while the user waits for an answer; in background work it shows only "Typing", while reply text the reader can see is being written.
 - Keyboard-triggered surfaces opened many times a day (Cmd+K, the archive search) open and close without animation. Nothing scales up from or down to `scale(0)`; start at 0.95.
 - A message the user sends (a first message, a follow-up, a steer or a queued send) appears at once in its final place, with no fade, rise or scale. The composer clears and the view lands at the end in the same frame.
@@ -524,7 +529,7 @@ Reject these patterns in renderer work unless a specific exception is approved:
 - Start with existing renderer components, shadcn primitives, semantic tokens, and nearby patterns.
 - Do not create a parallel token system, raw inline color palette, or one-off global style for a single screen.
 - Keep visual behavior in the renderer; daemon facts and lifecycle logic remain in the backend.
-- For a new named token, prove that existing semantic roles cannot express the need. Add it to `frontend/src/styles/tokens.css`, then expose it through `styles.css` only when Tailwind/component usage requires it.
+- For a new named token, prove that existing semantic roles cannot express the need. Add shared foundations to `packages/shared/theme/foundations.ts` and desktop component aliases to `frontend/src/styles/tokens.css`, then expose it through `styles.css` only when Tailwind/component usage requires it.
 - For visual changes, test dark and light themes, compact sidebar, narrow center panel, keyboard focus, disabled/loading/error states, and at least one screen with real long project/session names.
 
 ## 15. Design QA checklist

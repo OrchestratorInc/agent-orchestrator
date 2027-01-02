@@ -38,7 +38,7 @@ function userBubble(p: ThemePalette, mode: Mode, kind: UserBubble): [fill: strin
 /**
  * Resolve a palette into its theme-dependent color tokens, as concrete
  * hex. Covers the shadcn base, status, links, brand mark, charts/passive text
- * and terminal ANSI slots. Destructive colors stay shared in tokens.css.
+ * and terminal ANSI slots. Destructive colors come from the shared foundations.
  */
 export function deriveThemeTokens(p: ThemePalette, mode: Mode, bubble: UserBubble = "accent"): Record<string, string> {
 	const dark = mode === "dark";
