@@ -152,10 +152,12 @@ function unwrapInterpreter(words: Word[]): string | null {
 	const interpreter = INTERPRETER_OF[programName(words[0]?.text ?? "")];
 	if (!interpreter) return null;
 	const rest = words.slice(1);
+	// "./cmd /config/app.yml" is a macOS or Linux program named cmd, not cmd.exe with "/c" attached.
+	const posixLauncher = /\//.test(words[0].text) && !/\.exe$/i.test(words[0].text);
 	for (let i = 0; i < rest.length; i++) {
 		const word = rest[i].text;
 		if (!interpreter.option.test(word)) return null;
-		const attached = interpreter === INTERPRETERS.cmd && /^\/[ck]./i.test(word);
+		const attached = interpreter === INTERPRETERS.cmd && !posixLauncher && /^\/[ck]./i.test(word);
 		if (attached || interpreter.command.test(word)) {
 			if (attached && !/^\/[ck]/i.test(rest[i].raw)) return null;
 			const payload = rest.slice(i + 1);

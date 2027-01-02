@@ -43,6 +43,10 @@ describe("shellTaskLabel", () => {
 		[`"C:\\Windows\\system32\\cmd.exe" /c 'npx --yes http-server -p 8089'`, { kind: "devServer", port: "8089" }],
 		[`"C:\\\\Windows\\\\system32\\\\cmd.exe" /c "bash -c 'cd frontend && PORT="'$PORT npm run dev'"'"`, { kind: "devServer", dir: "frontend" }],
 		["cmd.exe /d /s /c \"npm run build\"", { kind: "build" }],
+		// cmd also takes its payload attached to "/c" or "/k".
+		["cmd /cnpm run build", { kind: "build" }],
+		['cmd /c"npm run build" > build.log', { kind: "build" }],
+		["C:/Windows/System32/cmd.exe /knpm run dev", { kind: "devServer" }],
 		["pwsh -NoProfile -Command npm run lint", { kind: "lint" }],
 		// Of a lone "&", the step it backgrounds is the task, not the one-shot after it.
 		["npm run dev > /tmp/dev.log 2>&1 & echo $!", { kind: "devServer" }],
@@ -99,6 +103,9 @@ describe("shellTaskLabel", () => {
 		"npm run dev & npm run test:watch",
 		// A quote that never closes is not something to take apart.
 		"sh -c 'cd web && npm run dev",
+		// A macOS or Linux program named cmd takes no attached "/c".
+		"./cmd /config/app.yml",
+		"/usr/local/bin/cmd /config/app.yml",
 	])("leaves %s as written", (description) => {
 		expect(shellTaskLabel(description)).toEqual({ kind: "command", text: description });
 	});
