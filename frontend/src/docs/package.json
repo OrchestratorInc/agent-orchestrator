@@ -19,7 +19,7 @@
     "@lingui/core": "6.8.0",
     "@lingui/react": "6.8.0",
     "@types/mdast": "^4.0.4",
-    "fumadocs-core": "^16.13.0",
+    "fumadocs-core": "^17.0.1",
     "fumadocs-mdx": "^15.2.0",
     "fumadocs-ui": "^16.13.0",
     "geist": "^1.7.0",
