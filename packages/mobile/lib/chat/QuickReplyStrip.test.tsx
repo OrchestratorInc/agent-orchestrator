@@ -31,9 +31,9 @@ import { themeFor } from "../theme";
 const offer: OfferedReplies = { turnId: "t", messageId: "m", sequence: 2, replies: [{ label: "Merge it", text: "Yes, merge it.", recommended: true }, { label: "Not yet", text: "Not yet" }] };
 let tree: ReactTestRenderer;
 
-function Chat({ send, disabled = false, unresolved, turnId = "t" }: { send(text: string): Promise<void>; disabled?: boolean; unresolved?: string; turnId?: string }) {
+function Chat({ send, disabled = false, unresolved, unresolvedTurnId, turnId = "t" }: { send(text: string): Promise<void>; disabled?: boolean; unresolved?: string; unresolvedTurnId?: string; turnId?: string }) {
 	const onPick = useQuickReplyPick(send);
-	return <QuickRepliesContext.Provider value={{ offer, disabled, unresolved, onPick }}><QuickReplyStrip turnId={turnId} /></QuickRepliesContext.Provider>;
+	return <QuickRepliesContext.Provider value={{ offer, disabled, unresolved, unresolvedTurnId, onPick }}><QuickReplyStrip turnId={turnId} /></QuickRepliesContext.Provider>;
 }
 const show = (props: Parameters<typeof Chat>[0]) => act(async () => { tree = create(<Chat {...props} />); });
 const pills = () => tree.root.findAll((node) => (node.type as unknown) === "Pressable");
@@ -71,6 +71,8 @@ describe("the replies under an orchestrator's message", () => {
 		expect(pills().map((pill) => pill.props.disabled)).toEqual([false, true]);
 		await show({ send: vi.fn(async () => {}), unresolved: "Something typed earlier" });
 		expect(pills().map((pill) => pill.props.disabled)).toEqual([true, true]);
+		await show({ send: vi.fn(async () => {}), unresolved: "An older offer's reply", unresolvedTurnId: "older" });
+		expect(pills().map((pill) => pill.props.disabled)).toEqual([false, false]);
 	});
 
 	it("doesn't send a pick whose offer went while it filled in", async () => {

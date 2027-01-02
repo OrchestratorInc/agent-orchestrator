@@ -16,7 +16,7 @@ import { deliveryUncertain } from "./pendingSend";
 import type { OfferedReplies } from "./quickReplies";
 
 /** What a chat does with a pick, and whether it can take one now. `unresolved` is a failed message that may have arrived: only it can go again. */
-export type QuickReplyActions = { disabled: boolean; unresolved?: string; /** Whether it went. */ onPick(text: string, offer: OfferedReplies, /** Asked again once the reply has filled in. */ stillOffered: () => boolean): Promise<boolean> };
+export type QuickReplyActions = { disabled: boolean; unresolved?: string; /** The one offer `unresolved` holds back. Absent: any. */ unresolvedTurnId?: string; /** Whether it went. */ onPick(text: string, offer: OfferedReplies, /** Asked again once the reply has filled in. */ stillOffered: () => boolean): Promise<boolean> };
 
 /** The offer the chat shows, and the turn it sits under. */
 export const QuickRepliesContext = createContext<(QuickReplyActions & { offer: OfferedReplies }) | undefined>(undefined);
@@ -57,12 +57,13 @@ export function QuickReplyStrip({ turnId }: { turnId: string }) {
 	return shown?.offer.turnId === turnId ? <Drafts key={shown.offer.messageId} {...shown} /> : null;
 }
 
-function Drafts({ offer, disabled, unresolved, onPick }: QuickReplyActions & { offer: OfferedReplies }) {
+function Drafts({ offer, disabled, unresolved: unresolvedText, unresolvedTurnId = offer.turnId, onPick }: QuickReplyActions & { offer: OfferedReplies }) {
 	const styles = useThemedStyles(makeStyles);
 	const reduceMotion = useReducedMotion();
 	const { width } = useWindowDimensions();
 	const [row, setRow] = useState(width - 2 * space.xl);
 	const [picked, setPicked] = useState<number>();
+	const unresolved = unresolvedTurnId === offer.turnId ? unresolvedText : undefined;
 	const progress = useSharedValue(0);
 	// The fill and the fade lead, so the picked reply is solid before it slides over the others.
 	const filling = useDerivedValue(() => Math.min(1, progress.value / 0.3));

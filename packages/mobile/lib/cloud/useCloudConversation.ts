@@ -888,9 +888,14 @@ export function useCloudConversation(input: {
 				// Only the answer may be lost: the same key tells, and never sends it twice.
 				if (!sendOptions.onceKey || !(cause instanceof CloudError) || cause.status !== 0) throw cause;
 				return post();
-			}).catch((cause: unknown) => {
-				// An earlier try arrived, and only the settings it went with have changed since.
+			}).catch(async (cause: unknown) => {
 				if (!sendOptions.onceKey || !idempotencyConflict(cause)) throw cause;
+				// An earlier try arrived: this text with other settings, or another text from another device.
+				await loadEvents();
+				const sent = eventsRef.current.flatMap((event) => event.type === "chat.user_message" ? event.payload as { clientMessageId?: string; text?: string } : []);
+				const accepted = sent.find((message) => message.clientMessageId === sendOptions.onceKey);
+				if (!accepted) throw cause;
+				if (accepted.text !== body) throw new CloudError("Another reply was already sent.", { status: 409, code: "IDEMPOTENCY_CONFLICT", cause });
 			});
 			await loadEvents();
 		} catch (cause) {

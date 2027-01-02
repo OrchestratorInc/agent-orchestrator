@@ -43,6 +43,11 @@ export function idempotencyConflict(cause: unknown): boolean {
 	return cause instanceof CloudError && cause.code?.toUpperCase() === "IDEMPOTENCY_CONFLICT";
 }
 
+/** Whether the control plane may have taken the request although no answer of its own came back. */
+export function cloudDeliveryInDoubt(cause: unknown): boolean {
+	return cause instanceof CloudError && (cause.status === 0 || cause.status === 502 || cause.status === 504);
+}
+
 /** Codes the control plane uses when the organization's plan does not allow a request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"PLAN_REQUIRED",

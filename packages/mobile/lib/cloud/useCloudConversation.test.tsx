@@ -1885,9 +1885,10 @@ describe("queued messages", () => {
 	});
 });
 
-it("sends a message under a key once, and takes a key already used as delivered", async () => {
+it("sends a message under a key once, and takes a key already used as delivered only for the text Cloud kept", async () => {
 	const sendMessage = vi.fn(async (..._args: unknown[]) => ({}));
-	await open(Object.assign(cloud(), { sendMessage }));
+	const client = Object.assign(cloud(), { sendMessage });
+	await open(client);
 	await settle();
 	act(() => streams.onLive?.({ viewers: [] }));
 	// No answer may mean only the answer was lost: asked again under the same key, it says.
@@ -1896,8 +1897,14 @@ it("sends a message under a key once, and takes a key already used as delivered"
 	expect(sendMessage.mock.calls.map((call) => call[3])).toEqual(["quick-reply:s1:t9", "quick-reply:s1:t9"]);
 	sendMessage.mockRejectedValueOnce(new CloudError("Refused", { status: 503 }));
 	await act(async () => { await expect(chat.send("Merge it", [], { onceKey: "quick-reply:s1:t9" })).rejects.toThrow("Refused"); });
-	sendMessage.mockRejectedValueOnce(new CloudError("Used", { status: 409, code: "IDEMPOTENCY_CONFLICT" }));
+	const used = () => new CloudError("Used", { status: 409, code: "IDEMPOTENCY_CONFLICT" });
+	sendMessage.mockRejectedValueOnce(used());
+	await act(async () => { await expect(chat.send("Merge it", [], { onceKey: "quick-reply:s1:t9" })).rejects.toThrow("Used"); });
+	client.listChatEvents.mockResolvedValue(page([{ ...event(451), type: "chat.user_message", payload: { turnId: "u", text: "Merge it", clientMessageId: "quick-reply:s1:t9" } } as CloudClientEvent]));
+	sendMessage.mockRejectedValueOnce(used());
 	await act(async () => { await chat.send("Merge it", [], { onceKey: "quick-reply:s1:t9" }); });
+	sendMessage.mockRejectedValueOnce(used());
+	await act(async () => { await expect(chat.send("Not yet", [], { onceKey: "quick-reply:s1:t9" })).rejects.toThrow("Another reply was already sent."); });
 	sendMessage.mockRejectedValueOnce(new CloudError("Lost", { status: 0 }));
 	await act(async () => { await expect(chat.send("Merge it")).rejects.toThrow("Lost"); });
 	sendMessage.mockRejectedValueOnce(new CloudError("Used", { status: 409, code: "IDEMPOTENCY_CONFLICT" }));

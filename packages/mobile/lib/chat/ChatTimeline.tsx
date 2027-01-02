@@ -1708,7 +1708,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 		const roomStyle = roomStyleFor(true);
 		const last = items[items.length - 1];
 		const told = bubbles && !joinBelow ? orchestratorMessageOf(last) : undefined;
-		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
+		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{group.turn && group.endsTurn !== false ? <QuickReplyStrip turnId={group.turn.id} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
 	}
 	const partition = partitionTurnItems(items, group.turn, group.replyStart);
 	if (bubbles) {

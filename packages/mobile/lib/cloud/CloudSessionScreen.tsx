@@ -76,7 +76,7 @@ import { rememberSessionOrg, useCloudSessionOrg } from "./sessionOrg";
 import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
-import { CloudError, cloudErrorMessage } from "./errors";
+import { cloudDeliveryInDoubt, CloudError, cloudErrorMessage } from "./errors";
 import { canContinueOnCredits, canManageCredits, cloudCredits, cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel, planLimitReached, runsOnCredits } from "./plan";
 import { useCreditOverflow, useWakeOnCredits } from "./credits";
 import { useCloudPlan } from "./planStore";
@@ -643,11 +643,19 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			throw error;
 		}
 	}, [agentSwitchRunning, sendMessage, switchedTo]);
-	const pickReply = useQuickReplyPick(async (text, offer) => { await sendFromComposer(text, undefined, undefined, undefined, quickReplyKey(sessionId, offer)); });
+	const [pickInDoubt, setPickInDoubt] = useState<{ turnId: string; text: string }>();
+	const pickReply = useQuickReplyPick(async (text, offer) => {
+		try {
+			await sendFromComposer(text, undefined, undefined, undefined, quickReplyKey(sessionId, offer));
+		} catch (cause) {
+			if (cloudDeliveryInDoubt(cause)) setPickInDoubt({ turnId: offer.turnId, text });
+			throw cause;
+		}
+	});
 	// Cloud is no paired machine, so only the phone's own network can be away.
 	const phoneOffline = useComposerMachineState(CLOUD_HOST_ID)?.kind === "offline";
 	const repliesOff = !canAnswer || settingUp || phoneOffline || conversation.sending || conversation.wake.phase === "refused";
-	const quickReplies = useMemo(() => ({ disabled: repliesOff, onPick: pickReply }), [pickReply, repliesOff]);
+	const quickReplies = useMemo(() => ({ disabled: repliesOff, unresolved: pickInDoubt?.text, unresolvedTurnId: pickInDoubt?.turnId, onPick: pickReply }), [pickInDoubt, pickReply, repliesOff]);
 	const [quoteRequest, setQuoteRequest] = useState<ResponseQuoteRequest>();
 	const requestSequence = useRef<number | undefined>(undefined);
 	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => {
