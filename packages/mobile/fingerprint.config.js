@@ -50,6 +50,7 @@ const fs = require("fs");
 const path = require("path");
 
 const jsOnlyPatches = [
+	"patches/expo-router+58.1.0.patch",
 	"patches/react-native-worklets+0.13.0.patch",
 	"patches/@react-native+virtualized-lists+0.88.2+002+android-drag.patch",
 	"patches/react-native+0.88.2.patch",
