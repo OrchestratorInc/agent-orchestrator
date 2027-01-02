@@ -148,7 +148,7 @@ func TestReportBucketsSplitsAndFilters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hourly Report: %v", err)
 	}
-	if len(hourly.Periods) != 24 || hourly.Periods[23] != "2026-10-25T20:00" || hourly.Resolution != "hour" {
+	if len(hourly.Periods) != 24 || hourly.Periods[23] != "2026-10-25T20:00+05:30" || hourly.Resolution != "hour" {
 		t.Fatalf("hourly periods = %v", hourly.Periods)
 	}
 	if !store.until.Equal(time.Date(2026, 10, 25, 21, 0, 0, 0, kolkata)) {
@@ -174,6 +174,55 @@ func TestReportBucketsSplitsAndFilters(t *testing.T) {
 	}
 	if !store.until.Equal(time.Date(2026, 10, 19, 0, 0, 0, 0, kolkata)) {
 		t.Fatalf("previous week ends %s, want the start of this week", store.until)
+	}
+}
+
+func TestReportKeepsBothHoursWhenClocksFallBack(t *testing.T) {
+	store := &reportStoreStub{events: []domain.UsageReportEvent{
+		{CreatedAt: time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC), Harness: domain.HarnessCodex, ModelID: "test", Tokens: domain.UsageTokenMetrics{OutputTokens: int64p(7)}},
+		{CreatedAt: time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC), Harness: domain.HarnessCodex, ModelID: "test", Tokens: domain.UsageTokenMetrics{OutputTokens: int64p(11)}},
+	}}
+	reader := NewReportReader(store, nil)
+	reader.now = func() time.Time { return store.events[1].CreatedAt }
+
+	report, err := reader.Report(context.Background(), 1, 0, "America/New_York", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool)
+	for _, period := range report.Periods {
+		seen[period] = true
+	}
+	first, second := "2026-11-01T01:00-04:00", "2026-11-01T01:00-05:00"
+	if len(report.Periods) != 24 || len(seen) != 24 || report.Periods[22] != first || report.Periods[23] != second {
+		t.Fatalf("want 24 unique periods ending with both 1 a.m. hours, got %v", report.Periods)
+	}
+	if len(report.Rows) != 2 || report.Rows[0].Period != first || report.Rows[0].OutputTokens != 7 ||
+		report.Rows[1].Period != second || report.Rows[1].OutputTokens != 11 {
+		t.Fatalf("want separate 1 a.m. rows with 7 and 11 tokens, got %+v", report.Rows)
+	}
+}
+
+func TestHourlyReportPagesMeetAcrossHalfHourDSTChange(t *testing.T) {
+	reader := NewReportReader(nil, nil)
+	reader.now = func() time.Time { return time.Date(2026, 10, 3, 15, 45, 0, 0, time.UTC) }
+	hours := []domain.CloudUsageHour{
+		{Hour: time.Date(2026, 10, 2, 16, 0, 0, 0, time.UTC), Harness: domain.HarnessCodex, Model: "test", OutputTokens: 7},
+	}
+
+	current, err := reader.CloudReport(1, 0, "Australia/Lord_Howe", hours)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := reader.CloudReport(1, 1, "Australia/Lord_Howe", hours)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !current.Since.Equal(previous.Until) {
+		t.Errorf("current window starts at %s, previous window ends at %s", current.Since, previous.Until)
+	}
+	if len(current.Rows) != 1 || current.Rows[0].OutputTokens != 7 || len(previous.Rows) != 0 {
+		t.Fatalf("want boundary usage counted only on the current page, got current=%+v previous=%+v", current.Rows, previous.Rows)
 	}
 }
 

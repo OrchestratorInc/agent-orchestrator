@@ -16031,7 +16031,7 @@ export interface components {
         };
         UsageReportResponse: {
             days: number;
-            /** @description Every bucket in the window, oldest first: 2006-01-02 by day, 2006-01-02T15:00 by hour. */
+            /** @description Every bucket in the window, oldest first: 2006-01-02 by day, 2006-01-02T15:04Z07:00 by hour (includes the UTC offset). */
             periods: string[];
             /** @enum {string} */
             resolution: "day" | "hour";

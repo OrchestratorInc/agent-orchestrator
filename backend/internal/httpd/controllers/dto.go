@@ -2918,7 +2918,7 @@ type UsageReportResponse struct {
 	Resolution string                       `json:"resolution" enum:"day,hour"`
 	Since      time.Time                    `json:"since"`
 	Until      time.Time                    `json:"until"`
-	Periods    []string                     `json:"periods" description:"Every bucket in the window, oldest first: 2006-01-02 by day, 2006-01-02T15:00 by hour."`
+	Periods    []string                     `json:"periods" description:"Every bucket in the window, oldest first: 2006-01-02 by day, 2006-01-02T15:04Z07:00 by hour (includes the UTC offset)."`
 	Rows       []UsageReportRowResponse     `json:"rows"`
 	Sessions   []UsageReportSessionResponse `json:"sessions"`
 }

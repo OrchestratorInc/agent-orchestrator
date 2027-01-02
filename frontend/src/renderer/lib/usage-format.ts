@@ -38,12 +38,14 @@ export function formatShare(fraction: number, locale: string): string {
 export function formatPeriod(period: string, locale: string, style: "short" | "long"): string {
 	const [day, hour] = period.split("T");
 	const [year, month, date] = day.split("-").map(Number);
-	const at = new Date(year, (month ?? 1) - 1, date ?? 1, hour ? Number(hour.slice(0, 2)) : 12);
+	const offset = hour?.match(/(?:Z|[+-]\d{2}:\d{2})$/)?.[0];
+	const at = offset ? new Date(period) : new Date(year, (month ?? 1) - 1, date ?? 1, hour ? Number(hour.slice(0, 2)) : 12);
 	if (Number.isNaN(at.getTime())) return period;
 	if (hour) {
+		const timeZone = offset === "Z" ? "UTC" : offset;
 		return style === "short"
-			? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(at)
-			: new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(at);
+			? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone }).format(at)
+			: new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone, timeZoneName: offset ? "shortOffset" : undefined }).format(at);
 	}
 	return style === "short"
 		? new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(at)
