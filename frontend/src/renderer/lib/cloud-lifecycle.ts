@@ -1,3 +1,5 @@
+import { CLAUDE_PLAN_LOGIN_UNSUPPORTED } from "../../../../packages/shared/cloud/agents";
+import { appI18n } from "../i18n";
 import type { WorkspaceSession } from "../types/workspace";
 import type { CloudCpClient } from "./cloud-cp";
 import { CloudCpError } from "./cloud-cp/errors";
@@ -118,6 +120,9 @@ export type CloudStartupProblem =
 
 export function cloudStartupProblem(session?: WorkspaceSession): CloudStartupProblem | undefined {
 	const facts = cloudSessionFacts(session);
+	if (facts?.startupError?.code === CLAUDE_PLAN_LOGIN_UNSUPPORTED) {
+		return { phase: "failed", code: facts.startupError.code, message: appI18n.t("cloudCredential.claudeApiKey") };
+	}
 	const problem = facts && sharedStartupProblem(facts);
 	switch (problem?.kind) {
 		case undefined: return undefined;

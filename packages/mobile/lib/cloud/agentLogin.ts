@@ -7,12 +7,10 @@
 // signed-in person only taps Allow.
 //
 // Fallbacks, for a phone where the listener cannot run:
-// - Claude Code: Claude's manual redirect, which shows a code to paste back
-//   (what `claude setup-token` does in a terminal without a browser).
 // - Codex: ChatGPT's device-code sign-in (`codex login --device-auth`).
 // - agy: none. Google offers agy's client no code sign-in.
 //
-// Claude yields the long-lived `sk-ant-oat01-…` setup token; Codex yields the
+// Codex yields the
 // auth.json the CLI would write; agy's code goes to the control plane, which
 // exchanges it (with agy's client secret, which only it holds) for the Google
 // sign-in agy keeps in its token file. Each is what Orchestrator Cloud stores.
@@ -39,93 +37,6 @@ function base64Url(bytes: Uint8Array): string {
 
 function base64ToUrl(base64: string): string {
 	return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-// ---- Claude Code ------------------------------------------------------------
-
-// Claude Code's public OAuth client, mirrored from the claude binary as the
-// desktop does (provider-auth-flow.ts). The manual redirect is the CLI's
-// MANUAL_REDIRECT_URL: Claude's page displays `code#state` for pasting.
-export const CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-export const CLAUDE_AUTHORIZE_URL = "https://claude.com/cai/oauth/authorize";
-export const CLAUDE_TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
-export const CLAUDE_MANUAL_REDIRECT = "https://platform.claude.com/oauth/code/callback";
-const CLAUDE_SCOPE = "user:inference";
-const CLAUDE_TOKEN_TTL_SECONDS = 31_536_000;
-
-export type ClaudeLogin = { authorizeUrl: string; verifier: string; state: string; redirectUri: string };
-
-/** Claude's loopback redirect, as the desktop and the CLI register it: any port, /callback. */
-export const CLAUDE_LOOPBACK_PATH = "/callback";
-export function claudeLoopbackRedirect(port: number): string {
-	return `http://localhost:${port}${CLAUDE_LOOPBACK_PATH}`;
-}
-
-export async function startClaudeLogin(deps: Pick<LoginDeps, "randomBytes" | "sha256Base64">, redirectUri: string = CLAUDE_MANUAL_REDIRECT): Promise<ClaudeLogin> {
-	const verifier = base64Url(deps.randomBytes(32));
-	const challenge = base64ToUrl(await deps.sha256Base64(verifier));
-	const state = base64Url(deps.randomBytes(32));
-	const params: Record<string, string> = {
-		code: "true",
-		client_id: CLAUDE_OAUTH_CLIENT_ID,
-		response_type: "code",
-		redirect_uri: redirectUri,
-		scope: CLAUDE_SCOPE,
-		code_challenge: challenge,
-		code_challenge_method: "S256",
-		state,
-	};
-	const query = Object.entries(params).map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join("&");
-	return { authorizeUrl: `${CLAUDE_AUTHORIZE_URL}?${query}`, verifier, state, redirectUri };
-}
-
-/**
- * Claude's page shows `code#state`. Accept that, a bare code, or the whole
- * callback URL someone copied from the address bar.
- */
-export function parseClaudeCode(pasted: string, expectedState: string): string {
-	let value = pasted.trim();
-	if (!value) throw new Error("Paste the code Claude showed you.");
-	if (/^https?:\/\//i.test(value)) {
-		const query = value.split("?")[1]?.split("#")[0] ?? "";
-		const params = new Map(query.split("&").map((pair) => pair.split("=").map(decodeURIComponent) as [string, string]));
-		const code = params.get("code");
-		const state = params.get("state");
-		if (!code) throw new Error("That link has no code in it. Copy the code Claude shows instead.");
-		value = state ? `${code}#${state}` : code;
-	}
-	const [code, state] = value.split("#");
-	if (!code) throw new Error("Paste the code Claude showed you.");
-	if (state && state !== expectedState) throw new Error("That code belongs to a different sign-in. Start again and paste the new code.");
-	return code;
-}
-
-export async function finishClaudeLogin(login: ClaudeLogin, pasted: string, deps: Pick<LoginDeps, "fetch">): Promise<string> {
-	return exchangeClaudeCode(login, parseClaudeCode(pasted, login.state), deps);
-}
-
-/** Exchange an authorization code for the setup token; the redirect must match the authorize request's. */
-export async function exchangeClaudeCode(login: ClaudeLogin, code: string, deps: Pick<LoginDeps, "fetch">): Promise<string> {
-	const response = await deps.fetch(CLAUDE_TOKEN_URL, {
-		method: "POST",
-		headers: { "Content-Type": "application/json", Accept: "application/json" },
-		body: JSON.stringify({
-			grant_type: "authorization_code",
-			code,
-			redirect_uri: login.redirectUri,
-			client_id: CLAUDE_OAUTH_CLIENT_ID,
-			code_verifier: login.verifier,
-			state: login.state,
-			expires_in: CLAUDE_TOKEN_TTL_SECONDS,
-		}),
-	});
-	if (!response.ok) {
-		throw new Error(response.status === 400 ? "Claude didn't accept that code. Codes expire quickly; start again." : `Claude sign-in failed (${response.status}).`);
-	}
-	const body = await response.json() as Record<string, unknown>;
-	const token = body.access_token;
-	if (typeof token !== "string" || !token.startsWith("sk-ant-oat")) throw new Error("Claude did not return a setup token.");
-	return token;
 }
 
 // ---- Codex (ChatGPT) --------------------------------------------------------

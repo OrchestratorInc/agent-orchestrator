@@ -27,6 +27,15 @@ function harness(respond: (call: Call) => Response | Promise<Response>, token: s
 const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 describe("cloud client", () => {
+	it("keeps plan credentials off the wire and explains how to reconnect", async () => {
+		const { client, calls } = harness(() => ok({ code: "CLAUDE_PLAN_LOGIN_UNSUPPORTED", message: "old login" }, 409));
+		await expect(client.putProviderConnection("claude-code", "oauth_token", "obsolete")).rejects.toThrow("API key");
+		await expect(client.putProviderConnection("claude-code", "api_key", " sk-ant-oat-fixture")).rejects.toThrow("API key");
+		expect(calls).toHaveLength(0);
+		await expect(client.putProviderConnection("claude-code", "api_key", "fixture")).rejects.toThrow("Claude Code itself");
+		expect(calls).toHaveLength(1);
+	});
+
 	it("reads the Retry-After of a worker that is still starting", async () => {
 		const { client } = harness(() => new Response(JSON.stringify({ error: "Conflict", code: "WORKER_STARTING", message: "The session is still starting. Try again shortly.", requestId: "r" }), {
 			status: 409, headers: { "Content-Type": "application/json", "Retry-After": "5" },

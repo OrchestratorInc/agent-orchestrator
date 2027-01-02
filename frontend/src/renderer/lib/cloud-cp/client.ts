@@ -8,6 +8,8 @@
 // No retries in v0: callers own retry policy.
 
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
+import { CLAUDE_PLAN_LOGIN_UNSUPPORTED, isClaudePlanCredential } from "../../../../../packages/shared/cloud/agents";
+import { appI18n } from "../../i18n";
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import type {
 	CloudCpSideChat,
@@ -1167,6 +1169,7 @@ export async function errorFromResponse(response: Response): Promise<CloudCpErro
 		// Non-JSON or empty body: keep the status-derived message.
 	}
 	const options = { status: response.status, code, requestId, details, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) };
+	if (code === CLAUDE_PLAN_LOGIN_UNSUPPORTED) return new CloudCpError(appI18n.t("cloudCredential.claudeApiKey"), options);
 	return response.status === 401 ? new CloudCpAuthError(message, options) : new CloudCpError(message, options);
 }
 
@@ -1209,6 +1212,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 	const doFetch: typeof fetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
 
 	async function send(method: string, path: string, init: SendOptions = {}): Promise<Response> {
+		if (isClaudePlanCredential(init.body)) {
+			throw new CloudCpError(appI18n.t("cloudCredential.claudeApiKey"), { status: 400, code: CLAUDE_PLAN_LOGIN_UNSUPPORTED });
+		}
 		const token = await getToken();
 		if (token === null || token === "") {
 			throw new CloudCpAuthError("No cloud control-plane token is available. Sign in and try again.", {

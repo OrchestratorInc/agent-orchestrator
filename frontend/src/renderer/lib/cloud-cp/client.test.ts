@@ -1033,3 +1033,17 @@ describe("the org's default cloud sandbox", () => {
 		expect(calls[0]![1].body).toBe(JSON.stringify({ defaultProvider: "byo", computeConnectionId: "c-1" }));
 	});
 });
+
+it("rejects Claude plan credentials before uploading and explains a retired login", async () => {
+	const fetchImpl = vi.fn(async () => Response.json({ code: "CLAUDE_PLAN_LOGIN_UNSUPPORTED", message: "old login" }, { status: 409 }));
+	const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "fixture", fetchImpl });
+	const input = { credentialType: "api_key" as const, secret: " sk-ant-oat-fixture" };
+	await expect(client.putUserAgentConnection("claude-code", { credentialType: "oauth_token", secret: "obsolete" })).rejects.toThrow("API key");
+	await expect(client.putUserAgentConnection("claude-code", input)).rejects.toThrow("API key");
+	await expect(client.addAgentAccount({ agent: "claude-code", ...input })).rejects.toThrow("API key");
+	await expect(client.replaceAgentAccountCredential("account", input)).rejects.toThrow("API key");
+	await expect(client.updateCustomModelConnection("org", "endpoint", { apiKey: input.secret })).rejects.toThrow("API key");
+	expect(fetchImpl).not.toHaveBeenCalled();
+	await expect(client.putUserAgentConnection("claude-code", { credentialType: "api_key", secret: "fixture" })).rejects.toThrow("Claude Code itself");
+	expect(fetchImpl).toHaveBeenCalledTimes(1);
+});

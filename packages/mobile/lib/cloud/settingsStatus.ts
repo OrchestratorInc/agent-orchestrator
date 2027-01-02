@@ -15,6 +15,7 @@ export function cloudSettingsStatus(cloud: Pick<CloudState, "status" | "connecti
 	if (cloud.status !== "ready") return { label: "Connecting…", tone: "default" };
 	if (!cloud.connectionsLoaded) return { label: "Connected", tone: "good" };
 	const invalid = CLOUD_AGENTS.find((agent) => agentConnectionState(cloud.connections, agent) === "invalid");
+	if (invalid === "claude-code") return { label: "Connect an Anthropic API key", tone: "bad" };
 	if (invalid) return { label: `Sign in to ${CLOUD_AGENT_LABELS[invalid]} again`, tone: "bad" };
 	const connected = CLOUD_AGENTS.filter((agent) => agentConnectionState(cloud.connections, agent) === "connected").length;
 	if (connected === 0) return { label: freeHour ? `${freeHour} · Connect a coding agent` : "No coding agent connected", tone: "default" };

@@ -33,7 +33,7 @@ vi.mock("react-native", () => ({ NativeModules: { AOOAuthLoopback: native }, Pla
 
 import { prepareBrowserSignIn } from "./browserSignIn";
 
-const login = { state: "s1", authorizeUrl: "https://claude.com/cai/oauth/authorize?state=s1" };
+const login = { state: "s1", authorizeUrl: "https://auth.openai.com/oauth/authorize?state=s1" };
 
 beforeEach(() => { vi.useFakeTimers(); appState.currentState = "active"; });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });

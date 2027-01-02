@@ -375,3 +375,13 @@ describe("requests on the connection that may send one twice", () => {
 		expect((error as Error).message).toBe("fetch failed");
 	});
 });
+
+it("keeps plan credentials out of Cloud account writes from an older renderer", async () => {
+	const fetchImpl = vi.fn();
+	const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl });
+	const path = "/api/cloud/v1/me/agent-accounts/id/credential";
+	const body = JSON.stringify({ credentialType: "api_key", secret: "sk-ant-oat-fixture" });
+	await expect(proxy.request({ ...base, method: "PUT", path, body })).rejects.toThrow("API key");
+	await expect(proxy.requestBinary({ ...base, method: "PUT", path, body: new TextEncoder().encode(body) })).rejects.toThrow("API key");
+	expect(fetchImpl).not.toHaveBeenCalled();
+});

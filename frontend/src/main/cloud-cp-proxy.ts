@@ -12,6 +12,7 @@
 // cloud-control-plane-url.ts): a request whose baseUrl names any other server
 // is refused before the token is read.
 
+import { CLAUDE_CLOUD_GUIDANCE, isClaudePlanCredential } from "../../../packages/shared/cloud/agents";
 import { app, ipcMain, net } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken, getCloudCredential } from "./cloud-auth";
@@ -380,7 +381,7 @@ interface ActiveStream {
  * baseUrl, but only the configured one is ever dialed: any other is refused.
  */
 export async function pinnedTargetUrl(
-	init: Pick<CloudCpProxyRequestInit, "baseUrl" | "path" | "method">,
+	init: Pick<CloudCpProxyRequestInit, "baseUrl" | "path" | "method"> & { body?: string | Uint8Array },
 	controlPlaneUrl: ControlPlaneUrlResolver,
 ): Promise<string> {
 	const configured = await controlPlaneUrl();
@@ -389,7 +390,20 @@ export async function pinnedTargetUrl(
 	if (!sameControlPlaneUrl(init.baseUrl, configured)) {
 		throw invalid("baseUrl is not the configured Orchestrator Cloud control plane.");
 	}
-	return resolveTargetUrl({ baseUrl: configured, path: init.path, method: init.method });
+	const url = resolveTargetUrl({ baseUrl: configured, path: init.path, method: init.method });
+	if (!init.body) return url;
+	const route = decodeURIComponent(new URL(url).pathname);
+	if (/\/api\/cloud\/v1\/(?:me\/(?:providers|agent-accounts)|orgs\/[^/]+\/(?:custom-model-connections|(?:me|projects\/[^/]+)\/secrets))(?:\/|$)/.test(route)) {
+		const text = typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body);
+		let credential: unknown;
+		try {
+			credential = JSON.parse(text);
+		} catch {
+			throw invalid("Expected a JSON credential.");
+		}
+		if (isClaudePlanCredential(credential)) throw new ExpectedIpcError(CLAUDE_CLOUD_GUIDANCE);
+	}
+	return url;
 }
 
 export function createCloudCpProxy(getDataDir: () => string, options: CloudCpProxyOptions): CloudCpProxy {

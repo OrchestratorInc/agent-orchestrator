@@ -8,12 +8,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	AGY_OAUTH_CLIENT_ID,
 	buildAgyAuthorizeUrl,
-	buildClaudeAuthorizeUrl,
-	extractClaudeOAuthToken,
 	findCodexAuthFile,
 	firstExecutable,
 	providerAuthFlow,
-	readClaudeOAuthTokenFromDir,
 	resolveViaLoginShell,
 } from "./provider-auth-flow";
 
@@ -126,41 +123,6 @@ describe("firstExecutable", () => {
 	});
 });
 
-// The claude token is extracted by shape, not from a fixed file, so it survives
-// claude moving its credential store between versions.
-describe("extractClaudeOAuthToken", () => {
-	it("pulls an sk-ant-oat token out of setup-token stdout", () => {
-		const stdout = "Authenticated!\nYour token:\nsk-ant-oat01-AbC_dEf-123456789 \nDone.\n";
-		expect(extractClaudeOAuthToken(stdout)).toBe("sk-ant-oat01-AbC_dEf-123456789");
-	});
-
-	it("returns null when no token is present", () => {
-		expect(extractClaudeOAuthToken("Opening browser to sign in...\nno token here")).toBeNull();
-	});
-});
-
-// AO runs Claude's own PKCE loopback flow (instead of scraping `claude
-// setup-token`, whose Ink TUI prints nothing on a non-TTY pipe). The authorize URL
-// must carry the exact parameters Claude Code's OAuth client expects, or the
-// browser round-trip / token exchange fails.
-describe("buildClaudeAuthorizeUrl", () => {
-	it("emits the loopback PKCE authorize URL Claude Code's client expects", () => {
-		const url = new URL(buildClaudeAuthorizeUrl("http://localhost:54321/callback", "CHALLENGE_abc", "STATE_xyz"));
-		expect(url.origin + url.pathname).toBe("https://claude.com/cai/oauth/authorize");
-		expect(url.searchParams.get("client_id")).toBe("9d1c250a-e61b-44d9-88ed-5944d1962f5e");
-		expect(url.searchParams.get("response_type")).toBe("code");
-		expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:54321/callback");
-		expect(url.searchParams.get("scope")).toBe("user:inference");
-		expect(url.searchParams.get("code_challenge")).toBe("CHALLENGE_abc");
-		expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-		expect(url.searchParams.get("state")).toBe("STATE_xyz");
-		expect(url.searchParams.get("code")).toBe("true");
-	});
-});
-
-// agy's Google sign-in must ask for what agy itself asks for: Cloud Code
-// refuses a token without its scopes, and the control plane needs the refresh
-// token that only offline access with consent returns.
 describe("buildAgyAuthorizeUrl", () => {
 	it("emits the loopback PKCE authorize URL agy's Google client expects", () => {
 		const url = new URL(buildAgyAuthorizeUrl("http://127.0.0.1:54321/oauth-callback", "CHALLENGE_abc", "STATE_xyz"));
@@ -179,31 +141,6 @@ describe("buildAgyAuthorizeUrl", () => {
 		expect(url.searchParams.get("access_type")).toBe("offline");
 		expect(url.searchParams.get("prompt")).toBe("consent");
 		expect(url.searchParams.get("state")).toBe("STATE_xyz");
-	});
-});
-
-describe("readClaudeOAuthTokenFromDir", () => {
-	const dirs: string[] = [];
-	afterEach(async () => {
-		await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
-		dirs.length = 0;
-	});
-	async function tempDir(): Promise<string> {
-		const dir = await mkdtemp(path.join(os.tmpdir(), "ao-claudetok-"));
-		dirs.push(dir);
-		return dir;
-	}
-
-	it("finds a token written into a file in the isolated config dir", async () => {
-		const dir = await tempDir();
-		await writeFile(path.join(dir, ".credentials.json"), '{"token":"sk-ant-oat01-file_TOKEN_abc123"}');
-		expect(await readClaudeOAuthTokenFromDir(dir)).toBe("sk-ant-oat01-file_TOKEN_abc123");
-	});
-
-	it("returns null when no file holds a token", async () => {
-		const dir = await tempDir();
-		await writeFile(path.join(dir, ".claude.json"), '{"machineID":"x","userID":"y"}');
-		expect(await readClaudeOAuthTokenFromDir(dir)).toBeNull();
 	});
 });
 

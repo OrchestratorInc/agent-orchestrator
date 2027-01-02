@@ -35,7 +35,7 @@ function agentStatus(connections: readonly CloudProviderConnection[], loaded: bo
 			return { label: how ? `Connected · ${how}` : "Connected", tone: "good" };
 		}
 		case "invalid":
-			return { label: "Sign in again", tone: "bad" };
+			return { label: agent === "claude-code" ? "API key needed" : "Sign in again", tone: "bad" };
 		case "pending":
 			return { label: "Checking…", tone: "default" };
 		default:

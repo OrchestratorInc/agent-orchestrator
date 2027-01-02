@@ -1,3 +1,4 @@
+import { CLAUDE_CLOUD_GUIDANCE, isClaudePlanCredential } from "../../../../../shared/cloud/agents";
 import { LoadingState } from "../../../../lib/LoadingState";
 import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
@@ -9,21 +10,15 @@ import { backOr } from "../../../../lib/backNavigation";
 import {
 	AGY_LOOPBACK_PATH,
 	agyLoopbackRedirect,
-	CLAUDE_LOOPBACK_PATH,
-	claudeLoopbackRedirect,
 	CODEX_LOOPBACK_PATH,
 	CODEX_LOOPBACK_PORT,
-	exchangeClaudeCode,
-	finishClaudeLogin,
 	finishCodexBrowserLogin,
 	finishCodexLogin,
 	startAgyLogin,
-	startClaudeLogin,
 	startCodexBrowserLogin,
 	startCodexLogin,
 	waitForCodexApproval,
 	type AgyLogin,
-	type ClaudeLogin,
 	type CodexBrowserLogin,
 	type CodexDeviceCode,
 	type LoginDeps,
@@ -73,33 +68,30 @@ type Flow =
 	// offers the code sign-in; `reopen` sends the person back to the browser.
 	| { kind: "browser"; method: CloudCredentialMethod; cancel(): void; saving?: boolean; returned?: boolean; reopen?: () => void }
 	| { kind: "paste"; method: CloudCredentialMethod }
-	| { kind: "claude"; method: CloudCredentialMethod; login: ClaudeLogin; attempt: number }
 	| { kind: "codex"; method: CloudCredentialMethod; device: CodexDeviceCode; saving?: boolean };
 const CHOOSE: Flow = { kind: "choose" };
 
 /** What the field holding a pasted credential is called. */
 function fieldLabel(method: CloudCredentialMethod): string {
 	if (method.multiline) return "auth.json";
-	if (method.credentialType === "oauth_token") return "Token";
 	return "API key";
 }
 
 /** Whose page each browser sign-in opens, as the page names it. */
 const SIGN_IN_PAGE: Readonly<Record<string, { account: string; site: string }>> = {
-	"claude-code": { account: "Claude", site: "claude.com" },
 	codex: { account: "ChatGPT", site: "auth.openai.com" },
 	agy: { account: "Google", site: "accounts.google.com" },
 };
 
-/** Claude and ChatGPT offer a code sign-in for a phone that can't catch the redirect; Google offers agy none. */
-const hasCodeSignIn = (agent: string) => agent === "claude-code" || agent === "codex";
+const hasCodeSignIn = (agent: string) => agent === "codex";
 
 /** The saved credential's state, as the page's first row says it. */
-function describeState(state: AgentConnectionState | null): { value: string; tone: SettingsTone; note?: string } {
+function describeState(state: AgentConnectionState | null, agent: string): { value: string; tone: SettingsTone; note?: string } {
 	switch (state) {
 		case "connected":
 			return { value: "Connected", tone: "good" };
 		case "invalid":
+			if (agent === "claude-code") return { value: "API key needed", tone: "bad" };
 			return { value: "Sign in again", tone: "bad", note: "The saved credential stopped working. Connect it again below." };
 		case "pending":
 			return { value: "Checking…", tone: "default", note: "Orchestrator Cloud is checking the saved credential with the provider." };
@@ -119,7 +111,7 @@ function describeState(state: AgentConnectionState | null): { value: string; ton
  *
  * A sign-in runs in the browser that holds the person's sessions and comes back
  * on a loopback redirect; a build or phone that cannot listen falls back to the
- * code-based sign-in (Claude's paste-back code, ChatGPT's device code).
+ * code-based sign-in (ChatGPT's device code).
  */
 export default function CloudAgentScreen() {
 	const t = useTheme();
@@ -176,15 +168,15 @@ export default function CloudAgentScreen() {
 
 	const titleScreen = useMemo(() => <Stack.Screen options={{ title: label }} />, [label]);
 
-	// A pasted credential or Claude's code is sent from the bar's trailing item,
+	// A pasted credential is sent from the bar's trailing item,
 	// as the machine editor saves: text on iOS, a check on its own pill on
 	// Android. Memoized on what it shows, so typing does not register
 	// the header again on every key; the item sends the latest text.
-	const submitTitle = flow.kind === "paste" ? "Save" : flow.kind === "claude" ? "Connect" : null;
+	const submitTitle = flow.kind === "paste" ? "Save" : null;
 	const canSubmit = secret.trim().length > 0 && !busy;
 	const headerItems = useMemo(() => {
 		if (!submitTitle) return null;
-		const accessibilityLabel = submitTitle === "Save" ? `Save ${label} credential` : `Connect ${label}`;
+		const accessibilityLabel = `Save ${label} credential`;
 		// On Android the Settings stack has the clear pill bar: the check takes a
 		// pill of its own, as the machine editor's Save does, not a bare icon.
 		if (Platform.OS === "android") {
@@ -279,6 +271,11 @@ export default function CloudAgentScreen() {
 	};
 
 	const changeSecret = (text: string) => {
+		if (isClaudePlanCredential({ secret: text })) {
+			setSecret("");
+			setError(CLAUDE_CLOUD_GUIDANCE);
+			return;
+		}
 		setSecret(text);
 		if (error) setError(null);
 	};
@@ -301,13 +298,11 @@ export default function CloudAgentScreen() {
 	const signInWithBrowser = (method: CloudCredentialMethod) => {
 		const mine = beginAttempt();
 		void run(async () => {
-			let session: BrowserSignIn<ClaudeLogin> | BrowserSignIn<CodexBrowserLogin> | BrowserSignIn<AgyLogin>;
+			let session: BrowserSignIn<CodexBrowserLogin> | BrowserSignIn<AgyLogin>;
 			try {
-				session = agent === "claude-code"
-					? await prepareBrowserSignIn<ClaudeLogin>(0, CLAUDE_LOOPBACK_PATH)
-					: agent === "agy"
-						? await prepareBrowserSignIn<AgyLogin>(0, AGY_LOOPBACK_PATH)
-						: await prepareBrowserSignIn<CodexBrowserLogin>(CODEX_LOOPBACK_PORT, CODEX_LOOPBACK_PATH);
+				session = agent === "agy"
+					? await prepareBrowserSignIn<AgyLogin>(0, AGY_LOOPBACK_PATH)
+					: await prepareBrowserSignIn<CodexBrowserLogin>(CODEX_LOOPBACK_PORT, CODEX_LOOPBACK_PATH);
 			} catch (cause) {
 				if (!owns(mine)) return;
 				if (cause instanceof BrowserSignInUnavailable) { signInWithCode(method); return; }
@@ -351,13 +346,7 @@ export default function CloudAgentScreen() {
 			));
 			try {
 				let secretValue: string;
-				if (agent === "claude-code") {
-					const login = await startClaudeLogin(loginDeps, claudeLoopbackRedirect(session.port));
-					stillWanted();
-					const code = await (session as BrowserSignIn<ClaudeLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
-					setFlow({ kind: "browser", method, cancel, saving: true });
-					secretValue = await exchangeClaudeCode(login, code, loginDeps);
-				} else if (agent === "agy") {
+				if (agent === "agy") {
 					const login = await startAgyLogin(loginDeps, agyLoopbackRedirect(session.port));
 					stillWanted();
 					const code = await (session as BrowserSignIn<AgyLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
@@ -388,7 +377,6 @@ export default function CloudAgentScreen() {
 		}, mine);
 	};
 
-	/** The code-based sign-in: Claude's paste-back code, or ChatGPT's device code. */
 	const signInWithCode = (method: CloudCredentialMethod) => {
 		setError(null);
 		setSecret("");
@@ -400,15 +388,6 @@ export default function CloudAgentScreen() {
 			setBusy(false);
 			haptics.error();
 			setError(`${provider} sign-in couldn't start on this phone. Try again.`);
-			return;
-		}
-		if (agent === "claude-code") {
-			void run(async () => {
-				const login = await startClaudeLogin(loginDeps);
-				if (!owns(mine)) return;
-				setFlow({ kind: "claude", method, login, attempt: mine });
-				void openSignedInBrowser(login.authorizeUrl);
-			}, mine);
 			return;
 		}
 		void run(async () => {
@@ -474,25 +453,13 @@ export default function CloudAgentScreen() {
 		]);
 	};
 
-	// The bar's Save or Connect sends what the field holds now.
+	// The bar's Save sends what the field holds now.
 	const current = flow;
 	if (current.kind === "paste") {
 		const { method } = current;
 		submitRef.current = () => {
 			if (!secret.trim() || busy) return;
 			void run(() => save(method.credentialType, method.multiline ? secret : secret.trim()));
-		};
-	} else if (current.kind === "claude") {
-		const { method, login, attempt: claudeAttempt } = current;
-		submitRef.current = () => {
-			if (!secret.trim() || busy) return;
-			void run(async () => {
-				const token = await finishClaudeLogin(login, secret, loginDeps);
-				// Gone back, left, or another account signed in while the code was
-				// exchanged: the token is dropped, never uploaded.
-				if (!owns(claudeAttempt)) return;
-				await save(method.credentialType, token);
-			}, claudeAttempt);
 		};
 	} else submitRef.current = () => {};
 
@@ -532,31 +499,6 @@ export default function CloudAgentScreen() {
 				</CredentialFieldSection>
 				<SettingsSection>
 					<SettingsButtonRow icon="cancel" label={methods.length > 1 ? "Other ways to connect" : "Cancel"} disabled={busy} onPress={backToChoose} testID="cloud-agent-back" />
-				</SettingsSection>
-			</SettingsForm>
-		);
-	} else if (current.kind === "claude") {
-		const { login } = current;
-		form = (
-			<SettingsForm testID="cloud-agent-form">
-				<CredentialFieldSection title="Paste the code from Claude" footer="Sign in on claude.com and authorize. Claude then shows a code: copy it and paste it here." error={error}>
-					<FormTextField
-						label="Code"
-						value={secret}
-						onChangeText={changeSecret}
-						placeholder="Paste code"
-						autoCapitalize="none"
-						autoCorrect={false}
-						editable={!busy}
-						returnKeyType="done"
-						onSubmitEditing={() => submitRef.current()}
-						error={error ?? undefined}
-						testID="cloud-agent-claude-code"
-					/>
-				</CredentialFieldSection>
-				<SettingsSection>
-					<SettingsButtonRow icon="openExternal" label="Open claude.com again" onPress={() => void openSignedInBrowser(login.authorizeUrl)} testID="cloud-agent-reopen" />
-					<SettingsButtonRow icon="cancel" label="Other ways to connect" disabled={busy} onPress={backToChoose} testID="cloud-agent-back" />
 				</SettingsSection>
 			</SettingsForm>
 		);
@@ -624,7 +566,7 @@ export default function CloudAgentScreen() {
 	} else {
 		const described = withdrawn && state !== null
 			? { value: "Unavailable", tone: "default" as const, note: `Orchestrator Cloud doesn't run ${label}. You can remove the saved credential.` }
-			: describeState(state);
+			: describeState(state, agent);
 		const connected = state !== null && state !== "none";
 		form = (
 			<SettingsForm testID="cloud-agent-form">
