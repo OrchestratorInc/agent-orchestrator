@@ -541,7 +541,22 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		binaryRequests.get(sender.id)?.get(requestId)?.abort();
 	}
 
-	async function uploadPickedFile(url: string, init: CloudCpProxyBinaryRequestInit, source: PickedFile, account: string | undefined, signal: AbortSignal) {
+	async function binaryResponse(response: Response, timeoutMs: number): Promise<CloudCpProxyBinaryResponse> {
+		const headers: Record<string, string> = {};
+		response.headers.forEach((value, key) => {
+			headers[key] = value;
+		});
+		try {
+			const body = await readLimitedBody(response, MAX_CLOUD_CP_BINARY_BYTES, { idleMs: timeoutMs });
+			return { status: response.status, headers, body };
+		} catch (error) {
+			if ((error as { code?: string }).code !== "ARTIFACT_TOO_LARGE") throw error;
+			return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
+				`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app takes from Orchestrator Cloud at once.`);
+		}
+	}
+
+	async function uploadPickedFile(url: string, init: CloudCpProxyBinaryRequestInit, source: PickedFile, account: string | undefined, signal: AbortSignal, timeoutMs: number) {
 		if (!source.path || init.method !== "POST" || init.body !== undefined ||
 			!/\/api\/cloud\/v1\/orgs\/[^/]+\/sessions\/[^/]+\/attachments$/.test(new URL(url).pathname)) throw invalid("expected a session attachment upload.");
 		const changed = new ExpectedIpcError("The file changed. Attach it again and retry.");
@@ -579,7 +594,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 				const request: RequestInit & { duplex: "half" } = {
 					method: "POST", headers, signal, redirect: "error", duplex: "half", body: verifiedBody() as unknown as BodyInit,
 				};
-				return await doFetch(url, request);
+				return await binaryResponse(await doFetch(url, request), timeoutMs);
 			} catch (error) {
 				await check();
 				throw error;
@@ -615,26 +630,14 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 				return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, ACCOUNT_CHANGED_MESSAGE);
 			}
 			signal.throwIfAborted();
-			const response = source
-				? await uploadPickedFile(url, valid, source, credential.userId, signal)
-				: await doFetch(url, {
-					method: valid.method.toUpperCase(),
-					headers: buildHeaders(valid.headers, token),
-					body: valid.body === undefined ? undefined : new Uint8Array(valid.body).buffer,
-					signal,
-				});
-			const headers: Record<string, string> = {};
-			response.headers.forEach((value, key) => {
-				headers[key] = value;
+			if (source) return await uploadPickedFile(url, valid, source, credential.userId, signal, timeoutMs);
+			const response = await doFetch(url, {
+				method: valid.method.toUpperCase(),
+				headers: buildHeaders(valid.headers, token),
+				body: valid.body === undefined ? undefined : new Uint8Array(valid.body).buffer,
+				signal,
 			});
-			try {
-				const body = await readLimitedBody(response, MAX_CLOUD_CP_BINARY_BYTES, { idleMs: timeoutMs });
-				return { status: response.status, headers, body };
-			} catch (error) {
-				if ((error as { code?: string }).code !== "ARTIFACT_TOO_LARGE") throw error;
-				return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
-					`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app takes from Orchestrator Cloud at once.`);
-			}
+			return await binaryResponse(response, timeoutMs);
 		} catch (error) {
 			if (timeout.aborted && !cancelled.signal.aborted) {
 				return binaryError(504, CLOUD_CP_BINARY_TIMEOUT,
