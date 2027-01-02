@@ -2581,10 +2581,10 @@ periodically prunes records older than 30 days by default. Set
 `AO_TELEMETRY_RETENTION` on the daemon to a Go duration such as `168h`, or a
 whole number of days such as `7`, to change this window (minimum 24 hours).
 Expired records are deleted in 5,000-row batches with pauses between batches.
-After each hourly sweep, incremental vacuum reclaims free database pages in
-256-page batches with pauses, stopping when fewer than 256 remain or SQLite
-cannot make further progress. This data stays under `~/.ao` on your
-machine; this setting does not change remote telemetry retention.
+Separate hourly storage maintenance reclaims free database pages in 8-page
+steps and rests between them, so other writes are not held up. This data stays
+under `~/.ao` on your machine; this setting does not change remote telemetry
+retention.
 
 The upgrade that enables incremental vacuum performs a one-time full database
 rewrite. Large databases can take longer to upgrade and require temporary free

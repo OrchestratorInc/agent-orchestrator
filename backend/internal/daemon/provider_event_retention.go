@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 const (
@@ -14,7 +15,6 @@ const (
 	providerEventRetentionDelay = time.Minute
 	providerEventPruneWindow    = 50
 	storageMaintenanceRestRatio = 9
-	reclaimPagesPerStep         = 32
 	providerEventRewalkPasses   = 24
 )
 
@@ -69,18 +69,21 @@ func pruneProviderEvents(ctx context.Context, store *sqlite.Store, cursor int64,
 	return cursor
 }
 
+// reclaimFreePages measures progress by the file size, not the free pages:
+// other cleanup adds free pages while this rests, but nothing grows the file
+// until they are used up.
 func reclaimFreePages(ctx context.Context, store *sqlite.Store, log *slog.Logger) {
-	free, err := store.FreelistCount(ctx)
-	for err == nil && free >= reclaimPagesPerStep {
+	size, err := store.PageCount(ctx)
+	for err == nil {
 		started := time.Now()
-		if err = store.IncrementalVacuum(ctx, reclaimPagesPerStep); err != nil {
+		if err = store.IncrementalVacuum(ctx, sqlitestore.MaxVacuumPages); err != nil {
 			break
 		}
 		var left int64
-		if left, err = store.FreelistCount(ctx); err != nil || left >= free {
+		if left, err = store.PageCount(ctx); err != nil || size-left < sqlitestore.MaxVacuumPages {
 			break
 		}
-		free = left
+		size = left
 		if !restAfterStorageMaintenance(ctx, started) {
 			break
 		}
