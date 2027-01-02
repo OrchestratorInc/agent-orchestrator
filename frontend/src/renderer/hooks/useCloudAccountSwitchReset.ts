@@ -3,10 +3,7 @@ import { useEffect, useRef } from "react";
 import { clearCloudChatCaches } from "../lib/cloud-chat-history";
 import { useUiStore } from "../stores/ui-store";
 
-/**
- * Drops what the previous cloud account left on screen: failed actions (an
- * orchestrator spawn its plan refused) and per-project startup errors.
- */
+/** Drops errors, chats and artifact access left by the previous cloud account. */
 export function clearPreviousAccountState(queryClient: QueryClient): void {
 	const mutations = queryClient.getMutationCache();
 	for (const mutation of mutations.getAll()) {
@@ -14,6 +11,7 @@ export function clearPreviousAccountState(queryClient: QueryClient): void {
 	}
 	useUiStore.setState({ orchestratorStartupErrors: {}, orchestratorReplacementErrors: {} });
 	clearCloudChatCaches(queryClient);
+	queryClient.removeQueries({ queryKey: ["cloud-artifact-access"] });
 }
 
 /**

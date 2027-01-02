@@ -3,6 +3,7 @@ import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudChatEventsKey, cloudChatHistoryKey } from "../lib/cloud-chat-history";
 import { useUiStore } from "../stores/ui-store";
+import { cloudArtifactAccessQueryKey } from "./useCloudArtifacts";
 import { useCloudAccountSwitchReset } from "./useCloudAccountSwitchReset";
 
 // A spawn the previous account's plan refused, as the board's orchestrator
@@ -76,6 +77,24 @@ describe("useCloudAccountSwitchReset", () => {
 		const pending = queryClient.prefetchQuery({
 			queryKey: key,
 			queryFn: () => new Promise<typeof session>((resolve) => { finish = () => resolve(session); }),
+		});
+		rerender({ userId, ready: true, onLocalPage: false });
+		finish();
+		await pending;
+		expect(queryClient.getQueryState(key)).toBeUndefined();
+	});
+
+	it.each(["user-b", null])("drops cached and pending artifact access on account change to %s", async (userId) => {
+		const key = cloudArtifactAccessQueryKey("https://cloud.example.test", "org-1", "session-1");
+		const { rerender } = render({ userId: "user-a" });
+		const access = { root: "https://cloud.example.test/fixture/", expiresAt: Date.now() + 600_000 };
+		queryClient.setQueryData(key, access);
+		rerender({ userId: "user-a", ready: true, onLocalPage: false });
+		expect(queryClient.getQueryData(key)).toEqual(access);
+		let finish!: () => void;
+		const pending = queryClient.prefetchQuery({
+			queryKey: key,
+			queryFn: () => new Promise<typeof access>((resolve) => { finish = () => resolve(access); }),
 		});
 		rerender({ userId, ready: true, onLocalPage: false });
 		finish();
