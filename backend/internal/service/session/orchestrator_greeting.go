@@ -39,9 +39,11 @@ type clientMessageSender interface {
 // A start that failed never ran, so the Retry after it still greets.
 func (s *Service) wantsOrchestratorGreeting(ctx context.Context, projectID domain.ProjectID, project domain.ProjectRecord) bool {
 	identity := project.Config.Identity
-	if identity == nil || !identity.SetUp {
-		return false
-	}
+	return identity != nil && identity.SetUp && s.noOrchestratorRan(ctx, projectID)
+}
+
+// noOrchestratorRan reports whether no orchestrator ever ran in the project. A start that failed never ran.
+func (s *Service) noOrchestratorRan(ctx context.Context, projectID domain.ProjectID) bool {
 	before, err := s.List(ctx, ListFilter{ProjectID: projectID, OrchestratorOnly: true})
 	if err != nil {
 		return false

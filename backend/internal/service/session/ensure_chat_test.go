@@ -554,6 +554,7 @@ type orchestratorV2MarkerStore struct {
 	written      []domain.ConversationActivity
 	marked       []string
 	unmarkFails  int
+	listed       chan struct{}
 }
 
 func (s *orchestratorV2MarkerStore) ConversationActivities(context.Context, string) ([]domain.ConversationActivity, error) {
@@ -604,6 +605,9 @@ func (s *orchestratorV2MarkerStore) ListProjects(context.Context) ([]domain.Proj
 	out := make([]domain.ProjectRecord, 0, len(s.projects))
 	for _, p := range s.projects {
 		out = append(out, p)
+	}
+	if s.listed != nil {
+		close(s.listed)
 	}
 	return out, nil
 }
@@ -1203,5 +1207,75 @@ func TestAReplacedOrchestratorsRequestIsNotLost(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSpawnedInV2GetsNoMoveMarker(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name        string
+		mode        domain.OrchestratorMode
+		terminal    bool
+		ranBefore   bool
+		wantWritten int
+	}{
+		{name: "first started in V2", mode: domain.OrchestratorModeV2},
+		{name: "first started in V1", mode: domain.OrchestratorModeV1, wantWritten: 1},
+		{name: "first started in a terminal", mode: domain.OrchestratorModeV2, terminal: true, wantWritten: 1},
+		{name: "an earlier orchestrator ran", mode: domain.OrchestratorModeV2, ranBefore: true, wantWritten: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			if tc.ranBefore {
+				st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true}
+			}
+			store := &orchestratorV2MarkerStore{fakeStore: st}
+			svc := &Service{manager: &ensureChatCommander{fakeCommander: &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+				return domain.SessionRecord{ID: "mer-1", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Mode: cfg.RequestedMode}
+			}}, store: st}, store: store}
+			mode := tc.mode
+			svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+			start := domain.SessionModeChat
+			if tc.terminal {
+				start = domain.SessionModeTUI
+			}
+			if _, err := svc.SpawnOrchestrator(ctx, "mer", true, start, ""); err != nil {
+				t.Fatal(err)
+			}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+
+			mode = domain.OrchestratorModeV2
+			store.conversation = &domain.ConversationRecord{ID: "c1", LatestSequence: 2}
+			if got, err := svc.EnsureChatOrchestrator(ctx, "mer", EnsureChatInput{}); err != nil || got.State != EnsureChatReady {
+				t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)
+			}
+			if len(store.written) != tc.wantWritten {
+				t.Fatalf("written = %+v, want %d", store.written, tc.wantWritten)
+			}
+		})
+	}
+}
+
+func TestMarkOrchestratorsV1WaitsForAFirstV2Start(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	store := &orchestratorV2MarkerStore{fakeStore: st, listed: make(chan struct{})}
+	svc := &Service{manager: &ensureChatCommander{fakeCommander: &fakeCommander{}}, store: store}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+
+	unlock := svc.lockOrchestratorProject("mer")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		svc.MarkOrchestratorsV1(ctx)
+	}()
+	<-store.listed
+	svc.startsInV2(ctx, "mer")
+	unlock()
+	<-done
+	if st.projects["mer"].Config.Identity.V2Marked {
+		t.Fatal("the project is still marked as in V2 after V1 was saved during its first start")
 	}
 }

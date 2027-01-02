@@ -831,14 +831,15 @@ export const PendingV2Marker = createContext<string | undefined>(undefined);
 /**
  * Where a project's orchestrator became a bot (Orchestrator V2): one line across
  * the chat, like a harness switch, with the chat above it as it was and the bot's
- * bubbles below. A line only seconds old is the switch just made, so the bot's
- * name opens from closed; older ones start open.
+ * bubbles below. A line only seconds old is the switch just made, so the
+ * line's words open from closed; older ones start open.
  */
 export function OrchestratorV2Marker({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const bot = useContext(ChatBotIdentity);
+	const name = bot?.name.trim();
 	const pending = useContext(PendingV2Marker) === activity.id;
-	const label = pending ? t("projectBots.switchMarker.pending") : bot && activity.detail?.continues ? t("projectBots.switchMarker.continues", { name: bot.name }) : bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label");
+	const label = pending ? t("projectBots.switchMarker.pending") : name && activity.detail?.continues ? t("projectBots.switchMarker.continues", { name }) : name ? t("projectBots.switchMarker.named", { name }) : t("projectBots.switchMarker.label");
 	const reducedMotion = useReducedMotion();
 	const [reveal, setReveal] = useState<"closed" | "opening" | "open">(() => {
 		const age = Date.now() - Date.parse(activity.createdAt);
@@ -870,8 +871,8 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 						onTransitionEnd={() => setReveal("open")}
 					>
 						<div className="min-w-0 overflow-hidden">
-							{/* Whole while it slides out, so the reveal clips it; truncated once open. */}
-							<span className={cn("block whitespace-nowrap", reveal === "open" ? "truncate" : "w-max")}>{label}</span>
+							{/* One line while it slides out, so the reveal clips it; a long name wraps once open. */}
+							<span className={cn("block", reveal === "open" ? "text-center wrap-break-word" : "w-max whitespace-nowrap")}>{label}</span>
 						</div>
 					</div>
 				) : (

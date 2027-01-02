@@ -15,7 +15,7 @@ export function isBotChatItemVisible(item: ConversationItem): boolean {
 }
 
 /**
- * Which entries of a chat belong to the bot: those from a "Switched to" line
+ * Which entries of a chat belong to the bot: those from a "moved to Orchestrator V2" line
  * (Orchestrator V2 on) up to the next "Switched back" line (off). Before the
  * first line, a chat that goes on to switch back was the bot's from its start,
  * and one that goes on to switch to the bot was the orchestrator's. A chat with

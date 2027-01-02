@@ -317,9 +317,6 @@ func (s *Service) MarkOrchestratorsV1(ctx context.Context) {
 		return
 	}
 	for _, project := range projects {
-		if project.Config.Identity == nil || !project.Config.Identity.V2Marked {
-			continue
-		}
 		s.markOrchestratorV1(ctx, marker, domain.ProjectID(project.ID))
 	}
 }

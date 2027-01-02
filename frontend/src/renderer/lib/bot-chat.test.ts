@@ -58,7 +58,7 @@ describe("bot chat filter", () => {
 		expect(eras([undefined, undefined], false)).toEqual([false, false]);
 		// Before the first line the chat was the other side's; each line starts its own side.
 		expect(eras([undefined, "v2", undefined, "v1", undefined, "v2", undefined], false)).toEqual([false, true, true, false, false, true, true]);
-		// A bot born in Orchestrator V2 has no "Switched to" line: all before its first "Switched back" is the bot's.
+		// A bot born in Orchestrator V2 has no "moved to Orchestrator V2" line: all before its first "Switched back" is the bot's.
 		expect(eras([undefined, undefined, "v1", undefined], true)).toEqual([true, true, false, false]);
 	});
 
