@@ -36,7 +36,7 @@ import { artifactTypeLabel } from "../artifact-file-icon";
 import { useChatEntrance } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
 import { fetchActivityOutput } from "../../hooks/useConversation";
-import { useEdgeFade } from "../../hooks/useEdgeFade";
+import { useEdgeFade, useEdgeFadeRef } from "../../hooks/useEdgeFade";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	AlertTriangle,
@@ -6104,6 +6104,9 @@ export function ApprovalCard({
 	const reasonId = useId();
 	const requestId = activity.requestId ?? "";
 	const cardRef = useRef<HTMLDivElement>(null);
+	const bodyRef = useEdgeFadeRef<HTMLDivElement>();
+	const reasonRef = useEdgeFadeRef<HTMLParagraphElement>();
+	const questionRef = useEdgeFadeRef<HTMLDivElement>();
 
 	useEffect(() => {
 		if (!embedded || resolved || busy || !requestId) return;
@@ -6219,8 +6222,8 @@ export function ApprovalCard({
 			aria-describedby={[reason && reasonId, subjectId, lockedReason && lockedReasonId].filter(Boolean).join(" ")}
 			className={
 				embedded
-					? "flex select-text flex-col gap-1.5 outline-none"
-					: "cursor-chat-activity-panel select-text rounded-lg border border-border px-3 py-2.5"
+					? "approval-card-embedded flex select-text flex-col gap-1.5 outline-none"
+					: "cursor-chat-activity-panel approval-card flex select-text flex-col rounded-lg border border-border px-3 py-2.5"
 			}
 			onKeyDownCapture={(event) => {
 				if (event.key === "Enter" && event.repeat) {
@@ -6250,63 +6253,67 @@ export function ApprovalCard({
 				<>
 					{/* Laid out like the composer it stands in for: what is asked about sits where
 					    a draft sits, and the question and its answers sit in the toolbar row. */}
-					<div className="relative" data-approval-subject="">
-						<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-40" className="min-h-[4.5rem] py-1 pr-8 pl-[7px]">
-							{plan !== undefined ? (
-								<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
-							) : (
-								<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-muted-foreground">
-									{subject}
-								</pre>
-							)}
-						</ApprovalSubject>
-						<CopyButton
-							compact
-							size="icon-xs"
-							text={plan ?? subject}
-							label={plan !== undefined ? "Copy plan" : "Copy command"}
-							className="absolute top-0.5 right-0 [&_svg]:size-icon-sm"
-						/>
+					<div key={activity.id} ref={bodyRef} className="edge-fade scrollbar-none flex min-h-0 flex-col gap-1.5 overflow-y-auto">
+						<div className="relative flex shrink-0 flex-col has-[>[aria-expanded]]:min-h-25 has-[>[aria-expanded]]:shrink" data-approval-subject="">
+							<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-40" className="min-h-[4.5rem] py-1 pr-8 pl-[7px]">
+								{plan !== undefined ? (
+									<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
+								) : (
+									<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-muted-foreground">
+										{subject}
+									</pre>
+								)}
+							</ApprovalSubject>
+							<CopyButton
+								compact
+								size="icon-xs"
+								text={plan ?? subject}
+								label={plan !== undefined ? "Copy plan" : "Copy command"}
+								className="absolute top-0.5 right-0 [&_svg]:size-icon-sm"
+							/>
+						</div>
+						{reason ? <p ref={reasonRef} id={reasonId} className="approval-reason edge-fade scrollbar-none shrink-0 overflow-y-auto pl-1.75 text-xs leading-relaxed break-words text-foreground">{reason}</p> : null}
 					</div>
-					{reason ? <p id={reasonId} className="pl-1.75 text-xs leading-relaxed break-words text-foreground">{reason}</p> : null}
-					<div className="flex min-h-7 flex-wrap items-center justify-end gap-1.5">
+					<div className="flex min-h-7 shrink-0 flex-wrap items-center justify-end gap-1.5">
 						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-						<div id={questionId} className="mr-auto min-w-0">
+						<div key={activity.id} ref={questionRef} id={questionId} className="approval-question edge-fade scrollbar-none mr-auto min-w-0 overflow-y-auto">
 							<ChatMarkdown text={question} inertImages linkPreviews={false} className="pl-[7px] text-sm leading-[1.4] text-foreground" />
 						</div>
 						{actions}
 					</div>
 				</>
 			) : (
-				<div className="flex flex-col">
-					{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-					<div id={questionId}>
-						<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
-					</div>
-					{reason ? <p id={reasonId} className="mt-1 break-words text-xs leading-relaxed text-foreground">{reason}</p> : null}
+				<>
+					<div ref={bodyRef} className="edge-fade scrollbar-none flex min-h-0 flex-col overflow-y-auto">
+						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
+						<div ref={questionRef} id={questionId} className="approval-question edge-fade scrollbar-none shrink-0 overflow-y-auto">
+							<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
+						</div>
+						{reason ? <p ref={reasonRef} id={reasonId} className="approval-reason edge-fade scrollbar-none mt-1 shrink-0 overflow-y-auto break-words text-xs leading-relaxed text-foreground">{reason}</p> : null}
 
-					<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
-						{plan !== undefined ? (
-							<>
-								<ChatBoxHeader label="Plan" copyText={plan} copyLabel="Copy plan" />
-								<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-64" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
-									<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
-								</ApprovalSubject>
-							</>
-						) : (
-							<>
-								<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
-								<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-32" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
-									<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">
-										{subject}
-									</pre>
-								</ApprovalSubject>
-							</>
-						)}
+						<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0 shrink-0 has-[>[aria-expanded]]:min-h-32 has-[>[aria-expanded]]:shrink")}>
+							{plan !== undefined ? (
+								<>
+									<ChatBoxHeader label="Plan" copyText={plan} copyLabel="Copy plan" />
+									<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-64" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
+										<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
+									</ApprovalSubject>
+								</>
+							) : (
+								<>
+									<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
+									<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-32" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
+										<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">
+											{subject}
+										</pre>
+									</ApprovalSubject>
+								</>
+							)}
+						</div>
 					</div>
 
-					<div className="mt-2 flex flex-wrap justify-end gap-1.5">{actions}</div>
-				</div>
+					<div className="mt-2 flex shrink-0 flex-wrap justify-end gap-1.5">{actions}</div>
+				</>
 			)}
 		</div>
 	);

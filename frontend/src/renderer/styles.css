@@ -4640,6 +4640,25 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	font-size: var(--font-size-composer-input) !important;
 }
 
+/* An approval card keeps its answers on screen: what it asks about scrolls instead. */
+.approval-card-embedded {
+	max-height: 65svh;
+}
+
+/* Side chat: leaves room for the tab row and the composer under the card. */
+.approval-card {
+	max-height: calc(100svh - 11rem);
+}
+
+.approval-reason {
+	max-height: 16svh;
+}
+
+/* Codex words its reason as the question, at any length. */
+.approval-question {
+	max-height: 24svh;
+}
+
 /* A composer attachment's corner remove button: a solid disc with the tile's
    own hairline border. Solid copies
    because a translucent window clears the composer and button fills, which let
