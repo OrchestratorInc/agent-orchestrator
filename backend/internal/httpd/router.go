@@ -37,11 +37,12 @@ import (
 // ControlDeps carries the daemon-control hooks the router exposes, such as the
 // callback that requests a graceful shutdown.
 type ControlDeps struct {
-	RequestShutdown      func()
-	RequestAgentShutdown func(appRunID string) bool
-	RequestForceStop     func()
-	RequestExplicitStop  func()
-	ActiveWorkers        func(context.Context) ([]string, error)
+	RequestShutdown       func()
+	MarkShutdownRequested func()
+	RequestAgentShutdown  func(appRunID string) bool
+	RequestForceStop      func()
+	RequestExplicitStop   func()
+	ActiveWorkers         func(context.Context) ([]string, error)
 	// IPv6Loopback reports that the daemon also serves [::1] at its port; the
 	// health probes carry it as ipv6Loopback.
 	IPv6Loopback bool
@@ -290,6 +291,9 @@ func mountControl(r chi.Router, deps ControlDeps) {
 			} else if deps.RequestExplicitStop != nil {
 				deps.RequestExplicitStop()
 			}
+		}
+		if deps.MarkShutdownRequested != nil {
+			deps.MarkShutdownRequested()
 		}
 		envelope.WriteJSON(w, http.StatusAccepted, map[string]any{
 			"status":  "shutting_down",

@@ -4,6 +4,7 @@ import {
 	DAEMON_AUTO_RESTART_MAX_ATTEMPTS,
 	DAEMON_AUTO_RESTART_WINDOW_MS,
 	daemonExitWasUngraceful,
+	daemonOutputIndicatesRequestedStop,
 	planDaemonAutoRestart,
 } from "./daemon-auto-restart";
 
@@ -20,13 +21,49 @@ describe("daemonExitWasUngraceful", () => {
 		).toBe(false);
 	});
 
-	// Regression: `ao stop` with the desktop app attached outlives the 10s drain
-	// deadline (the app holds the /events SSE stream), so the daemon force-closes
-	// and exits non-zero AFTER removing the run-file. That is a deliberate stop,
-	// not a crash — the removed marker must not be respawned.
-	it("treats a clean exit that removed the run-file as a stop even when it exited non-zero", () => {
+	it("treats a non-zero exit without a run-file as ungraceful", () => {
 		expect(
 			daemonExitWasUngraceful({ runFilePresent: false, runFilePid: null, childPid: 42, code: 1, signal: null }),
+		).toBe(true);
+	});
+
+	it("treats the requested-shutdown timeout exit code as intentional without output", () => {
+		expect(daemonExitWasUngraceful({ runFilePresent: false, runFilePid: null, childPid: 42, code: 76, signal: null })).toBe(false);
+	});
+
+	it("treats a clean zero exit without a run-file as a stop", () => {
+		expect(
+			daemonExitWasUngraceful({ runFilePresent: false, runFilePid: null, childPid: 42, code: 0, signal: null }),
+		).toBe(false);
+	});
+
+	// Regression: `ao stop` with the desktop app attached outlives the 10s drain
+	// deadline (the app holds the /events SSE stream), so the daemon force-closes
+	// and exits non-zero AFTER removing the run-file. An intentional stop must not
+	// be respawned.
+	it("treats an intentional non-zero stop without a run-file as a stop", () => {
+		expect(
+			daemonExitWasUngraceful({
+				runFilePresent: false,
+				runFilePid: null,
+				childPid: 42,
+				code: 1,
+				signal: null,
+				intentionalStop: true,
+			}),
+		).toBe(false);
+	});
+
+	it("does not respawn when another daemon is already running", () => {
+		expect(
+			daemonExitWasUngraceful({
+				runFilePresent: false,
+				runFilePid: null,
+				childPid: 42,
+				code: 1,
+				signal: null,
+				anotherDaemonRunning: true,
+			}),
 		).toBe(false);
 	});
 
@@ -46,6 +83,18 @@ describe("daemonExitWasUngraceful", () => {
 		expect(
 			daemonExitWasUngraceful({ runFilePresent: true, runFilePid: 42, childPid: null, code: 1, signal: null }),
 		).toBe(false);
+	});
+});
+
+describe("daemonOutputIndicatesRequestedStop", () => {
+	it("detects HTTP shutdown and drain-timeout markers", () => {
+		expect(daemonOutputIndicatesRequestedStop('msg="shutdown requested over HTTP" timeout=10s\n')).toBe(true);
+		expect(daemonOutputIndicatesRequestedStop("Error: graceful shutdown exceeded 10s: context deadline exceeded\n")).toBe(true);
+	});
+
+	it("does not match listener or crash output", () => {
+		expect(daemonOutputIndicatesRequestedStop("acceptex: The I/O operation has been aborted\n")).toBe(false);
+		expect(daemonOutputIndicatesRequestedStop(undefined)).toBe(false);
 	});
 });
 
