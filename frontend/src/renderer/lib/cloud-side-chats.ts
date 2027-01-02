@@ -19,11 +19,6 @@ export type CloudSideChatClient = Pick<CloudCpClient,
 	"listSideChats" | "createSideChat" | "updateSideChat" | "closeSideChat" | "listSideChatEvents" |
 	"sendSideChatMessage" | "interruptSideChat" | "cancelSideChatTurn" | "decideSideChatApproval" | "subscribeSideChatEvents">;
 
-/** Whether this person may open side chats in a Cloud session, as its control plane says. */
-export function cloudSideChatsAvailable(session: { cloud?: { sideChats?: { available: boolean } } } | undefined): boolean {
-	return session?.cloud?.sideChats?.available === true;
-}
-
 /** The id of a staged Cloud file from its composer reference (ao-cloud-attachment:<id>/<name>). */
 export function cloudAttachmentIdOf(uri: string): string | undefined {
 	if (!uri.startsWith(CLOUD_ATTACHMENT_REFERENCE_PREFIX)) return undefined;

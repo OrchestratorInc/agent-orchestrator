@@ -1800,7 +1800,7 @@ func TestChatStartsPassTheAOToolServerWithOnlyDaemonCoordinates(t *testing.T) {
 			t.Fatalf("start %d: MCPServers = %+v, want %+v", i, start.MCPServers, want)
 		}
 	}
-	if got := mgr.aoMCPServers(context.Background(), domain.HarnessUnreal, launcher.started[0].Env); got != nil {
+	if got := mgr.aoMCPServers(context.Background(), domain.HarnessUnreal, domain.KindWorker, launcher.started[0].Env); got != nil {
 		t.Fatalf("unreal agent got tool servers %+v; its driver refuses them", got)
 	}
 }
@@ -1823,7 +1823,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 
 	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
 		env := map[string]string{EnvSessionID: "sess-" + string(harness), EnvDataDir: mgr.dataDir, EnvRunFile: "/ao-test/running.json"}
-		got := mgr.aoMCPServers(context.Background(), harness, env)
+		got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env)
 		if len(got) != 1 {
 			t.Fatalf("%s: servers = %+v", harness, got)
 		}
@@ -1840,7 +1840,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 
 	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCode, domain.HarnessGemini, domain.HarnessCursor} {
 		env := map[string]string{EnvSessionID: "sess-" + string(harness), EnvDataDir: mgr.dataDir}
-		got := mgr.aoMCPServers(context.Background(), harness, env)
+		got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env)
 		if len(got) != 1 || got[0].Type != "stdio" || got[0].Relay != nil {
 			t.Fatalf("%s: expected stdio ao-mcp without HTTP, got %+v", harness, got)
 		}
@@ -1848,6 +1848,14 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 
 	if len(minted) != 2 {
 		t.Fatalf("minted = %v, want only claude-code and codex", minted)
+	}
+
+	mgr.SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error) { return domain.OrchestratorModeV2, nil })
+	for kind, want := range map[domain.SessionKind]string{domain.KindOrchestrator: "1", domain.KindWorker: "", domain.KindSubagent: ""} {
+		got := mgr.aoMCPServers(context.Background(), domain.HarnessCursor, kind, map[string]string{EnvSessionID: "not-stored"})
+		if len(got) != 1 || got[0].Env[envQuickReplies] != want {
+			t.Fatalf("%s: quick replies in %+v, want %q", kind, got, want)
+		}
 	}
 
 	// Non-absolute or missing executable must not emit a relay-less HTTP config.
@@ -1858,7 +1866,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 		mgr.executable = execFn
 		for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
 			env := map[string]string{EnvSessionID: "no-exec-" + string(harness)}
-			if got := mgr.aoMCPServers(context.Background(), harness, env); got != nil {
+			if got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env); got != nil {
 				t.Fatalf("%s (%s): got %+v, want nil", name, harness, got)
 			}
 		}

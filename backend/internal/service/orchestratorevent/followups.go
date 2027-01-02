@@ -160,21 +160,8 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 	if errors.Is(err, domain.ErrDuplicatePRWatch) {
 		return domain.OrchestratorFollowUp{}, apierr.Conflict("PR_ALREADY_WATCHED", "Already watching this PR for that event. Cancel the existing watch first to change its instruction or who asked for it", nil)
 	}
-	if errors.Is(err, domain.ErrOrchestratorPRWatchLimit) {
-		limit := domain.DefaultPRWatchLimit
-		if project, ok, _ := s.store.GetProject(ctx, string(f.ProjectID)); ok && project.Config.Identity != nil {
-			limit = project.Config.Identity.PRWatchMax()
-		}
-		return domain.OrchestratorFollowUp{}, apierr.Conflict("PR_WATCH_LIMIT_REACHED", fmt.Sprintf("You already watch %d PRs, your limit. "+
-			"Tell the user you watch up to %d PRs at a time and which ones, and ask whether to swap one or watch more. "+
-			"Only if the user asks you to watch more or all of their PRs, raise it with: ao orchestrator set-objective-rules %s --pr-watch-limit <number up to %d, or all>",
-			limit, limit, f.ProjectID, domain.MaxWatchedPRs), nil)
-	}
 	if errors.Is(err, domain.ErrPRWatchInstructionLimit) {
 		return domain.OrchestratorFollowUp{}, apierr.Conflict("PR_WATCH_INSTRUCTION_LIMIT", fmt.Sprintf("This PR's watch already has an instruction, and with this one it would be over %d characters, so nothing was changed. Shorten this one, or cancel that watch first to replace its instruction", domain.MaxReportTextCharacters), nil)
-	}
-	if errors.Is(err, domain.ErrPRWatchLimit) {
-		return domain.OrchestratorFollowUp{}, apierr.Conflict("TOO_MANY_PR_WATCHES", fmt.Sprintf("%d PRs are already being watched. Cancel a watch you no longer need", domain.MaxWatchedPRs), nil)
 	}
 	if err == nil && s.created != nil {
 		defer s.created()
@@ -243,14 +230,15 @@ func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollow
 	return nil
 }
 
-// lastReportedCI is what this orchestrator's last fired CI watch on the PR saw, so a new one does not report it again.
+// lastReportedCI is what this orchestrator's last ended CI watch on the PR told it, so a new one does not report it again.
 func (s *FollowUps) lastReportedCI(ctx context.Context, projectID domain.ProjectID, ref domain.PRWatchRef) (string, error) {
 	all, err := s.store.ListOrchestratorFollowUps(ctx, projectID)
 	if err != nil {
 		return "", err
 	}
 	for _, old := range slices.Backward(all) {
-		if old.Status != domain.FollowUpFired || old.MatchEvent != domain.PRWatchCIFinished {
+		untold := old.Status != domain.FollowUpFired && old.Outcome != ""
+		if old.Status == domain.FollowUpOpen || old.MatchEvent != domain.PRWatchCIFinished || untold {
 			continue
 		}
 		if watched, ok := domain.ParsePRWatchRef(old.RelatedRef); ok && watched.Key() == ref.Key() {

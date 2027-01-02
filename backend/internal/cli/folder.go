@@ -229,12 +229,15 @@ const standaloneFolders = "__standalone__"
 
 // folderProject returns the project's folder route and id. A standalone session's default is the standalone list.
 func (c *commandContext) folderProject(ctx context.Context, explicit string) (base, id string, err error) {
-	if c.onCloud() {
-		return "", "", usageError{errors.New("folders are not available for Orchestrator Cloud projects")}
+	if c.host != "" && !c.onCloud() {
+		return "", "", usageError{errors.New("ao folder takes --host only with cloud; change another machine's folders in Orchestrator on that machine")}
 	}
 	explicit = strings.TrimSpace(explicit)
 	standalone := explicit == standaloneFolders
-	if !standalone && explicit == "" {
+	if standalone && c.onCloud() {
+		return "", "", usageError{errors.New("standalone session folders are not available on Orchestrator Cloud; pass --project with a Cloud project")}
+	}
+	if !standalone && explicit == "" && !c.onCloud() {
 		if standalone, err = c.inStandaloneSession(ctx); err != nil {
 			return "", "", err
 		}

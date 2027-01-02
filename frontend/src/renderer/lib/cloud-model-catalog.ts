@@ -1,4 +1,3 @@
-import { isConcreteModelID } from "./agent-model-choices";
 import { CloudCpError, type CloudCpChatModelsResponse } from "./cloud-cp";
 
 /**
@@ -11,10 +10,7 @@ import { CloudCpError, type CloudCpChatModelsResponse } from "./cloud-cp";
  */
 export type CloudModelCatalog = CloudCpChatModelsResponse;
 
-/** Whether a Cloud task can name the model: Grok's Auto is a model of its own, whose id is "default". */
-export function namesCloudModel(agent: string, id: string): boolean {
-	return isConcreteModelID(id) || (agent === "grok" && id === "default");
-}
+export { namesCloudModel } from "./agent-model-choices";
 
 /** Why the control plane gave a cloud task no model list. */
 export type CloudModelCatalogGap = "legacy" | "unavailable" | "failed";

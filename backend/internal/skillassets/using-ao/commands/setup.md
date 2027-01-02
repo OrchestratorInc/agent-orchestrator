@@ -102,7 +102,7 @@ If they installed only the CLI (`install.sh`, no app), end with the project id, 
 If the user has the desktop app, end by telling them what to do in the app, not in a shell. On first launch the app links `ao` onto the user's `PATH` only when no other `ao` is there and one of `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin` (macOS) or `~/bin` is on `PATH` and writable without a password; it never does on Windows, from an AppImage, or on macOS when the app is not in Applications. So give them an `ao` command only when `command -v ao` finds one. Inside an Orchestrator session that check proves nothing, because sessions always have `ao` on their `PATH`: ask the user whether `ao` runs in their own terminal instead. Otherwise, on macOS or a Linux `.deb` or `.rpm` install, they can get it with **Install** beside **ao command** in **Settings → General** (inside a session, link `ao://settings/general#ao-command`; see [links.md](links.md)), then **Add to PATH** if the row offers it. The rest of this section is for app users.
 
 - Their project is in the sidebar. Its board has **New task**, which starts a worker, and **Orchestrator**, which opens the project's main agent.
-- Link each session you started as `ao://sessions/{project-id}/{session-id}` so they can open it. See [session.md](session.md).
+- Give each session you started as its bare link, `ao://sessions/{project-id}/{session-id}`, never its ID, so they can open it. See [session.md](session.md).
 - Say what you changed that they did not ask for, such as a default branch you set.
 
 ## What needs the user

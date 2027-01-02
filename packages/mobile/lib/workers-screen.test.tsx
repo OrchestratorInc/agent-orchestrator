@@ -60,6 +60,7 @@ vi.mock("expo-router", async () => {
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => fixtures.headerHeight }));
 vi.mock("react-native", () => ({
 	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
+	useWindowDimensions: () => ({ fontScale: 1 }),
 	Keyboard: { dismiss: vi.fn(), isVisible: () => fixtures.keyboardUp }, StyleSheet: { create: (styles: object) => styles },
 	BackHandler: { addEventListener: (_event: string, handler: () => boolean) => { fixtures.back.add(handler); return { remove: () => fixtures.back.delete(handler) }; } },
 }));

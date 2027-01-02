@@ -1,9 +1,10 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatConfigOption, ConversationSnapshot } from "./types";
+import type { ApprovalMode, ChatConfigOption, ChatModel, ConversationSnapshot } from "./types";
 
 vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { addListener: () => ({ remove: () => {} }) } }));
 
+import { turnSettingsRows, turnSettingWrite } from "./turnSettingsModel";
 import { pendingSwitchChoices, permissionChoices, permissionsFixed, switchBackMode, useChatPermissions } from "./useChatPermissions";
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
@@ -71,6 +72,26 @@ describe("chat permissions", () => {
 		]);
 		// Not a second "Auto-approve" beside `auto`.
 		expect(permissions.choices.filter((choice) => choice.label === "Auto-approve").map((choice) => choice.value)).toEqual(["auto"]);
+	});
+
+	// A Codex subagent's read-only "ask", or a mode newer than this app.
+	it.each([["codex", "ask", "Ask"], ["claude-code", "some-new-mode", "Some new mode"]])("shows a %s chat's unrecognised mode %s as the one in force, and keeps it in other saves", (harness, mode, label) => {
+		const unrecognised = snapshot({ harness, settings: { model: "opus", approvalMode: mode as ApprovalMode } });
+		const { onSettings } = render({ snapshot: unrecognised });
+		expect(permissions.choices).toHaveLength(5);
+		expect(permissions.choices.filter((choice) => choice.selected)).toEqual([
+			expect.objectContaining({ value: mode, label, description: undefined }),
+		]);
+		act(() => permissions.choose(mode));
+		expect(onSettings).not.toHaveBeenCalled();
+		const model = turnSettingsRows(unrecognised, [{ id: "opus", displayName: "Opus" }, { id: "sonnet", displayName: "Sonnet" }] as ChatModel[], []).find((row) => row.id === "model")!;
+		expect(turnSettingWrite(unrecognised.settings, model, "sonnet")).toMatchObject({ settings: { model: "sonnet", approvalMode: mode } });
+	});
+
+	it("names an unrecognised mode when the picked agent cannot run in it", () => {
+		const pick = pendingSwitchChoices({ harness: "pi", label: "Pi", modes: ["default"], onPick: () => {} }, "ask" as ApprovalMode);
+		expect(pick.mode).toBe("default");
+		expect(pick.note).toBe("Pi can't run in Ask. It will start in Use agent permissions.");
 	});
 
 	it("saves a new mode and leaves the one in force alone", () => {

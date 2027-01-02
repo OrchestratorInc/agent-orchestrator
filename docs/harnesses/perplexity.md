@@ -9,6 +9,7 @@ inside the session worktree. Qualified against 2026.12.23 on Linux x86_64.
 
 AO's installer runs Perplexity's own script: `https://releases.perplexity.ai/install.sh`
 on macOS and Linux, `install.ps1` on Windows. Update uses `perplexity update`.
+The latest version is read from the download URL in `install.sh`.
 AO resolves `perplexity` from `PATH` first, then `/usr/local/bin/perplexity` and
 `/opt/homebrew/bin/perplexity` on macOS and Linux, then the installer's home
 locations — `~/.local/bin` and `~/.local/share/perplexity/cli/current/perplexity`
@@ -24,6 +25,21 @@ trusted. It leaves PATH unchanged under `CI`, which AO sets, so the versioned
 Settings → Agents → Log in runs `perplexity login`. AO reads the result from
 `perplexity account status --json`, which asks Perplexity's service, and shows
 the account's email and plan. Computer has to be available on the account.
+
+The same check runs `perplexity computer usage` twice, and a failed read never
+changes the sign-in. `--json` gives the balance (`credits` for a personal
+account, `seat` with the member's seat and pool for an organization) and the
+weekly `included` usage of paid Pro accounts, with its reset time. The Perplexity
+for Engineering bonus is only in the text output (2026.12.26). Settings shows
+one row per reported allowance, in the order Perplexity spends them. When AO does
+not recognize any part of the balance, including a new or renamed line, it shows
+the CLI's lines unchanged. The CLI translates those lines, so AO asks for English.
+The CLI does not report when the bonus expires, when monthly credits refresh, or
+the size of the weekly allowance or organization pool, so AO does not either; the
+notes about refresh dates come from Perplexity's
+[credit](https://www.perplexity.ai/help-center/en/articles/13838041-how-credits-work-on-perplexity)
+and [Enterprise](https://www.perplexity.ai/help-center/en/articles/13901321-how-credits-work-for-enterprise-organizations-member-guide)
+guides. API Platform credits are a separate product the CLI does not use.
 
 The computer AO runs on must also be connected with `perplexity connect`. It is
 separate from signing in, keeps running in the background, and also lets the
@@ -118,6 +134,12 @@ set to ask before a switch can decline it in Chat; `perplexity device edit
 --switch-mode automatic` allows it.
 `--resume` refuses `--device`, and `--fork --device here` kept the old id
 (2026.12.26). In the terminal, `/devices here` does the same.
+
+Switching from the terminal to Chat reads the session's whole local transcript.
+Chat keeps the turns it saved itself, because the transcript never holds the
+text of a question, and adds the terminal turns that came after them. The
+device note is left out of what Chat shows, and the remembered device id
+survives the switch.
 
 ## Limits
 

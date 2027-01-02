@@ -11,6 +11,7 @@ import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, u
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
+import { canStartSessions } from "../../../../../packages/shared/session/session-unavailable-agents";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/useAgentReadinessQuery";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useChatUnavailableAgents } from "../../hooks/useChatUnavailableAgents";
@@ -35,7 +36,7 @@ import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { cn } from "../../lib/utils";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import type { ApprovalMode, TurnSettings } from "../../types/conversation";
-import { formatEffortLabel } from "../settings/EffortPicker";
+import { EffortMenuItems, formatEffortLabel } from "../settings/EffortPicker";
 import {
 	OptionMenu,
 	OptionMenuContent,
@@ -155,13 +156,17 @@ export interface AgentSwitchProps {
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
 	harnessView?: "local" | "cloud";
 	account?: AccountChoice;
+	/** The pending agent's account, which the switch starts it on. */
+	pendingAccount?: AccountChoice;
 }
 
 export interface AccountChoice {
 	/** `name`, `email`, `color` and `letters` feed the account's badge. `letters` comes from accountLetters, so no two accounts show the same ones. */
-	options: Array<{ id: string; label: string; disabled?: boolean; name?: string; email?: string; color?: AccountColor; letters?: string }>;
+	options: Array<{ id: string; label: string; disabled?: boolean; disabledReason?: string; name?: string; email?: string; color?: AccountColor; letters?: string }>;
 	value?: string;
 	onPick: (id: string) => void;
+	progress?: string;
+	switching?: { fromId?: string };
 	disabled?: boolean;
 }
 
@@ -195,6 +200,7 @@ export interface PickerSource {
 	onPickModel?: (id: string) => void;
 	efforts: Array<{ value: string; label: string }>;
 	effort?: string;
+	unverifiedEfforts?: boolean;
 	onPickEffort?: (value: string) => void;
 	/** Resets the saved effort to the agent's default. */
 	onClearEffort?: () => void;
@@ -279,6 +285,7 @@ export function AgentModelPicker({
 	loading,
 	loadingModels,
 	savedModel,
+	savedEffort,
 	title,
 	lockedReason,
 	mark,
@@ -307,6 +314,7 @@ export function AgentModelPicker({
 	loadingModels?: boolean;
 	/** The model the session last ran, named while its current models load. */
 	savedModel?: string;
+	savedEffort?: string;
 	title?: string;
 	lockedReason?: string;
 	/** A flag on the trigger, such as a substituted model. */
@@ -406,7 +414,7 @@ export function AgentModelPicker({
 		? otherAgentSource(
 			currentHarness,
 			offeredCatalogModels(savedCatalog, hostSettings?.harnessDefaults?.[currentHarness]?.disabledModels, [savedModel]),
-			savedModel ? { harness: currentHarness, model: savedModel } : undefined,
+			savedModel ? { harness: currentHarness, model: savedModel, effort: savedEffort } : undefined,
 			() => {},
 			t,
 		)
@@ -478,9 +486,9 @@ export function AgentModelPicker({
 		: source.models.length ? "ready" : "empty";
 	const modelsProblem = modelState === "error";
 	const defaultModel = savedCatalog?.models?.find((model) => model.isDefault);
-	const savedLabel = !loadingModels || !savedCatalog ? undefined
+	const savedLabel = !savedCatalog || !(loadingModels || (disabled && !current.modelId)) ? undefined
 		: savedModel && savedModel !== "default" ? recordedModelName(currentHarness, savedModel, savedCatalog.models ?? [])
-		: defaultModel ? agentModelDisplayLabel(currentHarness, defaultModel.label) : undefined;
+		: loadingModels && defaultModel ? agentModelDisplayLabel(currentHarness, defaultModel.label) : undefined;
 	// A bare agent pick starts on that agent's default model and effort, so those are named.
 	const pendingDefault = pending && !pending.model && !source.modelId ? source.models.find((model) => model.hint === "default") : undefined;
 	const checkedId = pendingDefault?.id ?? source.modelId;
@@ -490,7 +498,8 @@ export function AgentModelPicker({
 	const pendingEffort = pending?.effort ?? pending?.shownEffort ?? (pending ? source.effort : undefined);
 	const shownEffort = pending
 		? pendingEffort ? source.efforts.find((effort) => effort.value === pendingEffort)?.label ?? formatEffortLabel(pendingEffort, t) : undefined
-		: currentSource.efforts.find((effort) => effort.value === currentSource.effort)?.label;
+		: currentSource.efforts.find((effort) => effort.value === currentSource.effort)?.label
+			?? (disabled && savedEffort && savedEffort !== "default" ? formatEffortLabel(savedEffort, t) : undefined);
 	const ultraEffort = isUltraEffort(pending ? pendingEffort : currentSource.effort);
 	const shownUltracode = pending ? Boolean(pending.ultracode && source.ultracode !== undefined) : Boolean(currentSource.ultracode);
 	const shownUltra = ultraEffort || shownUltracode;
@@ -572,7 +581,7 @@ export function AgentModelPicker({
 		return name.startsWith(query) && query.length >= name.split(" ")[0].length;
 	};
 	// A match its agent cannot take now, or the agent cannot run, is listed dimmed and passed over by Enter.
-	const searchPickable = (row: PickerRow) => row.setup !== undefined || (pickable(row.harness) && !row.model.unavailableReason);
+	const searchPickable = (row: PickerRow) => (row.setup !== undefined ? canStartSessions(row.harness) : pickable(row.harness) && !row.model.unavailableReason);
 	const setupAction = (reason: string) => reason === t("agentSwitch.notInstalled") ? t("settings.harness.install")
 		: reason === t("agentSwitch.notSignedIn") ? t("shell.signIn")
 		: t("settings.harness.setup");
@@ -624,9 +633,11 @@ export function AgentModelPicker({
 	};
 	const pendingCompactKind = autoCompactKind(pending?.harness, pending?.model, terminal);
 	// The bottom row names the account in use, even when it is the only one or is no longer listed.
-	const showAccount = Boolean(agentSwitch.account && !pending && (agentSwitch.account.value || agentSwitch.account.options.length > 1));
+	const account = pending ? agentSwitch.pendingAccount : agentSwitch.account;
+	const showAccount = Boolean(account && (account.value || account.options.length > 1));
 	// With two or more accounts the chip's logo carries a dot in the color of the account in use.
-	const chipAccount = showAccount && !terminal && (agentSwitch.account?.options.length ?? 0) > 1 ? agentSwitch.account?.options.find((option) => option.id === agentSwitch.account?.value) : undefined;
+	const chipAccount = showAccount && !terminal && (account?.options.length ?? 0) > 1 ? account?.options.find((option) => option.id === account.value) : undefined;
+	const chipLogo = chipAccount && <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />;
 	// A setting changed in the menu is a choice too, so closing after it is not an abandon.
 	// It is not a model change.
 	const withPick = (toggle: ((next: boolean) => void) | undefined) => toggle && ((next: boolean) => {
@@ -635,7 +646,7 @@ export function AgentModelPicker({
 	});
 	const pickAccount = (id: string) => {
 		markModelPick();
-		agentSwitch.account?.onPick(id);
+		account?.onPick(id);
 	};
 
 	// The chosen agent's settings, under its models and kept in view while they scroll.
@@ -648,39 +659,62 @@ export function AgentModelPicker({
 		) : null,
 		// Ultracode lives in the effort's side menu, so it opens for Ultracode alone when there are no levels
 		// to pick (a starting agent's), and Ultracode stays reachable.
-		settable && !waiting && (source.efforts.length > 0 || source.ultracode !== undefined) ? (
+		settable && !waiting && (source.efforts.length > 0 || (source.effort && source.effort !== "default") || source.ultracode !== undefined) ? (
 			<OptionMenuSub key="effort" closeOnSelect>
-				<OptionMenuSubTrigger label={t("agentSwitch.effort")} value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? t("agentSwitch.defaultModel")} />
+				<OptionMenuSubTrigger
+					label={t("agentSwitch.effort")}
+					value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? (source.effort ? formatEffortLabel(source.effort, t) : t("agentSwitch.defaultModel"))}
+				/>
 				<OptionMenuSubContent align="end" sideOffset={10} className={SUB_CLASS}>
-					{source.efforts.map((choice) => (
-						<OptionMenuItem
-							key={choice.value}
-							active={choice.value === source.effort}
-							radio
-							disabled={!source.onPickEffort}
-							onSelect={() => {
+					{source.unverifiedEfforts ? (
+						<EffortMenuItems
+							value={!source.effort || source.effort === "default" ? "" : source.effort}
+							choices={source.efforts}
+							defaultValue=""
+							availability={source.onPickEffort ? "supported" : "unknown"}
+							unverified
+							agentId={shownHarness}
+							compact
+							onChange={(value) => {
 								markModelPick();
 								// Remembered in every chat, so a switch to this agent starts at it next time.
-								if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, choice.value);
-								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
+								if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, value);
+								if (value !== source.effort) source.onPickEffort?.(value);
 							}}
-							className="text-xs text-foreground"
-						>
-							{/* On its own span: the row's highlight would otherwise be clipped to the text. */}
-							<span className={isUltraEffort(choice.value) ? "ultra-text" : undefined}>{choice.label}</span>
-						</OptionMenuItem>
-					))}
-					{source.onClearEffort ? (
-						<OptionMenuItem
-							className="text-xs text-foreground"
-							onSelect={() => {
-								markModelPick();
-								source.onClearEffort?.();
-							}}
-						>
-							{t("settings.models.clearEffort")}
-						</OptionMenuItem>
-					) : null}
+						/>
+					) : (
+						<>
+							{source.efforts.map((choice) => (
+								<OptionMenuItem
+									key={choice.value}
+									active={choice.value === source.effort}
+									radio
+									disabled={!source.onPickEffort}
+									onSelect={() => {
+										markModelPick();
+										// Remembered in every chat, so a switch to this agent starts at it next time.
+										if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, choice.value);
+										if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
+									}}
+									className="text-xs text-foreground"
+								>
+									{/* On its own span: the row's highlight would otherwise be clipped to the text. */}
+									<span className={isUltraEffort(choice.value) ? "ultra-text" : undefined}>{choice.label}</span>
+								</OptionMenuItem>
+							))}
+							{source.onClearEffort ? (
+								<OptionMenuItem
+									className="text-xs text-foreground"
+									onSelect={() => {
+										markModelPick();
+										source.onClearEffort?.();
+									}}
+								>
+									{t("settings.models.clearEffort")}
+								</OptionMenuItem>
+							) : null}
+						</>
+					)}
 					{/* Claude Code's Ultracode works at any level, so it is a switch under them, not one of them. */}
 					{source.ultracode !== undefined ? (
 						<>
@@ -726,8 +760,8 @@ export function AgentModelPicker({
 	const showToggles = settable && !waiting && (!modelsProblem || source.fast !== undefined || source.thinking !== undefined);
 	const notOffered = t("agentSwitch.notOffered");
 	// The account sits at the start of the bottom row, after fast mode.
-	const accountSwitch = showAccount && !terminal && agentSwitch.account
-		? <AccountSwitcher provider={shownHarness} account={{ ...agentSwitch.account, onPick: pickAccount }} onAdd={() => { management.requestAgentSetup(shownHarness); setOpen(false); }} />
+	const accountSwitch = showAccount && !terminal && account
+		? <AccountSwitcher provider={shownHarness} account={{ ...account, onPick: pickAccount }} onAdd={() => { management.requestAgentSetup(shownHarness); setOpen(false); }} />
 		: null;
 	const settingsGroups = [
 		// As much room under the effort row as over it, so its hover shade sits evenly between the lines.
@@ -820,7 +854,7 @@ export function AgentModelPicker({
 							{activeSummary}
 						</span>
 						<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />
-						{pending ? <ProviderMark provider={shownHarness} className="size-icon-sm shrink-0" /> : null}
+						{pending ? chipLogo ?? <ProviderMark provider={shownHarness} className="size-icon-sm shrink-0" /> : null}
 						<span className={cn("min-w-0 max-w-[16ch] truncate text-foreground", shownUltra ? "ultra-text" : undefined)}>
 							{shownModel}
 						</span>
@@ -829,8 +863,7 @@ export function AgentModelPicker({
 					</>
 				) : (
 					<>
-						{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
-							: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
+						{chipLogo ?? <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
 						{loadingModels && !savedLabel && !pending && !terminal ? (
 							<span className="flex items-center gap-1.5 text-muted-foreground">
 								<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
@@ -911,7 +944,7 @@ export function AgentModelPicker({
 							agent={row.harness}
 							label={row.label}
 							reason={row.setup}
-							action={setupAction(row.setup)}
+							action={canStartSessions(row.harness) ? setupAction(row.setup) : undefined}
 							optionId={optionID?.(row.id)}
 							searchActive={row.id === searchActiveID}
 							divided={index > 0 && matches[index - 1]?.setup === undefined}
@@ -1139,32 +1172,47 @@ function AccountSwitcher({ account, provider, onAdd }: { account: AccountChoice;
 	const extraEmail = (option: AccountChoice["options"][number]) => (option.email && !option.label.includes(option.email) ? option.email : undefined);
 	const chosenEmail = chosen ? extraEmail(chosen) : undefined;
 	const chosenLabel = chosen?.label ?? (account.value ? t("quickDetails.accountUnavailable") : undefined);
+	const switching = Boolean(account.switching);
+	const from = chosen && account.options.find((option) => option.id === account.switching?.fromId && option.id !== chosen.id);
+	const label = from ? `${from.label} → ${chosenLabel}` : chosenLabel;
+	const title = chosenEmail ? `${label} · ${chosenEmail}` : label;
 	return (
-		<OptionMenuSub closeOnSelect>
+		<OptionMenuSub closeOnSelect open={switching ? false : undefined}>
 			<OptionMenuSubTrigger
-				aria-label={chosenLabel ? `${t("settings.agentAccounts.sessionAccount")}: ${chosenLabel}` : t("settings.agentAccounts.sessionAccount")}
-				title={chosenEmail ? `${chosenLabel} · ${chosenEmail}` : chosenLabel}
+				disabled={switching}
+				aria-busy={switching || undefined}
+				aria-description={switching ? account.progress : undefined}
+				aria-label={label ? `${t("settings.agentAccounts.sessionAccount")}: ${label}` : t("settings.agentAccounts.sessionAccount")}
+				title={switching ? [title, account.progress].filter(Boolean).join(" · ") : title}
 				className="h-7 w-auto shrink-0 justify-start gap-0.5 py-0 pr-1 pl-0.5"
 			>
 				{/* Letters only: the row also holds fast mode and auto-compact. The name is in the tooltip and the side menu. */}
+				{from ? <>
+					<AccountChip compact provider={provider} name={from.name} email={from.email} color={from.color} letters={from.letters} label={from.label} />
+					<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
+				</> : null}
 				{chosen ? <AccountChip compact provider={provider} name={chosen.name} email={chosen.email} color={chosen.color} letters={chosen.letters} label={chosen.label} />
 					: <ProviderMark provider={provider} className="size-icon-sm" />}
-				<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+				{switching ? <Loader2 aria-hidden="true" className="ml-1 size-icon-sm shrink-0 animate-spin" />
+					: <ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />}
 			</OptionMenuSubTrigger>
 			<OptionMenuSubContent scrollable className={cn(SUB_CLASS, "flex flex-col")}>
 				<div className="model-menu-scroll min-h-0 overflow-y-auto overscroll-contain">
+					{account.progress ? <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{account.progress}</p> : null}
 					{account.options.map((option) => (
 						<OptionMenuItem
 							key={option.id}
 							active={option.id === account.value}
 							radio
 							disabled={option.disabled || (account.disabled && option.id !== account.value)}
+							aria-description={option.id !== account.value && !option.disabled ? account.progress : undefined}
 							// Typeahead matches the account's name, not the badge letters before it.
 							textValue={option.label}
 							onSelect={() => { if (option.id !== account.value) account.onPick(option.id); }}
 							className="text-xs text-foreground"
 						>
 							<AccountChip provider={provider} name={option.name} email={option.email} color={option.color} letters={option.letters} label={option.label} className="max-w-44" />
+							{option.disabledReason ? <span className="text-muted-foreground">{option.disabledReason}</span> : null}
 							{extraEmail(option) ? <span className="min-w-0 truncate text-muted-foreground">{extraEmail(option)}</span> : null}
 						</OptionMenuItem>
 					))}
@@ -1351,7 +1399,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 	agent: string;
 	label: string;
 	reason: string;
-	action: string;
+	action?: string;
 	optionId?: string;
 	searchActive: boolean;
 	divided: boolean;
@@ -1363,6 +1411,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 				id={optionId}
 				searchActive={searchActive}
 				textValue={label}
+				disabled={!action}
 				onSelect={() => onSetup(agent)}
 				className="text-xs text-foreground"
 			>
@@ -1371,7 +1420,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 					<span className="truncate font-medium">{label}</span>
 					<span className="truncate text-label text-muted-foreground">{reason}</span>
 				</span>
-				<span className="shrink-0 rounded-md bg-interactive-active px-2 py-1 text-caption font-medium">{action}</span>
+				{action ? <span className="shrink-0 rounded-md bg-interactive-active px-2 py-1 text-caption font-medium">{action}</span> : null}
 			</OptionMenuItem>
 		</div>
 	);

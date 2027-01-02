@@ -62,6 +62,8 @@ export const AUTOMATION_CALLS_FEATURE = "automations.call";
 export const SERVICE_KEYS_FEATURE = "service-keys";
 /** The control plane keeps write-only secrets for Cloud sessions (AO_CLOUD_SECRETS). */
 export const SECRETS_FEATURE = "secrets";
+/** Offering feature of a control plane where people connect Slack and give their Cloud orchestrators Slack bots. */
+export const SLACK_FEATURE = "slack";
 export const COMMAND_RUNS_FEATURE = "session.commandRuns";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
@@ -90,6 +92,8 @@ export const ORCHESTRATOR_OBJECTIVES_FEATURE = "orchestrator.objectives";
 export const ORCHESTRATOR_FOLLOW_UPS_FEATURE = "orchestrator.follow-ups";
 /** Offering feature of a control plane that passes a message on to the other Cloud orchestrators it mentions. */
 export const ORCHESTRATOR_MENTIONS_FEATURE = "mentions.orchestrators";
+/** Offering feature of a control plane that lists what waits for the user in an orchestrator's project (listNeedsYou). */
+export const ORCHESTRATOR_NEEDS_YOU_FEATURE = "orchestrator.needs-you";
 /**
  * Offering feature the control plane sends while @mentions and comment threads
  * are on for its deployment: the @ menu's people and teams, comments

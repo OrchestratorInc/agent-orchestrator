@@ -2,8 +2,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
 import { CloudCpError } from "../lib/cloud-cp";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
+import { keepTerminalDraft } from "../lib/kept-terminal-draft";
 import { settingsQueryKey } from "./useSettings";
 import type { WorkspaceSummary } from "../types/workspace";
 import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useEnsureChatOrchestrator, useOrchestratorRepoFolders } from "./useProjectBot";
@@ -181,6 +183,45 @@ describe("useEnsureChatOrchestrator on a self-hosted machine", () => {
 		answer({ data: { sessions: [] } });
 		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
 		expect(hostPatch).not.toHaveBeenCalled();
+	});
+});
+
+describe("a terminal's unsent text", () => {
+	const old = { id: "ao-1", createdAt: "2026-12-29T05:00:00Z" };
+	const box = (session: { id: string; createdAt: string }) => readChatSessionDraft({ sessionId: session.id, incarnation: session.createdAt }).composer.text;
+	const open = () => renderHook(() => useEnsureChatOrchestrator("ao"), { wrapper });
+	beforeEach(() => {
+		localStorage.clear();
+		postMock.mockReset();
+	});
+
+	it("is in the message box before the daemon is told it was kept", async () => {
+		let atAck = "";
+		postMock.mockImplementation(async (_path: string, init: { body?: { keptDraft?: string } }) => {
+			if (!init.body) return { data: { state: "waiting", reasonCode: "TERMINAL_DRAFT", draft: "ship it", session: old } };
+			atAck = box(old);
+			return { data: { state: "ready", session: old } };
+		});
+		const { result } = open();
+		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+		expect(postMock.mock.calls[1][1].body).toEqual({ keptDraft: "ship it" });
+		expect(atAck).toBe("ship it");
+	});
+
+	it("follows the orchestrator that replaces the terminal", async () => {
+		const next = { id: "ao-2", createdAt: "2026-12-29T06:00:00Z" };
+		postMock.mockImplementation(async (_path: string, init: { body?: object }) => ({ data: init.body
+			? { state: "ready", session: next } : { state: "waiting", reasonCode: "TERMINAL_DRAFT", draft: "ship it", session: old } }));
+		const { result } = open();
+		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+		expect([box(old), box(next)]).toEqual(["", "ship it"]);
+	});
+
+	it("keeps what the message box holds, and one copy of text edited since", () => {
+		writeChatComposerText({ sessionId: old.id, incarnation: old.createdAt }, "mine");
+		keepTerminalDraft(old, "ship");
+		keepTerminalDraft(old, "ship it");
+		expect(box(old)).toBe("mine\n\nship it");
 	});
 });
 

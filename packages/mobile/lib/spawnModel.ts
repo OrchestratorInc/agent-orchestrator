@@ -1,4 +1,5 @@
 import { findModelVariant, listsModelVariants, pickModelVariant } from "../../shared/models/model-variants";
+import { namesCloudModel } from "../../shared/models/agent-model-choices";
 import { splitModelChoices, type TurnSettingChoice } from "./chat/turnSettingsModel";
 import type { AgentModelCatalog, AgentModelInfo } from "./api";
 import { modelFamilies } from "./modelAvailability";
@@ -60,14 +61,15 @@ export function availableSpawnModel(value: string, models: readonly AgentModelIn
  * menu offers it, and sending nothing let the agent start on its own default:
  * Claude Code's depends on the account (Sonnet on some), and Codex's list named
  * Astra while a fresh thread came up on Sol, so the chat named another model than
- * New task had. Nothing is sent only when the catalog names no concrete default.
+ * New task had. Nothing is sent only when the catalog names no concrete default;
+ * `cloudAgent` is a Cloud task's agent, as Grok's Auto ("default") is one there.
  */
-export function modelOverride(value: string, touched: boolean, catalogDefault?: string): string | undefined {
+export function modelOverride(value: string, touched: boolean, catalogDefault?: string, cloudAgent?: string): string | undefined {
 	const clean = value.trim();
 	if (touched && clean && clean !== "__auto__") return clean;
 	if (!touched && clean && clean !== "__auto__") return undefined;
 	const fallback = catalogDefault?.trim() ?? "";
-	return fallback && fallback.toLowerCase() !== "default" ? fallback : undefined;
+	return namesCloudModel(cloudAgent, fallback) ? fallback : undefined;
 }
 
 /**
@@ -113,7 +115,8 @@ export const MENU_MODEL_LIMIT = 12;
  * the same on both pages: Claude's models without the maker's name ("Fable
  * 5.1", not "Claude Fable 5.1"), by family as Claude Code lists them and newest
  * first within one, where the catalog comes alphabetical; and in a long menu,
- * each family's older versions one level down (`older`), as chat does.
+ * each family's older versions one level down (`older`), as chat does. Grok's
+ * catalog spans makers and leads with its own models, so it keeps its order.
  */
 export function menuModels(models: readonly AgentModelInfo[], selected: string, limit = MENU_MODEL_LIMIT, harness?: string): { models: { id: string; label: string; unavailableReason?: string }[]; older: { id: string; label: string; unavailableReason?: string }[]; total: number; defaultLabel?: string; defaultId?: string } {
 	if (listsModelVariants(harness)) return familyMenuModels(models, selected, limit);
@@ -122,9 +125,10 @@ export function menuModels(models: readonly AgentModelInfo[], selected: string, 
 	// it: Claude Code's catalog lists the newest Opus by alias ("Opus 5.5") and by
 	// id ("Claude Opus 5.5"). A pinned copy stays, so the menu can tick it.
 	const fallbackName = fallback && bareModelName(fallback.label);
-	const listed = claudeByFamily(fallback
+	const rows = fallback
 		? models.filter((model) => model.id === selected || bareModelName(model.label) !== fallbackName)
-		: models);
+		: models;
+	const listed = harness === "grok" ? rows : claudeByFamily(rows);
 	const shown = listed.slice(0, limit);
 	const picked = selected && !shown.some((model) => model.id === selected) ? models.find((model) => model.id === selected) : undefined;
 	const named = [...shown, ...(picked ? [picked] : [])].map((model) => ({ id: model.id, label: menuModelName(model.label), ...(model.unavailableReason ? { unavailableReason: model.unavailableReason } : {}) }));

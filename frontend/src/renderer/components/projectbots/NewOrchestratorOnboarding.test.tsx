@@ -90,7 +90,7 @@ vi.mock("../../hooks/useProviderConnections", () => ({
 	useProviderConnections: () => ({ isSuccess: state.agentsLoaded, isLoading: false, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }),
 }));
 vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
-vi.mock("../../hooks/useRepoSetup", () => ({ checkRepo: async (path: string, hostId?: string) => (await check(path, hostId), { ready: true }), isRepoFolderRefusal: (code?: string) => code === "REPO_FOLDER_NESTED_REPOS" }));
+vi.mock("../../hooks/useRepoSetup", () => ({ checkRepo: async (path: string, hostId?: string) => ({ ready: true, ...await check(path, hostId) }), isRepoFolderRefusal: (code?: string) => code === "REPO_FOLDER_NESTED_REPOS" }));
 vi.mock("../../lib/bridge", async (importOriginal) => {
 	const { aoBridge } = await importOriginal<typeof import("../../lib/bridge")>();
 	return { aoBridge: { ...aoBridge, app: { ...aoBridge.app, chooseDirectories } } };
@@ -502,6 +502,7 @@ describe("NewOrchestratorOnboarding", () => {
 
 	it("makes it on the self-hosted machine picked, from that machine's repos, and opens it there", async () => {
 		boxes();
+		check.mockImplementation(async (path: string) => path === "/srv/picked" ? { name: "picked", hasUncommittedFiles: true } : {});
 		prepare.mockResolvedValue({ path: "/home/me/ao/projects/docs", remoteUrl: "" });
 		await toReposOn("Box B");
 		// This computer's projects give way to the machine's.
@@ -513,6 +514,10 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
 		await userEvent.type(screen.getByRole("textbox", { name: "Repository URL" }), "https://github.com/acme/docs.git{Enter}");
 		await next();
+		expect(check).toHaveBeenCalledWith("/home/me/ao/projects/docs", "box-b");
+		expect(await screen.findByText(/Sessions won’t include uncommitted files in picked/)).toBeInTheDocument();
+		expect(create).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: /Continue/ }));
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/srv/api", "/srv/picked", "/home/me/ao/projects/docs"]);
 		expect(machine.mock.calls).toEqual([["clone", "box-b"], ["create", "box-b"], ["repos", "box-b"]]);
 		expect(window.localStorage.getItem("ao.clone.lastDestinationParent.box-b")).toBe("~/ao/projects");

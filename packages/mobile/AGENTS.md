@@ -2,6 +2,8 @@
 
 Expo iOS/Android app. The repo-wide rules in [../../AGENTS.md](../../AGENTS.md) also apply. Setup, device builds, pairing and releases are in [README.md](README.md).
 
+Before changing, testing or recording the app, read and follow [the mobile development skill](../../.agents/skills/mobile-dev/SKILL.md). It covers devices, a demo daemon, before-and-after recordings, and when to stop and show the person.
+
 ## Checks
 
 ```bash
@@ -11,7 +13,7 @@ npx vitest run lib/<file>.test.ts
 npm test
 ```
 
-CI runs the last two whole-package commands on Node 20.
+CI runs the last two whole-package commands on Node 24.
 
 ## Rules
 

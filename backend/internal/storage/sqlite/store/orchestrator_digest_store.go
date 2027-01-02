@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // CreateOrchestratorDigestItem queues one digest line; false when its report is already queued.
@@ -152,17 +153,34 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnSt
 	if turn.State != domain.TurnStateCompleted {
 		return turn.State, "", nil
 	}
-	texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
+	parts, err := s.finalTexts(ctx, turnID, domain.KeepDotsInCode)
 	if err != nil {
-		return "", "", errors.Errorf("read final reply of turn %s: %w", turnID, err)
-	}
-	var parts []string
-	for _, text := range texts {
-		if text = strings.TrimSpace(domain.KeepDotsInCode(text)); text != "" {
-			parts = append(parts, text)
-		}
+		return "", "", err
 	}
 	return turn.State, strings.Join(parts, "\n\n"), nil
+}
+
+// finalTexts are the assistant texts a turn ended with after its last tool call. A turn that wrote nothing after
+// offering its quick replies ended with what it wrote before them.
+func (s *Store) finalTexts(ctx context.Context, turnID string, clean func(string) string) ([]string, error) {
+	for _, skipQuickReplies := range []bool{false, true} {
+		texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, gen.SelectFinalAssistantTextsForTurnParams{
+			TurnID: nullableString(turnID), SkipQuickReplies: skipQuickReplies, QuickReplyCalls: quickreply.CallSummaries,
+		})
+		if err != nil {
+			return nil, errors.Errorf("read final reply of turn %s: %w", turnID, err)
+		}
+		var parts []string
+		for _, text := range texts {
+			if text = strings.TrimSpace(clean(text)); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		if len(parts) > 0 {
+			return parts, nil
+		}
+	}
+	return nil, nil
 }
 
 // WakeTurnUser reports the turn a wake ended in, whether the user's own message joined it, and what the

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "./ui/tooltip";
@@ -56,97 +56,73 @@ describe("WindowTitlebar", () => {
   it("leaves minimize, maximize and close to the native caption", async () => {
     const { WindowTitlebar } = await loadWindowTitlebar();
     render(<TooltipProvider><WindowTitlebar /></TooltipProvider>);
-    expect(screen.getByRole("navigation", { name: "Menu bar" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Application menu" })).toBeVisible();
     for (const name of ["Minimize", "Maximize / Restore", "Close"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
   });
 
-  it("keeps the V2 sidebar toggle without Home in the Windows titlebar", async () => {
-    const { WindowTitlebar } = await loadWindowTitlebar();
+  it.each(["Win32", "Linux x86_64"])("keeps every control in one order on %s, sidebar open or closed", async (platform) => {
+    const { WindowTitlebar } = await loadWindowTitlebar(platform);
     const { useUiStore } = await import("../stores/ui-store");
+    const names = () => screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
     useUiStore.setState({ isSidebarOpen: true });
-    render(<TooltipProvider><WindowTitlebar sidebarV2 /></TooltipProvider>);
-    expect(screen.queryByRole("button", { name: "Go to home" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Collapse sidebar" }).closest(".window-titlebar")).not.toBeNull();
+    render(<TooltipProvider><WindowTitlebar /></TooltipProvider>);
+    expect(names()).toEqual(["Application menu", "Collapse sidebar", "Go back", "Go forward"]);
+    await userEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    expect(names()).toEqual(["Application menu", "Expand sidebar", "Go back", "Go forward"]);
   });
 
-  it("shows only View and Help in the top menu", async () => {
+  it("opens the app menu with F10, except from a terminal or behind a modal", async () => {
     const { WindowTitlebar } = await loadWindowTitlebar();
+    const { container } = render(<TooltipProvider><WindowTitlebar /></TooltipProvider>);
+    const terminal = document.createElement("div");
+    terminal.className = "xterm";
+    document.body.appendChild(terminal);
 
-    render(
-      <TooltipProvider>
-        <WindowTitlebar />
-      </TooltipProvider>,
-    );
+    fireEvent.keyDown(terminal, { key: "F10" });
+    fireEvent.keyDown(document.body, { key: "F10", shiftKey: true });
+    container.setAttribute("aria-hidden", "true");
+    fireEvent.keyDown(document.body, { key: "F10" });
+    container.removeAttribute("aria-hidden");
+    expect(screen.queryByRole("menu")).toBeNull();
 
-    expect(screen.getByRole("button", { name: "View" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Help" })).toBeInTheDocument();
-    // Named, so it is told apart from the titlebar's other navigation landmark.
-    expect(screen.getByRole("navigation", { name: "Menu bar" })).toContainElement(screen.getByRole("button", { name: "View" }));
-    expect(
-      screen.queryByRole("button", { name: "File" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Edit" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Window" }),
-    ).not.toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "F10" });
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Quit Orchestrator Completely" }));
+    expect(actionMock).toHaveBeenCalledWith("app.quit");
+    terminal.remove();
   });
 
   it.each([false, true])("shows shell debugging actions only in development: %s", async (development) => {
     vi.stubEnv("DEV", development);
     const { WindowTitlebar } = await loadWindowTitlebar();
     render(<TooltipProvider><WindowTitlebar /></TooltipProvider>);
-    await userEvent.click(screen.getByRole("button", { name: "View" }));
+    await userEvent.click(screen.getByRole("button", { name: "Application menu" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "View" }));
+    expect(await screen.findByRole("menuitem", { name: /Zoom In/ })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /Reload/ }) !== null).toBe(development);
     expect(screen.queryByRole("menuitem", { name: /DevTools/ }) !== null).toBe(development);
-    expect(screen.getByRole("menuitem", { name: /Zoom In/ })).toBeInTheDocument();
   });
 
-  it("renders the back and forward navigation buttons", async () => {
-    const { WindowTitlebar } = await loadWindowTitlebar();
-
-    render(
-      <TooltipProvider>
-        <WindowTitlebar />
-      </TooltipProvider>,
-    );
-
-    expect(screen.getByRole("button", { name: "Go back" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Go forward" }),
-    ).toBeInTheDocument();
-  });
-
-  it("enables Settings Back without route history and restores its disabled state on close", async () => {
+  it("enables Settings Back without route history and restores its unavailable state on close", async () => {
     const { WindowTitlebar } = await loadWindowTitlebar();
     const onBack = vi.fn();
     const { rerender } = render(<TooltipProvider><WindowTitlebar onBack={onBack} /></TooltipProvider>);
     const back = screen.getByRole("button", { name: "Go back" });
-    expect(back).toBeEnabled();
+    expect(back).not.toHaveAttribute("aria-disabled");
     await userEvent.click(back);
     expect(onBack).toHaveBeenCalledTimes(1);
     rerender(<TooltipProvider><WindowTitlebar /></TooltipProvider>);
-    expect(back).toBeDisabled();
+    expect(back).toHaveAttribute("aria-disabled", "true");
+    back.focus();
+    expect(back).toHaveFocus();
   });
 
-  it.each(["Linux x86_64", "MacIntel"])(
-    "does not render Windows controls on %s",
-    async (platform) => {
-      const { WindowTitlebar } = await loadWindowTitlebar(platform);
-
-      const { container } = render(
-        <TooltipProvider>
-          <WindowTitlebar />
-        </TooltipProvider>,
-      );
-
-      expect(container).toBeEmptyDOMElement();
-      expect(actionMock).not.toHaveBeenCalled();
-    },
-  );
+  it("renders nothing on macOS", async () => {
+    const { WindowTitlebar } = await loadWindowTitlebar("MacIntel");
+    const { container } = render(<TooltipProvider><WindowTitlebar /></TooltipProvider>);
+    expect(container).toBeEmptyDOMElement();
+  });
 
   it("does not report shell focus from the portaled browser address bar", async () => {
     const { WindowTitlebar } = await loadWindowTitlebar();
@@ -183,9 +159,8 @@ describe("WindowTitlebar", () => {
     unmount();
   });
 
-  it("keeps Windows spacing and overlays scoped to Windows", () => {
+  it("keeps popouts below the titlebar and leaves window dragging to Windows", () => {
     const css = readFileSync("src/renderer/styles.css", "utf8");
-    const tokens = readFileSync("src/styles/tokens.css", "utf8");
 
     expect(css).toContain("width: env(titlebar-area-width,");
     expect(css).toMatch(
@@ -195,15 +170,12 @@ describe("WindowTitlebar", () => {
       /html\[data-shell-windows\] body > \.browser-popout-overlay,\s*html\[data-shell-windows\] body > \.files-popout-overlay\s*{\s*top: var\(--size-window-titlebar\);/s,
     );
     expect(css).toMatch(
-      /\.platform-windows\s*{\s*--size-center-panel-inset: 8px;\s*--size-center-panel-inline-inset: 8px;\s*--size-center-panel-bottom-inset: 8px;/s,
+      /\.platform-windows,\s*\.platform-linux\s*{\s*--size-center-panel-inset: 8px;\s*--size-center-panel-inline-inset: 8px;\s*--size-center-panel-bottom-inset: 8px;/s,
     );
     expect(css).toMatch(
-      /\.platform-linux \.browser-popout-overlay,\s*\.platform-linux \.files-popout-overlay\s*{\s*top: var\(--size-shell-topbar\);/s,
+      /\.platform-linux \.browser-popout-overlay,\s*\.platform-linux \.files-popout-overlay\s*{\s*top: var\(--size-window-titlebar\);/s,
     );
-    expect(tokens).toMatch(
-      /--size-center-panel-inset: 24px;\s*--size-center-panel-inline-inset: 16px;\s*--size-center-panel-bottom-inset: 14px;/s,
-    );
-    expect(tokens).toContain("--size-titlebar-content-offset-linux");
-    expect(css).toContain(".center-panel-shell--titlebar-clearance-linux .center-panel-titlebar");
+    expect(css).toMatch(/\.platform-windows \.window-titlebar\s*{[^}]*-webkit-app-region: drag;/s);
+    expect(css).not.toMatch(/\n\.window-titlebar\s*{[^}]*-webkit-app-region: drag;/s);
   });
 });

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
@@ -81,6 +82,9 @@ func (p *Plugin) TerminalActivityOptions() ports.TerminalActivityOptions {
 	return ports.TerminalActivityOptions{PreferStyledOutput: true, RawOutputFallback: true}
 }
 
+// codexCollapsedInput matches what Codex shows in place of a long paste or an image.
+var codexCollapsedInput = regexp.MustCompile(`\[(?:Pasted Content|Image) `)
+
 // InspectTerminalSurface reports Codex work and composer facts separately.
 // A visible prompt can contain a draft, and Codex can render that prompt while
 // an active turn remains interruptible.
@@ -88,6 +92,11 @@ func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObse
 	frame := codexComposerFrame(output)
 	observation := ports.TerminalSurfaceObservation{
 		Composer: codexComposerState(terminalui.LastPromptComposerState(frame, codexLastPromptMarker(frame), codexComposerChromeLabels...)),
+	}
+	if observation.Composer == ports.TerminalComposerDraft {
+		if draft := terminalui.PromptDraft(frame, codexLastPromptMarker(frame), false); !codexCollapsedInput.MatchString(draft) {
+			observation.Draft = draft
+		}
 	}
 	lines := terminalLines(output)
 	if len(lines) < 2 {

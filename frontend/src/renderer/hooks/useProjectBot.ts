@@ -1,16 +1,18 @@
-import { useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { apiErrorCode } from "../lib/api-client";
 import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
-import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
+import type { CloudCpEnsureChatResult, CloudCpProject, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
 import { cloudAgentOffered } from "../lib/cloud-agents";
 import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sendOrchestratorMode } from "../lib/orchestrator-mode-hosts";
+import { keepTerminalDraft, moveTerminalDraft } from "../lib/kept-terminal-draft";
+import { clearPromptText, unsentTerminalText } from "../lib/terminal-local-echo";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
@@ -158,7 +160,30 @@ export function useRemoveProjectRepo(projectId: string, target: OrchestratorTarg
 	});
 }
 
+const ARRIVAL_POLL_MS = 500;
+
+/** Waits until the project's orchestrator has moved out of its terminal into this chat; asking joins the move under way. */
+export function useOrchestratorArrival(projectId: string, sessionId: string, { hostId, cloudOrgId }: OrchestratorTarget): () => Promise<void> {
+	const { client } = useCloudCp(Boolean(cloudOrgId));
+	return useCallback(async () => {
+		for (;;) {
+			let answer: EnsureChatResult;
+			if (cloudOrgId) answer = cloudEnsureChatResult(await client.ensureChatOrchestrator(cloudOrgId, projectId, {}));
+			else {
+				const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
+				if (error) throw error;
+				answer = data;
+			}
+			if (answer.state === "ready" && answer.session?.id === sessionId) return;
+			if (answer.state !== "switching") throw new AoError("CHAT_CONTROLLER_NOT_READY", answer.reason || "The orchestrator could not move to Chat, so the message was not sent.");
+			await new Promise((resolve) => setTimeout(resolve, ARRIVAL_POLL_MS));
+		}
+	}, [client, cloudOrgId, hostId, projectId, sessionId]);
+}
+
 const ENSURE_CHAT_POLL_MS = 2_000;
+/** A daemon or Cloud answers with a failed switch for 5 seconds before an ask starts another; a Retry waits that out. */
+const FAILED_SWITCH_HELD_MS = 5_250;
 const ENSURE_CHAT_RETRIES = 6;
 const ENSURE_CHAT_RETRY_MAX_MS = 16_000;
 
@@ -204,9 +229,19 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 	const switchProject = useSwitchOpenedCloudProjectToV2();
 	// Once per opening: this query asks again every few seconds while it waits.
 	const switched = useRef("");
+	const switchFailed = useRef({ projectId, at: 0 });
 	return useQuery({
 		queryKey: ["ensure-chat", orchestratorTargetKey(target), projectId],
 		queryFn: async (): Promise<EnsureChatResult> => {
+			const held = switchFailed.current.projectId === projectId ? switchFailed.current.at + FAILED_SWITCH_HELD_MS - Date.now() : 0;
+			if (held > 0) {
+				await new Promise((resolve) => setTimeout(resolve, held));
+				const shown = queryClient.getQueryData<EnsureChatResult>(["ensure-chat", orchestratorTargetKey(target), projectId]);
+				// A Cloud project keeps its own mode, whatever this desktop runs.
+				const cloudInV2 = Boolean(target.cloudOrgId) && queryClient.getQueriesData<CloudCpProject[]>({ queryKey: cloudProjectsQueryKey })
+					.some(([, projects]) => projects?.some((project) => project.id === projectId && project.orchestratorMode === "v2"));
+				if (shown && !cloudInV2 && queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode === "v1") return shown;
+			}
 			if (target.cloudOrgId) {
 				// Its creator opening it in V2 is the switch for everyone in it, made
 				// before its orchestrator starts. A failed switch says so and leaves
@@ -216,6 +251,11 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 					switched.current = opened;
 					await switchProject(target.cloudOrgId, projectId);
 				}
+				const drafted = queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
+					.flatMap(([, sessions]) => sessions ?? [])
+					.find((session) => session.projectId === projectId && session.kind === "orchestrator" && unsentTerminalText(session.id));
+				if (drafted && !keepTerminalDraft(drafted, unsentTerminalText(drafted.id))) return { state: "waiting", reasonCode: "TERMINAL_DRAFT", session: { id: drafted.id } as EnsureChatResult["session"] };
+				if (drafted) clearPromptText(drafted.id);
 				// Only a fallback: the control plane starts the agent the project names
 				// (config.orchestrator) when it names one.
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, noProviderList);
@@ -225,6 +265,11 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				const harness = offered ? preferred : undefined;
 				const answer = await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}).catch(throwCloudCpError);
 				const result = cloudEnsureChatResult(answer);
+				if (answer.state === "failed" && answer.transitionId) switchFailed.current = { projectId, at: Date.now() };
+				if (result.state === "switching" && result.session) {
+					const status = await client.getInterfaceTransition(target.cloudOrgId, result.session.id).catch(() => undefined);
+					if (status?.transition) result.transition = { phase: status.transition.phase, policy: status.transition.policy } as EnsureChatResult["transition"];
+				}
 				if (result.state === "ready") {
 					const sessionId = result.session?.id;
 					const listed = queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
@@ -242,8 +287,19 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				if (await sendOrchestratorMode(hostId, "v2", stillWanted)) void queryClient.invalidateQueries({ queryKey: ["settings", target.hostId] });
 				switched.current = opened;
 			}
-			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
-			if (error) throw error;
+			const ensureChat = async (body?: components["schemas"]["EnsureChatOrchestratorInput"]) => {
+				const answer = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } }, ...(body ? { body } : {}) });
+				if (answer.error) throw answer.error;
+				return answer.data;
+			};
+			let data = await ensureChat();
+			const drafted = data.session;
+			// The terminal closes only once its unsent text is in the message box.
+			if (data.draft && drafted && keepTerminalDraft(drafted, data.draft, target.hostId)) {
+				data = await ensureChat({ keptDraft: data.draft });
+				if (data.session && data.session.id !== drafted.id) moveTerminalDraft(drafted, data.session, target.hostId);
+			}
+			if (data.state === "failed" && data.transition?.phase === "failed") switchFailed.current = { projectId, at: Date.now() };
 			if (data.state === "ready") void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
 			return data;
 		},

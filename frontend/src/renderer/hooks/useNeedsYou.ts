@@ -2,8 +2,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import type { components } from "../../api/schema";
 import { apiErrorCode } from "../lib/api-client";
+import type { CloudCpNeedsYouList } from "../lib/cloud-cp/types";
+import { ORCHESTRATOR_NEEDS_YOU_FEATURE } from "../lib/cloud-offering";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { WorkspaceSession } from "../types/workspace";
+import { useCloudCp } from "./useCloudCp";
+import { useCloudOffering } from "./useCloudOffering";
 import type { OrchestratorTarget } from "./useProjectBot";
 
 /** One thing the user has to do for one of an orchestrator's workers, in the order the daemon lists them. */
@@ -15,8 +19,8 @@ const NEEDS_YOU_REFRESH_MS = 10_000;
 const NONE: NeedsYouItem[] = [];
 
 /**
- * What the session list alone says waits for the user, for an orchestrator in
- * Orchestrator Cloud or on an older host. It has no question text and no wait
+ * What the session list alone says waits for the user, for an orchestrator on
+ * an older host or control plane. It has no question text and no wait
  * time, and cannot tell what the user already answered in the chat.
  */
 export function needsYouFromSessions(sessions: readonly WorkspaceSession[]): NeedsYouItem[] {
@@ -35,14 +39,23 @@ export function needsYouFromSessions(sessions: readonly WorkspaceSession[]): Nee
 	});
 }
 
-/** What a project's workers wait on the user for. Its daemon derives them, so every window and device shows the same. */
+/** A Cloud question or permission request, by the id its card has in the session's chat. */
+function fromCloud({ requestId, ...item }: CloudCpNeedsYouList["items"][number]): NeedsYouItem {
+	return requestId ? { ...item, activityId: `cloud-${item.kind === "permission" ? "approval" : "input"}-${requestId}` } : item;
+}
+
+/** What a project's workers wait on the user for. Its daemon or control plane derives them, so every window and device shows the same. */
 export function useNeedsYou(projectId: string, target: OrchestratorTarget, sessions: readonly WorkspaceSession[], enabled: boolean): NeedsYouItem[] {
 	const queryClient = useQueryClient();
-	const hostId = target.hostId;
-	const active = enabled && !target.cloudOrgId;
-	const { data } = useQuery({
-		queryKey: ["orchestrator-needs-you", hostId ?? "local", projectId],
+	const { cloudOrgId, hostId } = target;
+	const { client: cloudClient, userId } = useCloudCp(Boolean(cloudOrgId));
+	const offering = useCloudOffering(Boolean(cloudOrgId) && enabled, cloudOrgId);
+	const active = enabled && (!cloudOrgId || offering.features.includes(ORCHESTRATOR_NEEDS_YOU_FEATURE));
+	const owner = cloudOrgId ? `cloud:${cloudOrgId}:${userId ?? ""}` : hostId ?? "local";
+	const { data, isError } = useQuery({
+		queryKey: ["orchestrator-needs-you", owner, projectId],
 		queryFn: async ({ signal }): Promise<NeedsYouItem[] | null> => {
+			if (cloudOrgId) return (await cloudClient.listNeedsYou(cloudOrgId, projectId, { signal })).items.map(fromCloud);
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/needs-you", { params: { path: { id: projectId } }, signal });
 			if (apiErrorCode(error) === "ROUTE_NOT_FOUND") return null;
 			if (error) throw error;
@@ -57,11 +70,14 @@ export function useNeedsYou(projectId: string, target: OrchestratorTarget, sessi
 	useEffect(() => {
 		if (read.current === sessions) return;
 		read.current = sessions;
-		if (active) void queryClient.invalidateQueries({ queryKey: ["orchestrator-needs-you", hostId ?? "local", projectId] }, { cancelRefetch: false });
-	}, [active, hostId, projectId, queryClient, sessions]);
-	const derived = Boolean(target.cloudOrgId) || data === null;
+		if (active) void queryClient.invalidateQueries({ queryKey: ["orchestrator-needs-you", owner, projectId] }, { cancelRefetch: false });
+	}, [active, owner, projectId, queryClient, sessions]);
+	const derived = cloudOrgId ? !active || (isError && !data) : data === null;
+	const stale = Boolean(cloudOrgId) && isError;
 	return useMemo(() => {
 		if (!enabled) return NONE;
-		return derived ? needsYouFromSessions(sessions) : (data ?? NONE);
-	}, [data, derived, enabled, sessions]);
+		if (derived) return needsYouFromSessions(sessions);
+		const items = data ?? NONE;
+		return stale ? [...items, ...needsYouFromSessions(sessions).filter((row) => !items.some((item) => item.sessionId === row.sessionId))] : items;
+	}, [data, derived, enabled, sessions, stale]);
 }

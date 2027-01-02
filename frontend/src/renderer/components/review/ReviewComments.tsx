@@ -5,23 +5,27 @@ import { Reply } from "lucide-react";
 import { useEffect, useId, useReducer, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronUp, FileCode2, Loader2, MoreVertical, Send } from "@/components/app-icons";
+import type { cloudPRDetailsRecovery } from "../../hooks/useCloudPRDetails";
+import type { SessionPRSummary } from "../../hooks/useSessionScmSummary";
 import { prDetailsLoadQueryKey, usePRDetailsLoad } from "../../hooks/usePRDetailsLoad";
 import { agentLabel } from "../../lib/agent-options";
 import { sessionUiKey } from "../../lib/hosts";
 import { formatTimeCompact } from "../../lib/format-time";
-import { prDetailsStatus, prDetailsStatusMessage } from "../../lib/pr-display";
+import { canonicalPRUrl, prDetailsStatus, prDetailsStatusMessage } from "../../lib/pr-display";
 import { reviewCommentIsOpen, reviewerRowKey, type ReviewComment, type ReviewPRBlock, type ReviewReviewer, type ReviewReviewerStatus } from "../../lib/review-comments";
 import { replyQuote } from "../../../../../packages/shared/review/review-messages";
 import { cn } from "../../lib/utils";
 import { useReviewSentKeys, useReviewSentStore } from "../../stores/review-sent-store";
 import { AgentAvatar } from "../AgentAvatar";
 import { RutoIllustration } from "../illustrations/RutoIllustration";
-import { PRAvatar } from "../PRComments";
+import { CloudDetailsNotice, PRAvatar, prCommentsIncomplete } from "../PRComments";
 import { PRCommentComposer } from "../PRCommentComposer";
-import { PRMarkdown } from "../PRMarkdown";
+import { PRMarkdown, PRUrlContext } from "../PRMarkdown";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
+
+export type CloudReviewRead = { pr: SessionPRSummary; recovery?: ReturnType<typeof cloudPRDetailsRecovery> };
 
 export type ReviewCommentActions = {
 	/** Sends one comment to the worker agent. */
@@ -72,6 +76,7 @@ export { summaryPreview };
 export function ReviewCommentsSection({
 	actions,
 	blocks,
+	cloudDetails,
 	hostId,
 	loading,
 	noPR,
@@ -80,6 +85,7 @@ export function ReviewCommentsSection({
 }: {
 	actions: ReviewCommentActions;
 	blocks: ReviewPRBlock[];
+	cloudDetails?: ReadonlyMap<string, CloudReviewRead>;
 	hostId?: string;
 	loading: boolean;
 	noPR: boolean;
@@ -95,12 +101,13 @@ export function ReviewCommentsSection({
 		const confirmed = new Set(blocks.flatMap((block) => block.comments.filter((comment) => comment.resolved).map((comment) => resolvedKey(block, comment))));
 		setResolvedHere((current) => ([...current].some((key) => confirmed.has(key)) ? new Set([...current].filter((key) => !confirmed.has(key))) : current));
 	}, [blocks]);
+	const incomplete = (block: ReviewPRBlock) => block.provider ? prCommentsIncomplete(block.provider) : Boolean(cloudDetails);
 	const total = blocks.reduce(
 		(count, block) => count + block.comments.filter((comment) => reviewCommentIsOpen(comment) && !resolvedHere.has(resolvedKey(block, comment))).length,
 		0,
 	);
 	return (
-		<InspectorSection fill={noPR} meta={total > 0 ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
+		<InspectorSection fill={noPR} meta={total > 0 && !blocks.some(incomplete) ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
 			{noPR ? (
 				<div className="flex flex-1 flex-col items-center justify-center px-5 py-6 text-center">
 					<RutoIllustration className="mb-3" scene="reviewComments" size="panel" />
@@ -114,6 +121,8 @@ export function ReviewCommentsSection({
 						<ReviewPRBlockView
 							actions={readOnly ? readOnlyActions(actions) : actions}
 							block={block}
+							cloudRead={cloudDetails?.get(canonicalPRUrl(block.prUrl) ?? block.prUrl)}
+							incomplete={incomplete(block)}
 							hostId={hostId}
 							key={block.key}
 							onResolved={(comment) => setResolvedHere((current) => new Set(current).add(resolvedKey(block, comment)))}
@@ -137,14 +146,18 @@ function readOnlyActions(actions: ReviewCommentActions): ReviewCommentActions {
 function ReviewPRBlockView({
 	actions,
 	block,
+	cloudRead,
 	hostId,
+	incomplete,
 	onResolved,
 	resolvedHere,
 	sessionId,
 }: {
 	actions: ReviewCommentActions;
 	block: ReviewPRBlock;
+	cloudRead?: CloudReviewRead;
 	hostId?: string;
+	incomplete: boolean;
 	onResolved: (comment: ReviewComment) => void;
 	resolvedHere: ReadonlySet<string>;
 	sessionId: string;
@@ -256,7 +269,13 @@ function ReviewPRBlockView({
 	);
 	// The PR's threads could not be read: say so above whatever the summary already gave,
 	// which stays while Retry runs.
-	const detailsFailedRow = detailsMissing ? (
+	const detailsFailedRow = cloudRead ? (
+		cloudRead.recovery ? (
+			<div className="px-3"><CloudDetailsNotice pr={cloudRead.pr} read={cloudRead.recovery} /></div>
+		) : <p className={cn(inspectorEmptyClass, "m-0 px-3 py-2")} role="status">{t("inspector.loadingReviews")}</p>
+	) : incomplete && block.provider ? (
+		<p className={cn(inspectorEmptyClass, "m-0 px-3 py-2")} role="status">{t("pr.details.partial", { sections: t("pr.tab.comments") })}</p>
+	) : detailsMissing ? (
 		<div className={cn("flex min-w-0 items-center justify-between gap-2 px-3 py-2", comments.length > 0 ? "border-b border-border/60" : "border-t border-border/60")}>
 			<p className={cn(inspectorEmptyClass, "m-0")} role="status">{t(prDetailsStatusMessage[detailsStatus])}</p>
 			{detailsStatus === "unavailable" ? <Button onClick={retryDetails} size="xs" variant="quiet">{t("inspector.review.retry")}</Button> : null}
@@ -275,7 +294,7 @@ function ReviewPRBlockView({
 						<span className="break-words text-label font-semibold leading-snug text-foreground">{block.title}</span>
 						<span className="text-caption tabular-nums text-passive">
 							{meta}
-							{detailsMissing ? null : ` · ${label}`}
+							{detailsMissing || incomplete ? null : ` · ${label}`}
 						</span>
 					</span>
 					<span className="flex shrink-0 items-center gap-1">{toolbar}</span>
@@ -300,7 +319,7 @@ function ReviewPRBlockView({
 					<span className="text-caption tabular-nums text-passive transition-colors group-hover:text-muted-foreground">{meta}</span>
 				</span>
 				{/* Open, the tabs carry the counts; folded, the header says what is waiting. */}
-				{!open ? (
+				{!open && !incomplete ? (
 					<span className={cn("mt-0.5 shrink-0 whitespace-nowrap text-caption", openComments.length > 0 ? "font-medium text-status-in-review" : "text-passive")}>
 						{openComments.length > 0 ? t("inspector.review.openCount", { count: openComments.length }) : t("inspector.review.allResolved")}
 					</span>
@@ -317,13 +336,13 @@ function ReviewPRBlockView({
 							<TabsPrimitive.Trigger asChild value="open">
 								<Button data-active={view === "open"} size="xs" variant="quiet">
 									{t("inspector.review.tabOpen")}
-									<span className="tabular-nums text-passive">{openComments.length}</span>
+									{incomplete ? null : <span className="tabular-nums text-passive">{openComments.length}</span>}
 								</Button>
 							</TabsPrimitive.Trigger>
 							<TabsPrimitive.Trigger asChild value="resolved">
 								<Button data-active={view === "resolved"} size="xs" variant="quiet">
 									{t("inspector.review.tabResolved")}
-									<span className="tabular-nums text-passive">{resolvedComments.length}</span>
+									{incomplete ? null : <span className="tabular-nums text-passive">{resolvedComments.length}</span>}
 								</Button>
 							</TabsPrimitive.Trigger>
 						</TabsPrimitive.List>
@@ -350,7 +369,7 @@ function ReviewPRBlockView({
 										/>
 									))}
 								</div>
-							) : (
+							) : incomplete ? null : (
 								<p className={cn(inspectorEmptyClass, "m-0 px-3 py-3.5")}>
 									{view === "open" ? t("inspector.review.noOpenComments") : t("inspector.review.nothingResolved")}
 								</p>
@@ -664,7 +683,7 @@ function ReviewCommentRow({
 				<div className="flex min-w-0 flex-col gap-1.5 pt-1 pl-5.5" id={bodyId}>
 					{where ? <div className="flex min-w-0">{where}</div> : null}
 					<div className="min-w-0 cursor-text select-text text-muted-foreground">
-						<PRMarkdown body={comment.body} />
+						<PRUrlContext value={block.webUrl}><PRMarkdown body={comment.body} /></PRUrlContext>
 					</div>
 					{comment.replies.map((replyItem) => (
 						<div className="flex min-w-0 flex-col gap-1 border-l-2 border-border-strong pl-2.5" data-testid="review-comment-reply" key={replyItem.id}>
@@ -673,7 +692,7 @@ function ReviewCommentRow({
 								<span className="truncate font-medium text-foreground">{replyItem.author}</span>
 								{replyItem.createdAt ? <span className="text-caption tabular-nums text-passive">{formatTimeCompact(replyItem.createdAt)}</span> : null}
 							</span>
-							<div className="min-w-0 cursor-text select-text"><PRMarkdown body={replyItem.body} /></div>
+							<div className="min-w-0 cursor-text select-text"><PRUrlContext value={block.webUrl}><PRMarkdown body={replyItem.body} /></PRUrlContext></div>
 						</div>
 					))}
 					<div className="-ml-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">

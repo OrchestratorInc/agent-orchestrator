@@ -31,7 +31,7 @@ function messageOf(item: ConversationItem, harness: string | undefined): ShownMe
 	const steer = item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "steer" ? item.detail : undefined;
 	if (item.kind !== "message" && !steer) {
 		if (item.activityKind !== "user_input" || item.status !== "pending") return undefined;
-		return { text: cardQuestions(item, harness, "show")?.[0]?.prompt || item.detail?.message?.trim() || item.summary, at };
+		return { text: cardQuestions(item, harness, "show")?.[0]?.asked.title || item.detail?.message?.trim() || item.summary, at };
 	}
 	if (item.kind === "message" && item.role === "assistant") return item.text.trim() ? { text: item.text, at, reply: true } : undefined;
 	const shared = sharedFrom(item);

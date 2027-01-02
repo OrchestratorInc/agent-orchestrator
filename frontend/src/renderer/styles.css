@@ -247,11 +247,6 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--spacing-titlebar-content-offset: var(--size-titlebar-content-offset);
 	--spacing-mac-panel-header-bottom: var(--size-mac-panel-header-bottom);
 	--spacing-titlebar-cluster-left: var(--size-titlebar-cluster-left);
-	/* Linux has no traffic lights — the cluster sits at the sidebar's own inset,
-	 * and clears the framed panel border when the sidebar is off-canvas. */
-	--spacing-titlebar-cluster-left-linux: var(--size-titlebar-cluster-left-linux);
-	--spacing-titlebar-cluster-left-linux-panel: var(--size-titlebar-cluster-left-linux-panel);
-	--spacing-titlebar-content-offset-linux: var(--size-titlebar-content-offset-linux);
 	/* Fullscreen has no traffic lights — align the cluster to sidebar content. */
 	--spacing-titlebar-cluster-left-fullscreen: var(--space-2);
 	--spacing-traffic-light-clearance: var(--size-traffic-light-clearance);
@@ -395,6 +390,22 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--diffs-bg-context-gutter-override: color-mix(in srgb, var(--color-bg-primary) 84%, var(--foreground) 16%);
 	--diffs-bg-separator-override: var(--surface);
 	background: var(--color-bg-primary);
+}
+
+/* Trims a line box to its capitals and baseline, so gaps measure from the ink. The padding keeps descenders inside a clipped box. */
+@utility ink-trim {
+	text-box: trim-both cap alphabetic;
+	padding-block: 0.3em;
+	margin-block: -0.3em;
+}
+
+/* Two lines at most. Chromium leaves the end untrimmed when the text fills exactly the clamped lines, so the height is capped too. */
+@utility ink-clamp-2 {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	max-height: calc(1lh + 1cap + 0.6em);
 }
 
 /* Full-viewport modal/sheet scrim — dim + blur everything behind pop panels. */
@@ -659,7 +670,7 @@ html[data-ao-platform="darwin"][data-native-fullscreen] [data-artifact-fullscree
 	min-height: 2.25rem;
 	padding-inline: var(--space-2);
 }
-html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, [data-artifact-fullscreen-header], .workspace-topbar-actions) :is(button, a, input, select, textarea, label, form, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [title]) {
+html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, [data-artifact-fullscreen-header], .workspace-topbar-actions, [data-orchestrator-crumb]) :is(button, a, input, select, textarea, label, form, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [title]) {
 	-webkit-app-region: no-drag;
 }
 
@@ -1130,6 +1141,11 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 	animation-range: exit-crossing 0% exit-crossing 100%;
 }
 
+/* Layout containment keeps the slid window out of the scroller's scrollable overflow without clipping the list. */
+html[data-window-translucent="true"] [data-orchestrators-list] {
+	contain: layout;
+}
+
 @keyframes orchestrator-workers-window {
 	from { transform: translateY(0); }
 	to { transform: translateY(100%); }
@@ -1316,12 +1332,6 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 	min-width: var(--size-shell-tab-connected);
 }
 
-.session-topbar-titlebar-clearance-linux {
-	/* Subtract the framed-panel inset: unlike macOS, Linux keeps
-	 * --size-center-panel-inline-inset when the sidebar is off-canvas. */
-	padding-left: calc(var(--size-titlebar-content-offset-linux) - var(--size-center-panel-inline-inset));
-}
-
 .center-panel-shell.center-panel-shell--session {
 	/* No padding override: session pages use the same inset as other pages now
 	 * that SessionTopbarHost lives inside the surface. Class is kept for
@@ -1367,7 +1377,7 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 [data-topbar-offset="session"] {
 	--sidebar-chrome-offset: var(--size-session-topbar);
 }
-.platform-windows [data-topbar-offset="session"] {
+:is(.platform-windows, .platform-linux) [data-topbar-offset="session"] {
 	--sidebar-chrome-offset: calc(var(--size-window-titlebar) + var(--size-session-topbar));
 }
 
@@ -1378,12 +1388,6 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 	padding-left: var(--size-titlebar-content-offset-mac-panel);
 }
 
-/* Linux: same cluster clearance without the traffic-light reserve. Keep the
- * framed inset in the subtract so Board/title text clears the arrows. */
-.center-panel-shell--titlebar-clearance-linux .center-panel-titlebar {
-	padding-left: calc(var(--size-titlebar-content-offset-linux) - var(--size-center-panel-inline-inset));
-}
-
 .center-panel-shell--titlebar-clearance-fullscreen .center-panel-titlebar {
 	padding-left: calc(
 		var(--space-2) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap) - var(--size-center-panel-inset-mac) - 1px
@@ -1392,7 +1396,8 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 
 /* Platform chrome may change the inset size, but never breaks the equal
  * block spacing contract. */
-.platform-windows {
+.platform-windows,
+.platform-linux {
 	--size-center-panel-inset: 8px;
 	--size-center-panel-inline-inset: 8px;
 	--size-center-panel-bottom-inset: 8px;
@@ -1427,7 +1432,8 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 	padding-block: var(--space-1);
 }
 
-.settings-grouped-rows > * + * {
+.settings-grouped-rows > * + *,
+.settings-grouped-rows > fieldset > * + * {
 	border-top: 1px solid var(--color-border);
 }
 
@@ -1490,7 +1496,8 @@ button.settings-row-bar {
 	background-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
-[data-project-settings] .settings-grouped-rows > * + * {
+[data-project-settings] .settings-grouped-rows > * + *,
+[data-project-settings] .settings-grouped-rows > fieldset > * + * {
 	border-top-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
@@ -2185,7 +2192,7 @@ textarea,
 /* The harness list and the open harness own their scroll areas, so the page
    itself does not scroll; the name and tabs stay in view. Other settings
    pages, and a narrow harness list on its own, keep the normal page scroll.
-   Ancestors carry [data-harness-detail-ancestor] from LocalHarnessContent
+   Ancestors carry [data-harness-detail-ancestor] from HarnessPages
    instead of `:has()`, avoiding global `div:has(...)` invalidations across the app. */
 .settings-thin-scrollbar[data-harness-detail-ancestor] {
 	display: flex;
@@ -3008,6 +3015,11 @@ html[data-new-desktop-ui] .chat-tree > :first-child:last-child::before {
 	height: calc(var(--chat-tree-head) + var(--chat-tree-stroke) / 2);
 }
 
+/* An action's lines touch, so the spine has no gap to cross between them. */
+html[data-new-desktop-ui] .chat-tree.activity-action-thread {
+	--chat-tree-gap: 0px;
+}
+
 /* Background updates: the spine drops from the header's 14px icon, and each
    row's 28px header takes the arm. */
 html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
@@ -3104,14 +3116,17 @@ html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-ste
 }
 
 /* A step's boxes lift off the chat's canvas with a tint of the text colour, which reads
-   in light, dark and translucent windows alike. */
+   in light, dark and translucent windows alike. A reply's code blocks, diagrams and
+   tables take the same fill. */
 .activity-step-branch > *,
-.activity-file-inset > .chat-code {
+.activity-file-inset > .chat-code,
+.chat-md :is(.chat-code, [data-markdown="code-block"], [data-markdown="table-scroller"]) {
 	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--color-bg-primary));
 }
 
-html[data-new-desktop-ui] .activity-action-lines {
-	padding-inline: 0;
+/* A chip in a filled table steps up a tone, so it still reads on the fill. */
+.chat-md [data-markdown="table-scroller"]:not(.chat-reply-bubble *) :is(.bg-surface, :not(pre) > [data-markdown="code"]) {
+	background-color: var(--color-raised);
 }
 
 html[data-new-desktop-ui] .activity-row-toggle[data-step-open] {
@@ -3235,13 +3250,13 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream [data-markdown="a"] { @apply text-markdown-link underline decoration-markdown-link/45 underline-offset-2; }
 .chat-md-stream [data-markdown="blockquote"] { @apply my-2.5 border-l-2 border-border-strong pl-3 text-muted-foreground; }
 .chat-md-stream [data-markdown="hr"] { @apply my-3 border-border; }
-.chat-md-stream [data-markdown="table-scroller"] { @apply my-2.5 overflow-x-auto rounded-lg border border-border; }
+.chat-md-stream [data-markdown="table-scroller"] { @apply my-2.5 overflow-x-auto rounded-panel border border-border; }
 .chat-md-stream [data-markdown="table"] { @apply w-full border-collapse text-xs; }
 .chat-md-stream [data-markdown="thead"] { @apply bg-raised/40; }
 .chat-md-stream [data-markdown="th"] { @apply border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground; }
 .chat-md-stream [data-markdown="td"] { @apply border-b border-border/60 px-2.5 py-1.5 align-top; }
 .chat-md-stream :not(pre) > [data-markdown="code"] { @apply rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]; }
-.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-[var(--radius-panel)] border border-border bg-background; }
+.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-[var(--radius-panel)] border border-border; }
 .chat-md-stream [data-markdown="code-header"] { @apply flex min-h-10 items-center gap-2.5 pt-1 pr-2 pl-3 text-control leading-5 text-muted-foreground; }
 .chat-md-stream [data-markdown="code-block"] pre { @apply scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3; }
 .chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center; }
@@ -3253,6 +3268,22 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md [data-cell-wrap="anywhere"] { @apply min-w-[16ch] wrap-anywhere; }
 .chat-md [data-cell-wrap="never"] { @apply whitespace-nowrap; }
 .chat-md :is(th, td) code { overflow-wrap: inherit; }
+.chat-md :is(th, td) [data-link-chip]:has(> [data-link-words]) { height: auto; }
+.chat-md :is(th, td) [data-link-chip] > [data-link-words] { white-space: normal; }
+
+/* A chip inside markdown set in small text (a plan's explanation, the question dock's
+   notes) shrinks with it, so a link does not stand taller than its line. */
+.chat-md-small :is([data-link-chip], [data-pr-chip]) {
+	height: 1.125rem;
+	gap: 0.1875rem;
+	padding-inline: 0.3125rem;
+	font-size: inherit;
+	line-height: 1.125rem;
+}
+.chat-md-small :is([data-link-chip], [data-pr-chip]) :is(svg, img, [data-link-favicon]) {
+	width: var(--size-icon-xs);
+	height: var(--size-icon-xs);
+}
 
 /* Markdown set in small text (a plan's explanation, the question dock's notes): its code
    shrinks with it. As specific as the timeline's own code size, which it must win over. */
@@ -3804,6 +3835,13 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	}
 }
 
+/* The computer-use preview floats on the Quick Details card's surface. */
+[data-slot="computer-use-preview"] {
+	--quick-details-fill: color-mix(in oklch, var(--background) 45%, var(--card));
+	background-color: var(--quick-details-fill);
+	border-radius: var(--quick-details-radius, calc(var(--radius-md) + 6px));
+}
+
 [data-slot="quick-details-card"][data-state="collapsed"] {
 	opacity: 0;
 	transform: translateX(calc(100% + 14px));
@@ -4289,11 +4327,6 @@ html:not([data-new-desktop-ui]) {
 	.activity-step-text {
 		padding-left: 22px;
 	}
-	/* An AO action's lines sit flush with that text, and its link keeps its own width. */
-	.activity-action-lines {
-		align-items: flex-start;
-		padding: 0 0 0.375rem;
-	}
 	/* An edited file's row and diff start 10px in, where an arm reaches them. */
 	.activity-file-inset {
 		padding-left: 0.625rem;
@@ -4767,6 +4800,27 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	flex-direction: column;
 }
 
+/* The usage-limit row is plain text on the page: fade the chat only where the row sits, rounded at its left end. */
+[data-composer-placement][data-limit-row] .chat-scroll-viewport.edge-fade {
+	--limit-row-radius: 1rem;
+	--limit-row-fade: calc(var(--limit-row-radius) + 0.5rem);
+	--limit-row-x: calc(var(--limit-row-width) + 0.5rem - var(--limit-row-radius));
+	--limit-row-y: calc(var(--limit-row-height) - var(--limit-row-radius));
+	mask-image:
+		linear-gradient(to bottom, transparent, #000 var(--edge-fade-start), #000 calc(100% - var(--edge-fade-end)), transparent),
+		radial-gradient(circle at 100% 100%, transparent var(--limit-row-radius), #000 var(--limit-row-fade)),
+		linear-gradient(to top, transparent var(--limit-row-radius), #000 var(--limit-row-fade)),
+		linear-gradient(to left, transparent var(--limit-row-radius), #000 var(--limit-row-fade));
+	mask-position: 0 0, 0 0, 100% 0, 0 100%;
+	mask-size:
+		100% 100%,
+		calc(100% - var(--limit-row-x)) calc(100% - var(--limit-row-y)),
+		var(--limit-row-x) calc(100% - var(--limit-row-y)),
+		calc(100% - var(--limit-row-x)) var(--limit-row-y);
+	mask-repeat: no-repeat;
+	mask-composite: intersect, add, add;
+}
+
 [data-composer-placement="dock"] .chat-composer-floating-stack {
 	position: absolute;
 	right: 0;
@@ -4791,8 +4845,8 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	bottom: min(calc(0.75rem + var(--composer-float-overlap, var(--composer-float-height, 0px))), calc(100% - 3.5rem));
 }
 
-/* When an in-flow notice sits directly above the composer (UsageLimitNotice,
-   RolledBackNotice, connectorDock), keep the stack in flow below that notice so
+/* When an in-flow notice sits directly above the composer (RolledBackNotice,
+   connectorDock), keep the stack in flow below that notice so
    floating controls never cover its actions, and skip the transcript padding and
    jump-to-latest lift since the stack no longer overlaps the transcript. */
 [data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
@@ -4991,6 +5045,11 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 
 .queue-dock-enter {
 	animation: queue-dock-in var(--duration-moderate) var(--ease-out) both;
+}
+
+/* Every control in the question dock sits 8px inside its 1px edge, so its corner is the dock's less both. */
+.elicitation-dock {
+	--radius-control: calc(var(--composer-float-radius, var(--radius-chat-composer)) - 1px - var(--space-2));
 }
 
 /* A question already waiting when its chat opens is drawn in place (ChatComposer's useDockEntrance). */
@@ -5243,6 +5302,25 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);
 }
 
+/* A quick reply under the orchestrator's message: an opaque fill with no outline.
+   The one it recommends is drawn as the person's own bubble: the bot's colour, white text. */
+.chat-quick-reply {
+	background: color-mix(in oklab, var(--foreground) 12%, var(--background));
+}
+
+.chat-quick-reply:not(:disabled):hover {
+	background: color-mix(in oklab, var(--foreground) 16%, var(--background));
+}
+
+.chat-quick-reply[data-recommended] {
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 82%, black);
+	color: #fff;
+}
+
+.chat-quick-reply[data-recommended]:not(:disabled):hover {
+	background: color-mix(in oklch, var(--bot-bubble, var(--color-logo-accent)) 72%, black);
+}
+
 /* Under a bot's panel, the Summary sections that follow it (Artifacts, the
    account) read like the panel's own: the same small heading, and the same
    30px from one list to the next heading. Session Summaries are unchanged. */
@@ -5264,12 +5342,25 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	font-weight: 500;
 }
 
-/* In a chat drawn as bubbles both sides follow one corner rule: a bubble on its
-   own has --radius-chat-bubble at every corner (the class on it, chatBubble.ts);
-   bubbles in a row from the same side tighten the corners where they meet to
-   4px, on that side's edge, so the row reads as one group. Cards (questions,
-   started agents, setup) take the same radius, and what sits in them (their
-   rows) takes it less the card's padding. */
+/* One corner rule in every chat: a message bubble has --radius-chat-bubble at
+   every corner (the class on it, chatBubble.ts), and 4px only where it meets
+   another one from its side, on that side's edge. bubbleColumnRef reads that from
+   the space between them. Cards and everything else never join. */
+[data-bubble-side="bot"][data-joined-above] {
+	border-top-left-radius: 4px;
+}
+
+[data-bubble-side="bot"][data-joined-below] {
+	border-bottom-left-radius: 4px;
+}
+
+[data-bubble-side="user"][data-joined-above] {
+	border-top-right-radius: 4px;
+}
+
+[data-bubble-side="user"][data-joined-below] {
+	border-bottom-right-radius: 4px;
+}
 
 /* In a bubble chat both sides share one spacing, measured from the bubble's
    edge to the text's ink: about 12px at the sides, 11.5px above the tallest
@@ -5282,69 +5373,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& .chat-human-fold + button:last-child {
 		margin-bottom: -2px;
 	}
-}
-
-/* The bot's bubbles, within one reply (marked on the bubble) and from one reply
-   to the next (a reply that ends on a bubble, then one that starts on one). */
-.chat-reply-bubble[data-bubble-join-above],
-[data-bubble-stack] > [data-bubble-ends] + [data-bubble-starts]:not([data-bubble-user]) [data-bubble-row]:first-child > .chat-reply-bubble {
-	border-top-left-radius: 4px;
-}
-
-.chat-reply-bubble[data-bubble-join-below],
-[data-bubble-stack] > [data-bubble-ends]:has(+ [data-bubble-starts]:not([data-bubble-user])) [data-bubble-row]:last-child > .chat-reply-bubble {
-	border-bottom-left-radius: 4px;
-}
-
-/* A bot's setup greeting and its lines after it, a run of bubbles before its replies. */
-[data-bot-setup-stack] > .chat-reply-bubble + .chat-reply-bubble {
-	border-top-left-radius: 4px;
-}
-
-[data-bot-setup-stack] > .chat-reply-bubble:has(+ .chat-reply-bubble) {
-	border-bottom-left-radius: 4px;
-}
-
-[data-bubble-user] > :where([data-bot-reply-quote]):has(+ div .cursor-chat-human-message) > [data-bot-reply] {
-	border-bottom-right-radius: 4px;
-}
-
-[data-bubble-user] > :where([data-bot-reply-quote]):has(> [data-bot-reply]) + div .cursor-chat-human-message {
-	border-top-right-radius: 4px;
-}
-
-/* The user's: a message with no time stamp between it and the one above. */
-[data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-top-right-radius: 4px;
-}
-
-[data-bubble-stack] > [data-bubble-user]:has(+ [data-bubble-user][data-bubble-starts]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-bottom-right-radius: 4px;
-}
-
-/* Each message the person sends opens its own turn, so a run of them (sent
-   while the bot is busy) is a run of turns, not of siblings in one stack. The
-   turns sit 4px apart (ChatWorkspace's bubbleRowGapAbove), and where the second
-   is marked data-bubble-joined the corners where they meet tighten as above. */
-[data-bubble-joined] > [data-bubble-stack]:first-child > [data-bubble-user]:first-child :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-top-right-radius: 4px;
-}
-
-[data-bubble-turn]:has(+ [data-bubble-joined]) > [data-bubble-stack] > :nth-last-child(1 of [data-bubble-user]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
-	border-bottom-right-radius: 4px;
-}
-
-/* The bot's turns in a row (its tells and replies while the person is away) join
-   the same way, 4px apart, until a time stamp opens a new group. Both rows are
-   marked by ChatWorkspace (bubbleRowGapAbove), so nothing here looks across rows. */
-[data-bubble-bot-joined] > [data-bubble-stack] > [data-bubble-starts]:first-child [data-bubble-row]:first-child > .chat-reply-bubble,
-[data-bubble-bot-joined] > [data-bubble-stack] > :first-child > [data-bubble-starts] [data-bubble-row]:first-child > .chat-reply-bubble {
-	border-top-left-radius: 4px;
-}
-
-[data-bubble-bot-joins-below] > [data-bubble-stack] > [data-bubble-ends]:last-child [data-bubble-row]:last-child > .chat-reply-bubble,
-[data-bubble-bot-joins-below] > [data-bubble-stack] > :last-child > [data-bubble-ends] [data-bubble-row]:last-child > .chat-reply-bubble {
-	border-bottom-left-radius: 4px;
 }
 
 /* Bubbles in a row sit 4px apart. The gap is the rows' own padding (with a
@@ -5500,18 +5528,27 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		color: inherit;
 	}
 
+	/* Highlight colours are made for the page, not for the bot's colour. */
+	& .chat-code {
+		border-color: color-mix(in srgb, currentColor 30%, transparent);
+	}
+
+	& .chat-code :is(span, code, button) {
+		color: inherit;
+	}
+
 	& .chat-human-fold + button {
 		--bridge-interactive-hover: color-mix(in oklch, var(--bot-bubble) 72%, black);
 		--bridge-interactive-active: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
 
-	& :is([data-message-token], [data-image-chip], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
+	& :is([data-message-token], [data-image-chip], [data-mention-chip], [data-pr-chip], [data-link-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
 		background: color-mix(in oklch, var(--bot-bubble) 72%, black);
 		color: var(--color-chat-user-bubble-foreground);
 	}
 
 	& .group:hover > .bg-chat-file,
-	& a:is([data-pr-chip], [data-message-token]):hover,
+	& a:is([data-pr-chip], [data-link-chip], [data-message-token]):hover,
 	& [data-image-chip]:hover {
 		background: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
@@ -5568,6 +5605,33 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table tr:last-child td {
 	border-bottom: 0;
 	padding-bottom: 2px;
+}
+
+/* Code has no fill of its own inside a bubble either, on both sides: its header and
+   lines sit on the bubble's fill, whether the block is a piece of its own, still
+   being written, or part of a longer message. */
+[data-bubble-turn] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) .chat-code,
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble :is(.chat-code, [data-markdown="code-block"], [data-markdown="table-scroller"]) {
+	background: transparent;
+}
+
+html [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-code] {
+	padding: 0;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:is([data-bubble-part="code"], [data-bubble-part="command"]) :is(.chat-code, [data-markdown="code-block"]) {
+	margin-block: 0;
+	border: 0;
+	border-radius: 0;
+}
+
+/* What a command printed goes under it in the same bubble, past a line across it. */
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:is([data-bubble-part="code"], [data-bubble-part="command"]) .chat-code[data-excerpt-exclude] {
+	border-top: 1px solid var(--color-border);
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:not([data-bubble-code]) > .chat-code[data-excerpt-exclude] {
+	margin: 4px -11px -5px;
 }
 
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
@@ -5798,8 +5862,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 /* Skills, files, mentions and pull requests inside that bubble take its text colour, on a
    faint tint of it: the chips' page colours do not read on the bubble's fill. */
-:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
-:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised :is([data-message-token], [data-mention-chip], [data-pr-chip]) {
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-link-chip]),
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-link-chip]) {
 	background: color-mix(in oklch, currentColor 10%, transparent);
 	color: inherit;
 }
@@ -5813,6 +5877,12 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) li::marker,
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised li::marker {
+	color: inherit;
+}
+
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) blockquote,
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised blockquote {
+	border-color: currentColor;
 	color: inherit;
 }
 
@@ -6205,9 +6275,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	gap: 13px;
 }
 
-/* Windows custom title bar (WindowTitlebar): the app paints the sidebar toggle,
- * menus and drag region. Electron owns the caption buttons. Interactive children opt out of the
- * drag region with -webkit-app-region: no-drag. */
+/* Windows and Linux app row (WindowTitlebar). On Windows it is also the title bar:
+ * empty space drags the window and Electron owns the caption buttons. */
 .window-titlebar {
 	position: relative;
 	z-index: var(--z-titlebar);
@@ -6215,10 +6284,9 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	height: var(--size-window-titlebar);
 	flex-shrink: 0;
 	align-items: center;
-	gap: 8px;
+	gap: 4px;
 	padding: 0 0 0 10px;
 	background: var(--color-bg-sidebar);
-	-webkit-app-region: drag;
 	user-select: none;
 }
 
@@ -6241,11 +6309,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	flex-shrink: 0;
 }
 
-.window-titlebar:has(> [data-sidebar-controls]) {
-	padding-left: 0;
-}
-
-.window-titlebar__toggle {
+.window-titlebar__button {
 	display: grid;
 	place-items: center;
 	width: 28px;
@@ -6258,52 +6322,23 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		color var(--duration-fast) var(--ease-out);
 }
 
-.window-titlebar__toggle:hover {
+.window-titlebar__button:hover,
+.window-titlebar__button[aria-expanded="true"] {
 	background: color-mix(in srgb, var(--fg) 8%, transparent);
 	color: var(--fg);
 }
 
-.window-titlebar__toggle:disabled {
+.window-titlebar__button[aria-disabled="true"] {
 	opacity: 0.45;
 }
 
-.window-titlebar__toggle:disabled:hover {
+.window-titlebar__button[aria-disabled="true"]:hover {
 	background: transparent;
 	color: var(--fg-muted);
 }
 
-.window-titlebar__toggle-icon {
-	width: 16px;
-	height: 16px;
-}
-
-.window-titlebar__menus {
-	display: flex;
-	align-items: center;
-	gap: 1px;
-	-webkit-app-region: no-drag;
-}
-
-.window-titlebar__menu-btn {
-	height: 24px;
-	padding: 0 8px;
-	border-radius: var(--radius-sm);
-	font-size: var(--font-size-base);
-	line-height: 1;
-	color: var(--fg-muted);
-	transition:
-		background-color var(--duration-fast) var(--ease-out),
-		color var(--duration-fast) var(--ease-out);
-}
-
-.window-titlebar__menu-btn:hover,
-.window-titlebar__menu-btn[data-active] {
-	background: color-mix(in srgb, var(--fg) 8%, transparent);
-	color: var(--fg);
-}
-
-.window-titlebar__menu {
-	min-width: 200px;
+.window-titlebar__button--menu {
+	margin-right: 4px;
 }
 
 .platform-windows .window-titlebar {
@@ -6311,6 +6346,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	margin-left: env(titlebar-area-x, 0px);
 	margin-right: auto;
 	width: env(titlebar-area-width, calc(100% - 138px / var(--ao-window-zoom, 1)));
+	-webkit-app-region: drag;
 }
 
 .topbar-project-pills-group {
@@ -7363,18 +7399,18 @@ html[data-shell-windows] body > .files-popout-overlay {
 
 .platform-linux .browser-popout-overlay,
 .platform-linux .files-popout-overlay {
-	top: var(--size-shell-topbar);
-	--browser-popout-top: var(--size-shell-topbar);
+	top: var(--size-window-titlebar);
+	--browser-popout-top: var(--size-window-titlebar);
 }
 
 html[data-shell-linux] body > .browser-popout-overlay {
-	top: var(--size-shell-topbar);
-	--browser-popout-top: var(--size-shell-topbar);
+	top: var(--size-window-titlebar);
+	--browser-popout-top: var(--size-window-titlebar);
 }
 
 html[data-shell-linux] body > .files-popout-overlay {
-	top: var(--size-shell-topbar);
-	--browser-popout-top: var(--size-shell-topbar);
+	top: var(--size-window-titlebar);
+	--browser-popout-top: var(--size-window-titlebar);
 }
 
 .browser-popout-overlay .browser-panel {
@@ -8048,7 +8084,6 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	background: var(--color-interactive-active);
 	font-family: var(--font-family-base);
 	font-size: var(--font-size-sm);
-	text-align: center;
 	transition:
 		border-color var(--duration-fast) var(--ease-out),
 		box-shadow var(--duration-fast) var(--ease-out);
@@ -8056,7 +8091,6 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 
 .browser-panel__url-input:focus,
 .browser-panel__url-input:focus-visible {
-	text-align: left;
 	border-color: color-mix(in oklab, var(--ring) 60%, var(--color-border));
 	box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 45%, transparent);
 	outline: none;
@@ -8072,43 +8106,69 @@ html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
 	height: 23px;
 	border-radius: var(--radius-sm);
 	color: var(--fg-muted);
-	background: var(--surface);
-	box-shadow: 0 1px 4px color-mix(in srgb, black 18%, transparent);
-	opacity: 0;
-	pointer-events: none;
 }
 
 .browser-panel__url-copy {
-	right: 30px;
+	right: 28px;
 }
 
 .browser-panel__url-copy--only {
 	right: 3px;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)) :is(.browser-panel__url-external, .browser-panel__url-copy),
-:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible {
-	opacity: 1;
-	pointer-events: auto;
-}
-
-/* The revealed actions float over the field. Reserve their width on that
-   side so a long URL ellipsizes before the buttons instead of running
-   underneath them. */
+/* The buttons always show, so their width is always reserved and the address never moves. */
 .browser-panel__url-input {
+	padding-inline: 10px;
 	text-overflow: ellipsis;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-copy) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
-	padding-inline-end: 29px;
+.browser-panel__url-wrap:has(.browser-panel__url-copy) > :is(.browser-panel__url-input, .browser-panel__url-label) {
+	padding-inline-end: 30px;
 }
 
-.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-external) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
-.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
-	padding-inline-end: 56px;
+.browser-panel__url-wrap:has(.browser-panel__url-external) > :is(.browser-panel__url-input, .browser-panel__url-label) {
+	padding-inline-end: 55px;
+}
+
+/* The domain and title draw over the resting field, which keeps the address for assistive tech. */
+.browser-panel__url-input[data-resting] {
+	color: transparent;
+}
+
+.browser-panel__url-label {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	overflow: hidden;
+	padding-inline: 11px;
+	font-size: var(--font-size-sm);
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.browser-panel__url-domain,
+.browser-panel__url-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.browser-panel__url-domain {
+	flex: 0 0 auto;
+	max-width: 100%;
+	color: var(--fg);
+}
+
+.browser-panel__url-title {
+	flex: 0 1 auto;
+	min-width: 0;
+	color: var(--fg-muted);
+}
+
+.browser-panel__url-title::before {
+	content: "|";
+	margin-inline-end: 8px;
 }
 
 .browser-panel__content {
@@ -8672,6 +8732,18 @@ html[data-theme="light"][data-window-translucent="true"] .center-panel-surface {
 	--surface: var(--color-bg-secondary);
 }
 
+/* Dark: the user's bubble in a bubble chat is a solid fill, not the material.
+ * Code and chips on it keep the opaque centre's surfaces, or they would show
+ * the fill. */
+html[data-window-translucent="true"]:not([data-theme="light"]) [data-bubble-turn] :is(.cursor-chat-human-message:not([data-queued]), [data-chat-focus-bubble].bg-raised) {
+	--color-bg-primary: var(--solid-bg-sidebar);
+	--color-bg-secondary: var(--solid-bg-secondary);
+	--color-bg-tertiary: var(--solid-bg-tertiary);
+	--muted: var(--solid-muted);
+	--secondary: var(--solid-secondary);
+	--accent: var(--solid-accent);
+}
+
 /* A Cloud session's startup, startup-failure and interface-switch screens
  * cover the session beneath them; on a clear canvas that session would show
  * through, so they keep the solid one. */
@@ -8722,7 +8794,7 @@ html[data-window-translucent="true"] .app-shell-root::before {
 
 /* The startup screen covers the window above (or before) the shell. It paints
  * the same tint as the shell plate, so the loader matches the loaded app. */
-html[data-window-translucent="true"] .ao-startup-screen {
+html[data-window-translucent="true"] .ao-startup-screen:not([data-beside-sidebar]) {
 	background-color: var(--ao-shell-tint);
 }
 
@@ -9075,6 +9147,11 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 
 .onboarding-preview-window :is(.text-background, .hover\:text-background:hover) {
 	color: var(--solid-bg-primary);
+}
+
+[data-session-preview-card] [data-testid="board-session-card"] {
+	max-height: var(--radix-hover-card-content-available-height);
+	overflow-y: auto;
 }
 
 /* Sidebar hover preview: lift the card off the sidebar. In dark it resolves to
@@ -10016,11 +10093,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 /* That outline sits 1px outside the composer, so the box resting on it ends
  * 1px higher and its side edges stop where the outline starts instead of
  * stacking on it at the corners (the tray does the same from below). */
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :last-child {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :last-child:not(.chat-composer-limit-row) {
 	margin-bottom: 1px;
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> *) + .cursor-chat-composer:not([data-composer-tray] *) {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> :not(.chat-composer-top-row:empty, .chat-composer-limit-row)) + .cursor-chat-composer:not([data-composer-tray] *) {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 8%, transparent);
 }
 
@@ -10064,11 +10141,12 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 	background-color: var(--composer-float-fill);
 }
 
-/* Below another box, a strip's corners square off so the column runs straight. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + :is(.chat-composer-tasks, [data-composer-notice]),
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + .chat-composer-top-row > :is(.chat-composer-tasks, .chat-composer-handoff),
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + div > .chat-composer-band-tray,
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
+/* Below another box, a strip's corners square off so the column runs straight.
+ * The shared row is always mounted, so an empty one is not a box. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ :is(.chat-composer-tasks, [data-composer-notice]),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ .chat-composer-top-row > :is(.chat-composer-tasks, .chat-composer-handoff),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ div > .chat-composer-band-tray,
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
 }
@@ -10458,7 +10536,8 @@ html[data-new-desktop-ui] .settings-grouped-rows {
 	border-radius: var(--radius-control);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .settings-grouped-rows > * + * {
+html[data-new-desktop-ui]:not([data-theme="light"]) .settings-grouped-rows > * + *,
+html[data-new-desktop-ui]:not([data-theme="light"]) .settings-grouped-rows > fieldset > * + * {
 	border-top-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
 }
 
@@ -10556,6 +10635,12 @@ html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], [d
 html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], .settings-field-control, .settings-inline-input, .settings-inline-edit-input, .inspector-field-input, .menu-search-input, [data-field]:not([data-field="inline"])):where(:not(.cursor-chat-composer *, .browser-panel__url-input, [data-field="none"])):is(:focus-visible, :focus-within) {
 	border-color: var(--field-edge-focus);
 	outline: none;
+}
+
+/* A typed own answer reads as the picked row, so its field keeps only the focus edge. */
+html[data-new-desktop-ui] [data-own-answer-picked] {
+	--field-fill: transparent;
+	--field-edge: transparent;
 }
 
 /* Heights: 32px fields, 28px compact and search fields. */
@@ -10936,7 +11021,7 @@ html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.butto
  * and top bar), so it reads as a piece of the shell resting on the darker
  * centre panel. Docked mode drops the transient shadow; floating mode keeps
  * --shadow-popover. */
-html[data-new-desktop-ui] [data-slot="quick-details-card"] {
+html[data-new-desktop-ui] :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"]) {
 	--quick-details-radius: calc(var(--radius-overlay-row) + 1px + 6px);
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 	/* Opaque, the frame is --sidebar (the dark swap sets it on body; the centre
@@ -10956,15 +11041,15 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"][data-mode="docked"] {
  * chat, so it stays opaque: the same tint over a solid stand-in for the dark
  * material (#444, measured from the frame), and the white-pushed sidebar in
  * default light. */
-html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="quick-details-card"] {
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"]) {
 	--quick-details-fill: color-mix(in srgb, var(--sidebar) 75%, #444);
 }
 
-html[data-new-desktop-ui][data-window-translucent="true"][data-style-theme]:not([data-theme="light"]) [data-slot="quick-details-card"] {
+html[data-new-desktop-ui][data-window-translucent="true"][data-style-theme]:not([data-theme="light"]) :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"]) {
 	--quick-details-fill: color-mix(in srgb, var(--background) 75%, #444);
 }
 
-html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) [data-slot="quick-details-card"] {
+html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) :is([data-slot="quick-details-card"], [data-slot="computer-use-preview"]) {
 	--quick-details-fill: color-mix(in srgb, var(--sidebar), white 75%);
 }
 
@@ -10989,7 +11074,8 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-r
 	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
 }
 
-html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-testid="quick-details-actions-trigger"] {
+html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-testid="quick-details-actions-trigger"],
+html[data-new-desktop-ui] [data-slot="computer-use-preview"] [data-testid="computer-use-preview-dismiss"] {
 	border-radius: var(--radius-overlay-row);
 }
 
@@ -11051,6 +11137,133 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar 
 	--canvas-tool-radius: max(5px, calc(var(--canvas-pane-radius) - var(--canvas-tool-inset)));
 }
 
+/* The slide toolbars hold the canvas's design controls (CanvasDesignBar). */
+.slide-deck__tools {
+	--canvas-tool-radius: var(--radius-control);
+}
+
+/* A slide deck's floating rail and toolbars. In a dark theme they sit well
+ * below the stage around them, near black, with a faint edge and their tools
+ * at full strength, so the slide stays the brightest thing on screen. */
+.editor-surface {
+	border-color: var(--color-border-overlay);
+	background-color: var(--color-overlay);
+	color: var(--color-foreground);
+}
+
+/* A slide's speaker notes, in their field under the stage and in the presenter view. */
+.slide-notes__text {
+	overflow-wrap: break-word;
+	white-space: break-spaces;
+}
+
+.slide-notes__text p:not(:last-child),
+.slide-notes__text > :is(ul, ol):not(:last-child) {
+	margin-block-end: 0.5em;
+}
+
+.slide-notes__text ul {
+	list-style: disc;
+	padding-inline-start: 1.5em;
+}
+
+.slide-notes__text ol {
+	list-style: decimal;
+	padding-inline-start: 1.5em;
+}
+
+.slide-notes__text b {
+	font-weight: 600;
+}
+
+/* Presenting with notes covers the whole window, so it is solid where the app is see-through. */
+.slide-show {
+	background-color: var(--solid-bg-primary, var(--color-bg-primary));
+}
+
+/* A spreadsheet's grid is IronCalc's own, in the app's type and colours. Its
+ * canvas reads the --palette-sheet ones, which SheetWorkbook sets as plain hex
+ * for the theme; its bars, tabs and menus give way to the app's. */
+.sheet-view .ic-widget {
+	--toolbar-height: 0px;
+	--navigation-height: 0px;
+	--formula-bar-height: 36px;
+}
+
+.sheet-view.ic-root {
+	--typography-font-family: var(--font-sans);
+	--typography-font-size: 13px;
+	--palette-grey-50: var(--color-interactive-hover);
+	--palette-grey-100: var(--color-interactive-hover);
+	--palette-grey-200: var(--color-interactive-hover);
+	--palette-grey-300: var(--color-border);
+	--palette-grey-400: var(--color-text-muted);
+	--palette-grey-500: var(--color-text-muted);
+	--palette-grey-600: var(--color-text-muted);
+	--palette-grey-700: var(--color-text-primary);
+	--palette-grey-800: var(--color-text-primary);
+	--palette-grey-900: var(--color-text-primary);
+	--palette-surface-elevated: var(--color-overlay);
+	--palette-surface-elevated-border: var(--color-border-overlay);
+	--palette-sheet-default-cell-font-family: var(--font-sans);
+	--palette-sheet-header-font: 500 12px var(--font-sans);
+	--palette-sheet-outline-editing-color: transparent;
+}
+
+.sheet-view :is(.ic-toolbar-wrapper, .ic-sheet-tab-bar-container, .ic-formula-bar-address, .ic-formula-bar-divider) {
+	display: none;
+}
+
+.sheet-view .ic-formula-bar-root {
+	border-top: 0;
+	border-bottom: 1px solid var(--color-border);
+	background: transparent;
+	color: var(--color-text-muted);
+	padding-inline: 92px 8px;
+}
+
+.sheet-view .ic-formula-bar-editor-wrapper::before {
+	position: absolute;
+	overflow: hidden;
+	color: var(--color-text-muted);
+	font-family: var(--font-sans);
+	font-size: var(--typography-font-size);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	inset: 0;
+	content: var(--sheet-hint);
+}
+
+.sheet-view .ic-formula-bar-editor-wrapper .ic-editor-container {
+	background: transparent;
+}
+
+.sheet-view .ironcalc-cell-handle {
+	width: 7px;
+	height: 7px;
+	border-radius: 9999px;
+	margin: -1px 0 0 -1px;
+}
+
+/* Leads to the library's own site, in English. */
+.sheet-view .ic-fh-link {
+	display: none;
+}
+
+.sheet-view__place {
+	top: 5px;
+	width: 80px;
+	height: 26px;
+}
+
+.sheet-view__tools {
+	bottom: 24px;
+	left: 50%;
+	max-width: calc(100% - 24px);
+	transform: translateX(-50%);
+	transition: translate var(--duration-quick) var(--ease-out);
+}
+
 /* The design canvas fills the rail panel, whose top edge runs just under the
  * tab bar: inside its 1px edge on every side, with corners at the panel's
  * radius less that edge, so the two run parallel and the board clips to it. */
@@ -11107,7 +11320,7 @@ html[data-window-hidden="true"] *::after {
 
 [data-working-offscreen] .session-spinner,
 html[data-window-inactive="true"] .session-spinner,
-[data-working-offscreen] :is(.sidebar-title-shimmer, .sidebar-title-shimmer > span),
+[data-working-offscreen] :is(.sidebar-title-shimmer, .sidebar-title-shimmer > span, .chat-working-sweep, .chat-working-sweep > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,

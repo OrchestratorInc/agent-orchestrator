@@ -1,6 +1,6 @@
 import { terminalCommand, LINUX_TERMINAL_LAUNCHERS } from "./terminal-command";
 import { createHash } from "node:crypto";
-import { closeSync, constants, openSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, openSync, readdirSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import {
 	isEditorId,
@@ -28,6 +28,10 @@ type ResolvedCommand = {
 	argsForWorkspace: (workspacePath: string) => string[];
 	argsForFile?: (filePath: string) => string[];
 };
+
+type DirEntries = Map<string, string[]>;
+type DirIndex = Map<string, DirEntries | null | undefined>;
+type ReadDir = (dirPath: string) => string[] | null | undefined;
 
 type EditorCandidate = {
 	id: EditorId;
@@ -112,6 +116,8 @@ export type EditorHandoffDeps = {
 	isDirectory?: (candidatePath: string) => boolean;
 	/** Reads the first bytes of a file as text, or undefined when unreadable. */
 	readFileHead?: (candidatePath: string) => string | undefined;
+	/** Lists a directory's entry names (win32 only), null when missing, or undefined to fall back to direct probing. */
+	readDir?: (dirPath: string) => string[] | null | undefined;
 	logError?: (message: string, error: unknown) => void;
 };
 
@@ -169,6 +175,15 @@ function defaultIsDirectory(candidatePath: string): boolean {
 	}
 }
 
+function defaultReadDir(dirPath: string): string[] | null | undefined {
+	try {
+		return readdirSync(dirPath);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | undefined)?.code;
+		return code === "ENOENT" || code === "ENOTDIR" ? null : undefined;
+	}
+}
+
 function pathAPI(platform: Platform) {
 	return platform === "win32" ? path.win32 : path.posix;
 }
@@ -221,20 +236,113 @@ function commandSearchDirs(platform: Platform, env: NodeJS.ProcessEnv): string[]
 	return fromPath;
 }
 
+function normalizeWinDirKey(directory: string): string {
+	const slashed = directory.replace(/\//g, "\\");
+	if (slashed === "\\") return "\\";
+	if (/^\\{2,}$/.test(slashed)) return "\\\\";
+	if (slashed.startsWith("\\\\")) {
+		const rest = slashed.slice(2).replace(/\\+/g, "\\");
+		if (/^[?.]\\[a-z]:\\$/i.test(rest)) return `\\\\${rest[0]}\\${rest[2].toLowerCase()}:\\`;
+		if (/^[?.]\\[a-z]:/i.test(rest)) return `\\\\${rest[0]}\\${rest[2].toLowerCase()}${rest.slice(3).replace(/\\+$/, "")}`;
+		return `\\\\${rest.replace(/\\+$/, "")}`;
+	}
+	const collapsed = slashed.replace(/\\+/g, "\\");
+	const drive = /^[a-z]:/i.test(collapsed) ? `${collapsed[0].toLowerCase()}${collapsed.slice(1)}` : collapsed;
+	if (/^[a-z]:\\$/.test(drive)) return drive;
+	return drive.replace(/\\+$/, "");
+}
+
+function getDirEntries(
+	directory: string,
+	dirKey: string,
+	readDir: ReadDir | undefined,
+	dirIndex: DirIndex | undefined,
+): DirEntries | null | undefined {
+	if (!readDir) return undefined;
+	if (dirIndex?.has(dirKey)) return dirIndex.get(dirKey);
+	const raw = readDir(directory);
+	let indexed: DirEntries | null | undefined;
+	if (raw === null) {
+		indexed = null;
+	} else if (raw !== undefined) {
+		indexed = new Map<string, string[]>();
+		for (const entry of raw) {
+			const lower = entry.toLowerCase();
+			const existing = indexed.get(lower);
+			if (existing) existing.push(entry);
+			else indexed.set(lower, [entry]);
+		}
+	}
+	dirIndex?.set(dirKey, indexed);
+	return indexed;
+}
+
+function resolveInEntries(
+	directory: string,
+	names: readonly string[],
+	entries: DirEntries,
+	api: typeof path.posix,
+	isValid: (candidatePath: string) => boolean,
+): string | undefined {
+	const seen = new Set<string>();
+	for (const name of names) {
+		const lower = name.toLowerCase();
+		if (seen.has(lower)) continue;
+		seen.add(lower);
+		const matches = entries.get(lower);
+		if (!matches) continue;
+		const exact = [...new Set(names.filter((candidate) => candidate.toLowerCase() === lower && matches.includes(candidate)))];
+		const exactHit = exact.map((candidate) => api.join(directory, candidate)).find(isValid);
+		if (exactHit) return exactHit;
+		const fallback = matches.filter((actual) => !exact.includes(actual)).map((actual) => api.join(directory, actual)).filter(isValid);
+		if (fallback.length === 1) return fallback[0];
+	}
+	return undefined;
+}
+
+function resolveInDirs(
+	command: string,
+	platform: Platform,
+	env: NodeJS.ProcessEnv,
+	dirs: readonly string[],
+	isExecutable: (candidatePath: string) => boolean,
+	skip?: (candidatePath: string) => boolean,
+	readDir?: ReadDir,
+	dirIndex?: DirIndex,
+): string | undefined {
+	const api = pathAPI(platform);
+	const names = executableNames(command, platform, env);
+	const isValid = (candidatePath: string) => isExecutable(candidatePath) && !skip?.(candidatePath);
+	const seenDirs = platform === "win32" && readDir ? new Set<string>() : undefined;
+	for (const directory of dirs) {
+		let dirKey: string | undefined;
+		let listDir = directory;
+		if (seenDirs) {
+			listDir = /^[a-z]:$/i.test(directory) ? `${directory}\\` : directory;
+			dirKey = normalizeWinDirKey(listDir);
+			if (seenDirs.has(dirKey)) continue;
+			seenDirs.add(dirKey);
+		}
+		const entries = dirKey !== undefined ? getDirEntries(listDir, dirKey, readDir, dirIndex) : undefined;
+		if (entries === null) continue;
+		const resolved = entries
+			? resolveInEntries(directory, names, entries, api, isValid)
+			: names.map((name) => api.join(directory, name)).find(isValid);
+		if (resolved) return resolved;
+	}
+	return undefined;
+}
+
 function resolveOnPath(
 	command: string,
 	platform: Platform,
 	env: NodeJS.ProcessEnv,
 	isExecutable: (candidatePath: string) => boolean,
 	skip?: (candidatePath: string) => boolean,
+	readDir?: ReadDir,
+	dirIndex?: DirIndex,
 ): string | undefined {
-	for (const directory of commandSearchDirs(platform, env)) {
-		for (const name of executableNames(command, platform, env)) {
-			const candidatePath = pathAPI(platform).join(directory, name);
-			if (isExecutable(candidatePath) && !skip?.(candidatePath)) return candidatePath;
-		}
-	}
-	return undefined;
+	return resolveInDirs(command, platform, env, commandSearchDirs(platform, env), isExecutable, skip, readDir, dirIndex);
 }
 
 function resolveTerminalEditor(editorCommand: string, deps: EditorHandoffDeps, isExecutable: (candidatePath: string) => boolean): ResolvedCommand | undefined {
@@ -268,33 +376,19 @@ function winInstallDirsFor(candidate: EditorCandidate, env: NodeJS.ProcessEnv): 
 	return dirs;
 }
 
-function resolveInDirs(
-	command: string,
-	platform: Platform,
-	env: NodeJS.ProcessEnv,
-	dirs: readonly string[],
-	isExecutable: (candidatePath: string) => boolean,
-): string | undefined {
-	for (const directory of dirs) {
-		for (const name of executableNames(command, platform, env)) {
-			const candidatePath = pathAPI(platform).join(directory, name);
-			if (isExecutable(candidatePath)) return candidatePath;
-		}
-	}
-	return undefined;
-}
-
 function resolveEditor(
 	candidate: EditorCandidate,
 	deps: EditorHandoffDeps,
 	isExecutable: (candidatePath: string) => boolean,
 	isDirectory: (candidatePath: string) => boolean,
 	readFileHead: (candidatePath: string) => string | undefined,
+	readDir?: ReadDir,
+	dirIndex?: DirIndex,
 ): ResolvedCommand | undefined {
 	for (const command of candidate.commands) {
 		// Keep scanning PATH past the agent shim: a real Cursor CLI may follow it.
 		const skip = candidate.id === "cursor" ? (candidatePath: string) => isCursorAgentShim(candidatePath, readFileHead) : undefined;
-		const resolved = resolveOnPath(command, deps.platform, deps.env, isExecutable, skip);
+		const resolved = resolveOnPath(command, deps.platform, deps.env, isExecutable, skip, readDir, dirIndex);
 		if (resolved) {
 			if (candidate.requiresTerminal) {
 				const terminal = resolveTerminalEditor(resolved, deps, isExecutable);
@@ -317,7 +411,7 @@ function resolveEditor(
 	if (deps.platform === "win32") {
 		const installDirs = winInstallDirsFor(candidate, deps.env);
 		for (const command of candidate.commands) {
-			const resolved = resolveInDirs(command, deps.platform, deps.env, installDirs, isExecutable);
+			const resolved = resolveInDirs(command, deps.platform, deps.env, installDirs, isExecutable, undefined, readDir, dirIndex);
 			if (resolved) return {
 				command: resolved, iconPath: resolved,
 				argsForFile: (filePath) => [...(candidate.fileArgs ?? []), filePath],
@@ -408,6 +502,8 @@ function resolveInstalledTerminals(
 	isExecutable: (candidatePath: string) => boolean,
 	isDirectory: (candidatePath: string) => boolean,
 	macApps: MacTerminalApp[],
+	readDir?: ReadDir,
+	dirIndex?: DirIndex,
 ): { target: OpenTarget; command: ResolvedCommand }[] {
 	const claimedApps = new Set<string>();
 	const known = TERMINAL_CANDIDATES.flatMap((candidate) => {
@@ -438,7 +534,7 @@ function resolveInstalledTerminals(
 			// Ghostty's native macOS app must launch through Launch Services.
 			if (candidate.id === "ghostty" || candidate.id === "iterm2") return [];
 		}
-		const command = candidate.command && resolveOnPath(candidate.command, deps.platform, deps.env, isExecutable);
+		const command = candidate.command && resolveOnPath(candidate.command, deps.platform, deps.env, isExecutable, undefined, readDir, dirIndex);
 		return command ? [{ target, command: { command, argsForWorkspace: candidate.args } }] : [];
 	});
 	const claimedBundleIds = new Set(["com.apple.terminal"]);
@@ -461,6 +557,8 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 	const isExecutable = deps.isExecutable ?? ((candidatePath) => defaultIsExecutable(candidatePath, deps.platform));
 	const isDirectory = deps.isDirectory ?? defaultIsDirectory;
 	const readFileHead = deps.readFileHead ?? defaultReadFileHead;
+	const readDir = deps.readDir ?? (deps.isExecutable === undefined && deps.platform === "win32" ? defaultReadDir : undefined);
+	const createDirIndex = (): DirIndex | undefined => (deps.platform === "win32" && readDir ? new Map() : undefined);
 	const fileManager: OpenTarget = {
 		id: "file-manager",
 		name: deps.platform === "darwin" ? "Finder" : deps.platform === "win32" ? "File Explorer" : "File Manager",
@@ -500,13 +598,13 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 		}
 		return terminalRefresh;
 	};
-	const resolveEditors = () => EDITOR_CANDIDATES.flatMap((candidate) => {
-		const command = resolveEditor(candidate, deps, isExecutable, isDirectory, readFileHead);
+	const resolveEditors = (dirIndex = createDirIndex()) => EDITOR_CANDIDATES.flatMap((candidate) => {
+		const command = resolveEditor(candidate, deps, isExecutable, isDirectory, readFileHead, readDir, dirIndex);
 		return command ? [{ target: { id: candidate.id, name: candidate.name, kind: "editor" } as OpenTarget, command }] : [];
 	});
-	const resolveTerminals = () => {
+	const resolveTerminals = (dirIndex = createDirIndex()) => {
 		const terminal = resolveTerminal(deps, isExecutable);
-		return [...(terminal ? [terminal] : []), ...resolveInstalledTerminals(deps, isExecutable, isDirectory, macApps)];
+		return [...(terminal ? [terminal] : []), ...resolveInstalledTerminals(deps, isExecutable, isDirectory, macApps, readDir, dirIndex)];
 	};
 
 	const openTarget = async (target: OpenTarget, resolved: ResolvedCommand | undefined, directory: string, revealPath?: string) => {
@@ -600,8 +698,9 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 		warmTerminals: refreshTerminals,
 		async getState(sessionId, options) {
 			if (options?.refreshTerminals === true) await refreshTerminals();
-			const editors = resolveEditors();
-			const terminals = resolveTerminals();
+			const dirIndex = createDirIndex();
+			const editors = resolveEditors(dirIndex);
+			const terminals = resolveTerminals(dirIndex);
 			// Linux's generic launcher may be the same binary (or an alternatives
 			// symlink) as a named terminal. Show it only as a fallback in the menu;
 			// the generic target remains available to existing shortcut/artifact callers.

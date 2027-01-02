@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { routineScheduleText } from "../../../../../packages/shared/orchestrator/routine-schedule";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../../api/schema";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -33,10 +35,14 @@ export type BotView = {
 	createdAt?: string;
 	homeSessionId?: string;
 	repos: BotViewRepo[];
+	/** The repos are not read yet, so an empty list says nothing. */
+	reposPending?: boolean;
 	/** Set for a project's orchestrator, whose panel shows and edits it. */
 	objective?: string;
 	/** True when this view represents a project's orchestrator in V2. */
 	orchestrator?: boolean;
+	/** Its look and repos were already chosen, here or on another client, so its page asks nothing. */
+	setUp?: boolean;
 };
 
 /** A repo any bot or project worked in, for the setup's suggestions. */
@@ -97,18 +103,6 @@ export type BotOps = {
 type RoutineResponse = components["schemas"]["RoutineResponse"];
 export type ProjectRoutine = Pick<RoutineResponse, "id" | "name" | "instruction" | "scheduleText" | "paused"> & Partial<RoutineResponse>;
 
-/** Whether a zone is this computer's, also under another of its names (Asia/Kolkata and Asia/Calcutta). */
-function isLocalTimeZone(zone: string): boolean {
-	const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-	if (zone === here) return true;
-	try {
-		const canonical = (timeZone: string) => new Intl.DateTimeFormat("en", { timeZone }).resolvedOptions().timeZone;
-		return canonical(zone) === canonical(here);
-	} catch {
-		return false;
-	}
-}
-
 /** How often the panel re-reads routines, so a routine the orchestrator just set up appears and its last run stays current. */
 export const PROJECT_ROUTINES_REFRESH_MS = 30_000;
 
@@ -136,7 +130,7 @@ export function projectBotViewId(workspace: Pick<WorkspaceSummary, "id" | "hostI
 }
 
 /** A project's orchestrator as the bot screens draw it. */
-export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIdentityView, repos: ProjectRepo[], homeSessionId?: string): BotView {
+export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIdentityView, repos: ProjectRepo[] | undefined, homeSessionId?: string): BotView {
 	return {
 		id: projectBotViewId(workspace),
 		name: bot.name,
@@ -146,7 +140,9 @@ export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIde
 		homeSessionId,
 		objective: bot.objective ?? "",
 		orchestrator: true,
-		repos: repos.map(projectRepoView),
+		setUp: bot.setUp,
+		repos: (repos ?? []).map(projectRepoView),
+		reposPending: !repos,
 	};
 }
 
@@ -163,6 +159,7 @@ export function projectRepoView(repo: ProjectRepo): BotViewRepo {
  * reading its routines, for a screen that only edits its repos (Settings).
  */
 export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string, { routines: readRoutines = true }: { routines?: boolean } = {}): BotOps {
+	const { t } = useTranslation();
 	const projectId = workspace.id;
 	const hostId = target.hostId;
 	const cloudOrgId = target.cloudOrgId;
@@ -176,19 +173,20 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 	// Kept per account: the next person to sign in here may not be allowed to read them.
 	const routinesScope = cloudOrgId ? `cloud:${cloudOrgId}:${userId}` : (hostId ?? "local");
 	const routinesKey = ["project-routines", routinesScope, projectId];
+	const customSchedule = t("projectBots.routines.customSchedule");
+	const withScheduleText = useCallback(
+		(list: ProjectRoutine[]) => list.map((r) => ({ ...r, scheduleText: routineScheduleText(r, customSchedule) })),
+		[customSchedule],
+	);
 	const routines = useQuery({
 		queryKey: routinesKey,
+		select: withScheduleText,
 		queryFn: async (): Promise<ProjectRoutine[]> => {
 			if (cloudOrgId) {
 				const { routines } = await cloudClient.listProjectRoutines(cloudOrgId, projectId);
-				// Its schedule is in the zone it was set up in, named when that is not this computer's.
 				return routines
 					.filter((r) => !r.objectiveManaged)
-					.map((r) => ({
-						...r,
-						scheduleText: isLocalTimeZone(r.timezone) ? r.scheduleText : `${r.scheduleText} (${r.timezone})`,
-						nextRunAt: r.paused ? undefined : r.nextRunAt,
-					}));
+					.map((r) => ({ ...r, nextRunAt: r.paused ? undefined : r.nextRunAt }));
 			}
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/routines", { params: { path: { id: projectId } } });
 			if (error) throw error;

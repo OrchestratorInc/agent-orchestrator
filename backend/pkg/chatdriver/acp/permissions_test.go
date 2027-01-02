@@ -535,3 +535,35 @@ func TestHostedCancellationReasonsLeaveDefaultRepliesUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalReasonIsBoundedPlainText(t *testing.T) {
+	claude := func(description any) map[string]any {
+		return map[string]any{"jetbrains": map[string]any{"air": map[string]any{
+			"permission": map[string]any{"version": 1, "title": "Bash", "description": description},
+		}}}
+	}
+	for name, test := range map[string]struct {
+		meta map[string]any
+		want string
+	}{
+		"claude":           {claude("Reason: Dangerous rm operation on 'out/*'"), "Dangerous rm operation on 'out/*'"},
+		"one plain line":   {claude("Reason: first\r\n\tsecond \x1b[31m\u202ethird"), "first second [31mthird"},
+		"bounded":          {claude("Reason: " + strings.Repeat("é", 4000)), strings.Repeat("é", maxApprovalReasonRunes-1) + "…"},
+		"only the label":   {claude("Reason: "), ""},
+		"not text":         {claude(map[string]any{"text": "no"}), ""},
+		"other extensions": {map[string]any{"reason": "no", "jetbrains": "no"}, ""},
+		"no metadata":      {nil, ""},
+	} {
+		if got := approvalReason(test.meta); got != test.want {
+			t.Errorf("%s: reason = %q, want %q", name, got, test.want)
+		}
+	}
+
+	var detail map[string]any
+	if err := json.Unmarshal(approvalToolDetail(acpsdk.ToolCallUpdate{}, domain.ActivityKindCommand, ""), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := detail["reason"]; ok {
+		t.Fatalf("detail without a reason = %v", detail)
+	}
+}

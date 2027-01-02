@@ -247,8 +247,10 @@ ao project set-config <id> [flags]
 Use `--config-json` for fields without a dedicated flag, including
 `trackerIntake.provider`, `autoReview`, `containerReap.disabled`,
 `agentConfig.mode`, `worker.agentConfig.mode`,
-`orchestrator.agentConfig.mode`, and `effort` under any `agentConfig`. The
-full-config replacement warning above still applies.
+`orchestrator.agentConfig.mode`, `reviewQuestionOff`, and `effort` under any
+`agentConfig`. `reviewQuestionOff: true` stops Orchestrator V2 from asking
+whether to review a ready pull request; a review the user asks for still runs.
+The full-config replacement warning above still applies.
 
 **Examples:**
 

@@ -52,6 +52,8 @@ const path = require("path");
 const jsOnlyPatches = [
 	"patches/react-native-worklets+0.13.0.patch",
 	"patches/@react-native+virtualized-lists+0.88.2+002+android-drag.patch",
+	"patches/react-native+0.88.2.patch",
+	"patches/react-native-webview+14.0.1+002+hidden-bars.patch",
 ];
 
 function changesOnlyJs(file) {

@@ -8,6 +8,7 @@ import { pingServer } from "../lib/api";
 import { AppSymbol } from "../lib/AppSymbol";
 import { pickNormalLens } from "../lib/cameraLens";
 import { saveConfig } from "../lib/config";
+import { confirmAddresses } from "../lib/confirmAddresses";
 import {
 	classifyConnectionFailure,
 	describeConnectionFailure,
@@ -244,6 +245,7 @@ export default function PairScreen() {
 			// A scan of a machine already in the list is an in-place refresh that
 			// keeps its name, whichever screen it started from.
 			findHost,
+			confirmAddresses,
 			saveHost,
 			setActiveHost,
 		}, { repairHost: repairHost ?? undefined, accountId });
@@ -253,6 +255,12 @@ export default function PairScreen() {
 			if (result.reason === "cancelled") {
 				pendingCode.current = null;
 				gate.cancelled();
+				setBusy(false);
+				return;
+			}
+			if (result.reason === "address-kept") {
+				pendingCode.current = null;
+				gate.failed(code, Date.now());
 				setBusy(false);
 				return;
 			}

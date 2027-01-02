@@ -30,6 +30,7 @@ var orchestratorOnlyRoutes = map[string]string{
 	"POST /api/v1/sessions/{sessionId}/fork":                           "forking a session",
 	"POST /api/v1/sessions/{sessionId}/follow-ups":                     "ao follow-up",
 	"POST /api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel": "ao follow-up cancel",
+	"POST /api/v1/sessions/{sessionId}/slack-messages":                 "ao slack send",
 	"POST /api/v1/projects/{id}/routines/{routineId}/pause":            "ao orchestrator routine pause",
 	"POST /api/v1/projects/{id}/follow-ups/{followUpId}/cancel":        "canceling a follow-up",
 	"POST /api/v1/projects/{id}/orchestrator/ensure-chat":              "starting the orchestrator chat",
@@ -66,6 +67,9 @@ var userSettingRoutes = map[string]string{
 	"PATCH /api/v1/settings/orchestrator-mode":            "changing the orchestrator mode",
 	"PATCH /api/v1/settings/computer-use":                 "changing computer use",
 	"PATCH /api/v1/settings/claude-in-chrome":             "changing browser access",
+	"PUT /api/v1/received-skills/{device}/{folder}":       "changing the skills shared with this computer",
+	"DELETE /api/v1/received-skills/{device}/{folder}":    "changing the skills shared with this computer",
+	"DELETE /api/v1/received-skills/{device}":             "changing the skills shared with this computer",
 	"POST /api/v1/cloud-access-requests/{cloudSessionId}": "letting a Cloud session use this computer",
 	"POST /api/v1/access/tokens":                          "ao token create",
 	"DELETE /api/v1/access/tokens/{tokenId}":              "ao token revoke",
@@ -79,6 +83,7 @@ var switchRoutes = map[string]bool{
 	"POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue": true,
 	"POST /api/v1/sessions/{sessionId}/conversation/usage-limit/resume":  true,
 	"PUT /api/v1/agents/accounts/sessions/{sessionId}":                   true,
+	"PUT /api/v1/agents/accounts/sessions/{sessionId}/next":              true,
 }
 
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:

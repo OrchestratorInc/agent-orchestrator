@@ -7,12 +7,12 @@ import { useTranslation } from "react-i18next";
 import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Pin, Trash2 } from "@/components/app-icons";
 import { createFolder, deleteFolder, folderOfSession, moveSessionToFolder, renameFolder, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
-import { KEYBOARD_SENSOR_OPTIONS, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
+import { KEYBOARD_SENSOR_OPTIONS, REORDER_ACCESSIBILITY, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
 import { useLatestCallback } from "../hooks/useStable";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { apiErrorMessage } from "../lib/api-client";
-import { sessionUiKey } from "../lib/hosts";
+import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
 import type { SessionRowIndicator } from "../lib/session-presentation";
 import { dropZoneAt, folderDropZones, groupEndDropId, isPinnedWorker, sessionDropZones, type DropGroup, type PlaceSession, type SessionSlot } from "../lib/sidebar-order";
 import { cn } from "../lib/utils";
@@ -52,7 +52,7 @@ export function SessionRowMenuItems({ session, ...options }: { session: Workspac
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const scope = useContext(FolderScopeContext);
-	const folders = useProjectFolders(session.cloud ? null : scope);
+	const folders = useProjectFolders(Boolean(session.cloud) === Boolean(cloudHostOrg(scope?.hostId)) ? scope : null);
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
 	const key = sessionUiKey(session.id, session.hostId);
 	const current = folders?.find((folder) => folder.sessionKeys.includes(key));
@@ -440,7 +440,7 @@ function queueDrop(sessionKey: string, home: string, run: () => Promise<unknown>
 export const PROJECT_ROOT_DROP_ID = "project-root";
 export const FOLDER_HOME_DROP_ID = "project-root-home";
 // dnd-kit would read out raw session ids.
-const SILENT_DRAG = { announcements: { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined } };
+const SILENT_DRAG = { ...REORDER_ACCESSIBILITY, announcements: { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined } };
 const DRAG_AUTO_SCROLL = { canScroll: (element: Element) => element.matches("[data-sidebar-section-scroller]") };
 const noDisplacement = () => null;
 const noLayoutAnimation = () => false;

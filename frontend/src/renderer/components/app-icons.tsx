@@ -75,8 +75,13 @@ import {
 	Tablet as MynaTablet,
 	Target as MynaTarget,
 	Terminal as MynaTerminal,
+	TextAlignCenter as MynaTextAlignCenter,
+	TextAlignLeft as MynaTextAlignLeft,
+	TextAlignRight as MynaTextAlignRight,
 	TypeBold as MynaTypeBold,
 	TypeItalic as MynaTypeItalic,
+	TypeText as MynaTypeText,
+	TypeUnderline as MynaTypeUnderline,
 	Upload as MynaUpload,
 	User as MynaUser,
 	VolumeHigh as MynaVolumeHigh,
@@ -111,11 +116,17 @@ import {
 	CaseSensitive as LucideCaseSensitive,
 	CheckCheck as LucideCheckCheck,
 	ClipboardCheck as LucideClipboardCheck,
+	DecimalsArrowLeft as LucideDecimalsArrowLeft,
+	DecimalsArrowRight as LucideDecimalsArrowRight,
 	Eraser as LucideEraser,
 	FileCode2 as LucideFileCode2,
 	FileJson2 as LucideFileJson2,
 	FilePen as LucideFilePen,
 	Frame as LucideFrame,
+	Pipette as LucidePipette,
+	Shapes as LucideShapes,
+	SquareRoundCorner as LucideSquareRoundCorner,
+	TextAlignJustify as LucideTextAlignJustify,
 	FolderTree as LucideFolderTree,
 	Folders as LucideFolders,
 	GitFork as LucideGitFork,
@@ -151,6 +162,8 @@ import {
 	GalleryHorizontal as LucideGalleryHorizontal,
 	EllipsisVertical as LucideEllipsisVertical,
 	GripVertical as LucideGripVertical,
+	Lightbulb as LucideLightbulb,
+	Sigma as LucideSigma,
 	Pause as LucidePause,
 	type LucideIcon as LucideComponent,
 	MessageCircleQuestionMark as LucideMessageCircleQuestionMark,
@@ -335,6 +348,8 @@ export const GitPullRequestDraft = fromLucide(LucideGitPullRequestDraft, "git-pu
 export const Globe = fromEditorial(editorialIcons.Globe, "globe");
 export const GripVertical = fromLucide(LucideGripVertical, "grip-vertical");
 export const GripVerticalIcon = fromLucide(LucideGripVertical, "grip-vertical");
+export const Lightbulb = fromLucide(LucideLightbulb, "lightbulb");
+export const Sigma = fromLucide(LucideSigma, "sigma");
 export const Hand = fromEditorial(editorialIcons.Hand, "hand");
 export const Heading1 = fromMyna(MynaHeading1, "heading-1", "full");
 export const Heading2 = fromMyna(MynaHeading2, "heading-2");
@@ -447,6 +462,8 @@ export const ShieldQuestion = fromEditorial(editorialIcons.ShieldQuestion, "shie
 export const ShieldX = fromEditorial(editorialIcons.ShieldX, "shield-x");
 export const Shuffle = fromMyna(MynaShuffle, "shuffle");
 export const SlidersHorizontal = fromEditorial(editorialIcons.SlidersHorizontal, "sliders-horizontal");
+/** Slack's mark, in the text colour. */
+export const Slack = fromEditorial(() => <path d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312zM18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z" fill="currentColor" stroke="none" transform="translate(3 3) scale(0.5833)" />, "slack");
 export const Smartphone = fromEditorial(editorialIcons.Smartphone, "smartphone");
 export const Split = fromLucide(LucideSplit, "split");
 export const Square = fromEditorial(editorialIcons.Square, "square");
@@ -463,6 +480,7 @@ export const Target = fromMyna(MynaTarget, "target");
 export const TerminalSquare = fromMyna(MynaTerminal, "square-terminal");
 export const Trash2 = fromEditorial(editorialIcons.Trash2, "trash-2");
 export const TriangleAlert = fromMyna(MynaDangerTriangle, "triangle-alert");
+export const Redo2 = fromEditorial(editorialIcons.Redo2, "redo-2");
 export const Undo2 = fromEditorial(editorialIcons.Undo2, "undo-2");
 export const User = fromEditorial(editorialIcons.User, "user");
 export const UserRound = fromMyna(MynaUser, "user-round");
@@ -546,9 +564,20 @@ export const Mail = fromMyna(MynaMail, "mail", "full");
 export const Rows2 = fromMyna(MynaRows, "rows-2");
 export const Terminal = fromMyna(MynaTerminal, "terminal", "full");
 export const Ungroup = fromLucide(LucideUngroup, "ungroup");
+export const Pipette = fromLucide(LucidePipette, "pipette");
+export const Shapes = fromLucide(LucideShapes, "shapes");
+export const SquareRoundCorner = fromLucide(LucideSquareRoundCorner, "square-round-corner");
+export const TextAlignCenter = fromMyna(MynaTextAlignCenter, "text-align-center", "full");
+export const TextAlignEnd = fromMyna(MynaTextAlignRight, "text-align-end", "full");
+export const TextAlignJustify = fromLucide(LucideTextAlignJustify, "text-align-justify");
+export const TextAlignStart = fromMyna(MynaTextAlignLeft, "text-align-start", "full");
+export const Type = fromMyna(MynaTypeText, "type", "full");
+export const Underline = fromMyna(MynaTypeUnderline, "underline", "full");
 export const UserPlus = fromMyna(MynaUserPlus, "user-plus");
 export const ZoomIn = fromMyna(MynaSearchPlus, "zoom-in");
 export const ZoomOut = fromMyna(MynaSearchMinus, "zoom-out");
+export const DecimalsArrowLeft = fromLucide(LucideDecimalsArrowLeft, "decimals-arrow-left");
+export const DecimalsArrowRight = fromLucide(LucideDecimalsArrowRight, "decimals-arrow-right");
 
 // The onboarding illustrations' icons.
 export const CircleCheckBig = fromMyna(MynaCheckCircle, "circle-check-big");

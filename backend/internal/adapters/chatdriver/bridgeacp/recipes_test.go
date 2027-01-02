@@ -47,6 +47,8 @@ func TestRecipeArgv(t *testing.T) {
 			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--device", "here", "--no-project", "--cwd", "/w", "--model", "light", "-"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "light", NativeID: "p1", NativeModel: "light"},
 			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--resume", "p1", "-"}},
+		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "glm", Effort: "high", NativeID: "p1", NativeModel: "glm"},
+			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--fork", "p1", "--model", "glm", "--effort", "high", "-"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "high", NativeID: "p1", NativeModel: "light"},
 			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--fork", "p1", "--model", "high", "-"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "glm", Effort: "high", NativeID: "p1", NativeModel: "glm", NativeEffort: "low"},

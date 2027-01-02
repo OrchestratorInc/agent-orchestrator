@@ -13,7 +13,7 @@ vi.mock("../haptics", () => ({ haptics: { select: vi.fn(), error: vi.fn(), succe
 vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({}) }));
 vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
 vi.mock("../connectionError", () => ({ userFacingError: (cause: Error) => cause.message }));
-vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => text }));
+vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => text, ChatMarkdownLine: ({ text }: { text: string }) => text }));
 vi.mock("./ReplyBubbles", () => ({ ReplyBubble: ({ children }: { children: unknown }) => children }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#888888" });

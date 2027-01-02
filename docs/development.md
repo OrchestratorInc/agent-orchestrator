@@ -7,7 +7,7 @@ How to set up, build, run, and test Agent Orchestrator locally.
 | Tool       | Minimum version | Notes                                                                  |
 | ---------- | --------------- | ---------------------------------------------------------------------- |
 | Go         | 1.27.5          | `go version` to check; install via [go.dev](https://go.dev/dl/)        |
-| Node.js    | 24              | `node --version`; install via [nodejs.org](https://nodejs.org/)        |
+| Node.js    | 24              | `node --version`; `nvm use` reads `.nvmrc`; install via [nodejs.org](https://nodejs.org/) |
 | npm        | 10              | Ships with Node.js                                                     |
 | Nix (opt.) | -               | `nix develop` drops you into a shell with all deps; see [flake.nix](../flake.nix) |
 
@@ -208,6 +208,8 @@ AO_DEV_SKIP_INTRO=1 npm run dev   # Same, without onboarding, tips and offers; l
 ```
 
 `web:capture` and `web:preview` strip inherited `AO_*` env vars, pick a free loopback port, disable macOS translucency so headless screenshots have a solid background, apply the Rosé Pine dark theme at a fixed `1440x900` viewport, and answer read-only `/api/v1/*` routes from in-memory fixtures (refusing mutating requests with `405`). Pass `--daemon http://127.0.0.1:<port>` to load a frozen, read-only `GET` snapshot from an isolated dev daemon (port `3001` and non-loopback hosts are refused so real user data is never touched). Use `web:capture --url http://127.0.0.1:<port>` to reuse a running `web:preview` server across captures.
+
+Screenshots and GIFs are recorded at a device pixel ratio of 2, so the default viewport gives 2880x1800 files. Attach them at that size. If a long GIF is too large to upload, lower `--fps` or `--gif-width`.
 
 Each run records its PID and port in `frontend/.web-preview/` (gitignored). A second `web:preview` in the same worktree reuses the running server, and fails with a hint if you asked for a different port, `--daemon`, `--sample`, theme or style. `npm run web:preview -- --stop` (or `npm run web:capture -- --stop`) stops only the server and captures recorded for this worktree: it checks that each PID is still Node running this worktree's `frontend/scripts/web-capture.mjs` before signalling it, and deletes records whose process is gone. On Windows it cannot read another process's working directory, so it leaves recorded previews running and exits 1; stop those with Ctrl+C in their terminal. Never stop a preview with `pkill`, `killall` or `kill` by name or port; other worktrees run the same command.
 

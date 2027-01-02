@@ -56,6 +56,7 @@ type Store interface {
 	SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
+	SetSessionAutoFix(ctx context.Context, id domain.SessionID, switches domain.AutoFixSwitches, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
 	SetSessionReviewerConfig(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, updatedAt time.Time) (bool, error)
 	SetSessionAutoReview(ctx context.Context, id domain.SessionID, enabled bool, updatedAt time.Time) (bool, error)
@@ -246,6 +247,23 @@ type terminalTitleSource interface {
 type Service struct {
 	backgroundCI     func(context.Context) bool
 	orchestratorMode func(context.Context) domain.OrchestratorMode
+	// greetedInV2 holds the projects greeted since V2 was last turned on, so a move to V2 greets once.
+	greetedInV2 sync.Map
+	// greeting holds the projects whose first greeting, which covers a changed objective, is on its way.
+	greeting sync.Map
+	// objectiveReviewReady has the health loop tell a returning orchestrator of its changed objective.
+	objectiveReviewReady atomic.Pointer[func()]
+	// v2MarkMu keeps a move that ends and a page that opens from both writing the "V1 → V2" line.
+	v2MarkMu sync.Mutex
+	// firstFocusFollowed holds the projects whose first question is being followed until it is shown.
+	firstFocusFollowed sync.Map
+	// movedWork holds, for each project whose orchestrator took unfinished work to Chat, the move its note belongs to.
+	movedWork sync.Map
+	// resumingWork holds the projects whose new orchestrator is being handed its predecessor's unfinished request.
+	resumingWork sync.Map
+	// userResumes counts the user's resumes under way by session id: each greets once it succeeds.
+	userResumes   map[domain.SessionID]int
+	userResumesMu sync.Mutex
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
 	// standaloneAgent is the Settings default agent for a session without a
@@ -285,7 +303,7 @@ type Service struct {
 	runBackground       func(func())
 	ownerLocks          sync.Map
 	orchestratorLocksMu sync.Mutex
-	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
+	orchestratorLocks   map[domain.ProjectID]chan struct{}
 	workspaceCache      *workspaceCache
 	workspaceManifests  *workspaceManifestIndex
 	// commitSelections caches resolved commit selections. Their keys are
@@ -683,8 +701,13 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	}
 	if cfg.Kind == domain.KindOrchestrator {
 		cfg.Async = true
-		unlock := s.lockOrchestratorProject(cfg.ProjectID)
-		defer unlock()
+		lock := s.orchestratorLock(cfg.ProjectID)
+		select {
+		case lock <- struct{}{}:
+			defer func() { <-lock }()
+		case <-ctx.Done():
+			return domain.Session{}, 0, 0, toSpawnAPIError(ctx.Err())
+		}
 
 		existing, err := s.activeOrchestrators(ctx, cfg.ProjectID)
 		if err != nil {
@@ -704,6 +727,11 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 				)
 			}
 			return newestSession(existing), 0, 0, nil
+		}
+	}
+	if cfg.Admit != nil {
+		if err := cfg.Admit(ctx); err != nil {
+			return domain.Session{}, 0, 0, err
 		}
 	}
 	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
@@ -1493,19 +1521,25 @@ func sessionNewer(a, b domain.SessionRecord) bool {
 }
 
 func (s *Service) lockOrchestratorProject(projectID domain.ProjectID) func() {
-	s.orchestratorLocksMu.Lock()
-	if s.orchestratorLocks == nil {
-		s.orchestratorLocks = make(map[domain.ProjectID]*sync.Mutex)
-	}
-	mu := s.orchestratorLocks[projectID]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		s.orchestratorLocks[projectID] = mu
-	}
-	s.orchestratorLocksMu.Unlock()
+	lock := s.orchestratorLock(projectID)
+	lock <- struct{}{}
+	return func() { <-lock }
+}
 
-	mu.Lock()
-	return mu.Unlock
+// orchestratorLock is held by sending to it and released by receiving, so a
+// wait for it can end with a context.
+func (s *Service) orchestratorLock(projectID domain.ProjectID) chan struct{} {
+	s.orchestratorLocksMu.Lock()
+	defer s.orchestratorLocksMu.Unlock()
+	if s.orchestratorLocks == nil {
+		s.orchestratorLocks = make(map[domain.ProjectID]chan struct{})
+	}
+	lock := s.orchestratorLocks[projectID]
+	if lock == nil {
+		lock = make(chan struct{}, 1)
+		s.orchestratorLocks[projectID] = lock
+	}
+	return lock
 }
 
 // RestoreSettings are the model and effort a restore relaunches on.
@@ -1558,6 +1592,8 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 // session or recreating its workspace. It is the user's resume: an
 // orchestrator coming back this way tells the user what it does.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
+	s.countUserResume(id, 1)
+	defer s.countUserResume(id, -1)
 	out, err := s.ResumeAgentQuietly(ctx, id)
 	if err == nil {
 		s.greetReturningOrchestrator(ctx, out.Session)
@@ -2075,6 +2111,14 @@ func (s *Service) lockAutomationOwner(ctx context.Context, id domain.SessionID, 
 
 // ResumeAutomationAgent resumes a scheduled session under its current owner's claim.
 func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID, ownerID string) error {
+	return s.WithAutomationOwner(ctx, id, ownerID, func() error {
+		_, err := s.ResumeAgentQuietly(ctx, id)
+		return err
+	})
+}
+
+// WithAutomationOwner runs change only while the session still belongs to the schedule's bot.
+func (s *Service) WithAutomationOwner(ctx context.Context, id domain.SessionID, ownerID string, change func() error) error {
 	if ownerID != "" {
 		unlock, err := s.lockAutomationOwner(ctx, id, ownerID)
 		if err != nil {
@@ -2085,8 +2129,7 @@ func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID
 		}
 		defer unlock()
 	}
-	_, err := s.ResumeAgentQuietly(ctx, id)
-	return err
+	return change()
 }
 
 // RequestAutomationKill closes a session only while it still belongs to the schedule's bot.
@@ -2144,12 +2187,25 @@ func (s *Service) SetAutoInjectReview(ctx context.Context, id domain.SessionID, 
 	return s.Get(ctx, id)
 }
 
-// SetAutoInjectCI persists the default automatic CI-failure injection policy
-// for PRs created after this update. Existing PRs keep their captured policy.
+// SetAutoInjectCI persists the CI-failure and merge-conflict policies together
+// for the session and its PRs, for clients that predate SetAutoFix.
 func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error) {
 	updated, err := s.store.SetSessionAutoInjectCI(ctx, id, autoInject, time.Now().UTC())
 	if err != nil {
 		return domain.Session{}, errors.Errorf("set auto-inject CI %s: %w", id, err)
+	}
+	if !updated {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s.Get(ctx, id)
+}
+
+// SetAutoFix persists the named automatic fixing switches for the session and
+// its PRs together.
+func (s *Service) SetAutoFix(ctx context.Context, id domain.SessionID, switches domain.AutoFixSwitches) (domain.Session, error) {
+	updated, err := s.store.SetSessionAutoFix(ctx, id, switches, time.Now().UTC())
+	if err != nil {
+		return domain.Session{}, errors.Errorf("set automatic fixing %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -2294,6 +2350,10 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 	return s.listPage(ctx, filter, false)
 }
 
+type orchestratorSessionLister interface {
+	ListOrchestratorSessions(ctx context.Context) ([]domain.SessionRecord, error)
+}
+
 func (s *Service) listPage(ctx context.Context, filter ListFilter, liveOnly bool) (ListPage, error) {
 	recoveryRevision := s.statusRecoveryRevision()
 	if filter.Limit < 0 || filter.Limit > MaxListLimit {
@@ -2314,6 +2374,8 @@ func (s *Service) listPage(ctx context.Context, filter ListFilter, liveOnly bool
 	var err error
 	if liveOnly {
 		recs, err = s.store.ListLiveSessions(ctx)
+	} else if lister, ok := s.store.(orchestratorSessionLister); ok && filter.ProjectID == "" && filter.OrchestratorOnly {
+		recs, err = lister.ListOrchestratorSessions(ctx)
 	} else {
 		recs, err = s.listRecords(ctx, filter.ProjectID)
 	}

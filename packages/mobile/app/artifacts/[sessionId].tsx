@@ -5,7 +5,7 @@ import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensi
 import { ArtifactPoster } from "../../lib/ArtifactPoster";
 import { useArtifactActions } from "../../lib/artifact-menu";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
-import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
+import { artifactTitle, artifactTypeWord, formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
@@ -173,13 +173,13 @@ const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, 
 	const styles = useThemedStyles(makeStyles);
 	const age = relativeTime(artifact.updatedAt, now);
 	const visibility = artifact.shareUrl ? (artifact.shareAccess === "restricted" ? "Private" : "Public") : "";
-	const meta = [visibility, age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
+	const meta = [artifactTypeWord(artifact), visibility, age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
 	const handlePress = useCallback(() => onOpen(artifact), [artifact, onOpen]);
 	const handleMenu = useCallback(() => onMenu?.(artifact), [artifact, onMenu]);
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${artifact.name}, ${meta}`}
+			accessibilityLabel={`${artifactTitle(artifact.name)}, ${meta}`}
 			accessibilityHint="Opens the artifact. Long-press for more actions."
 			accessibilityActions={[{ name: "longpress", label: "More actions" }]}
 			onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "longpress") onMenu?.(artifact); }}
@@ -191,7 +191,7 @@ const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, 
 			{({ pressed }) => (<>
 				<ArtifactPoster artifact={artifact} backend={backend} sessionId={sessionId} visible={visible} versionOf={versionOf} retries={refreshes} style={styles.poster} />
 				<View style={styles.label}>
-					<Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.name}>{artifact.name}</Text>
+					<Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.name}>{artifactTitle(artifact.name)}</Text>
 					{meta ? <Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.meta}>{meta}</Text> : null}
 				</View>
 				{/* Pressed, the card dims under a veil: an Android WebView does not fade

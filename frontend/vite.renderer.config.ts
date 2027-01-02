@@ -250,6 +250,17 @@ const productUiReactBoundary: Plugin = {
 	},
 };
 
+// The spreadsheet grid is built on a newer lucide-react than the app's, and names
+// two icons this one lacks. Both are in its own toolbar, which the app hides.
+const NEWER_LUCIDE_ICONS = { ArrowsToAxisHorizontal: "MoveHorizontal", ScanSquare: "Scan" };
+const sheetGridIcons: Plugin = {
+	name: "sheet-grid-icons",
+	transform(code, id) {
+		if (!/@ironcalc\/workbook\/dist\/ironcalc\.js/.test(id)) return null;
+		return { code: Object.entries(NEWER_LUCIDE_ICONS).reduce((next, [missing, own]) => next.replace(`${missing} as `, `${own} as `), code), map: null };
+	},
+};
+
 const stripGithubMarkdownHas: Plugin = {
 	name: "strip-github-markdown-has",
 	enforce: "pre",
@@ -383,6 +394,8 @@ export default defineConfig({
 			),
 		},
 	},
+	// Pre-bundled, it would go past sheetGridIcons.
+	optimizeDeps: { exclude: ["@ironcalc/workbook"], include: ["@ironcalc/workbook > react-colorful"] },
 	// The app, plus the hidden page main renders cached artifact previews in.
 	build: {
 		sourcemap: sentry.sourcemap,
@@ -413,6 +426,7 @@ export default defineConfig({
 			autoCodeSplitting: true,
 		}),
 		productUiReactBoundary,
+		sheetGridIcons,
 		stripGithubMarkdownHas,
 		pruneUnusedSyntaxThemes,
 		katexWoff2Only,

@@ -951,6 +951,37 @@ func TestRelayStateStaysAcceptedWhileADrainHasOnlyClaimedIt(t *testing.T) {
 	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
 }
 
+type deadlineAfterAppendStore struct {
+	*store.Store
+	clientMessageID string
+}
+
+func (s *deadlineAfterAppendStore) AppendUserMessage(ctx context.Context, conversationID string, sessionID domain.SessionID, generation string, msg domain.ConversationMessage, turnID string, now time.Time) (bool, error) {
+	created, err := s.Store.AppendUserMessage(ctx, conversationID, sessionID, generation, msg, turnID, now)
+	if msg.ClientMessageID == s.clientMessageID {
+		<-ctx.Done()
+	}
+	return created, err
+}
+
+// An automation fails its run on a send error, so a prompt that was recorded
+// before the deadline must not be reported as one.
+func TestRelayRecordedBeforeItsDeadlineIsAccepted(t *testing.T) {
+	h := newHarnessWithConversationAndStore(t, nil, func(st *store.Store) chatsvc.Store {
+		return &deadlineAfterAppendStore{Store: st, clientMessageID: "run-1"}
+	})
+	relayParked(t, h, "waiting", "parked-1")
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	turnID, _, err := h.svc.RelaySessionChatTurnState(ctx, testSession, "scheduled prompt", "run-1", ports.MessageDeliveryOptions{})
+	if err != nil || turnID == "" {
+		t.Fatalf("relay = %q, %v, want the recorded turn accepted", turnID, err)
+	}
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool {
+		return strings.Contains(strings.Join(h.conv.sentTexts(), "\n"), "scheduled prompt")
+	})
+}
+
 func TestSingleQueuedPRFeedbackOverTheLimitGoesToAFileWithoutRewritingTranscript(t *testing.T) {
 	workspace := t.TempDir()
 	h := newHarnessInWorkspace(t, nil, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessCodex, workspace)

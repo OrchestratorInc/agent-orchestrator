@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Design lint: @shadcn/lint on Oxlint over src/renderer (rules in .oxlintrc.json).
+// Design lint: @shadcn/lint on Oxlint over src/renderer (rules in .oxlintrc.json),
+// plus ao/no-ellipsis-copy over the locale catalogs in src/renderer/i18n (ratcheted).
 //
 // Rules at "error" must have no findings. Rules at "warn" are ratcheted: each
 // file may keep the findings it has in design-lint-baseline.json and no more.
@@ -16,9 +17,10 @@
 //   npm run lint:design -- --warn-only report the same findings but exit 0; in
 //                                   GitHub Actions each one is a warning on its line
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ELLIPSIS, ELLIPSIS_MESSAGE } from "../oxlint-plugin-ao/rules/no-ellipsis-copy.mjs";
 
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const baselinePath = path.join(frontend, "design-lint-baseline.json");
@@ -37,6 +39,22 @@ try {
 	process.stderr.write(run.stdout + run.stderr);
 	console.error("design lint: oxlint did not produce a report.");
 	process.exit(2);
+}
+
+/** ao/no-ellipsis-copy for the locale catalogs, which Oxlint does not read; ratcheted like the rule. */
+function localeEllipses() {
+	const dir = path.join(frontend, "src/renderer/i18n");
+	const found = [];
+	for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
+		const text = readFileSync(path.join(dir, file), "utf8");
+		const lines = text.split("\n");
+		for (const [key, value] of Object.entries(JSON.parse(text))) {
+			if (typeof value !== "string" || !ELLIPSIS.test(value)) continue;
+			const line = lines.findIndex((row) => row.trimStart().startsWith(`${JSON.stringify(key)}:`)) + 1;
+			found.push({ severity: "warning", code: "ao(no-ellipsis-copy)", filename: `src/renderer/i18n/${file}`, message: `${key}: ${ELLIPSIS_MESSAGE.replace(/ a real exception takes .*$/u, " say it without one.")}`, labels: line ? [{ span: { line, column: 1 } }] : [] });
+		}
+	}
+	return found;
 }
 
 const ruleOf = (code) => code.replace(/^shadcn\((.*)\)$/, "$1");
@@ -58,6 +76,8 @@ const finish = (code) => {
 	if (code !== 0 && warnOnly) console.error("Design lint: warn-only, so this does not fail the build yet.");
 	process.exit(warnOnly ? 0 : code);
 };
+
+diagnostics.push(...localeEllipses());
 
 const errors = diagnostics.filter((d) => d.severity === "error");
 const ratcheted = diagnostics.filter((d) => d.severity !== "error");

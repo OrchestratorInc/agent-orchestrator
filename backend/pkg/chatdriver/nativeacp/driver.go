@@ -97,6 +97,8 @@ type Config struct {
 	// HistoryReconciler rewrites a completed session/load replay. See
 	// acpdriver.Config.HistoryReconciler.
 	HistoryReconciler func([]ports.ChatEvent) []ports.ChatEvent
+	// HistoryUserChunkIsMessage: see acpdriver.Config.HistoryUserChunkIsMessage.
+	HistoryUserChunkIsMessage bool
 	// NativeHistoryReplay: see acpdriver.Config. The native process must have
 	// successfully resumed before this adapter-owned history reader is called.
 	NativeHistoryReplay    func(context.Context, acpdriver.LaunchConfig, string) ([]acpsdk.SessionNotification, bool, error)
@@ -257,6 +259,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		LoadLosesContext:             cfg.LoadLosesContext,
 		ImplicitWorkspaceDirectories: cfg.ImplicitWorkspaceDirectories,
 		HistoryReconciler:            cfg.HistoryReconciler,
+		HistoryUserChunkIsMessage:    cfg.HistoryUserChunkIsMessage,
 		NativeHistoryReplay:          cfg.NativeHistoryReplay,
 		SubagentRecords:              cfg.SubagentRecords,
 		SpawnedSubagents:             cfg.SpawnedSubagents,

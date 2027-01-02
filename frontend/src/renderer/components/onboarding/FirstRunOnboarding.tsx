@@ -46,6 +46,7 @@ import { readProjectDefaults, saveProjectDefaults } from "../../lib/project-defa
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { aoBridge } from "../../lib/bridge";
 import { useCloudSession } from "../../lib/cloud-session";
+import { isLocalOnly } from "../../lib/local-only";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { cloudOfferBadgeLabel, useCloudOfferBadge } from "../../lib/cloud-free";
 import type { OnboardingStep } from "../../lib/onboarding-steps";
@@ -105,8 +106,8 @@ import { EASE_OUT, MOTION_S } from "@/lib/motion";
 // it applies, the first time a chat opens a PR (PRSettingsHint). Then the real
 // app takes over with Add Project open: no tour, the app has to make the first
 // project and task obvious on its own (FirstTaskFunnel only measures whether it does).
-const STEPS = ["tools", "signin"] as const;
-type Step = (typeof STEPS)[number];
+type Step = "tools" | "signin";
+const STEPS: readonly Step[] = isLocalOnly() ? ["tools"] : ["tools", "signin"];
 // Where a step stored by an earlier flow resumes. Sign in came second there,
 // before Tools, so a run stored on it resumes on Tools: resuming on Sign in,
 // now last, would finish setup without Tools or the defaults.
@@ -143,9 +144,9 @@ function readStoredStep(): Step {
 		const stored = window.localStorage.getItem(STEP_STORAGE_KEY);
 		if (STEPS.includes(stored as Step)) return stored as Step;
 		const legacy = window.localStorage.getItem(LEGACY_STEP_STORAGE_KEY);
-		return (legacy && LEGACY_STEPS[legacy]) || STEPS[0];
+		return (legacy && LEGACY_STEPS[legacy]) || "tools";
 	} catch {
-		return STEPS[0];
+		return "tools";
 	}
 }
 

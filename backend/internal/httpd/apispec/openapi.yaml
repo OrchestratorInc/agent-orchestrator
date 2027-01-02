@@ -2510,6 +2510,57 @@ paths:
         handoff
       tags:
       - agents
+  /api/v1/agents/accounts/sessions/{sessionId}/next:
+    put:
+      operationId: setNextAgentAccount
+      parameters:
+      - description: AO session identifier.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: AO session identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetNextAgentAccountRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionAgentAccountsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pick the account a session uses once it switches to another agent
+      tags:
+      - agents
   /api/v1/agents/accounts/usage:
     get:
       operationId: getAgentAccountUsage
@@ -4731,6 +4782,69 @@ paths:
       summary: Let a Cloud session use this computer, or not
       tags:
       - sessions
+  /api/v1/cloud-bot-mentions:
+    get:
+      operationId: listCloudBotMentions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListCloudBotMentionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List messages to orchestrators in Cloud that still wait for an answer
+      tags:
+      - conversations
+    post:
+      operationId: recordCloudBotMention
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordCloudBotMentionRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Record what became of a message sent to an orchestrator in Cloud
+      tags:
+      - conversations
   /api/v1/cloud-spawns:
     post:
       operationId: cloudSpawnSession
@@ -8150,6 +8264,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListSessionsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "500":
           content:
             application/json:
@@ -8349,6 +8465,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListProjectsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "500":
           content:
             application/json:
@@ -8890,6 +9008,11 @@ paths:
         schema:
           description: Project identifier (registry key).
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnsureChatOrchestratorInput'
       responses:
         "200":
           content:
@@ -9198,6 +9321,52 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Replace one repo's own setup
+      tags:
+      - projects
+  /api/v1/projects/{id}/reviews:
+    patch:
+      operationId: setProjectReviews
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetProjectReviewsInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Review every pull request of the project with one reviewer, or turn
+        the question about them on or off
       tags:
       - projects
   /api/v1/projects/{id}/routines:
@@ -10440,6 +10609,206 @@ paths:
       summary: Unpair this phone from the daemon, removing it from the roster
       tags:
       - push
+  /api/v1/received-skills/{device}:
+    delete:
+      operationId: deleteReceivedSkills
+      parameters:
+      - description: The sending computer's id, as /settings/cloud-skills/local gives
+          it.
+        in: path
+        name: device
+        required: true
+        schema:
+          description: The sending computer's id, as /settings/cloud-skills/local
+            gives it.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove every skill one of the user's other computers shared with this
+        one
+      tags:
+      - settings
+    get:
+      operationId: listReceivedSkills
+      parameters:
+      - description: The sending computer's id, as /settings/cloud-skills/local gives
+          it.
+        in: path
+        name: device
+        required: true
+        schema:
+          description: The sending computer's id, as /settings/cloud-skills/local
+            gives it.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivedSkillsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the skills one of the user's other computers shares with this
+        one
+      tags:
+      - settings
+  /api/v1/received-skills/{device}/{folder}:
+    delete:
+      operationId: deleteReceivedSkill
+      parameters:
+      - description: The sending computer's id, as /settings/cloud-skills/local gives
+          it.
+        in: path
+        name: device
+        required: true
+        schema:
+          description: The sending computer's id, as /settings/cloud-skills/local
+            gives it.
+          type: string
+      - description: The skill's folder name.
+        in: path
+        name: folder
+        required: true
+        schema:
+          description: The skill's folder name.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove one skill another of the user's computers shared with this one
+      tags:
+      - settings
+    put:
+      operationId: putReceivedSkill
+      parameters:
+      - description: The sending computer's id, as /settings/cloud-skills/local gives
+          it.
+        in: path
+        name: device
+        required: true
+        schema:
+          description: The sending computer's id, as /settings/cloud-skills/local
+            gives it.
+          type: string
+      - description: The skill's folder name.
+        in: path
+        name: folder
+        required: true
+        schema:
+          description: The skill's folder name.
+          type: string
+      - description: SHA-256 over the skill's files, as its bundle route gives it.
+        in: header
+        name: X-AO-Skill-SHA256
+        required: true
+        schema:
+          description: SHA-256 over the skill's files, as its bundle route gives it.
+          type: string
+      requestBody:
+        content:
+          application/gzip: {}
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivedSkillResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Store one skill from another of the user's computers, sent as a gzipped
+        tar in the body
+      tags:
+      - settings
   /api/v1/remote-computer-use/agent-tools:
     get:
       operationId: listRemoteComputerUseAgentTools
@@ -13151,6 +13520,57 @@ paths:
       summary: Release or renew files staged for an unsent chat draft
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/auto-fix:
+    patch:
+      operationId: setSessionAutoFix
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetSessionAutoFixRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetSessionAutoFixResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set any of a session's automatic fixing switches together
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/auto-inject-ci:
     patch:
       operationId: setSessionAutoInjectCI
@@ -13199,7 +13619,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Set automatic CI-failure injection for a session and its PRs
+      summary: Set automatic CI-failure and merge-conflict injection for a session
+        and its PRs
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/auto-inject-review:
@@ -15147,6 +15568,60 @@ paths:
       summary: List the models the provider offers for a chat session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/objective-suggestion:
+    post:
+      operationId: suggestOrchestratorObjective
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestObjectiveRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the user, in an orchestrator's chat, whether to make a suggested
+        objective its own
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/output:
     get:
       operationId: getSessionConversationOutput
@@ -15381,6 +15856,60 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Rewrite the durable queue order for undispatched turns
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/quick-replies:
+    post:
+      operationId: suggestSessionConversationReplies
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestConversationRepliesRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Offer one-click replies under the message of the turn an orchestrator
+        is running, without waiting for the user
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/settings:
@@ -21197,6 +21726,14 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Include what reviewers last wrote in Chat passes that ended without
+          a submit.
+        in: query
+        name: unsubmittedMessages
+        schema:
+          description: Include what reviewers last wrote in Chat passes that ended
+            without a submit.
+          type: boolean
       responses:
         "200":
           content:
@@ -21630,6 +22167,58 @@ paths:
         output exists)
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/saved-terminal:
+    get:
+      operationId: getSavedTerminal
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include the terminal's output.
+        in: query
+        name: output
+        schema:
+          description: Include the terminal's output.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedTerminalResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the terminal chat an orchestrator had before Orchestrator V2 moved
+        it to Chat
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/send:
     post:
       operationId: sendSessionMessage
@@ -21711,6 +22300,76 @@ paths:
           description: Not Implemented
       summary: List which share link each of one session's artifact files was published
         to
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/slack-messages:
+    post:
+      operationId: sendSlackMessage
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendSlackMessageRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendSlackMessageResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Send a message in Slack as the orchestrator's bot, when its user asked
+        for it (V2)
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/stop-turn:
@@ -24126,6 +24785,78 @@ paths:
       summary: Choose one harness's offered models and default model
       tags:
       - settings
+  /api/v1/settings/local-only:
+    patch:
+      operationId: updateLocalOnly
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLocalOnlyRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Save whether the daemon keeps its own traffic off the internet from
+        its next start
+      tags:
+      - settings
+  /api/v1/settings/more-artifacts:
+    patch:
+      operationId: updateMoreArtifacts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMoreArtifactsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Switch the More Artifacts preview, which edits slides in the artifact
+        viewer
+      tags:
+      - settings
   /api/v1/settings/notifications-revamp:
     patch:
       operationId: updateNotificationsRevamp
@@ -26078,6 +26809,25 @@ components:
           - "null"
           - integer
       type: object
+    AgentAccountBalance:
+      properties:
+        bonus:
+          $ref: '#/components/schemas/AgentCreditAllowance'
+        credits:
+          type:
+          - "null"
+          - number
+        included:
+          items:
+            $ref: '#/components/schemas/AgentIncludedUsage'
+          type: array
+        includedUnavailable:
+          type: boolean
+        pool:
+          $ref: '#/components/schemas/AgentCreditPool'
+        seat:
+          $ref: '#/components/schemas/AgentCreditAllowance'
+      type: object
     AgentAccountExtraUsage:
       properties:
         currency:
@@ -26122,6 +26872,10 @@ components:
           - command
           - keychain
           type: string
+        usage:
+          type: string
+        usageDetails:
+          $ref: '#/components/schemas/AgentAccountBalance'
       type: object
     AgentAccountLimitWindow:
       properties:
@@ -26469,6 +27223,32 @@ components:
           - "null"
           - boolean
       type: object
+    AgentCreditAllowance:
+      properties:
+        total:
+          format: double
+          type: number
+        used:
+          format: double
+          type: number
+      required:
+      - used
+      - total
+      type: object
+    AgentCreditPool:
+      properties:
+        cap:
+          type:
+          - "null"
+          - number
+        depleted:
+          type: boolean
+        used:
+          format: double
+          type: number
+      required:
+      - used
+      type: object
     AgentEndpointResponse:
       properties:
         endpoint:
@@ -26514,6 +27294,28 @@ components:
       - authStyles
       - defaultAuthStyle
       - supportsModel
+      type: object
+    AgentIncludedUsage:
+      properties:
+        kind:
+          enum:
+          - weekly
+          - instant
+          - higher_modes
+          type: string
+        resetsAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        usedPercent:
+          format: double
+          maximum: 100
+          minimum: 0
+          type: number
+      required:
+      - kind
+      - usedPercent
       type: object
     AgentInfo:
       properties:
@@ -26892,6 +27694,8 @@ components:
           items:
             type: string
           type: array
+        customEndpoint:
+          type: boolean
         customModelEntry:
           enum:
           - none
@@ -27480,6 +28284,9 @@ components:
       type: object
     AskConversationQuestion:
       properties:
+        context:
+          description: A sentence or two of background, shown quieter under the question.
+          type: string
         header:
           type: string
         multiSelect:
@@ -27489,6 +28296,15 @@ components:
             $ref: '#/components/schemas/AskConversationQuestionOption'
           type: array
         question:
+          type: string
+        reviewAsked:
+          description: 'With reviewPr: the user already asked for the review, so the
+            card is always shown.'
+          type: boolean
+        reviewPr:
+          description: Makes this the question whether to review that pull request.
+            The card offers the agents and models, and is shown only to users who
+            usually review their pull requests.
           type: string
       required:
       - question
@@ -27536,6 +28352,7 @@ components:
           - answered
           - skipped
           - pending
+          - not_asked
           type: string
       required:
       - status
@@ -28909,6 +29726,33 @@ components:
       - recommend
       - reasons
       - wouldShow
+      type: object
+    CloudBotMentionView:
+      properties:
+        clientMessageId:
+          type: string
+        cloudOrgId:
+          type: string
+        cloudSessionId:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        projectId:
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - clientMessageId
+      - projectId
+      - cloudOrgId
+      - cloudSessionId
+      - sequence
+      - createdAt
       type: object
     CloudSpawnOrigin:
       properties:
@@ -30846,6 +31690,10 @@ components:
       type: object
     ControllersComposerDraftRequest:
       properties:
+        composerId:
+          description: Names the reporting composer. Reports without it share one
+            hold.
+          type: string
         hasDraft:
           type: boolean
       required:
@@ -31705,6 +32553,8 @@ components:
           type: array
         autoInjectCI:
           type: boolean
+        autoInjectConflicts:
+          type: boolean
         autoInjectReview:
           type: boolean
         autoReviewEnabled:
@@ -31985,6 +32835,7 @@ components:
       - terminateOnPrMerge
       - autoInjectReview
       - autoInjectCI
+      - autoInjectConflicts
       - outputType
       - createdAt
       - updatedAt
@@ -32230,6 +33081,12 @@ components:
       type: object
     ControllersUsageCloudHour:
       properties:
+        cacheCreation1hInputTokens:
+          description: The part of cacheCreationInputTokens written with a one-hour
+            lifetime.
+          format: int64
+          minimum: 0
+          type: integer
         cacheCreationInputTokens:
           format: int64
           minimum: 0
@@ -32256,10 +33113,20 @@ components:
           type: integer
         projectId:
           type: string
+        requestInputAboveTokens:
+          description: A size every request's whole input was larger than, for long-context
+            prices.
+          format: int64
+          minimum: 0
+          type: integer
         requests:
           format: int64
           minimum: 0
           type: integer
+        serviceTier:
+          description: The speed tier the requests ran at, such as fast or priority;
+            empty is standard.
+          type: string
         sessionId:
           type: string
         sessionTitle:
@@ -32399,6 +33266,10 @@ components:
       type: object
     ConversationBotMentionRequest:
       properties:
+        cloudOrgId:
+          type: string
+        cloudSessionId:
+          type: string
         host:
           maxLength: 200
           type: string
@@ -32934,6 +33805,31 @@ components:
       - turnId
       - prompt
       type: object
+    ConversationQuickRepliesResponse:
+      properties:
+        replies:
+          items:
+            $ref: '#/components/schemas/ConversationQuickReply'
+          type: array
+        sequence:
+          format: int64
+          type: integer
+      required:
+      - replies
+      - sequence
+      type: object
+    ConversationQuickReply:
+      properties:
+        label:
+          type: string
+        recommended:
+          type: boolean
+        text:
+          type: string
+      required:
+      - label
+      - text
+      type: object
     ConversationRateLimitsPayload:
       properties:
         planLabel:
@@ -33079,6 +33975,8 @@ components:
           type: string
         hasMoreBefore:
           type: boolean
+        keepsSlackChannelsApart:
+          type: boolean
         latestSequence:
           format: int64
           type: integer
@@ -33216,6 +34114,8 @@ components:
           $ref: '#/components/schemas/ConversationPlanResponse'
         providerTurnId:
           type: string
+        quickReplies:
+          $ref: '#/components/schemas/ConversationQuickRepliesResponse'
         reasoningEffort:
           type: string
         requestedAt:
@@ -34242,6 +35142,45 @@ components:
         enabled:
           type: boolean
       type: object
+    DomainObjectiveReview:
+      properties:
+        at:
+          format: date-time
+          type: string
+        from:
+          type: string
+        sentAt:
+          format: date-time
+          type: string
+        sentFrom:
+          type: string
+        told:
+          type: boolean
+      required:
+      - at
+      type: object
+    DomainObjectiveSetup:
+      properties:
+        objective:
+          type: string
+        prWatch:
+          type: boolean
+        routines:
+          items:
+            $ref: '#/components/schemas/OrchestratorRoutine'
+          type: array
+        routinesEnded:
+          type: boolean
+        rules:
+          type: string
+        template:
+          type: string
+        watchesEndedAt:
+          format: date-time
+          type: string
+      required:
+      - objective
+      type: object
     DomainRetentionConfig:
       properties:
         reportsDays:
@@ -34403,6 +35342,17 @@ components:
       - selection
       - sourceRole
       type: object
+    DomainStoppedOrchestratorWork:
+      properties:
+        sessionId:
+          type: string
+        stoppedAt:
+          format: date-time
+          type: string
+      required:
+      - sessionId
+      - stoppedAt
+      type: object
     EditConversationMessageRequest:
       properties:
         clientMessageId:
@@ -34481,8 +35431,17 @@ components:
       required:
       - purpose
       type: object
+    EnsureChatOrchestratorInput:
+      properties:
+        keptDraft:
+          description: The terminal's unsent text, as this route returned it in draft,
+            once the caller has saved it for the chat.
+          type: string
+      type: object
     EnsureChatOrchestratorResult:
       properties:
+        draft:
+          type: string
         reason:
           type: string
         reasonCode:
@@ -35537,6 +36496,15 @@ components:
       required:
       - providers
       type: object
+    ListCloudBotMentionsResponse:
+      properties:
+        mentions:
+          items:
+            $ref: '#/components/schemas/CloudBotMentionView'
+          type: array
+      required:
+      - mentions
+      type: object
     ListCompactSessionUsageResponse:
       properties:
         sessions:
@@ -35730,6 +36698,15 @@ components:
           items:
             $ref: '#/components/schemas/ReviewRun'
           type: array
+        unsubmittedMessages:
+          description: What reviewers last wrote in Chat passes that ended without
+            a submit. These are not review results. Present only when the request
+            asks for them.
+          items:
+            $ref: '#/components/schemas/UnsubmittedReviewMessage'
+          type:
+          - "null"
+          - array
       required:
       - reviewerHandleId
       - reviews
@@ -36512,6 +37489,10 @@ components:
       properties:
         autoInjectCI:
           type: boolean
+        autoInjectConflicts:
+          type:
+          - "null"
+          - boolean
         autoInjectReview:
           type: boolean
         autoReview:
@@ -36916,11 +37897,17 @@ components:
       properties:
         color:
           type: string
+        firstFocus:
+          type: string
         name:
           type: string
         objective:
           type: string
+        objectiveReview:
+          $ref: '#/components/schemas/DomainObjectiveReview'
         objectiveRules:
+          type: string
+        objectiveRulesFor:
           type: string
         objectiveTemplate:
           type: string
@@ -36928,8 +37915,12 @@ components:
           type: boolean
         prWatchLimit:
           type: integer
+        previousSetup:
+          $ref: '#/components/schemas/DomainObjectiveSetup'
         setUp:
           type: boolean
+        stoppedWork:
+          $ref: '#/components/schemas/DomainStoppedOrchestratorWork'
         v2Marked:
           type: boolean
       type: object
@@ -36947,6 +37938,8 @@ components:
           type: string
         objectiveRules:
           type: string
+        objectiveRulesStale:
+          type: boolean
         objectiveTemplate:
           type: string
         orchestratorId:
@@ -36954,6 +37947,8 @@ components:
         prWatch:
           type: boolean
         prWatchLimit:
+          deprecated: true
+          description: Deprecated and never set. Any number of PRs can be watched.
           type: integer
         setUp:
           type: boolean
@@ -37523,6 +38518,10 @@ components:
           type:
           - "null"
           - boolean
+        autoInjectConflicts:
+          type:
+          - "null"
+          - boolean
         autoInjectReview:
           type:
           - "null"
@@ -37565,6 +38564,8 @@ components:
           type: array
         retention:
           $ref: '#/components/schemas/DomainRetentionConfig'
+        reviewQuestionOff:
+          type: boolean
         reviewerRules:
           type: string
         reviewerRulesFile:
@@ -38093,10 +39094,73 @@ components:
       - warnings
       - resumed
       type: object
+    ReceivedSkillResponse:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        folder:
+          type: string
+        hash:
+          description: Empty when the last write did not finish; send the skill again.
+          type: string
+        name:
+          type: string
+        overridden:
+          description: A different skill of this name is installed on this computer,
+            and its sessions use that one.
+          type: boolean
+      required:
+      - folder
+      - name
+      - hash
+      - bytes
+      - overridden
+      type: object
+    ReceivedSkillsResponse:
+      properties:
+        skills:
+          items:
+            $ref: '#/components/schemas/ReceivedSkillResponse'
+          type: array
+      required:
+      - skills
+      type: object
     RecordAgentSignInResponse:
       properties:
         releasedKey:
           type: string
+      type: object
+    RecordCloudBotMentionRequest:
+      properties:
+        clientMessageId:
+          type: string
+        projectId:
+          type: string
+        reason:
+          enum:
+          - not_delivered
+          - unconfirmed
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+        status:
+          enum:
+          - working
+          - needs_input
+          - answered
+          - failed
+          type: string
+        text:
+          type: string
+      required:
+      - sessionId
+      - clientMessageId
+      - projectId
+      - status
       type: object
     RecordSnapshotShareRequest:
       properties:
@@ -38571,6 +39635,8 @@ components:
           items:
             $ref: '#/components/schemas/ReposetupRepoGap'
           type: array
+        hasUncommittedFiles:
+          type: boolean
         name:
           type: string
         owners:
@@ -39217,6 +40283,13 @@ components:
         schedule:
           type: string
         scheduleText:
+          description: The schedule in words, such as Weekdays at 9:00 am, followed
+            by its time zone in brackets when the routine names one.
+          type: string
+        timezone:
+          description: 'IANA time zone the schedule runs in: the routine''s, or this
+            machine''s when it names none. Absent when the machine''s has no known
+            name.'
           type: string
       required:
       - id
@@ -39280,6 +40353,29 @@ components:
       required:
       - path
       - name
+      type: object
+    SavedTerminalResponse:
+      properties:
+        cols:
+          description: The width the output was drawn for, when known.
+          type: integer
+        data:
+          description: The terminal's output as it closed, base64. Only with output=true.
+          type: string
+        kept:
+          description: The terminal's output was kept as it closed.
+          type: boolean
+        movedAt:
+          description: When the session left its terminal for Chat. Absent for one
+            that never ran in a terminal.
+          format: date-time
+          type:
+          - "null"
+          - string
+        rows:
+          type: integer
+      required:
+      - kept
       type: object
     SendConversationMessageRequest:
       properties:
@@ -39409,11 +40505,36 @@ components:
       - text
       - clientMessageId
       type: object
+    SendSlackMessageRequest:
+      properties:
+        text:
+          description: The message.
+          minLength: 1
+          type: string
+        to:
+          description: A channel the orchestrator's Slack bot is in, by name or ID,
+            or me for the user's own direct messages.
+          minLength: 1
+          type: string
+      required:
+      - to
+      - text
+      type: object
+    SendSlackMessageResponse:
+      properties:
+        to:
+          description: 'The channel as #name, or me for the user''s own direct messages.'
+          type: string
+      required:
+      - to
+      type: object
     Session:
       properties:
         activity:
           $ref: '#/components/schemas/DomainActivity'
         autoInjectCI:
+          type: boolean
+        autoInjectConflicts:
           type: boolean
         autoInjectReview:
           type: boolean
@@ -39638,6 +40759,7 @@ components:
       - terminateOnPrMerge
       - autoInjectReview
       - autoInjectCI
+      - autoInjectConflicts
       - outputType
       - createdAt
       - updatedAt
@@ -41331,6 +42453,18 @@ components:
       required:
       - title
       type: object
+    SetNextAgentAccountRequest:
+      properties:
+        accountId:
+          minLength: 1
+          type: string
+        harness:
+          minLength: 1
+          type: string
+      required:
+      - harness
+      - accountId
+      type: object
     SetOrchestratorIdentityInput:
       properties:
         color:
@@ -41362,6 +42496,8 @@ components:
           - "null"
           - boolean
         prWatchLimit:
+          deprecated: true
+          description: Deprecated and ignored. Any number of PRs can be watched.
           type:
           - "null"
           - integer
@@ -41404,6 +42540,21 @@ components:
       required:
       - permissions
       type: object
+    SetProjectReviewsInput:
+      properties:
+        ask:
+          type: boolean
+        prUrls:
+          description: The open pull requests the user agreed to. A running worker
+            with any other open one keeps its own review settings.
+          items:
+            type: string
+          type: array
+        reviewer:
+          $ref: '#/components/schemas/DomainReviewerConfig'
+      required:
+      - ask
+      type: object
     SetReviewActivityRequest:
       properties:
         agentSessionId:
@@ -41435,6 +42586,28 @@ components:
       required:
       - ok
       - reviewSessionId
+      type: object
+    SetSessionAutoFixRequest:
+      properties:
+        autoInjectCI:
+          type: boolean
+        autoInjectConflicts:
+          type: boolean
+        autoInjectReview:
+          type: boolean
+      type: object
+    SetSessionAutoFixResponse:
+      properties:
+        ok:
+          type: boolean
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
+        sessionId:
+          type: string
+      required:
+      - ok
+      - sessionId
+      - session
       type: object
     SetSessionAutoInjectCIRequest:
       properties:
@@ -41693,6 +42866,19 @@ components:
           type: object
         localEnabled:
           type: boolean
+        localOnly:
+          description: 'This daemon runs with Local only on: no analytics, error reports,
+            Cloud, tunnel, phone push, price downloads or update checks of its own,
+            and other devices reach it only over Tailscale.'
+          type: boolean
+        localOnlyForced:
+          description: AO_LOCAL_ONLY turned Local only on, so the saved choice cannot
+            turn it off.
+          type: boolean
+        moreArtifacts:
+          description: 'Preview: slides are edited in the artifact viewer, and new
+            sessions are told how to write them (Settings, General, in Developer mode).'
+          type: boolean
         notificationsRevamp:
           description: 'Developer mode: the app''s Notifications revamp preview is
             on. The app keeps it in step with its own switch. While it is off the
@@ -41743,6 +42929,7 @@ components:
       - accountHandoff
       - claudeInChrome
       - commitAttribution
+      - moreArtifacts
       - skillSharing
       - backgroundCi
       - notificationsRevamp
@@ -41753,6 +42940,8 @@ components:
       - cloudEnabled
       - cloudControlPlaneUrl
       - trackerIntakeEnabled
+      - localOnly
+      - localOnlyForced
       type: object
     ShareLinkAccessRequest:
       properties:
@@ -43012,6 +44201,24 @@ components:
       - runId
       - verdict
       type: object
+    SuggestConversationRepliesRequest:
+      properties:
+        replies:
+          items:
+            $ref: '#/components/schemas/ConversationQuickReply'
+          type: array
+      required:
+      - replies
+      type: object
+    SuggestObjectiveRequest:
+      properties:
+        objective:
+          type: string
+        prWatch:
+          type: boolean
+      required:
+      - objective
+      type: object
     SwitchSessionAgentAccountRequest:
       properties:
         accountId:
@@ -43452,6 +44659,29 @@ components:
       - token
       - deleted
       type: object
+    UnsubmittedReviewMessage:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        harness:
+          type: string
+        message:
+          type: string
+        prUrl:
+          type: string
+        runId:
+          type: string
+        targetSha:
+          type: string
+      required:
+      - runId
+      - prUrl
+      - targetSha
+      - harness
+      - createdAt
+      - message
+      type: object
     UpdateAccountHandoffRequest:
       properties:
         enabled:
@@ -43679,6 +44909,15 @@ components:
           - "null"
           - string
       type: object
+    UpdateLocalOnlyRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
+      type: object
     UpdateMemoryFileRequest:
       properties:
         content:
@@ -43694,6 +44933,15 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UpdateMoreArtifactsRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateNotificationsRevampRequest:
       properties:

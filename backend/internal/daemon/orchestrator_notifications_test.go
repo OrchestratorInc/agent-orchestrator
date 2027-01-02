@@ -80,3 +80,18 @@ func TestWorkerQuestionNotificationShowsOnlyAShortTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestOtherSessionsNotifyWithTheirQuestionButNeverAnApproval(t *testing.T) {
+	message, schema := askuser.Form([]askuser.Question{{Question: "Which icon style should I use?\n\nPick **one** below.", Header: "Icon style"}})
+	detail, err := json.Marshal(map[string]any{"schema": schema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "Which icon style should I use? Pick one below."
+	for kind, want := range map[domain.ActivityKind]string{domain.ActivityKindUserInput: line, domain.ActivityKindApproval: ""} {
+		fake := orchestratorAlertFake{kind: domain.KindWorker, mode: domain.OrchestratorModeV1, pending: []domain.PendingInteraction{{Kind: kind, Summary: message, Detail: detail}}}
+		if _, got, _, ok := (orchestratorNotifications{store: fake, settings: fake}).waiting(t.Context(), "s-1", "s-1"); domain.NotificationLine(got) != want || ok != (want != "") {
+			t.Errorf("%s: %q %v, want %q", kind, got, ok, want)
+		}
+	}
+}

@@ -193,6 +193,8 @@ export type CloudSession = {
 	/** Whether the signed-in person pinned it. A pin is one person's. */
 	pinned?: boolean;
 	pinnedAt?: string;
+	/** How far they read its chat on any of their devices; an older control plane sends none. */
+	readAt?: string;
 	/** Who started it (for a spawned worker, its orchestrator's starter). */
 	createdByUserId?: string;
 	/** How many artifact files it holds, and when they last changed; absent on an older control plane. */

@@ -5,9 +5,9 @@ import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
 import { AccessibilityInfo, ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { withAlpha } from "../../../shared/theme/color";
 import type { CardGlide } from "./cardGlide";
 import { ConnectorRequestCard, type ConnectorCardActions, type ConnectorCardModel } from "./ConnectorRequestCard";
 import { useComposerDockRise } from "./composerDock";
@@ -1103,7 +1103,7 @@ function Composer({
 	// even on a model with no levels.
 	const effortToggles = effortGaugeToggles(effortFast, effortUltracode);
 	// Fast mode is the effort slider's bolt wherever offered, so the wheels leave it out.
-	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, fastOnEffort: Boolean(effortFast) });
+	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, expanded, fastOnEffort: Boolean(effortFast) });
 	const modelSlider = modelWheel.slider;
 	useEffect(() => {
 		if (!chatFocused) modelSlider.setOpen(false);
@@ -1386,7 +1386,7 @@ function Composer({
 		// the keyboard has finished moving. It floats over the conversation with no
 		// fill of its own: the chips and the composer carry their own glass.
 		<Animated.View style={[styles.dock, styles.floatingDock, { paddingBottom: restingInset }, dockRise]}>
-			<DockFade />
+			<View pointerEvents="none" style={styles.dockFade} />
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
@@ -1642,40 +1642,6 @@ function Composer({
 }
 
 /**
- * The conversation fading out behind the dock, as a system bar's scroll edge
- * does: clear above it, nearly the page's colour by the time it reaches the
- * composer, so text running under the chips and the pill never competes with
- * them. Never fully solid: the conversation stays faintly visible below the
- * pill, behind the system navigation, so the composer floats over the page
- * rather than sitting on a strip of its own.
- *
- * The gradient is a strip of fixed height at the dock's top, and the page's
- * colour below it is a plain view that follows the dock's layout. A gradient
- * sized to the whole dock stayed at its old size while the pill sprang open,
- * and left the conversation showing under the opened pill.
- */
-function DockFade() {
-	const color = useTheme().bgBase;
-	return <View pointerEvents="none" style={dockFadeStyle}>
-		<View style={{ height: DOCK_FADE_HEIGHT }}>
-			<Svg width="100%" height="100%" preserveAspectRatio="none">
-				<Defs>
-					<LinearGradient id="dockFade" x1="0" y1="0" x2="0" y2="1">
-						<Stop offset="0" stopColor={color} stopOpacity={0} />
-						<Stop offset="0.5" stopColor={color} stopOpacity={0.7} />
-						<Stop offset="1" stopColor={color} stopOpacity={DOCK_FADE_FLOOR} />
-					</LinearGradient>
-				</Defs>
-				<Rect x="0" y="0" width="100%" height="100%" fill="url(#dockFade)" />
-			</Svg>
-		</View>
-		<View style={{ flex: 1, backgroundColor: color, opacity: DOCK_FADE_FLOOR }} />
-	</View>;
-}
-
-const dockFadeStyle = { position: "absolute", top: -DOCK_FADE_RISE, left: 0, right: 0, bottom: 0 } as const;
-
-/**
  * One of the collapsed composer's chips: a compact glass capsule (an elevated
  * one on Android and before iOS 26) that opens what it names.
  */
@@ -1714,6 +1680,10 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// No fill: the conversation scrolls on behind the dock, under the chips' and
 	// the composer's own glass.
 	floatingDock: { backgroundColor: "transparent" },
+	dockFade: {
+		position: "absolute", top: -DOCK_FADE_RISE, left: 0, right: 0, bottom: 0,
+		backgroundImage: `linear-gradient(to bottom, ${withAlpha(t.bgBase, 0)}, ${withAlpha(t.bgBase, 0.7)} ${DOCK_FADE_HEIGHT / 2}px, ${withAlpha(t.bgBase, DOCK_FADE_FLOOR)} ${DOCK_FADE_HEIGHT}px)`,
+	},
 	// Attach at one bottom corner, the round button at the other, a touch target
 	// tall: the field's row when the pill is closed, the controls row when open.
 	corner: { position: "absolute", bottom: space.xs, height: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },

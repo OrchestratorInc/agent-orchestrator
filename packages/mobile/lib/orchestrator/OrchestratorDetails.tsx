@@ -104,8 +104,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 		if (rulesChanged) body.objectiveRules = rules.trim();
 		const stored = await save(body, () => {});
 		if (stored === null) return;
-		const newObjective = body.objective !== undefined && body.objective !== savedObjective;
-		const nextRules = stored ? stored.objectiveRules ?? "" : body.objectiveRules ?? (newObjective ? "" : savedRules);
+		const nextRules = stored ? stored.objectiveRules ?? "" : body.objectiveRules ?? savedRules;
 		setSavedObjective(stored ? stored.objective ?? "" : objectiveText);
 		setObjective(stored ? stored.objective ?? "" : objectiveText);
 		setRules(nextRules);
@@ -184,7 +183,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 					{...textSelectionColors(t)}
 					style={styles.objective}
 				/>
-				{objectiveChanged && !rulesChanged && savedObjective ? <Text style={styles.empty}>A new objective clears these rules, and it writes new ones.</Text> : null}
+				{objectiveChanged && !rulesChanged && savedObjective ? <Text style={styles.empty}>It follows these rules until it writes new ones for this objective.</Text> : null}
 				{rulesTooLong ? <Text accessibilityRole="alert" style={styles.error}>These rules are too long. Keep them under 8 KB to save.</Text> : null}
 			</> : null}
 			{objectiveDirty ? <Button title="Save objective" variant="secondary" loading={saving} disabled={tooLong || rulesTooLong} onPress={() => void saveObjective()} /> : null}

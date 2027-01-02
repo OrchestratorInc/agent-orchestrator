@@ -117,11 +117,15 @@ export default function FleetScreen() {
 	const projectRows = useMemo(() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data), [cloud, hostStates]);
 	const v2On = useOrchestratorV2();
 	const modeOf = useOrchestratorModes();
-	useReadLatestMessages(useMemo(() => (v2On ? v2OrchestratorRows(projectRows, modeOf) : []), [modeOf, projectRows, v2On]));
+	const stripRows = useMemo(() => projectRows.filter((row) =>
+		(workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId)
+		&& (workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId)
+	), [projectRows, workerEnvironmentId, workerProjectId]);
+	useReadLatestMessages(useMemo(() => v2On
+		? v2OrchestratorRows(stripRows, modeOf).filter((row) => row.project.hostId === CLOUD_HOST_ID || row.link?.unread === true)
+		: [], [modeOf, stripRows, v2On]));
 	const orchestratorRows = useMemo(() => {
-		const next = projectRows
-			.filter((row) => workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId)
-			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId);
+		const next = stripRows;
 		const prev = prevOrchestratorRows.current;
 		if (
 			prev.length === next.length &&
@@ -147,7 +151,7 @@ export default function FleetScreen() {
 		}
 		prevOrchestratorRows.current = next;
 		return next;
-	}, [projectRows, workerEnvironmentId, workerProjectId]);
+	}, [stripRows]);
 	const projectPicked = workerProjectId !== ALL_WORKER_PROJECTS;
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),
@@ -455,6 +459,7 @@ export default function FleetScreen() {
 				identityKey={boardIdentityKey}
 				showMachine={!boardMachine}
 				listRef={listRef}
+				keepWarmOnBlur
 				// iOS insets the list by the tab bar already. Android pads it clear
 				// of the floating New button, and of the clear tab bar it runs
 				// on under.

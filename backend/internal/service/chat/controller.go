@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 const (
@@ -170,6 +171,7 @@ type Store interface {
 	AppendCommandOutput(ctx context.Context, conversationID, providerItemID, delta string, now time.Time) (bool, error)
 	SetTurnDiff(ctx context.Context, conversationID, providerTurnID string, diff domain.ConversationTurnDiff, now time.Time) (bool, error)
 	SetTurnArtifacts(ctx context.Context, conversationID, providerTurnID string, artifacts []domain.ConversationTurnArtifact) (bool, error)
+	SetTurnQuickReplies(ctx context.Context, conversationID, providerTurnID string, replies []quickreply.Reply) (bool, error)
 
 	// Streamed provider prose for an activity: reasoning summaries, terminal
 	// keystrokes, tool progress. Appended many times and then replaced by the
@@ -193,6 +195,7 @@ type Store interface {
 	ReconcileSpanningPlans(ctx context.Context, conversationID string, now time.Time) error
 	MarkCompacted(ctx context.Context, conversationID string, at time.Time) error
 	ResolveApproval(ctx context.Context, conversationID, requestID, detailJSON string, now time.Time) error
+	UpdatePendingInput(ctx context.Context, conversationID, requestID, summary, detailJSON string, now time.Time) (bool, error)
 	RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error
 	HasPendingConversationInteractions(ctx context.Context, conversationID string) (bool, error)
 	FailPendingApprovals(ctx context.Context, conversationID string, now time.Time) error
@@ -234,6 +237,7 @@ const (
 	controllerHandoffInterfaceInterrupt
 	controllerHandoffIdleBranch
 	controllerHandoffHibernate
+	controllerHandoffMergeArchive
 )
 
 func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controllerHandoff {
@@ -353,6 +357,7 @@ type Controller struct {
 	compactionPending bool
 	providerCycle     bool
 	askQuestions      map[string]*askQuestion
+	reviewAskMu       sync.Mutex
 	// Provider calls keep automatic hibernation out without blocking explicit Kill.
 	operations              int
 	opsIdle                 chan struct{}
@@ -407,6 +412,7 @@ type Controller struct {
 	// daemonStoppedTurn is the turn Orchestrator itself asked the provider to stop; its end releases the queue.
 	daemonStoppedTurn string
 	branchHandoffDone chan struct{}
+	mergeArchiveDone  chan struct{}
 	// keepQueuedThroughHandoff is set when an idle provider switch found queued
 	// messages waiting on a failed turn's queue hold. They go on with the chat, so
 	// this controller's end must not settle them as work it left behind. Edits and
@@ -1430,8 +1436,7 @@ func nativeHistoryMessageText(message domain.ConversationMessage) string {
 	}
 	internal := make([]ports.ChatContent, 0, len(content))
 	for _, block := range content {
-		if block.Type == "file_reference" || block.Type == "excerpt" || (message.Continuation && block.Internal && block.Type == "text") ||
-			(block.Internal && block.Type == "text" && strings.HasPrefix(block.Text, unansweredRequestNote)) {
+		if block.Type == "file_reference" || block.Type == "excerpt" || (block.Internal && block.Type == "text") {
 			internal = append(internal, block)
 		}
 	}
@@ -2000,10 +2005,13 @@ func (c *Controller) sendLocked(
 		}
 	}
 	c.mu.Lock()
-	handoff := c.handoff != controllerHandoffNone
+	handoff := c.handoff
 	pauseDrain := c.pauseDrainForSwitch
 	c.mu.Unlock()
-	if handoff || c.waitingForResume(ctx) {
+	if handoff == controllerHandoffMergeArchive {
+		return domain.ConversationTurn{}, ErrNoController
+	}
+	if handoff != controllerHandoffNone || c.waitingForResume(ctx) {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
 	// A retry of a message AO already recorded gets its usual answer; anything
@@ -5300,20 +5308,13 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.Input == nil {
 			return nil
 		}
-		detail, _ := json.Marshal(map[string]any{
-			"inputMode":     event.Input.Mode,
-			"message":       event.Input.Message,
-			"schema":        event.Input.Schema,
-			"url":           event.Input.URL,
-			"elicitationId": event.Input.ElicitationID,
-		})
 		return c.store.UpsertActivity(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationActivity{
 				ID:             c.newID(),
 				Kind:           domain.ActivityKindUserInput,
 				Status:         domain.ActivityStatusPending,
 				Summary:        firstNonEmpty(event.Input.Message, "The agent needs more information"),
-				Detail:         detail,
+				Detail:         inputDetail(event.Input),
 				RequestID:      event.RequestID,
 				ProviderItemID: event.ProviderItemID,
 			}, now)
@@ -5503,6 +5504,7 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		if settledTurnState(event) == domain.TurnStateFailed && event.UsageLimitResetsAt.IsZero() && event.Err != nil && c.onUsageLimitResetMissing != nil {
 			if limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now); limit != nil && limit.ResetsAt == nil {
 				providerTurnID := event.ProviderTurnID
+				c.bgWG.Go(func() { c.recordLiveUsageLimitReset(c.bgCtx, providerTurnID) })
 				c.bgWG.Go(func() {
 					c.onUsageLimitResetMissing(c.bgCtx, c.conversation.ID, providerTurnID)
 				})
@@ -5969,6 +5971,32 @@ func (c *Controller) handoffActive() bool {
 	return c.handoff != controllerHandoffNone
 }
 
+func (c *Controller) handoffErr() error {
+	c.mu.Lock()
+	handoff := c.handoff
+	c.mu.Unlock()
+	if handoff == controllerHandoffMergeArchive {
+		return ErrNoController
+	}
+	if handoff != controllerHandoffNone {
+		return ErrControllerHandoff
+	}
+	return nil
+}
+
+func (c *Controller) releaseMergeArchive() {
+	c.mu.Lock()
+	done := c.mergeArchiveDone
+	c.mergeArchiveDone = nil
+	if c.handoff == controllerHandoffMergeArchive && !c.terminating {
+		c.handoff = controllerHandoffNone
+	}
+	c.mu.Unlock()
+	if done != nil {
+		close(done)
+	}
+}
+
 // planItemID keys a plan's timeline row. The provider sends no item id with a plan
 // update — a plan is not an item — so the key is synthesized from the turn, which
 // is what makes repeated updates rewrite one row. The prefix keeps it from ever
@@ -6313,4 +6341,15 @@ func commandDetailCreatedPRs(detail []byte) []string {
 		return nil
 	}
 	return domain.CreatedPRURLs(d.Command, d.Output)
+}
+
+func inputDetail(input *ports.ChatInputRequest) json.RawMessage {
+	detail, _ := json.Marshal(map[string]any{
+		"inputMode":     input.Mode,
+		"message":       input.Message,
+		"schema":        input.Schema,
+		"url":           input.URL,
+		"elicitationId": input.ElicitationID,
+	})
+	return detail
 }

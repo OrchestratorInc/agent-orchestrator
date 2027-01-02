@@ -228,12 +228,14 @@ func readPRFileRevision(ctx context.Context, root string, id domain.SessionID, r
 		return WorkspaceFileRevision{}, unavailablePRSource()
 	}
 	result := WorkspaceFileRevision{SessionID: id, Path: rel, Side: side, Encoding: "utf-8", Exists: exists, Size: size, Truncated: truncated}
-	if !exists || truncated {
+	if !exists {
 		return result, nil
 	}
 	content := string(data)
-	result.Revision = hashWorkspaceReviewValue(content)
-	result.Binary = isBinary(data) || !utf8.Valid(data)
+	if !truncated {
+		result.Revision = hashWorkspaceReviewValue(content)
+	}
+	result.Binary = isBinary(data)
 	if !result.Binary {
 		result.MediaType = "text/plain"
 		result.Content = content

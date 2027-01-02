@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
 )
 
 // ListProjectPendingInteractions returns the approvals and questions the chats of a project's running sessions wait on, oldest first.
@@ -65,12 +66,12 @@ func (s *Store) ListChatEntries(ctx context.Context, id domain.SessionID, since 
 	for _, m := range messages {
 		entry := domain.ChatEntry{
 			ID: m.ID, TurnID: m.ReplyTurnID, QueuedTurnID: m.TurnID, Running: turnUnfinished(m.TurnState), Sequence: m.Sequence,
-			OffBranch: m.OffBranch != 0, CreatedAt: m.CreatedAt, Author: domain.ChatEntryAgent, Links: m.LinkedText,
+			OffBranch: m.OffBranch != 0, CreatedAt: m.CreatedAt, Author: needsyou.ChatEntryAgent, Links: m.LinkedText,
 		}
 		if m.Role == domain.MessageRoleUser {
-			entry.Author, entry.ClientID = domain.ChatEntrySystem, m.ClientMessageID
+			entry.Author, entry.ClientID = needsyou.ChatEntrySystem, m.ClientMessageID
 			if domain.UserSentMessage(m.Origin, m.SenderSessionID, m.AuthoredByUser != 0) {
-				entry.Author = domain.ChatEntryUser
+				entry.Author = needsyou.ChatEntryUser
 				var content []ports.ChatContent
 				if m.QuotedJson != "" && json.Unmarshal([]byte(m.QuotedJson), &content) == nil {
 					entry.Quotes = quotedMessages(content)
@@ -98,12 +99,12 @@ func (s *Store) ListChatEntries(ctx context.Context, id domain.SessionID, since 
 		}
 		if detail.Event == "orchestrator_message" {
 			told := detail.OrchestratorMessage
-			entry.Author = domain.ChatEntryTold
+			entry.Author = needsyou.ChatEntryTold
 			entry.Links = strings.Join(append([]string{told.Text, told.Detail}, told.Items...), "\n")
 		} else {
-			entry.Author, entry.ClientID = domain.ChatEntrySystem, detail.ClientMessageID
+			entry.Author, entry.ClientID = needsyou.ChatEntrySystem, detail.ClientMessageID
 			if domain.UserSentMessage(detail.Origin, detail.SenderSessionID, detail.AuthoredByUser) {
-				entry.Author, entry.Quotes = domain.ChatEntryUser, quotedMessages(detail.Content)
+				entry.Author, entry.Quotes = needsyou.ChatEntryUser, quotedMessages(detail.Content)
 			}
 		}
 		out = append(out, entry)

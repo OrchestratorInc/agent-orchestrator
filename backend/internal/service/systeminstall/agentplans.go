@@ -19,7 +19,7 @@ import (
 const openInterpreterInstallRelease = "rust-v0.0.56"
 
 var agentDocumentationURLs = map[Target]string{
-	TargetMemcode:         "https://github.com/memcode-ai/memcode/releases",
+	TargetMemcode:         "https://memcode.ai/docs/installation",
 	TargetClaudeCode:      "https://code.claude.com/docs/en/installation",
 	TargetCodex:           "https://github.com/openai/codex",
 	TargetCursor:          "https://docs.cursor.com/en/cli/installation",

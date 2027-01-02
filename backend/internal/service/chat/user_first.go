@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -57,6 +58,19 @@ func (c *Controller) goesFirst(ctx context.Context, msg ports.ChatUserMessage) b
 	return domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) && c.putsUserFirst(ctx)
 }
 
+func isReaction(msg ports.ChatUserMessage) bool {
+	return slices.ContainsFunc(msg.Content, func(block ports.ChatContent) bool {
+		return block.Excerpt != nil && strings.HasPrefix(block.Excerpt.Reference.ID, orchestratorv2.ReactionIDPrefix)
+	})
+}
+
+func (c *Controller) withReactionNote(ctx context.Context, msg ports.ChatUserMessage) ports.ChatUserMessage {
+	if isReaction(msg) && c.goesFirst(ctx, msg) {
+		msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorv2.ReactionNote)
+	}
+	return msg
+}
+
 func typedByUser(q domain.QueuedTurn) bool {
 	return domain.UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser)
 }
@@ -90,7 +104,7 @@ func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUser
 	lead, background := c.backgroundTurn(ctx, running)
 	if msg.QueuedProviderSwitch == "" && c.nextTypedTurn(ctx) == turn.ID {
 		note := ""
-		if background {
+		if background && !isReaction(msg) {
 			note = orchestratorv2.UserSteerNote
 		}
 		promoted, err := c.promoteQueuedTurnLocked(ctx, turn.ID, note)

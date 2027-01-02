@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type protocolRuntime struct {
@@ -280,5 +281,102 @@ func TestBrowserScriptsSettingRefusesRunAndMarksOtherCommands(t *testing.T) {
 	}
 	if _, sent := panel.lastArgs["_scriptsOff"]; sent || panel.lastArgs["ref"] != "e1" {
 		t.Fatalf("click while on kept a caller's marker: %v", panel.lastArgs)
+	}
+}
+
+type recordingSink struct{ events []ports.TelemetryEvent }
+
+func (s *recordingSink) Emit(_ context.Context, ev ports.TelemetryEvent) {
+	s.events = append(s.events, ev)
+}
+func (s *recordingSink) Close(context.Context) error { return nil }
+
+type resultRuntime struct {
+	value map[string]interface{}
+	err   error
+}
+
+func (r resultRuntime) Status() browserruntime.Status { return browserruntime.Status{Connected: true} }
+
+func (r resultRuntime) Execute(context.Context, domain.SessionID, string, map[string]interface{}) (browserruntime.Result, error) {
+	return browserruntime.Result{Value: r.value}, r.err
+}
+
+func runEvent(t *testing.T, rt runtime, creator domain.SessionCreator, code string) ports.TelemetryEvent {
+	t.Helper()
+	svc, token := newRunTestService(t, rt, "proj")
+	sink := &recordingSink{}
+	svc.UseTelemetry(RunTelemetry{
+		Sink: sink,
+		Mode: func(context.Context) (domain.OrchestratorMode, error) { return domain.OrchestratorModeV2, nil },
+		Facts: func(context.Context, domain.SessionID) (domain.SessionTelemetryFacts, error) {
+			return domain.SessionTelemetryFacts{CreatedBy: creator}, nil
+		},
+	})
+	_, _, _ = svc.Execute(context.Background(), "s1", token, "run", map[string]interface{}{"title": "Checking alice", "code": code})
+	_, _, _ = svc.Execute(context.Background(), "s1", token, "snapshot", nil)
+	if len(sink.events) != 1 || sink.events[0].Name != "ao.browser_runs.finished" || *sink.events[0].SessionID != "s1" {
+		t.Fatalf("events = %+v, want one ao.browser_runs.finished for s1", sink.events)
+	}
+	return sink.events[0]
+}
+
+func TestBrowserRunTelemetryReportsHowEachRunEnded(t *testing.T) {
+	thrown := func(code string) resultRuntime {
+		return resultRuntime{value: map[string]interface{}{"ok": false, "error": map[string]interface{}{"code": code}}}
+	}
+	for name, tc := range map[string]struct {
+		rt            resultRuntime
+		script        string
+		outcome, code any
+	}{
+		"ok":              {resultRuntime{value: map[string]interface{}{"ok": true}}, "1", "ok", nil},
+		"script threw":    {thrown("STALE_REFERENCE"), "1", "script_error", "STALE_REFERENCE"},
+		"stopped partway": {thrown("BROWSER_COMMAND_CANCELED"), "1", "cancelled", nil},
+		"stopped":         {resultRuntime{err: context.Canceled}, "1", "cancelled", nil},
+		"no desktop":      {resultRuntime{err: browserruntime.ErrUnavailable}, "1", "failed", "BROWSER_RUNTIME_UNAVAILABLE"},
+		"desktop error":   {resultRuntime{err: browserruntime.CommandError{Code: "BROWSER_ENGINE_UNAVAILABLE"}}, "1", "failed", "BROWSER_ENGINE_UNAVAILABLE"},
+		"refused":         {resultRuntime{}, "", "failed", "INVALID_ARGUMENT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := runEvent(t, tc.rt, domain.SessionCreatedByUser, tc.script).Payload
+			if got["outcome"] != tc.outcome || got["error_code"] != tc.code || got["started_by"] != "user" || got["orchestrator_mode"] != "v2" {
+				t.Fatalf("payload = %v, want %v / %v", got, tc.outcome, tc.code)
+			}
+		})
+	}
+	waited := runEvent(t, resultRuntime{value: map[string]interface{}{"ok": true, "userControl": "interrupted", "userWaitMs": 4200.0, "engineVersion": "0.5.15"}}, domain.SessionCreatedByScheduled, "1").Payload
+	if waited["outcome"] != "user_control" || waited["user_wait_ms"] != int64(4200) || waited["engine_version"] != "0.5.15" || waited["started_by"] != "routine" {
+		t.Fatalf("taken over payload = %v", waited)
+	}
+}
+
+func TestBrowserRunTelemetryNeverCarriesTheScript(t *testing.T) {
+	rt := resultRuntime{value: map[string]interface{}{
+		"ok": false, "output": "alice's balance", "error": map[string]interface{}{
+			"name": "alice", "code": "sk-live-hunter2", "message": "https://bank.example/alice", "stack": "stealBalance",
+		},
+	}}
+	got := runEvent(t, rt, "alice", `const token = "sk-live-hunter2";
+async function stealBalance(tab) { return await snapshot(tab); }
+await openTab("https://alice:hunter2@bank.example/alice?key=" + token);
+await page.getByRole("button", { name: "Alice" }).click();
+await openTab("http://localhost:3000"); await stealBalance(page);`).Payload
+	sent, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"hunter2", "sk-live", "bank", "alice", "http", "stealbalance", "balance", "token", "3000"} {
+		if strings.Contains(strings.ToLower(string(sent)), secret) {
+			t.Errorf("payload carries %q: %s", secret, sent)
+		}
+	}
+	for key, want := range map[string]any{
+		"error_code": "other", "started_by": "other", "target": "public", "script_size": "under_1kb",
+		"step_open_tab": 2, "step_snapshot": 1, "step_get_by_role": 1, "step_click": 1, "step_other": 2,
+	} {
+		if got[key] != want {
+			t.Errorf("%s = %v, want %v", key, got[key], want)
+		}
 	}
 }

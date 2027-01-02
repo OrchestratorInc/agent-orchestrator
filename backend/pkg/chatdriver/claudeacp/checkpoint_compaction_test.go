@@ -120,7 +120,7 @@ func TestNativeCheckpointCompactionKeepsSafetyChecks(t *testing.T) {
 			name:       "pending tail after compaction",
 			transcript: compactedBetweenTurns(t, kept, "tool_use"),
 			events:     []domain.NativeCheckpointObservation{submitObservation(1, "B")},
-			reason:     "observed native turn not completed",
+			reason:     "native tail never finished",
 		},
 		{
 			name:       "Stop for a prompt the transcript never recorded",

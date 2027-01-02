@@ -505,8 +505,13 @@
     });
     syncRecolor();
   }
+  var initialDeck = null;
   try {
     var fragment = new URLSearchParams(location.hash.slice(1));
+    if (framed && fragment.has("ao-deck")) {
+      initialDeck = JSON.parse(fragment.get("ao-deck"));
+      history.replaceState(history.state, "", location.pathname + location.search);
+    }
     if (fragment.has("ao-theme")) {
       var initial = JSON.parse(fragment.get("ao-theme"));
       applyTheme(initial);
@@ -715,6 +720,8 @@
     // The artifact viewer's comments (see commentMode below); only a framed page has them.
     if (p.comments && framed) commentMode.apply(p.comments);
     if (p.textEdit && framed) textEditMode.apply(p.textEdit);
+    // A slide redraws when picking a comment starts or stops, which can come apart from its own state.
+    if ((p.deck || p.comments) && framed) deckMode.apply(p.deck || {});
     var to = p.scrollTo;
     if (to && typeof to.x === "number" && typeof to.y === "number" && isFinite(to.x) && isFinite(to.y)) {
       window.clearTimeout(restoreTimer);
@@ -891,6 +898,23 @@
   // so in comment mode a click on a link picks it instead of opening it.
   var commentMode = createCommentMode(notify, function () { return zoom; });
   var textEditMode = createTextEditMode(notify, commentMode.pathOf);
+  var deckMode = createDeckMode(notify, textEditMode, commentMode.picking, commentMode.pathOf);
+  if (initialDeck) {
+    deckMode.apply(initialDeck);
+    // The rail is a picture of the slides: nothing in it plays.
+    if (initialDeck.mode === "rail") window.addEventListener("load", function () { setParked(true); });
+    // A frame can start before it has a size, and getting its first one is no resize event.
+    else if (window.ResizeObserver) new window.ResizeObserver(function () { deckMode.apply({}); }).observe(document.documentElement);
+    // Presenting turns the slide by the fragment: a message drawn into a second window does not come from this page's parent.
+    window.addEventListener("hashchange", function () {
+      try {
+        var next = JSON.parse(new URLSearchParams(location.hash.slice(1)).get("ao-deck"));
+        if (!next) return;
+        history.replaceState(history.state, "", location.pathname + location.search);
+        deckMode.apply({ index: next.index });
+      } catch (e) {}
+    });
+  }
   function scheduleHeight() {
     if (scheduled) return;
     scheduled = true;

@@ -266,7 +266,7 @@ func TestClaudeACPLaunchEnvAddsSelectedProviderModelAsCustomOption(t *testing.T)
 func TestClaudeACPLaunchEnvDoesNotAddNativeAliasesAsCustomOptions(t *testing.T) {
 	t.Setenv("CLAUDE_MODEL_CONFIG", "")
 	t.Setenv("ANTHROPIC_CUSTOM_MODEL_OPTION", "")
-	for _, alias := range []string{"default", "sonnet", "opus", "haiku", "fable", "opus[1m]"} {
+	for _, alias := range []string{"default", "sonnet", "opus", "haiku", "fable", "opus[1m]", "sonnet[1m]"} {
 		t.Run(alias, func(t *testing.T) {
 			env := claudeACPLaunchEnv(nil, "/opt/claude", alias, []ports.AgentModelInfo{{ID: alias}})
 			if got := env["ANTHROPIC_CUSTOM_MODEL_OPTION"]; got != "" {
@@ -892,6 +892,7 @@ func TestClaudeConfiguredModelsOfAnUnlistedGateway(t *testing.T) {
 		want  []ports.AgentModelInfo
 	}{
 		{"gateway-model", []ports.AgentModelInfo{{ID: "gateway-model", Label: "gateway-model", IsDefault: true}}},
+		{"sonnet[1m]", []ports.AgentModelInfo{{ID: "sonnet[1m]", Label: "sonnet[1m]", IsDefault: true}}},
 		{"opus", nil},
 		{"", nil},
 	} {

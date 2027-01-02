@@ -44,6 +44,7 @@ import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from
 import { resumeAgentError, resumeInFlight, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
+import { useStopTurn } from "./useStopTurn";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import { chatControllerSettled } from "../../../../packages/shared/chat/conversation-refresh";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
@@ -154,9 +155,6 @@ interface ConversationSendMutationInput {
 interface ConversationSessionMutationInput {
 	targetSessionId: string;
 }
-
-/** How long Stop shows progress before it can be pressed again for the same turn. */
-const STOP_RETRY_AFTER_MS = 10_000;
 
 interface ConversationInterruptMutationInput extends ConversationSessionMutationInput {
 	/** The running turn the user pressed Stop on; the daemon refuses to stop any other. */
@@ -285,6 +283,16 @@ function sendLocalEcho(clientMessageId: string, input: ConversationSendInput): C
 	};
 }
 
+function sendEchoPlacement(queryClient: QueryClient, sessionId: string, hostId?: string): Pick<ConversationLocalEcho, "backgroundWake" | "queued"> {
+	// Only the live page is read again: older pages keep the controller and
+	// turn states from when the reader scrolled up, so a turn running then
+	// would mark every later send to an idle agent as queued.
+	const live = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages[0];
+	const backgroundWake = live?.controller.state === "hibernated";
+	const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
+	return { backgroundWake, queued: turnActive && !backgroundWake };
+}
+
 function addConversationLocalEcho(
 	queryClient: QueryClient,
 	targetSessionId: string,
@@ -292,13 +300,17 @@ function addConversationLocalEcho(
 ): void {
 	settleAcceptedSendsWithDroppedConversation(queryClient);
 	// An echo shown while an agent switch ran is replaced by its send's own.
-	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => ({
-		...current,
-		[targetSessionId]: [
-			...(current[targetSessionId] ?? []).filter((existing) => existing.clientMessageId !== echo.clientMessageId),
-			echo,
-		],
-	}));
+	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
+		const echoes = current[targetSessionId] ?? [];
+		const shown = echoes.find((existing) => existing.clientMessageId === echo.clientMessageId);
+		return {
+			...current,
+			[targetSessionId]: [
+				...echoes.filter((existing) => existing.clientMessageId !== echo.clientMessageId),
+				shown ? { ...echo, createdAt: shown.createdAt } : echo,
+			],
+		};
+	});
 }
 
 const settlingClients = new WeakSet<QueryClient>();
@@ -3087,19 +3099,9 @@ export function useConversationCommands(
 
 	const send = useMutation({
 		onMutate: (variables: ConversationSendMutationInput) => {
-			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(
-				conversationQueryKey(variables.targetSessionId, hostId),
-			);
-			// Only the live page is read again: older pages keep the controller and
-			// turn states from when the reader scrolled up, so a turn running then
-			// would mark every later send to an idle agent as queued.
-			const live = current?.pages[0];
-			const backgroundWake = live?.controller.state === "hibernated";
-			const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
 			addConversationLocalEcho(queryClient, stateKey(variables.targetSessionId), {
 				...sendLocalEcho(variables.clientMessageId, variables.input),
-				backgroundWake,
-				queued: turnActive && !backgroundWake,
+				...sendEchoPlacement(queryClient, variables.targetSessionId, hostId),
 				providerSwitch: switchEcho(variables.input.switchDisplay, variables.input.providerSwitch?.targetHarness, newestCachedSequence(queryClient, variables.targetSessionId, hostId)),
 			});
 			queryClient.setQueryData<ConversationDispatchTrackingBySession>(
@@ -3777,26 +3779,7 @@ export function useConversationCommands(
 		},
 		[queryClient, sessionId, stateSessionId],
 	);
-	// The turn this surface already asked to stop. The daemon accepts Stop at once,
-	// but the agent takes a moment to wind the turn down and it shows as running
-	// until then. A second press (or Escape) in that window is the same request, so
-	// it is dropped here instead of reaching the daemon again.
-	const activeStopKey = stateSessionId && activeTurnId ? `${stateSessionId}\u0000${activeTurnId}` : undefined;
-	const stopRequestedRef = useRef<string | undefined>(undefined);
-	const [stopRequestedKey, setStopRequestedKey] = useState<string>();
-	const stoppingTurn = activeStopKey !== undefined && stopRequestedKey === activeStopKey;
-	const releaseStop = useCallback((key: string) => {
-		if (stopRequestedRef.current !== key) return;
-		stopRequestedRef.current = undefined;
-		setStopRequestedKey(undefined);
-	}, []);
-	// An agent that accepted the cancel but never ends the turn must not leave Stop
-	// disabled for good. After a while the button works again, so the user can retry.
-	useEffect(() => {
-		if (!stopRequestedKey) return;
-		const timer = setTimeout(() => releaseStop(stopRequestedKey), STOP_RETRY_AFTER_MS);
-		return () => clearTimeout(timer);
-	}, [releaseStop, stopRequestedKey]);
+	const { stopTurn, stoppingTurn } = useStopTurn(stateSessionId && activeTurnId ? `${stateSessionId}\u0000${activeTurnId}` : undefined);
 	const sendTargetsCurrentSession = send.variables?.targetSessionId === sessionId;
 	// A refused agent switch shows in the composer's own switch notice, not again as a send error.
 	const sendCode = apiErrorCode(send.error);
@@ -3851,6 +3834,15 @@ export function useConversationCommands(
 			},
 		);
 	});
+	const previewSendCommand = useLatestCallback((clientMessageId: string, text: string, held: boolean) => {
+		if (!sessionId) return;
+		const agentStopped = !terminated && !held && !resumingAgent && conversationControllerState(queryClient, sessionId, hostId) === "stopped";
+		const direct = !terminated && !held && !agentStopped;
+		addConversationLocalEcho(queryClient, stateKey(sessionId), {
+			...sendLocalEcho(clientMessageId, { text }),
+			...(direct ? sendEchoPlacement(queryClient, sessionId, hostId) : held ? { delivery: "held" as const } : {}),
+		});
+	});
 	const echoBeforeSend = useLatestCallback((
 		echo: Pick<ConversationLocalEcho, "clientMessageId" | "text" | "excerpts">,
 		providerSwitch?: { targetHarness: string; display: ConversationSwitchDisplay },
@@ -3873,23 +3865,7 @@ export function useConversationCommands(
 	) => resolveInput.mutateAsync({ requestId, action, content }));
 	const interruptCommand = useLatestCallback(() => {
 		if (!sessionId) return;
-		const key = activeStopKey;
-		if (key) {
-			if (stopRequestedRef.current === key) return;
-			stopRequestedRef.current = key;
-			setStopRequestedKey(key);
-		}
-		interrupt.mutate({ targetSessionId: sessionId, turnId: activeTurnId }, {
-			// Nothing was stopping: the turn had not started, or it already ended.
-			// The refetch shows which, and Stop stays usable if it is still there.
-			onSuccess: (stopped) => {
-				if (key && !stopped) releaseStop(key);
-			},
-			// The Stop did not land, so the turn is still the user's to stop.
-			onError: () => {
-				if (key) releaseStop(key);
-			},
-		});
+		stopTurn(() => interrupt.mutateAsync({ targetSessionId: sessionId, turnId: activeTurnId }));
 	});
 	const resumeAgentCommand = useLatestCallback(() => resume.mutateAsync());
 	const compactCommand = useLatestCallback(() => compact.mutateAsync());
@@ -4016,6 +3992,8 @@ export function useConversationCommands(
 		acknowledgeAcceptedTurn,
 		localEchos: stateSessionId ? localEchosBySession[stateSessionId] ?? NO_LOCAL_ECHOS : NO_LOCAL_ECHOS,
 		acknowledgeLocalEcho,
+		/** Shows a message as its send will, while the files it carries finish uploading. */
+		previewSend: previewSendCommand,
 		/** Shows a message at once while the agent switch it waits for runs. */
 		echoBeforeSend,
 		/** Takes back a message shown before a send that never went out. */
@@ -4837,6 +4815,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			// Current state of the turn rather than history: the provider re-sends the
 			// whole plan on every revision and the daemon overwrites this, which is why
 			// the surface reads it here instead of walking the timeline for plan rows.
+			quickReplies: turn.quickReplies,
 			plan: turn.plan
 				? {
 						explanation: turn.plan.explanation || undefined,
@@ -5024,6 +5003,14 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 	return mergePagesList([live, older]);
 }
 
+const TERMINAL_DELIVERY = /^\s*<ao-(session|report)-delivery id="[^"]*">\n([\s\S]*)\n<\/ao-\1-delivery>\s*$/;
+
+/** A terminal's agent records what Orchestrator sent it inside a delivery tag; Chat shows it as its own deliveries. One sent from Chat has a client id and stays as written. */
+function terminalDelivery(wire: WireMessage): Pick<ConversationMessage, "origin" | "text"> | undefined {
+	const text = wire.role === "user" && wire.origin === "human" && !wire.clientMessageId ? TERMINAL_DELIVERY.exec(wire.text)?.[2] : undefined;
+	return text === undefined ? undefined : { origin: "automation", text };
+}
+
 function toMessage(wire: WireMessage): ConversationMessage {
 	return {
 		kind: "message",
@@ -5056,6 +5043,7 @@ function toMessage(wire: WireMessage): ConversationMessage {
 		senderHost: wire.senderHost,
 		clientMessageId: wire.clientMessageId,
 		createdAt: wire.createdAt,
+		...terminalDelivery(wire),
 	};
 }
 

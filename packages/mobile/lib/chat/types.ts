@@ -144,6 +144,8 @@ export type ConversationMessage = {
 	editAvailable?: boolean;
 	/** The idempotency key the sender gave a human message. */
 	clientMessageId?: string;
+	/** Where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	/** The user's own words AO delivered as automation (a Browser-panel note, say): still the user's message. */
 	authoredByUser?: boolean;
 	/** The user's one-click "continue" after stopping a turn. */
@@ -181,6 +183,7 @@ export type { InputResponse } from "../../../shared/cloud/conversation-types";
  * are meaningful without making the phone infer protocol-specific structures.
  */
 export type ActivityDetail = {
+	sentAt?: string;
 	text?: string;
 	textTruncated?: boolean;
 	command?: string;
@@ -269,6 +272,8 @@ export type ActivityDetail = {
 	toModel?: string;
 	origin?: string;
 	clientMessageId?: string;
+	/** steer: where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	explanation?: string;
 	steps?: PlanStep[];
 	spansTurns?: boolean;
@@ -287,6 +292,7 @@ export type ActivityDetail = {
 		type?: "object";
 		required?: string[];
 		properties?: Record<string, InputProperty>;
+		_meta?: Record<string, unknown>;
 	};
 	url?: string;
 	elicitationId?: string;

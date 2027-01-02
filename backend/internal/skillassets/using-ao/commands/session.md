@@ -5,27 +5,53 @@ agent, switch harnesses, clean up, claim PRs, and turn automatic fixing on or of
 
 ## In-app session links
 
-When referring a user or another agent to a session in Orchestrator Chat or the Orchestrator
-terminal, emit this canonical link:
+Never give the user a session's ID or number ("app-85", "session 85", "-85").
+Wherever they read about a session, in prose, tables or lists, write this link:
 
 ```text
 ao://sessions/{project-id}/{session-id}
 ```
 
-- Use stable IDs returned by `ao project ls` and `ao session ls`, or the current
-  session's `AO_PROJECT_ID` and `AO_SESSION_ID`. Never use display names as
-  identity; renaming a session must not change its link.
+- Write it bare, as plain text. The app then shows the session's icon and its
+  current title. Link text of your own replaces that title, backticks keep the
+  address as code, and an attached `'s` breaks the link.
+- IDs stay in commands, tool calls, messages to agents and code the user asked for.
+- Take both IDs from one of these. Never use display names as identity; renaming
+  a session must not change its link.
+
+| Session | Where its IDs are |
+|---|---|
+| This one | `AO_PROJECT_ID` and `AO_SESSION_ID` |
+| The one that started it | `parentSessionId` in `ao session get "$AO_SESSION_ID" --json` |
+| One you started, or any other here | `projectId` and `id` in `ao session ls --all --include-terminated --json` |
+| One without a project (`projectId` or `AO_PROJECT_ID` is empty) | `__standalone__` as the project ID |
+
+- A link without a machine means the machine this chat runs on. For a session on
+  another computer, or in Cloud when you are not there, copy `link` from
+  `ao session get <id> --host <machine> --json` (`--host cloud` for Orchestrator
+  Cloud). It ends in `?host=<machine>`. Never write that part from memory.
+- Give such a link the session's title as its text,
+  `[Fix login](ao://sessions/{project-id}/{session-id}?host=<machine>)`: the phone
+  app can't look up its title. If `link` is missing, write the title and
+  the computer's name without a link.
+- In the user's message, a link that ends in `?host=<machine>` names a session
+  that is not on this machine. Pass that value as `--host`; a session here with
+  the same ID is a different one.
+- If you can't find the IDs, or the user can't open the session (a hidden routine
+  worker), write its title without a link. Never guess an ID.
 - Treat the project ID and session ID as separate URL path segments. Encode
   either ID with URL percent encoding if it contains characters that are not
   safe in one segment.
 - Link the original local file only if a worker attached it to a report or
   `ao artifact ls <session> --json` shows `"registered": true` for that file.
-  Keep it in the owning session. For a cloud-only file, name its cloud
-  session and file. To link a qualifying local file, append
+  Keep it in the owning session. For a cloud-only file, link its cloud
+  session and name the file. To link a qualifying local file, append
   `/artifacts/{path}`, where `{path}` is relative to that directory and each
   segment is percent-encoded: `ao://sessions/{project-id}/{session-id}/artifacts/{path}`.
-  Opening it navigates to the session and opens the artifact.
-- Emit only these navigation routes. Do not append query strings, fragments,
+  Opening it navigates to the session and opens the artifact. For a session on
+  another machine, `?host=<machine>` goes last, after the path.
+- Emit only these navigation routes, with `?host=<machine>` as the one query
+  allowed. Do not append query strings, fragments,
   action names, credentials, authorities, or extra path segments.
 - The link is handled only inside a currently running Orchestrator desktop app. It is not
   an operating-system protocol link and must not be described as supporting
@@ -84,7 +110,7 @@ ao session ls [flags]
 | `-q, --quiet` | Print only session ids, one per line | - |
 
 `--json` prints `{data, meta}`. Each `data[]` entry has `id`, `projectId`,
-`url`, `role`, `displayName`, `status`, `activity`, `branch`, `harness`,
+`url`, `link`, `role`, `displayName`, `status`, `activity`, `branch`, `harness`,
 `model`, `isTerminated`, `provisionState`, `lastTurnError` and `prs[]`
 (`number`, `ci`, `review`, `threads`). `meta.hint` says what was hidden
 (orchestrators, terminated sessions) and how to show it.
@@ -125,7 +151,7 @@ ao session get <id> [flags]
 `--transcript` reads the local daemon, or Orchestrator Cloud with `--host cloud`. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read remote-host sessions.
 
 `--json` prints `{session}` (`{session, transcript}` with `--transcript`); `session` has `id`, `kind`, `status`, `activity.state`,
-`branch`, `url`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
+`branch`, `url`, `link`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
 `review`, `mergeability`). This is where to find a worker's PR URL.
 
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
@@ -170,6 +196,8 @@ ao session get mer-3 --transcript 1 --before 142 --cap 0
 Print a session's completed turns, newest first, in full. Use it after taking
 over a session to read what the handoff note left out. A turn that is still
 running is not listed; `ao session get <id>` shows whether the session is working.
+With `--host cloud`, a turn that took more messages while it ran shows each of
+them and everything the agent wrote in it.
 
 **Syntax:**
 ```
@@ -240,8 +268,9 @@ ao session answer <id> --decline [--request <request-id>]
 
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
-order shown. An approval needs `--request`. Only the user gives one, so from
-inside a session it is refused with exit 3. In a Cloud session, Orchestrator
+order shown. An approval needs `--request`. Only the user gives one, and only
+the user answers whether to review a pull request, so from inside a session
+both are refused with exit 3. In a Cloud session, Orchestrator
 Cloud decides which approvals an agent may give.
 
 ```bash
@@ -653,8 +682,8 @@ read-only revision diffs without switching the session's checkout.
 
 A review claim (`--review`) is the same claim made for review instead of work.
 It implies `--no-takeover`: it never takes the PR from another active session,
-which would lose the PR's feedback. Before claiming, it turns off the session's "Automatically fix CI failures" and
-"Automatically fix review comments" switches and its native auto-review, so the
+which would lose the PR's feedback. Before claiming, it turns off the session's "Auto fix PR" switches (CI
+failures, review comments and merge conflicts) and its native auto-review, so the
 session gets none of the PR's CI failures, merge conflicts, or review comments,
 and Orchestrator's reviewer never starts on it. These are the switches the
 session inspector shows, and they cover every PR the session owns, so use a
@@ -662,8 +691,8 @@ session that owns no other PR. If the claim is refused, the switches go back to
 what they were. The PR is not the user's: do not commit, push, rebase, or
 otherwise change it unless the user explicitly asks.
 
-To take the PR over, claim it again with `--review=false`. That turns CI and
-review-comment fixing back on and leaves native auto-review off. Review comments
+To take the PR over, claim it again with `--review=false`. That turns CI,
+merge-conflict and review-comment fixing back on and leaves native auto-review off. Review comments
 posted while fixing was off are never sent, so read them on the PR.
 
 **Flags:**

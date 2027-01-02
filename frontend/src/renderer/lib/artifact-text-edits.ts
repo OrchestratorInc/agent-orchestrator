@@ -39,10 +39,39 @@ function endAfter(source: string, text: string, from: number): number {
 	return at < 0 ? source.length : at + text.length;
 }
 
+type SourceTag = { start: number; end: number; name: string; closing: boolean };
+
+/** The source's tags, comments and declarations in order. One whose content is not markup, such as a script, runs to the end of its closing tag. */
+export function* sourceTags(source: string): Generator<SourceTag> {
+	// ASCII only, as HTML names are: `İ` in lower case is longer, and would shift every place after it.
+	const lower = source.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+	let at = source.indexOf("<");
+	while (at >= 0) {
+		const next = source[at + 1] ?? "";
+		const closing = next === "/";
+		if (!/[a-z!?]/i.test(next) && !(closing && /[a-z]/i.test(source[at + 2] ?? ""))) {
+			at = source.indexOf("<", at + 1);
+			continue;
+		}
+		let end: number;
+		let name = "";
+		if (next === "!" || next === "?") end = source.startsWith("<!--", at) ? endAfter(source, "-->", at + 4) : endAfter(source, ">", at);
+		else {
+			end = tagEnd(source, at + 1);
+			name = /^[^\s/>]+/.exec(lower.slice(at + (closing ? 2 : 1), at + 20))?.[0] ?? "";
+			if (!closing && RAW_ELEMENTS.has(name)) {
+				const close = lower.indexOf(`</${name}`, end);
+				end = close < 0 ? source.length : tagEnd(source, close + 2);
+			}
+		}
+		yield { start: at, end, name, closing };
+		at = source.indexOf("<", end);
+	}
+}
+
 /** Every stretch of text between the source's tags that is more than whitespace. */
 function sourceTexts(source: string): SourceText[] {
 	const texts: SourceText[] = [];
-	const lower = source.toLowerCase();
 	let textStart = 0;
 	const endText = (end: number) => {
 		const raw = source.slice(textStart, end);
@@ -54,25 +83,9 @@ function sourceTexts(source: string): SourceText[] {
 			end,
 		});
 	};
-	let at = source.indexOf("<");
-	while (at >= 0) {
-		const next = source[at + 1] ?? "";
-		const closing = next === "/";
-		if (!/[a-z!?]/i.test(next) && !(closing && /[a-z]/i.test(source[at + 2] ?? ""))) {
-			at = source.indexOf("<", at + 1);
-			continue;
-		}
-		endText(at);
-		if (next === "!" || next === "?") textStart = source.startsWith("<!--", at) ? endAfter(source, "-->", at + 4) : endAfter(source, ">", at);
-		else {
-			textStart = tagEnd(source, at + 1);
-			const name = /^[^\s/>]+/.exec(lower.slice(at + 1, at + 20))?.[0] ?? "";
-			if (!closing && RAW_ELEMENTS.has(name)) {
-				const close = lower.indexOf(`</${name}`, textStart);
-				textStart = close < 0 ? source.length : tagEnd(source, close + 2);
-			}
-		}
-		at = source.indexOf("<", textStart);
+	for (const tag of sourceTags(source)) {
+		endText(tag.start);
+		textStart = tag.end;
 	}
 	endText(source.length);
 	return texts;
@@ -122,7 +135,7 @@ function pageTexts(source: string): PageText[] {
 	return found;
 }
 
-function escapeText(text: string): string {
+export function escapeText(text: string): string {
 	return text.replaceAll("\0", "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\u00a0/g, "&nbsp;");
 }
 
@@ -132,14 +145,18 @@ const lastStep = (path: string) => path.slice(path.lastIndexOf(">") + 1).split("
  * The page's source with the changed texts written in, everything else kept as
  * it was. Null when a text is not in the source where the page has it, nor
  * once anywhere in the same kind of element: a script made or moved it.
+ * `strict`, for a newer file than the page's: only at the exact place, and only
+ * while no other text in that kind of element reads the same, so an element that
+ * moved into the place cannot be written instead.
  */
-export function applyArtifactTextChanges(source: string, changes: readonly ArtifactTextChange[]): string | null {
+export function applyArtifactTextChanges(source: string, changes: readonly ArtifactTextChange[], strict = false): string | null {
 	const texts = pageTexts(source);
 	const edits = new Map<PageText, ArtifactTextChange>();
 	for (const change of changes) {
 		let place = texts.find((text) => text.path === change.path && text.turn === change.turn && text.text === change.before);
+		const alike = texts.filter((text) => text.text === change.before && lastStep(text.path) === lastStep(change.path));
+		if (strict && (!place || alike.length !== 1)) return null;
 		if (!place) {
-			const alike = texts.filter((text) => text.text === change.before && lastStep(text.path) === lastStep(change.path));
 			if (alike.length !== 1) return null;
 			place = alike[0]!;
 		}

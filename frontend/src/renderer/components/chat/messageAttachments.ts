@@ -56,10 +56,11 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
  * brief, so the same instruction reaches the agent whether a file was attached at
  * spawn or mid-conversation.
  */
-export function withAttachmentReferences(text: string, paths: string[]): string {
+export function withAttachmentReferences(text: string, paths: string[], names?: Readonly<Record<string, string>>): string {
 	if (paths.length === 0) return text;
 	const lead = text.trim() === "" ? "" : `${text}\n\n`;
-	return `${lead}Attached files (read these files in the workspace):\n${paths.map((path) => `- ${path}`).join("\n")}`;
+	const line = (path: string) => names?.[path] === undefined ? `- ${path}` : `- ${path} (name ${JSON.stringify(names[path])})`;
+	return `${lead}Attached files (read these files in the workspace):\n${paths.map(line).join("\n")}`;
 }
 
 // The extension the daemon gives a file sent with a new task, by MIME type
@@ -102,6 +103,11 @@ function spawnAttachmentExtension(mimeType: string): string {
 	if (known) return known;
 	const subtype = type.split("/")[1]?.split("+")[0];
 	return subtype ? `.${subtype}` : ".bin";
+}
+
+/** Where a file still uploading is drawn from, named with the extension the daemon will give it. */
+export function pendingAttachmentPath(id: string, mimeType: string): string {
+	return `.ao/attachments/attachment-pending-${id.replace(/[^A-Za-z0-9._-]/g, "")}${spawnAttachmentExtension(mimeType)}`;
 }
 
 /**

@@ -44,6 +44,9 @@ caches, build output, logs, and the scripts that generate the deliverable. Do no
 write deliverables into the git workspace, even temporarily or under `docs/` or
 `notes/`.
 
+Before/after pictures and recordings for a PR go on the PR, not here:
+[pr.md](pr.md) says how to attach them.
+
 A chart, table, or diagram that answers a question in a chat goes in the thread
 (`html_render`), not here.
 
@@ -52,7 +55,8 @@ A chart, table, or diagram that answers a question in a chat goes in the thread
 Only registered files are listed as the session's artifacts. Other files stay in
 the directory, so a page's relative links to its images keep working, but they
 are not listed. A session that registers nothing lists the files at the root of
-its artifact directory instead.
+its artifact directory instead, and its done report names them so you can
+register or move them.
 
 Register each finished user-facing deliverable once.
 
@@ -134,6 +138,10 @@ ao artifact share proof/index.html
   run it after each change you want the link to show. Once the user has made
   the link public or shared it with someone, `share` refuses (exit 5): only the
   user can change that link, from the app. Tell them the file changed.
+- While the More Artifacts preview is on, slides (`.slides.html`) and sheets
+  (`.sheet.html`) can't be published, except from a Cloud session: `share`
+  refuses them (exit 5). When it does, do not publish a copy under another name;
+  tell the user. `unshare` still works for one published earlier.
 - `unshare` unpublishes the link: it stops opening at once. It takes the link's
   `shareId` in place of the path, also once the session is deleted.
 - `ao session delete <id> --delete-artifacts` unpublishes the session's links

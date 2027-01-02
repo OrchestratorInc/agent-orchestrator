@@ -344,6 +344,7 @@ if (typeof window !== "undefined") {
 			save: async () => true,
 		},
 		artifactMedia: { save: async () => null },
+		slides: { exportPdf: async () => false },
 		sessionShareUrls: {
 			remember: async () => undefined,
 			recall: async () => ({}),
@@ -622,6 +623,7 @@ if (typeof window !== "undefined") {
 		appState: {
 			firstRunLaunch: () => false,
 			sideBySide: () => false,
+			localOnly: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -681,6 +683,8 @@ if (typeof window !== "undefined") {
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
+			takePendingAddLink: async () => null,
+			onAddLink: () => () => undefined,
 			connect: async () => { throw new Error("no remote hosts in test bridge"); },
 			disconnect: async () => undefined,
 			hostUpdate: async () => null,
@@ -722,6 +726,8 @@ if (typeof window !== "undefined") {
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,
 			takePendingSharedArtifact: async () => null,
+			onSlackReturn: () => () => undefined,
+			takePendingSlackReturn: async () => null,
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "not available in tests" }),
 			previewFolderUpload: async () => ({ status: "ok", source: "import", leftOut: [] }),

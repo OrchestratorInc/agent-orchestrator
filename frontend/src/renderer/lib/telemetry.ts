@@ -14,6 +14,7 @@ import {
 	ARTIFACT_RECENT_SOURCES,
 	ARTIFACT_SESSION_SCOPES,
 	ARTIFACT_SIGN_IN_PROMPT_REASONS,
+	ARTIFACT_VIDEO_SIZES,
 } from "./artifact-telemetry";
 import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
@@ -1331,6 +1332,8 @@ function sanitizeArtifactProperties(event: string, properties?: TelemetryPropert
 			candidates = { reason: oneOf(properties?.reason, ARTIFACT_SIGN_IN_PROMPT_REASONS) };
 			break;
 		case "ao.artifacts.published":
+			candidates = { is_republish: flag(properties?.is_republish), video_size: oneOf(properties?.video_size, ARTIFACT_VIDEO_SIZES) };
+			break;
 		case "ao.artifacts.publish_cancelled":
 			candidates = { is_republish: flag(properties?.is_republish) };
 			break;

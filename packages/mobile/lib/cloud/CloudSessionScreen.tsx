@@ -97,7 +97,9 @@ import { useForeground } from "../useForeground";
 import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import type { ResponseQuoteRequest } from "../chat/responseQuotes";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
-import { markCloudRepliesRead } from "../orchestrator/unreadReplies";
+import { latestShownMessage } from "../orchestrator/latestMessage";
+import { markCloudRepliesRead, readUntilOf } from "../orchestrator/unreadReplies";
+import { useMarkChatRead } from "../chat/useMarkChatRead";
 import { useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { useOrchestratorV2 } from "../orchestrator/v2Setting";
 import { queuedMessageActions } from "./queuedMessages";
@@ -131,6 +133,18 @@ const CLEAR_HEADER = SYSTEM_GLASS_HEADER || Platform.OS === "android";
 /** The worker's Plan mode, as the composer's settings show a provider's switch. */
 const PLAN_OPTION_ID = "plan";
 
+type CloudSessionScreenProps = {
+	sessionId: string;
+	/** Opened from the page that made its orchestrator, still showing its face. */
+	justMade?: boolean;
+	/**
+	 * The session's organization, when a link or list named it: a session
+	 * someone in another organization shared with this person lives in theirs.
+	 * Omitted, the shared list says, else the organization the phone works in.
+	 */
+	orgId?: string;
+};
+
 /**
  * An Orchestrator Cloud session, drawn with the local chat's own parts: the
  * glass header with the agent's name and state, the timeline, the floating
@@ -141,17 +155,12 @@ const PLAN_OPTION_ID = "plan";
  * between Chat and Terminal UI, as a machine session's screens do. Opening it
  * wakes a paused sandbox and keeps it awake while read.
  */
-export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = false }: {
-	sessionId: string;
-	/** Opened from the page that made its orchestrator, still showing its face. */
-	justMade?: boolean;
-	/**
-	 * The session's organization, when a link or list named it: a session
-	 * someone in another organization shared with this person lives in theirs.
-	 * Omitted, the shared list says, else the organization the phone works in.
-	 */
-	orgId?: string;
-}) {
+export function CloudSessionScreen(props: CloudSessionScreenProps) {
+	const { account } = useCloud();
+	return <CloudSessionChat key={account?.id ?? ""} {...props} />;
+}
+
+function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: CloudSessionScreenProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const navigation = useNavigation();
@@ -281,6 +290,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const composerMeasured = useSharedValue(false);
 	// Whether `composerHeight` is a padding to open the conversation with (see ChatSessionScreen).
 	const [composerPadded, setComposerPadded] = useState(false);
+	const [timelineShown, setTimelineShown] = useState(false);
 	const [composerOpens] = useState(() => composerOpening("cloud"));
 	// Whether the composer is a request card, read where it lays out (above the card's own state).
 	const composerIsCard = useRef(false);
@@ -337,11 +347,26 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		settingUp,
 	}), [bots, faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
-	// Cloud keeps no read mark: this phone remembers what it showed, for the unread count.
+	// This phone remembers what it showed, so its own count clears at once.
 	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
 	const readingId = focused ? session?.id : undefined;
 	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground && current === "chat", snapshot?.latestSequence);
 	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
+	// Cloud keeps the mark for the person's other devices.
+	const newestReply = useMemo(() => {
+		const newest = orchestratorFace && snapshot ? Math.max(0, ...(latestShownMessage(snapshot, true)?.replies ?? [])) : 0;
+		return newest ? new Date(newest).toISOString() : undefined;
+	}, [orchestratorFace, snapshot]);
+	const reportRead = useCallback(async (id: string, upTo: string) => {
+		if (!ownOrgId) return;
+		// An older control plane has no read marks: nothing to try again.
+		await client.markSessionRead(ownOrgId, id, upTo).catch((error: unknown) => { if (!(error instanceof CloudError && error.status === 404)) throw error; });
+	}, [client, ownOrgId]);
+	useMarkChatRead(
+		timelineShown && onScreen && foreground && current === "chat",
+		ownOrgId && session && newestReply && conversation.historySettled ? { id: session.id, unread: Date.parse(newestReply) > readUntilOf(session.readAt), replyAt: newestReply } : undefined,
+		reportRead,
+	);
 	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
 	// Whether this view has seen the agent connected or working: after that, the
@@ -959,7 +984,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 			).then((found) => setBareFiles((known) => ({ ...known, [name]: found })));
 		},
 	}), [bareFiles, fileOpenStillHere, filesBackend, router, sessionId, title, workspaceLive]);
-	const changeSummary = useBackendChangeSummary(workspaceLive ? filesBackend : null, sessionId, changeSignal);
+	const changeSummary = useBackendChangeSummary(workspaceLive && snapshot ? filesBackend : null, sessionId, changeSignal);
 	const nameOfSession = useCallback((id: string) => {
 		const named = sessions.find((item) => item.id === id) ?? sharedProject?.sessions.find((item) => item.id === id);
 		return named?.displayName?.trim() || (named ? cloudAgentLabel(named.harness) : undefined);
@@ -1194,6 +1219,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
 								insetsPending={!composerPadded}
+								onShownChange={setTimelineShown}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
 								cardGlide={cardGlide}

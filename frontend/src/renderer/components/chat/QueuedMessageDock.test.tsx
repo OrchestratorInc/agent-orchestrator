@@ -172,6 +172,21 @@ describe("QueuedMessageDock reorder", () => {
 });
 
 describe("QueuedMessageDock order and steering", () => {
+	it("keeps someone else's queued message out of both Steer and its shortcut", () => {
+		const messages = queuedMessages(["theirs", "mine"]);
+		const promote = vi.fn();
+		const dock = (request: number) => (
+			<QueuedMessageDock messages={messages} canSteer canSteerNext steerNextRequest={request}
+				canSteerMessage={(message) => message.turnId === "queued-2"} onPromoteQueuedTurn={promote} />
+		);
+		const view = render(dock(0));
+		view.rerender(dock(1));
+		expect(promote).not.toHaveBeenCalled();
+		const name = "Steer this queued message into the running turn";
+		expect(within(screen.getByTestId("queued-message-queued-1")).queryByRole("button", { name })).toBeNull();
+		expect(within(screen.getByTestId("queued-message-queued-2")).getByRole("button", { name })).toBeEnabled();
+	});
+
 	it("lists messages in send order with a pending send last", () => {
 		render(
 			<QueuedMessageDock

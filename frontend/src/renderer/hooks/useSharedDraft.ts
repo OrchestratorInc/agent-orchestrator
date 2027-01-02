@@ -54,7 +54,7 @@ export interface SharedDraftState {
 	/** They keep it to themselves: others see only that they are typing. */
 	hidden: boolean;
 	setHidden: (hidden: boolean) => void;
-	noteDraft: (text: string, caret?: number) => void;
+	noteDraft: (text: string, caret?: number, hadText?: boolean) => void;
 	notePaste: (text: string) => void;
 	clear: () => void;
 }
@@ -140,10 +140,10 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 		};
 	}, [publish, sessionId]);
 
-	const noteDraft = useCallback((full: string, position?: number) => {
+	const noteDraft = useCallback((full: string, position?: number, hadText = false) => {
 		const text = splitCloudAttachmentReferences(full).text;
 		const edited = text !== draft.current.text;
-		const restored = !keptDrafts.has(sessionId) && text.length > UNSEEN_DRAFT_CHARS;
+		const restored = (text !== "" && hadText && !draft.current.text) || (!keptDrafts.has(sessionId) && text.length > UNSEEN_DRAFT_CHARS);
 		// What someone wrote while alone was not meant for whoever opens the session next.
 		const writtenAlone = edited && !now.current.active && text !== "";
 		draft.current = restored || writtenAlone

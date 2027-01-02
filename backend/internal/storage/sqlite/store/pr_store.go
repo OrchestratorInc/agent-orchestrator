@@ -186,7 +186,7 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 		if err := q.ClaimPRForSession(ctx, gen.ClaimPRForSessionParams{
 			URL: pr.URL, SessionID: pr.SessionID, Number: int64(pr.Number), PRState: prState(pr),
 			ReviewDecision: reviewOrDefault(pr.Review), CIState: ciOrDefault(pr.CI), Mergeability: mergeabilityOrDefault(pr.Mergeability), UpdatedAt: pr.UpdatedAt,
-			StateChangedAt: nullTime(initialPRStateChangedAt(pr)), ID: pr.SessionID,
+			StateChangedAt: nullTime(initialPRStateChangedAt(pr)), ID: pr.SessionID, ID_2: pr.SessionID,
 		}); err != nil {
 			return err
 		}
@@ -608,6 +608,16 @@ func (s *Store) GetPR(ctx context.Context, url string) (domain.PullRequest, bool
 	return prRowFromGen(p), true, nil
 }
 
+// CountRecentPRReviewUse returns how many pull requests workers opened since then, except one, and how many of them the
+// user reviewed, by hand or with Auto review.
+func (s *Store) CountRecentPRReviewUse(ctx context.Context, since time.Time, except string) (prs, reviewed int, err error) {
+	row, err := s.qr.CountRecentPRReviewUse(ctx, gen.CountRecentPRReviewUseParams{Since: since.UTC(), ExceptURL: except})
+	if err != nil {
+		return 0, 0, errors.Errorf("count recent pr reviews: %w", err)
+	}
+	return int(row.Prs), int(row.Reviewed), nil
+}
+
 // FindPR returns the stored row for pr, matched by URL or, after a repository rename, by provider identity.
 func (s *Store) FindPR(ctx context.Context, pr domain.PullRequest) (domain.PullRequest, bool, error) {
 	row, ok, err := s.GetPR(ctx, pr.URL)
@@ -804,6 +814,7 @@ func genPRParams(r domain.PullRequest) gen.UpsertPRParams {
 		MergeQueueRequired:       r.MergeQueueRequired,
 		MergeQueueEntry:          encodeMergeQueueEntry(r.MergeQueue),
 		ID:                       r.SessionID,
+		ID_2:                     r.SessionID,
 	}
 }
 
@@ -848,6 +859,7 @@ func genLegacyPRParams(r domain.PullRequest) gen.UpsertLegacyPRParams {
 		ReviewObservedAt: nullTime(r.ReviewObservedAt),
 		ReviewPartial:    r.ReviewPartial,
 		ID:               r.SessionID,
+		ID_2:             r.SessionID,
 	}
 }
 
@@ -934,6 +946,7 @@ func prRowFromGen(p gen.PR) domain.PullRequest {
 		ReviewObservedAt:         timeFromNull(p.ReviewObservedAt),
 		ReviewPartial:            p.ReviewPartial,
 		AutoInjectCI:             p.AutoInjectCI,
+		AutoInjectConflicts:      p.AutoInjectConflicts,
 		MergeQueueRequired:       p.MergeQueueRequired,
 		MergeQueue:               decodeMergeQueueEntry(p.MergeQueueEntry),
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
@@ -539,7 +540,9 @@ func TestBackgroundTasksCodexLiveReconnectRecoversSettledLaunches(t *testing.T) 
 	d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
 		return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41}, nil
 	}
-	srv.reply("thread/read", `{"thread":{"id":"thread-1","turns":[{"id":"previous","status":"completed","items":[{"id":"server","type":"commandExecution","exitCode":null}]},{"id":"current","status":"inProgress","items":[{"id":"build","type":"commandExecution","exitCode":null}]}]}}`)
+	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"active"}}}`)
+	srv.reply("thread/turns/list", `{"data":[{"id":"current","status":"inProgress"},{"id":"previous","status":"completed"}]}`)
+	srv.reply("thread/items/list", `{"data":[{"turnId":"previous","item":{"id":"server","type":"commandExecution","exitCode":null}},{"turnId":"current","item":{"id":"build","type":"commandExecution","exitCode":null}}]}`)
 	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"old-shell","itemId":"server","command":"npm run dev"},{"processId":"foreground","itemId":"build","command":"build"}]}`)
 	srv.reply("thread/backgroundTerminals/terminate", `{"terminated":true}`)
 	opened, err := d.Reconnect(t.Context(), ports.ChatResumeConfig{SessionID: "reconnect", ProviderConversationID: "thread-1", WorkspacePath: workspace, DataDir: t.TempDir()})
@@ -562,7 +565,8 @@ func TestBackgroundTasksCodexLiveReconnectRecoversSettledLaunches(t *testing.T) 
 	}
 	// An active launch was retained but could not qualify until a later boundary.
 	c.observeBackgroundNotification(notification{Method: "turn/completed", Params: []byte(`{"threadId":"thread-1","turn":{"id":"current","status":"completed"}}`)})
-	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"previous","status":"completed","items":[]},{"id":"current","status":"completed","items":[]}]}}`)
+	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"}}}`)
+	srv.reply("thread/turns/list", `{"data":[{"id":"current","status":"completed"},{"id":"previous","status":"completed"}]}`)
 	tasks, err := c.BackgroundTasks(t.Context())
 	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 2 {
 		t.Fatalf("post-boundary tasks=%+v err=%v", tasks, err)
@@ -614,13 +618,15 @@ func TestBackgroundTasksCodexReconnectHistoryFailureCanRetry(t *testing.T) {
 			c.backgroundHistoryPending = true
 			c.mu.Unlock()
 			srv.reply("thread/read", bad)
+			srv.reply("thread/turns/list", `{}`)
 			if _, err := c.BackgroundTasks(t.Context()); err == nil || errors.Is(err, ports.ErrBackgroundTasksPartial) {
 				t.Fatalf("invalid history accepted: %v", err)
 			}
 			if srv.sentMethod("thread/backgroundTerminals/list") {
 				t.Fatal("listed before history was validated")
 			}
-			srv.reply("thread/read", `{"thread":{"id":"thread-1","turns":[{"id":"past","status":"completed","items":[{"id":"cmd","type":"commandExecution","exitCode":null}]}]}}`)
+			srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"}}}`)
+			srv.reply("thread/turns/list", `{"data":[{"id":"past","status":"completed"}]}`)
 			srv.reply("thread/backgroundTerminals/list", `{"data":[{"itemId":"cmd","processId":"p","command":"server"}]}`)
 			tasks, err := c.BackgroundTasks(t.Context())
 			if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || !tasks[0].Stoppable {
@@ -639,6 +645,7 @@ func TestBackgroundTasksCodexReconnectInventoryDoesNotRequireReplayIdentity(t *t
 		t.Run(history, func(t *testing.T) {
 			d, srv := newTestDriver(t)
 			srv.reply("thread/read", history)
+			srv.reply("thread/turns/list", `{"data":[]}`)
 			srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"old-process","itemId":"runtime-command","command":"server"}]}`)
 			srv.reply("thread/backgroundTerminals/terminate", `{"terminated":true}`)
 			opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
@@ -662,23 +669,28 @@ func TestBackgroundTasksCodexReconnectInventoryDoesNotRequireReplayIdentity(t *t
 }
 
 func TestBackgroundTasksCodexReconnectNeedsStableIdleInventory(t *testing.T) {
-	idle := `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"past","status":"completed","items":[]}]}}`
-	for _, tc := range []struct{ name, before, after string }{
-		{"active before", `{"thread":{"id":"thread-1","status":{"type":"active"},"turns":[]}}`, idle},
-		{"unknown before", `{"thread":{"id":"thread-1","turns":[]}}`, idle},
-		{"in progress before", `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"past","status":"inProgress"}]}}`, idle},
-		{"unknown turn", `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"past","status":"future"}]}}`, idle},
-		{"missing turn identity", `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"status":"completed"}]}}`, idle},
-		{"active after", idle, `{"thread":{"id":"thread-1","status":{"type":"active"},"turns":[{"id":"next","status":"inProgress"}]}}`},
-		{"new turn completed between reads", idle, `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"past","status":"completed"},{"id":"next","status":"completed"}]}}`},
-		{"malformed after", idle, `{"thread":{"id":"other","status":{"type":"idle"},"turns":[]}}`},
+	idle := `{"thread":{"id":"thread-1","status":{"type":"idle"}}}`
+	active := `{"thread":{"id":"thread-1","status":{"type":"active"}}}`
+	past := `{"data":[{"id":"past","status":"completed"}],"itemsRevision":"v1"}`
+	for _, tc := range []struct{ name, before, after, first, last string }{
+		{"active before", active, idle, past, past},
+		{"unknown before", `{"thread":{"id":"thread-1"}}`, idle, `{"data":[]}`, past},
+		{"in progress before", idle, idle, `{"data":[{"id":"past","status":"inProgress"}]}`, past},
+		{"unknown turn", idle, idle, `{"data":[{"id":"past","status":"future"}]}`, past},
+		{"missing turn identity", idle, idle, `{"data":[{"status":"completed"}]}`, past},
+		{"active after", idle, active, past, past},
+		{"new turn completed between reads", idle, idle, past, `{"data":[{"id":"next","status":"completed"}],"itemsRevision":"v1"}`},
+		{"revision changed", idle, idle, past, `{"data":[{"id":"past","status":"completed"}],"itemsRevision":"v2"}`},
+		{"missing revision on partial history", idle, idle, `{"data":[{"id":"past","status":"completed"}],"nextCursor":"older"}`, past},
+		{"malformed after", idle, `{"thread":{"id":"other"}}`, past, past},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, srv := newTestDriver(t)
-			srv.reply("thread/read", tc.before)
-			if tc.before == idle {
-				srv.respondSequence("thread/read", tc.before, tc.after)
-			}
+			srv.reply("thread/read", idle)
+			srv.reply("thread/turns/list", past)
+			srv.reply("thread/items/list", `{"data":[]}`)
+			srv.respondSequence("thread/read", tc.before, tc.after)
+			srv.respondSequence("thread/turns/list", tc.first, tc.last)
 			srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"unmatched","command":"build"}]}`)
 			opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
 			if err != nil {
@@ -712,6 +724,7 @@ func TestBackgroundTasksCodexReconnectNeedsStableIdleInventory(t *testing.T) {
 func TestBackgroundTasksCodexRecoveredInventoryWithoutItemIDRemainsStoppable(t *testing.T) {
 	d, srv := newTestDriver(t)
 	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[]}}`)
+	srv.reply("thread/turns/list", `{"data":[]}`)
 	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","command":"server"}]}`)
 	opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
 	if err != nil {
@@ -731,6 +744,7 @@ func TestBackgroundTasksCodexRecoveredInventoryWithoutItemIDRemainsStoppable(t *
 func TestBackgroundTasksCodexReconnectBracketsAllInventoryPages(t *testing.T) {
 	d, srv := newTestDriver(t)
 	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[]}}`)
+	srv.reply("thread/turns/list", `{"data":[]}`)
 	srv.respondSequence("thread/backgroundTerminals/list",
 		`{"data":[{"processId":"p1","itemId":"i1","command":"one"}],"nextCursor":"next"}`,
 		`{"data":[{"processId":"p2","itemId":"i2","command":"two"}]}`)
@@ -969,5 +983,248 @@ func TestBackgroundTasksCodexRestoresStartTimeAcrossRestartAndReconnect(t *testi
 	}
 	if len(tasks3) != 1 || tasks3[0].StartedAt == nil || !tasks3[0].StartedAt.Equal(wantNewStart) {
 		t.Fatalf("new run did not start from zero / its own start time: %+v, want %v", tasks3, wantNewStart)
+	}
+}
+
+func TestBackgroundTasksReconnectBoundedHistory(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[]}}`)
+	srv.reply("thread/turns/list", `{"data":[{"id":"last","status":"completed"}],"itemsRevision":"stable","nextCursor":"older"}`)
+	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"old","command":"server"}]}`)
+	opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	c := opened.(*conversation)
+	c.backgroundHistoryPending = true
+	tasks, err := c.BackgroundTasks(t.Context())
+	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || !tasks[0].Stoppable {
+		t.Fatalf("missing recovered job: %+v, %v", tasks, err)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for _, req := range srv.seen {
+		var p struct {
+			IncludeTurns bool
+			Limit        int
+			ItemsView    string
+			Cursor       string
+		}
+		if req.Method != "thread/read" && req.Method != "thread/turns/list" {
+			continue
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.IncludeTurns || req.Method == "thread/turns/list" && (p.Limit < 1 || p.Limit > 32 || p.ItemsView != "notLoaded" || p.Cursor != "") {
+			t.Fatalf("unbounded recovery: %s %s", req.Method, req.Params)
+		}
+	}
+}
+
+func TestBackgroundTasksLegacyReconnect(t *testing.T) {
+	const recent = `{"data":[{"id":"latest","status":"completed"}],"nextCursor":"older"}`
+	const older = `{"data":[{"id":"old","status":"completed"}]}`
+	for _, tc := range []struct {
+		name, last string
+		want       int
+	}{
+		{"stable", older, 1},
+		{"repeated cursor", recent, 0},
+		{"changed outside recent page", `{"data":[{"id":"different","status":"completed"}]}`, 0},
+		{"older turn active", `{"data":[{"id":"old","status":"inProgress"}]}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			c := opened.(*conversation)
+			c.backgroundHistoryPending = true
+			srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"}}}`)
+			srv.respondSequence("thread/turns/list", recent, older, recent, tc.last)
+			srv.reply("thread/items/list", `{"data":[]}`)
+			srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"old-shell","command":"serve"}]}`)
+			tasks, err := c.BackgroundTasks(t.Context())
+			if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != tc.want || (len(tasks) > 0 && !tasks[0].Stoppable) {
+				t.Fatalf("tasks=%+v err=%v", tasks, err)
+			}
+		})
+	}
+}
+
+func TestBackgroundTasksOptionalLaunchHistory(t *testing.T) {
+	d, srv := newTestDriver(t)
+	opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	c := opened.(*conversation)
+	c.backgroundHistoryPending = true
+	completeCodexBackgroundLaunch(c, "known")
+	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"active"}}}`)
+	srv.reply("thread/turns/list", `{"data":[{"id":"current","status":"inProgress"}]}`)
+	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"known"},{"processId":"q","itemId":"unknown"}]}`)
+	srv.replyErrorOnce("thread/items/list", -32000, "temporary error")
+	if _, err := c.BackgroundTasks(t.Context()); err == nil || errors.Is(err, ports.ErrBackgroundTasksPartial) || srv.sentMethod("thread/backgroundTerminals/list") {
+		t.Fatalf("unexpected inventory after provider failure: %v", err)
+	}
+	srv.reply("thread/items/list", `{"data":[]}`)
+	srv.replyErrorOnce("thread/items/list", -32601, "method not found")
+	for range 2 {
+		tasks, err := c.BackgroundTasks(t.Context())
+		if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "p" || !tasks[0].Stoppable {
+			t.Fatalf("tasks=%+v err=%v", tasks, err)
+		}
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	reads := 0
+	for _, req := range srv.seen {
+		if req.Method == "thread/items/list" {
+			reads++
+		}
+	}
+	if reads != 2 {
+		t.Fatalf("launch reads=%d, want one transient failure and one unsupported method", reads)
+	}
+}
+
+func TestBackgroundTasksIncompleteLegacyHeaders(t *testing.T) {
+	for _, scenario := range []string{"unsupported", "slow page", "page cap", "missing status"} {
+		t.Run(scenario, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			c := opened.(*conversation)
+			c.backgroundHistoryPending = true
+			if scenario == "unsupported" || scenario == "missing status" {
+				completeCodexBackgroundLaunch(c, "known")
+			}
+			srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"}}}`)
+			srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"known"},{"processId":"q","itemId":"unknown"}]}`)
+			switch scenario {
+			case "unsupported":
+				srv.replyError("thread/turns/list", -32601, "method not found")
+			case "missing status":
+				srv.reply("thread/read", `{"thread":{"id":"thread-1"}}`)
+				srv.reply("thread/turns/list", `{"data":[{"id":"latest","status":"completed"}]}`)
+				srv.reply("thread/items/list", `{"data":[]}`)
+			default:
+				srv.reply("thread/items/list", `{"data":[{"turnId":"t0","item":{"id":"known","type":"commandExecution","exitCode":null}}]}`)
+				count := 1
+				if scenario == "page cap" {
+					count = 128
+				}
+				pages := make([]string, count)
+				for i := range pages {
+					pages[i] = fmt.Sprintf(`{"data":[{"id":"t%d","status":"completed"}],"nextCursor":"page%d"}`, i, i+1)
+				}
+				srv.respondSequence("thread/turns/list", pages...)
+			}
+			for poll := range 3 {
+				tasks, err := c.BackgroundTasks(t.Context())
+				if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "p" || !tasks[0].Stoppable {
+					t.Fatalf("poll %d: unverified launch or unavailable inventory: %+v %v", poll, tasks, err)
+				}
+				if scenario == "slow page" || scenario == "page cap" {
+					srv.replyError("thread/turns/list", -32000, "repeated an exhausted scan")
+				}
+			}
+		})
+	}
+}
+
+func TestBackgroundTasksDeferredHistoryKeepsConfirmedJobs(t *testing.T) {
+	check := func(t *testing.T, busyMethod string) {
+		d, srv := newTestDriver(t)
+		defer srv.fromClient.Close()
+		opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer opened.Close()
+		c := opened.(*conversation)
+		c.backgroundHistoryPending = true
+		completeCodexBackgroundLaunch(c, "server")
+		srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"active"}}}`)
+		srv.reply("thread/turns/list", `{"data":[{"id":"current","status":"inProgress"},{"id":"past","status":"completed"}]}`)
+		srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"p","itemId":"server"},{"processId":"q","itemId":"build"}]}`)
+		srv.reply("thread/backgroundTerminals/terminate", `{"terminated":true}`)
+		if busyMethod != "timeout" {
+			srv.replyErrorOnce(busyMethod, -32000, "another large history response is still queued")
+		}
+		for poll := range 2 {
+			tasks, err := c.BackgroundTasks(t.Context())
+			if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "p" || !tasks[0].Stoppable {
+				t.Fatalf("poll %d: tasks=%+v err=%v", poll, tasks, err)
+			}
+			if poll == 0 && busyMethod == "timeout" {
+				request := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/items/list" })
+				srv.push(`{"id":` + string(*request.ID) + `,"result":{"data":[{"turnId":"past","item":{"id":"build","type":"commandExecution"}}]}}`)
+			}
+			srv.replyError("thread/items/list", -32000, "retried deferred history immediately")
+		}
+		if err := c.StopBackgroundTask(t.Context(), "q"); !errors.Is(err, ports.ErrBackgroundTaskNotStoppable) {
+			t.Fatalf("foreground build: %v", err)
+		}
+		time.Sleep(time.Minute)
+		srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"}}}`)
+		srv.reply("thread/turns/list", `{"data":[{"id":"current","status":"completed"}]}`)
+		if tasks, err := c.BackgroundTasks(t.Context()); !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 2 {
+			t.Fatalf("idle recovery did not retry: tasks=%+v err=%v", tasks, err)
+		}
+		if err := c.StopBackgroundTask(t.Context(), "p"); err != nil {
+			t.Fatalf("confirmed server: %v", err)
+		}
+	}
+	for _, method := range []string{"timeout", "thread/read", "thread/turns/list", "thread/items/list"} {
+		t.Run(method, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { check(t, method) })
+		})
+	}
+}
+
+func TestBackgroundTasksCompletionBeforeLaunchRecovery(t *testing.T) {
+	d, srv := newTestDriver(t)
+	opened, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	c := opened.(*conversation)
+	c.backgroundHistoryPending = true
+	srv.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"active"}}}`)
+	srv.reply("thread/turns/list", `{"data":[{"id":"launch","status":"inProgress"}]}`)
+	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"server","itemId":"cmd"},{"processId":"build","itemId":"foreground"}]}`)
+
+	first := make(chan error, 1)
+	go func() {
+		tasks, err := c.BackgroundTasks(t.Context())
+		if len(tasks) != 0 {
+			err = fmt.Errorf("premature recovery: %+v", tasks)
+		}
+		first <- err
+	}()
+	request := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/items/list" })
+	c.observeBackgroundNotification(notification{Method: "turn/completed", Params: []byte(`{"threadId":"thread-1","turn":{"id":"launch","status":"completed"}}`)})
+	srv.push(`{"id":` + string(*request.ID) + `,"result":{"data":[{"turnId":"launch","item":{"id":"cmd","type":"commandExecution","exitCode":null}}]}}`)
+	if err := <-first; !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatalf("first inventory: %v", err)
+	}
+
+	c.observeBackgroundNotification(notification{Method: "item/started", Params: []byte(`{"turnId":"next","item":{"id":"foreground","type":"commandExecution"}}`)})
+	srv.replyError("thread/items/list", -32000, "launch history must not be fetched again")
+	srv.reply("thread/turns/list", `{"data":[{"id":"next","status":"inProgress"},{"id":"launch","status":"completed"}]}`)
+	tasks, err := c.BackgroundTasks(t.Context())
+	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "server" || !tasks[0].Stoppable {
+		t.Fatalf("later active inventory: %+v, %v", tasks, err)
 	}
 }

@@ -43,12 +43,12 @@ import {
 	sessionWorkspaceFilesQueryOptions,
 	type WorkspaceFilesResponse,
 } from "../hooks/useSessionWorkspaceFiles";
-import type { ArtifactRow } from "../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
+import { artifactTypeLabel } from "./artifact-file-icon";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
-import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
+import { prAwaitingChecks, prChecksBreakdownLabel, prDisplayTitle, prQuickStatus, prRepositoryFromUrl, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
-import { useCloudPRAccess } from "../hooks/useCloudPRDetails";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
@@ -75,16 +75,16 @@ import {
 } from "../types/workspace";
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { WithArtifactView } from "./WithArtifactView";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { ChangeCountDescription } from "./ChangedFilesList";
 import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
 import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
-import { ConfirmDialog } from "./ConfirmDialog";
-import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
 import { isUnfinished, subagentsToList, type SubagentEntry } from "./chat/subagent-team";
 import { AgentAvatar } from "./AgentAvatar";
-import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./menu-model";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
+import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { QuickSessionControls } from "./SessionInspector";
 import { QuickAccountRow } from "./SessionQuickAccount";
@@ -92,7 +92,6 @@ import { QuickRowSkeleton } from "./SessionQuickRowSkeleton";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
-import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
@@ -272,7 +271,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		session.cloud ? session.autoInjectCI === true : false,
 		hostId,
 	);
-	const prWrites = useCloudPRAccess(session).writes;
 	const prSummary = (pr: PullRequestFacts) => {
 		const summaries = scmSummary.data?.prs;
 		if (!summaries || summaries.length === 0) return undefined;
@@ -390,29 +388,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		void aoBridge.app.openExternal(browserUrl).catch(() => undefined);
 	};
 
-	// A PR row's right-click menu, words only, built from what the row already
-	// read so it opens on its final rows. Open goes where a click does.
-	const prLinkEntries = (url: string, summary: SessionPRSummary | undefined): MenuEntry[] => {
-		const browserUrl = summary?.htmlUrl || url;
-		const entries: MenuEntry[] = [];
-		entries.push({ kind: "item", id: "pr-open", label: t("command.open"), onSelect: () => openPR(url), accelerator: "o" });
-		entries.push({
-			kind: "item",
-			id: "pr-open-provider",
-			label: summary?.provider === "gitlab" ? t("inspector.review.openOnGitLab") : t("pr.merge.openOnGitHub"),
-			onSelect: () => void aoBridge.app.openExternal(browserUrl).catch(() => undefined),
-			accelerator: "g",
-		});
-		return entries;
-	};
-	const prCopyEntries = (url: string, summary: SessionPRSummary | undefined): MenuEntry[] => {
-		const browserUrl = summary?.htmlUrl || url;
-		const branchName = summary?.sourceBranch?.trim();
-		const entries: MenuEntry[] = [{ kind: "item", id: "pr-copy-link", label: t("pr.comments.copyLink"), onSelect: () => copyToClipboard(browserUrl), accelerator: "c" }];
-		if (branchName) entries.push({ kind: "item", id: "pr-copy-branch", label: t("command.copyBranch"), onSelect: () => copyToClipboard(branchName), accelerator: "b" });
-		return entries;
-	};
-
 	return (
 		<div
 			className="flex min-w-0 flex-col select-none"
@@ -481,7 +456,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				)}
 			</div>
 
-			{needsYou?.length ? <NeedsYouSection items={needsYou} onOpen={onOpenNeedsYou} onOpenPR={openPR} /> : null}
+			{needsYou?.length ? (
+				<div className="pb-1.5">
+					<NeedsYouSection items={needsYou} onOpen={onOpenNeedsYou} onOpenPR={openPR} />
+				</div>
+			) : null}
 
 			{/* Primary row: Changes +X -Y */}
 			{showChanges ? (
@@ -597,11 +576,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								testId: "quick-details-pr-row",
 								drag: pr.url ? pullRequestDragProps(pr.url) : undefined,
 							};
-							const links = prLinkEntries(pr.url, summary);
-							const copies = prCopyEntries(pr.url, summary);
-							return summary && prWrites
-								? <QuickPRRow cloud={session.cloud} copies={copies} facts={pr} hostId={hostId} key={pr.url || pr.number} links={links} pr={summary} row={row} sessionId={session.id} />
-								: <QuickRow {...row} key={pr.url || pr.number} menuEntries={[...links, { kind: "separator", id: "pr-copy-sep" }, ...copies]} />;
+							return <QuickRow {...row} key={pr.url || pr.number} pullRequest={{ session, url: pr.url, onOpen: () => openPR(pr.url) }} />;
 						})}
 						{limitedPrs.hiddenCount > 0 ? (
 							<QuickOverflowToggle
@@ -848,6 +823,7 @@ function QuickArtifactPreviewTile({
 		cloud: session.cloud,
 		hostId,
 	};
+	const { t } = useTranslation();
 	return (
 		<Pressable
 			className="group flex min-w-0 flex-col gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
@@ -863,10 +839,11 @@ function QuickArtifactPreviewTile({
 				    every vsync for a card 129 px wide. */}
 				{row.kind === "html" && !row.cloud && (!row.hostId || row.hostId === LOCAL_HOST)
 					? <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} size="16:10" />
-					: <ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />}
+					: <WithArtifactView key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row}>{(view) => <ArtifactThumbnail previewLive={previewLive} row={row} view={view} />}</WithArtifactView>}
 			</span>
-			<span className="truncate text-caption text-muted-foreground group-hover:text-foreground">
-				{artifact.name}
+			<span className="flex min-w-0 gap-1 text-caption text-muted-foreground group-hover:text-foreground">
+				<span className="truncate">{artifactTitle(artifact.name)}</span>
+				<span className="shrink-0 text-passive">{artifactTypeLabel(t, artifact)}</span>
 			</span>
 		</Pressable>
 	);
@@ -1099,98 +1076,6 @@ function QuickChecksRing({ fraction }: { fraction: number }) {
 	);
 }
 
-/**
- * A PR row whose menu also acts on the PR, with one row for its next step:
- * Merge when it is ready (on a base with a merge queue that joins the queue),
- * Bypass and merge when it is blocked and GitHub lets this account bypass the
- * branch's rules (after a confirmation), else a greyed Merge; Ready for review
- * on a draft, Reopen when closed.
- * Close sits at the end and confirms too. A queued PR is on its way and a
- * stacked layer merges with its stack from the PR tab, so neither shows Merge.
- */
-function QuickPRRow({ cloud, copies, facts, hostId, links, pr, row, sessionId }: {
-	cloud?: WorkspaceSession["cloud"];
-	copies: MenuEntry[];
-	facts: PullRequestFacts;
-	hostId?: string;
-	links: MenuEntry[];
-	pr: SessionPRSummary;
-	row: QuickRowProps;
-	sessionId: string;
-}) {
-	const { t } = useTranslation();
-	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const [confirm, setConfirm] = useState<{ kind: "admin"; expectedHeadSha: string } | { kind: "close" } | null>(null);
-	const closeConfirm = () => setConfirm(null);
-	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm, cloud);
-	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm, cloud);
-	const busy = merge.isPending || change.isPending;
-	const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
-	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr) && (!cloud || prMergeRoute(pr) === "ao");
-	// Read only for a PR the row could merge.
-	const canMerge = mergeable && prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
-	const blockReason = mergeable && !canMerge ? prSummaryBlockReason(pr) : undefined;
-	// Asked only for a blocked GitHub PR, when the row shows, so the menu opens on its final rows.
-	// Bypassing skips checks and reviews, not conflicts, so a conflicting PR never offers it.
-	const { canBypass, loading } = usePRMergeAccess(pr, hostId, !cloud && mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
-	const stateChange = (action: "ready" | "reopen") => () => change.mutate(action, { onError: toastError(t(`pr.state.failed.${action}`, { number: pr.number })) });
-	const actions: MenuEntry[] = [];
-	// Each merge reads the method last picked for the repository in the PR tab
-	// (squash until one is) when it runs, so a pick made while this row stayed
-	// mounted still counts.
-	if (mergeable) {
-		if (canMerge) {
-			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => merge.mutate({ method: prMergeMethod(pr), expectedHeadSha: pr.headSha }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
-		} else if (canBypass) {
-			// Only for an account GitHub lets bypass the rules, and with no
-			// letter: bypassing them is never one key away.
-			actions.push({ kind: "item", id: "pr-merge-anyway", label: t("pr.merge.admin"), title: t(blockedSentence[blockReason ?? "provider"]), disabled: busy, onSelect: () => { merge.reset(); setConfirm({ kind: "admin", expectedHeadSha: pr.headSha }); } });
-		} else {
-			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: true, title: t(blockedSentence[blockReason ?? "provider"]) });
-		}
-	}
-	if (pr.state === "draft") actions.push({ kind: "item", id: "pr-ready", label: t("pr.state.action.ready"), accelerator: "r", disabled: busy, onSelect: stateChange("ready") });
-	if (pr.state === "closed") actions.push({ kind: "item", id: "pr-reopen", label: t("pr.state.action.reopen"), accelerator: "r", disabled: busy, onSelect: stateChange("reopen") });
-	const entries: MenuEntry[] = [...links, { kind: "separator", id: "pr-actions-sep" }, ...actions, { kind: "separator", id: "pr-copy-sep" }, ...copies];
-	// Closing asks first, as it does in the PR tab; like removing a project, it takes no letter.
-	if (pr.state === "open" || pr.state === "draft") {
-		entries.push(
-			{ kind: "separator", id: "pr-close-sep" },
-			{ kind: "item", id: "pr-close", label: t("pr.actions.close"), destructive: true, disabled: busy, onSelect: () => { change.reset(); setConfirm({ kind: "close" }); } },
-		);
-	}
-	return (
-		<>
-			<QuickRow {...row} menuEntries={entries} menuLoading={loading} />
-			<ConfirmDialog
-				busy={merge.isPending}
-				confirmLabel={t("pr.merge.adminConfirm")}
-				description={t("pr.merge.adminConfirmDescription", { number: pr.number })}
-				destructive
-				error={confirm?.kind === "admin" && merge.error instanceof Error ? merge.error.message : null}
-				initialFocus="cancel"
-				onConfirm={() => {
-					if (confirm?.kind === "admin") merge.mutate({ method: prMergeMethod(pr), expectedHeadSha: confirm.expectedHeadSha, admin: true });
-				}}
-				onOpenChange={(next) => { if (!next) { setConfirm(null); merge.reset(); } }}
-				open={confirm?.kind === "admin"}
-				title={t("pr.merge.adminConfirmTitle", { number: pr.number })}
-			/>
-			<ConfirmDialog
-				busy={change.isPending}
-				confirmLabel={t("pr.actions.close")}
-				description={t("pr.state.confirmCloseDescription", { number: pr.number })}
-				destructive
-				error={confirm?.kind === "close" && change.error instanceof Error ? change.error.message : null}
-				onConfirm={() => change.mutate("close")}
-				onOpenChange={(next) => { if (!next) { setConfirm(null); change.reset(); } }}
-				open={confirm?.kind === "close"}
-				title={t("pr.state.confirmCloseTitle", { number: pr.number })}
-			/>
-		</>
-	);
-}
-
 type QuickRowProps = {
 	icon: ReactNode;
 	label: string;
@@ -1211,9 +1096,8 @@ type QuickRowProps = {
 	arrow?: boolean;
 	onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 	testId: string;
-	/** Rows of a right-click menu on the row; none, no menu. */
-	menuEntries?: MenuEntry[];
-	menuLoading?: boolean;
+	/** The pull request the row shows, for its right-click menu. */
+	pullRequest?: { session: WorkspaceSession; url: string; onOpen: () => void };
 	/** What the row carries when dragged onto a chat (a pull request); none, it does not drag. */
 	drag?: ReturnType<typeof pullRequestDragProps>;
 };
@@ -1234,28 +1118,10 @@ function QuickRow({
 	stacked = false,
 	truncateMeta = false,
 	metaEnd,
-	menuEntries,
-	menuLoading = false,
+	pullRequest,
 	drag,
 }: QuickRowProps) {
 	const marquee = useTitleMarquee();
-	const [pendingMenu, setPendingMenu] = useState<{ target: HTMLElement; clientX: number; clientY: number } | null>(null);
-	useEffect(() => {
-		if (!pendingMenu) return;
-		const cancel = () => setPendingMenu(null);
-		if (!menuLoading) {
-			cancel();
-			const { target, clientX, clientY } = pendingMenu;
-			target.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY, button: 2 }));
-			return;
-		}
-		const controller = new window.AbortController();
-		for (const type of ["pointerdown", "keydown", "scroll", "blur"]) {
-			window.addEventListener(type, cancel, { capture: true, signal: controller.signal });
-		}
-		return () => controller.abort();
-	}, [menuLoading, pendingMenu]);
-	const [openEntries, setOpenEntries] = useState<MenuEntry[] | null>(null);
 	const row = (
 		<Pressable
 			className={cn(
@@ -1304,25 +1170,7 @@ function QuickRow({
 			</span>}
 		</Pressable>
 	);
-	if (!menuEntries?.length) return row;
-	return (
-		<ContextMenu onOpenChange={(open) => setOpenEntries(open ? menuEntries : null)}>
-			<ContextMenuTrigger
-				asChild
-				onContextMenu={(event) => {
-					if (!menuLoading) return;
-					event.preventDefault();
-					event.stopPropagation();
-					setPendingMenu({ target: event.currentTarget, clientX: event.clientX, clientY: event.clientY });
-				}}
-			>
-				{row}
-			</ContextMenuTrigger>
-			<ContextMenuContent className="min-w-40">
-				<MenuEntries entries={openEntries ?? menuEntries} />
-			</ContextMenuContent>
-		</ContextMenu>
-	);
+	return pullRequest?.url ? <PullRequestContextMenu {...pullRequest}>{row}</PullRequestContextMenu> : row;
 }
 
 type QuickDetailsTransitionKind = "slide" | "handover";
@@ -1587,12 +1435,12 @@ export function SessionQuickDetailsTrigger({
 }
 
 /** The last row of a capped list, shaped like the rows above it: the chevron sits in their icon column. */
-function QuickShowMore({ expanded, onToggle, testId }: { expanded: boolean; onToggle: () => void; testId: string }) {
+function QuickShowMore({ grouped = false, expanded, onToggle, testId }: { grouped?: boolean; expanded: boolean; onToggle: () => void; testId: string }) {
 	const { t } = useTranslation();
 	return (
 		<Pressable
 			aria-expanded={expanded}
-			className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+			className={cn("group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped && "rounded-t-none px-2.5 py-2 focus-visible:ring-inset")}
 			data-testid={testId}
 			onClick={onToggle}
 		>
@@ -1625,18 +1473,19 @@ export function NeedsYouSection({ items, onOpen, onOpenPR, tooltipSide = "left" 
 	return (
 		<>
 			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
-			<div className="flex flex-col gap-0.5" data-testid="quick-details-needs-you">
-				<div className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground" data-quick-details-static-row="">
-					<CircleAlert aria-hidden="true" className="size-icon-sm shrink-0" />
+			<div data-testid="quick-details-needs-you">
+				<div className="flex items-center gap-2 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
 					<span className="min-w-0 flex-1 truncate">{t("needsYou.title")}</span>
-					<span className="font-mono text-xs tabular-nums text-passive">{items.length}</span>
+					<span className="font-mono tabular-nums text-passive">{items.length}</span>
 				</div>
-				{(expanded ? items : items.slice(0, limit)).map((item) => (
-					<NeedsYouRow item={item} key={item.id} onOpen={onOpen} onOpenPR={onOpenPR} tooltipSide={tooltipSide} />
-				))}
-				{items.length > limit ? (
-					<QuickShowMore expanded={expanded} onToggle={() => setExpanded((current) => !current)} testId="quick-details-needs-you-overflow-toggle" />
-				) : null}
+				<div className="m-0.5 flex flex-col divide-y divide-border overflow-hidden rounded-md bg-foreground/4">
+					{(expanded ? items : items.slice(0, limit)).map((item) => (
+						<NeedsYouRow item={item} key={item.id} onOpen={onOpen} onOpenPR={onOpenPR} tooltipSide={tooltipSide} />
+					))}
+					{items.length > limit ? (
+						<QuickShowMore grouped expanded={expanded} onToggle={() => setExpanded((current) => !current)} testId="quick-details-needs-you-overflow-toggle" />
+					) : null}
+				</div>
 			</div>
 		</>
 	);
@@ -1654,26 +1503,30 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 	const title = item.title || t(`needsYou.untitled.${item.kind}`);
 	const action = t(`needsYou.action.${look.action}`);
 	const { prUrl } = item;
+	const shownTitle = item.kind === "review" || item.kind === "merge" ? prDisplayTitle(title) : title;
 	const wait = item.since ? formatTimeCompact(item.since) : "";
-	const detail = [item.sessionName, wait].filter(Boolean).join(" · ");
-	return (
-		<div className="flex min-w-0 items-start" data-kind={item.kind} data-testid="quick-details-needs-you-row">
+	const prNumber = prUrl ? /\/(?:pull|merge_requests)\/(\d+)/.exec(prUrl)?.[1] : undefined;
+	const row = (
+		<div className="relative hover:bg-interactive-hover" data-kind={item.kind} data-testid="quick-details-needs-you-row">
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Pressable
-						className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-sm text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
-						data-quick-details-row=""
+						className="flex w-full min-w-0 items-start gap-2 rounded-md px-2.5 py-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
 						onClick={(event) => (opensInMainView(event) ? onOpen?.(item, { mainView: true }) : onOpen?.(item))}
 					>
 						<span className="flex h-lh shrink-0 items-center"><Icon aria-hidden="true" className={cn("size-icon-sm", look.tone)} /></span>
-						<span className="flex min-w-0 flex-1 flex-col">
-							<span className="flex min-w-0 gap-1">
-								<span className="truncate">{title}</span>
+						<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+							<span className="flex min-w-0 items-end gap-1">
+								<span className="line-clamp-2 min-w-0 break-words">{shownTitle}</span>
 								{item.more ? <span className="shrink-0 text-muted-foreground">{t("needsYou.more", { more: item.more })}</span> : null}
 							</span>
-							{detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
+							<span className="flex min-w-0 text-xs text-muted-foreground">
+								{prNumber ? <span className="shrink-0 whitespace-pre tabular-nums">{t("pr.others.short", { number: prNumber })}<span className="text-passive">{" · "}</span></span> : null}
+								<span className="truncate">{item.sessionName}</span>
+								{wait ? <span className="shrink-0 whitespace-pre text-passive">{item.sessionName ? ` · ${wait}` : wait}</span> : null}
+								<span aria-hidden={prUrl ? true : undefined} className={cn("ml-auto shrink-0 pl-2", prUrl ? "invisible" : look.tone)}>{action}</span>
+							</span>
 						</span>
-						{prUrl ? null : <span className={cn("shrink-0", look.tone)}>{action}</span>}
 					</Pressable>
 				</TooltipTrigger>
 				<TooltipContent className="max-w-80 whitespace-pre-wrap break-words" side={tooltipSide}>{item.text || title}</TooltipContent>
@@ -1681,8 +1534,7 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 			{prUrl ? (
 				<Pressable
 					aria-label={t("needsYou.openPR", { action, title })}
-					className={cn("shrink-0 rounded-md px-2 py-1.5 text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring/60", look.tone)}
-					data-quick-details-static-row=""
+					className={cn("absolute right-1 bottom-1 rounded-sm px-1.5 py-1 text-xs hover:underline focus-visible:ring-2 focus-visible:ring-ring/60", look.tone)}
 					onClick={(event) => onOpenPR(prUrl, event)}
 				>
 					{action}
@@ -1690,4 +1542,5 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 			) : null}
 		</div>
 	);
+	return prUrl ? <PullRequestContextMenu onOpen={() => onOpenPR(prUrl)} url={prUrl}>{row}</PullRequestContextMenu> : row;
 }

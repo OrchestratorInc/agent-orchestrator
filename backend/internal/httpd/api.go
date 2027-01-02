@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
+	"github.com/aoagents/agent-orchestrator/backend/internal/receivedskills"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -87,6 +88,7 @@ type APIDeps struct {
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
+	SlackSends         controllers.SlackSendService
 	NeedsYou           controllers.NeedsYouService
 	Routines           controllers.RoutineStatusService
 	SessionFolders     controllers.SessionFolderService
@@ -251,6 +253,7 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	followUps     *controllers.FollowUpsController
+	slackSends    *controllers.SlackSendsController
 	needsYou      *controllers.NeedsYouController
 	routines      *controllers.RoutinesController
 	folders       *controllers.SessionFoldersController
@@ -266,6 +269,7 @@ type API struct {
 	connectors    *controllers.ConnectorsController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
+	received      *controllers.ReceivedSkillsController
 	dev           *controllers.DevController
 	devices       *controllers.DevicesController
 	storage       *controllers.StorageController
@@ -350,6 +354,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
+		slackSends:    &controllers.SlackSendsController{Svc: deps.SlackSends},
 		needsYou:      &controllers.NeedsYouController{Svc: deps.NeedsYou},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		folders:       &controllers.SessionFoldersController{Svc: deps.SessionFolders},
@@ -365,6 +370,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, BotMentions: deps.BotMentions, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, Tasks: deps.TaskStatus},
 		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir, Orchestrators: orchestratorModeMarker(deps.Sessions), BrowserScriptsAvailable: deps.ScriptsAvailable},
+		received:      &controllers.ReceivedSkillsController{Store: receivedskills.NewStore(cfg.DataDir)},
 		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome, ActionBudget: max(cfg.RequestTimeout, browserActionBudget)},
@@ -376,7 +382,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
 		hostUpdate:    &controllers.HostUpdateController{Updater: deps.HostUpdate},
-		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
+		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion, LocalOnly: cfg.LocalOnly},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
 		dictation:     &controllers.DictationController{Svc: deps.Dictation},
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
@@ -586,7 +592,8 @@ func (a *API) Register(root chi.Router) {
 					}
 					// An import scan reads every local history. Preparing an artifact
 					// snapshot copies and hashes a file of up to 2 GiB within the request.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) || artifactSnapshotWorkRoute(req) {
+					if attachmentUploadRoute(req) || sessionImportRoute(req) || artifactSnapshotWorkRoute(req) ||
+						chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/received-skills/{device}/{folder}" {
 						upload.ServeHTTP(w, req)
 						return
 					}
@@ -644,6 +651,7 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.followUps.Register(r)
+			a.slackSends.Register(r)
 			a.needsYou.Register(r)
 			a.routines.Register(r)
 			a.folders.Register(r)
@@ -659,6 +667,7 @@ func (a *API) Register(root chi.Router) {
 			a.connectors.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
+			a.received.Register(r)
 			a.dev.Register(r)
 			a.browser.Register(r)
 			a.devices.Register(r)
@@ -773,6 +782,9 @@ func newAgentAccountsController(deps APIDeps) *controllers.AgentAccountsControll
 	c := &controllers.AgentAccountsController{Svc: deps.AgentAccounts}
 	if mover, ok := deps.Sessions.(controllers.AgentAccountSessionMover); ok {
 		c.Sessions = mover
+	}
+	if next, ok := deps.Conversations.(controllers.AgentAccountNextSetter); ok {
+		c.Next = next
 	}
 	return c
 }

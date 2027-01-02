@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { HoverCardContent } from "../ui/hover-card";
+import { FileText } from "@/components/app-icons";
+import { artifactTitle } from "../../lib/artifacts";
+import { PreviewCard, PreviewCardContent, PreviewCardDescription } from "../PreviewCard";
 import { Skeleton } from "../ui/skeleton";
 import { clampPreviewText, parseMarkdownFrontmatter } from "../../lib/markdown-frontmatter";
 import { loadMarkdownPreviewText, type MarkdownFilePreviewSource } from "../../lib/markdown-file-preview";
@@ -23,12 +25,17 @@ export function MarkdownFrontmatterPreview({ path, source }: { path: string; sou
 	const description = meta.description ? clampPreviewText(meta.description) : undefined;
 	if (!name && !description) return null;
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 overflow-y-auto p-3">
-			<div className="space-y-1" role="status" aria-label={[name, description].filter(Boolean).join(". ")}>
-				{name ? <p className="truncate text-sm font-semibold text-foreground">{name}</p> : null}
-				{description ? <p className="line-clamp-4 break-words text-xs leading-4 text-muted-foreground">{description}</p> : null}
-			</div>
-		</HoverCardContent>
+		<PreviewCardContent>
+			<PreviewCard
+				role="status"
+				aria-label={[name, description].filter(Boolean).join(". ")}
+				icon={<FileText aria-hidden="true" />}
+				title={name ?? artifactTitle(path)}
+				meta={path}
+			>
+				{description ? <PreviewCardDescription>{description}</PreviewCardDescription> : null}
+			</PreviewCard>
+		</PreviewCardContent>
 	);
 }
 
@@ -48,20 +55,20 @@ function useDelayedPending(pending: boolean, delayMs = 150) {
 function LoadingCard() {
 	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 overflow-y-auto p-3">
+		<PreviewCardContent className="p-3">
 			<div role="status" aria-label={t("markdownPreview.loading")} className="space-y-2">
 				<Skeleton className="h-3 w-32" />
 				<Skeleton className="h-2.5 w-44" />
 			</div>
-		</HoverCardContent>
+		</PreviewCardContent>
 	);
 }
 
 function UnavailableCard({ message }: { message?: string }) {
 	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 overflow-y-auto p-3">
+		<PreviewCardContent className="p-3">
 			<p role="status" className="text-sm font-medium text-foreground">{message ?? t("files.error.loadFile")}</p>
-		</HoverCardContent>
+		</PreviewCardContent>
 	);
 }

@@ -30,6 +30,7 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // Native chat images are sent to the provider and retained in conversation
@@ -172,10 +173,14 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/conversation/output", c.activityOutput)
 	r.Get("/sessions/{sessionId}/task", c.taskStatus)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
+	r.Get("/cloud-bot-mentions", c.listCloudBotMentions)
+	r.Post("/cloud-bot-mentions", c.recordCloudBotMention)
 	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/questions", c.askQuestions)
+	r.Post("/sessions/{sessionId}/conversation/quick-replies", c.suggestReplies)
+	r.Post("/sessions/{sessionId}/conversation/objective-suggestion", c.suggestObjective)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
 	r.Get("/sessions/{sessionId}/subagent-result", c.subagentResult)
@@ -1279,6 +1284,7 @@ func (c *ConversationsController) readPage(ctx context.Context, session domain.S
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
 	response.SupportsSteerExcerpts = true
+	response.KeepsSlackChannelsApart = true
 	return response, nil
 }
 
@@ -1622,10 +1628,12 @@ func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Re
 			options = append(options, askuser.Option{Label: option.Label, Description: option.Description})
 		}
 		questions = append(questions, askuser.Question{
-			Question: question.Question, Header: question.Header, Options: options, MultiSelect: question.MultiSelect,
+			Question: question.Question, Header: question.Header, Context: question.Context, Options: options, MultiSelect: question.MultiSelect,
+			ReviewPR: question.ReviewPR, ReviewAsked: question.ReviewAsked,
 		})
 	}
-	if _, err := askuser.Validate(questions); err != nil {
+	questions, err := askuser.Validate(questions)
+	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
 		return
 	}
@@ -1641,6 +1649,63 @@ func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, AskConversationQuestionsResponse{
 		Status: answer.Status, RequestID: answer.RequestID, Answers: answers,
 	})
+}
+
+func (c *ConversationsController) suggestReplies(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SuggestReplies(context.Context, domain.SessionID, []quickreply.Reply) error
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/quick-replies")
+		return
+	}
+	var req SuggestConversationRepliesRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	replies := make([]quickreply.Reply, 0, len(req.Replies))
+	for _, reply := range req.Replies {
+		replies = append(replies, quickreply.Reply(reply))
+	}
+	replies, err := quickreply.Validate(replies)
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUICK_REPLIES_INVALID", err.Error(), nil)
+		return
+	}
+	err = svc.SuggestReplies(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), replies)
+	if errors.Is(err, chatsvc.ErrQuickRepliesOrchestratorOnly) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "NOT_ORCHESTRATOR", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *ConversationsController) suggestObjective(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SuggestObjective(ctx context.Context, id domain.SessionID, objective string, prWatch bool) error
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/objective-suggestion")
+		return
+	}
+	var req SuggestObjectiveRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	err := svc.SuggestObjective(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), strings.TrimSpace(req.Objective), req.PRWatch)
+	if errors.Is(err, chatsvc.ErrNotOrchestrator) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "NOT_ORCHESTRATOR", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *ConversationsController) stopTurn(w http.ResponseWriter, r *http.Request) {
@@ -1751,6 +1816,12 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionInvalid):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionUserOnly):
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "CHAT_REVIEW_USER_ONLY", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionChanged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_QUESTION_CHANGED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ORCHESTRATOR_PERMISSIONS_FIXED", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):
@@ -2030,6 +2101,9 @@ func releasedTurnAnchor(turn domain.ConversationTurn) *float64 {
 	return &anchor
 }
 
+// itemTimeFormat keeps a fixed width, so that clients can sort a chat's items by this text.
+const itemTimeFormat = "2006-01-02T15:04:05.000Z07:00"
+
 // conversationSnapshotResponse maps the service snapshot onto the wire shape.
 // Items arrive already ordered by sequence, so nothing is re-sorted here.
 func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotResponse {
@@ -2103,6 +2177,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			Diff:            turnDiffPayload(turn.Diff),
 			Artifacts:       turnArtifactsPayload(turn.Artifacts),
 			Plan:            turnPlanPayload(turn.Plan),
+			QuickReplies:    quickRepliesPayload(turn.QuickReplies),
 			RolledBack:      turn.RolledBackAt != nil,
 			SwitchTo:        queuedSwitchTarget(turn),
 			ResetContext:    turn.State == domain.TurnStateQueued && chatsvc.QueuedSwitchResetsContext(turn.ProviderSwitchJSON),
@@ -2128,7 +2203,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			SenderHost:        messageSenderHost(msg.SenderHost),
 			ClientMessageID:   msg.ClientMessageID,
 			Streaming:         msg.Streaming,
-			CreatedAt:         msg.CreatedAt.UTC().Format(time.RFC3339),
+			CreatedAt:         msg.CreatedAt.UTC().Format(itemTimeFormat),
 			Continuation:      msg.Continuation,
 			AuthoredByUser:    msg.AuthoredByUser,
 		}
@@ -2168,7 +2243,7 @@ func conversationActivityResponse(activity domain.ConversationActivity) Conversa
 		Detail:         activityDetailPayload(activity),
 		RequestID:      activity.RequestID,
 		ProviderItemID: activity.ProviderItemID,
-		CreatedAt:      activity.CreatedAt.UTC().Format(time.RFC3339),
+		CreatedAt:      activity.CreatedAt.UTC().Format(itemTimeFormat),
 	}
 }
 
@@ -2336,6 +2411,17 @@ func turnPlanPayload(plan *domain.ConversationPlan) *ConversationPlanResponse {
 			Status: string(step.Status),
 			Worked: step.Worked,
 		})
+	}
+	return out
+}
+
+func quickRepliesPayload(quick *domain.ConversationQuickReplies) *ConversationQuickRepliesResponse {
+	if quick == nil {
+		return nil
+	}
+	out := &ConversationQuickRepliesResponse{Replies: make([]ConversationQuickReply, 0, len(quick.Replies)), Sequence: quick.Sequence}
+	for _, reply := range quick.Replies {
+		out.Replies = append(out.Replies, ConversationQuickReply(reply))
 	}
 	return out
 }

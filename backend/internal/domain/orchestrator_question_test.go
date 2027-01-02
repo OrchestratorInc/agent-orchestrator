@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -42,5 +43,28 @@ func TestMentionsQuestion(t *testing.T) {
 		if got := MentionsQuestion(reply); got != want {
 			t.Errorf("MentionsQuestion(%q) = %v", reply, got)
 		}
+	}
+}
+
+func TestNameSessionLinksNeverShowsAnAddress(t *testing.T) {
+	get := func(_ context.Context, id SessionID) (SessionRecord, bool, error) {
+		return SessionRecord{DisplayName: "Fix login"}, id == "app-85", nil
+	}
+	for text, want := range map[string]string{
+		"Merge ao://sessions/app/app-85?":                          "Merge Fix login?",
+		"**ao://sessions/app/app-85**, (ao://sessions/app/app-85)": "**Fix login**, (Fix login)",
+		"ao://sessions/__standalone__/app-85's PR":                 "Fix login's PR",
+		"「ao://sessions/app/app-85」。":                              "「Fix login」。",
+		"[Pay \\[v2\\]](ao://sessions/app/app-85) is done":         "Pay [v2] is done",
+		"See ao://sessions/app/app-85/artifacts/a%20b.md.":         "See a b.md.",
+		"Ask ao://sessions/app/gone-1.":                            "Ask a session.",
+		"[PR](https://x.test/1)":                                   "[PR](https://x.test/1)",
+	} {
+		if got := NameSessionLinks(context.Background(), text, get); got != want {
+			t.Errorf("NameSessionLinks(%q) = %q, want %q", text, got, want)
+		}
+	}
+	if got := PlainText("Merge ao://sessions/app/app-85?"); got != "Merge a session?" {
+		t.Errorf("PlainText left %q", got)
 	}
 }

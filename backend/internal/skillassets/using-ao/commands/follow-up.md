@@ -97,10 +97,10 @@ you already set for yourself, cancel yours and set it again with `user`.
 
 ## Watching a pull request
 
-You have this only when your objective needs it. If the command says you don't
-have PR watch, attach it with `ao orchestrator set-objective-rules <id>
---pr-watch on`, and only when your objective has you come back to the same PRs
-or the user asked you to watch one.
+Set a watch when the user asks you to follow a PR. Don't look for PRs to watch
+on your own: the ones your workers open are followed already, as described
+below. If the command says you don't have PR watch, attach it with
+`ao orchestrator set-objective-rules <id> --pr-watch on`.
 
 `watch --pr` wakes you when something happens on any GitHub pull request the
 user's GitHub account can see. `<pr-event>` is:
@@ -140,28 +140,32 @@ to merge, or stuck: the worker sat on a problem for 30 minutes, or left it.
 - One the user asked for (`--requested-by user`) keeps its exact event, such as
   "tell me when CI finishes". The user's `needs_user` watch and your own
   instructions are kept apart, and one wake carries both.
-- If the worker ends or releases the PR, the watch stays, also after it fired,
+- If the worker ends or releases the PR, the watch stays
   until the PR is merged or closed. Orchestrator looks at the PR on GitHub from
   then on.
-- These use up none of your PR limit and need no PR watch. Canceling the
-  automatic one does not last while a worker is on the PR: it is set again.
+- These need no PR watch. Canceling the automatic one does not last while a
+  worker is on the PR: it is set again.
 
-Orchestrator looks about every 5 minutes, or 15 and more when GitHub's hourly
+Any number of PRs can be watched. Orchestrator looks at each about every 5
+minutes, and less often the more there are: about every 10 minutes for 200 PRs
+and every 25 for 500. It also waits 15 minutes and more when GitHub's hourly
 allowance runs low, because workers' PRs come first. The wake says what happened
-and carries your instruction. A watch fires once: set it again to keep
-watching. When the PR is merged or closed, every watch on it other than
-`closed` ends as `satisfied` without waking you. If GitHub does not show the PR
-to the user's account, the watch fires and says so. Each orchestrator watches
-at most 5 different PRs at once unless the user asks for more (see
-`--pr-watch-limit` in commands/orchestrator.md), and at most 50 PRs can be
-watched at once on one computer. There is no `--timeout`; add a timer if you
-also want to look at a set time.
+and carries your instruction.
+
+A watch keeps going after it fired: it wakes you each time its event happens
+again, until the PR is merged or closed. Don't set it again. If the user wanted
+to hear of something once, such as "tell me when CI finishes", cancel the watch
+after you told them. When the PR is merged or closed, every watch on it other
+than `closed` ends as `satisfied` without waking you. If GitHub does not show
+the PR to the user's account, the watch fires, says so and ends. There is no
+`--timeout`; add a timer if you also want to look at a set time.
 
 A wake from a follow-up with the user ends like any other: what you write after
 your last command reaches the user, and it still passes the quiet window and
 pause rules.
 
-A follow-up fires once (a nudge up to `--max-attempts` times). `list` shows open ones; `--all` adds fired, timed-out
+A follow-up fires once, except a PR watch, and a nudge up to `--max-attempts`
+times. `list` shows open ones; `--all` adds fired, timed-out
 canceled and satisfied ones, and marks follow-ups with the user "with you".
 Each line ends with who asked for it, so you can answer when the user asks what
 is running.

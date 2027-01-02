@@ -2113,6 +2113,26 @@ describe("pushed local chat rows", () => {
 		}
 	});
 
+	it("reads a chat again when its rows are pushed before its first read lands", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		let land!: (page: unknown) => void;
+		remoteGetMock.mockReset().mockReturnValueOnce(new Promise((resolve) => { land = resolve; }))
+			.mockResolvedValue({ data: { ...livePage.data, latestSequence: 3, messages: [...livePage.data.messages, wireMessage("m3", "t2", 3)] } });
+		const unsubscribe = new InfiniteQueryObserver(client, conversationQueryOptions("local-chat")).subscribe(() => undefined);
+		const disconnect = createEventTransport(client).connect();
+		try {
+			local()[0].emit("chat_rows_ready", ready(["local-chat"]), "5");
+			local()[0].emit("chat_rows", JSON.stringify({ v: 1, sessionId: "local-chat", mode: "rows", from: 1, messages: [wireMessage("m3", "t2", 3)] }));
+			land(livePage);
+			await vi.waitFor(() => expect(JSON.stringify(client.getQueryData(["conversation", "local-chat"]))).toContain('"m3"'));
+			expect(remoteGetMock).toHaveBeenCalledTimes(2);
+		} finally {
+			disconnect();
+			unsubscribe();
+			client.clear();
+		}
+	});
+
 	it("keeps notice tail reads, and never reopens, when the daemon sends no ready frame first", async () => {
 		vi.useFakeTimers();
 		try {

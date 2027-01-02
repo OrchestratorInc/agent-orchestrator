@@ -19,13 +19,13 @@ import {
 } from "../../lib/bot-setup";
 import { botColorVar } from "../../lib/bot-palette";
 import { sameRepository } from "../../lib/cloud-project-repos";
-import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { canAddRepoDirectly, checkRepos, repoFailuresText } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { BubbleReplies, formatDayStamp } from "../chat/ChatTimelineItems";
 import { BotWorkingBubble } from "../chat/BotWorkingBubble";
-import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
+import { bubbleColumnRef, REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
@@ -364,7 +364,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode; "data-setup-ready"?: string }) {
 	if (useContext(BubbleReplies)) {
 		// The face shows only beside the thinking bubble, so a setup line is the bubble alone.
-		return <p className={REPLY_BUBBLE_CLASS} {...rest}>{children}</p>;
+		return <p className={REPLY_BUBBLE_CLASS} data-bubble-side="bot" {...rest}>{children}</p>;
 	}
 	return (
 		<p className="flex items-center gap-2.5 text-sm text-foreground" {...rest}>
@@ -379,9 +379,9 @@ function setupGap(bubble: boolean) {
 	return bubble ? "gap-0.5" : "gap-3.5";
 }
 
-/** The setup's greeting, answers and the rest, one under the other; bubbles next to each other join as one group (styles.css). */
+/** The setup's greeting, answers and the rest, one under the other; bubbles next to each other join as one group (bubbleColumnRef). */
 export function BotSetupStack({ children, ...rest }: { children: ReactNode; "data-bot-setup"?: string }) {
-	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} data-bot-setup-stack="" {...rest}>{children}</div>;
+	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} data-bot-setup-stack="" ref={bubbleColumnRef} {...rest}>{children}</div>;
 }
 
 /** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello (`plain`: the hello alone, once the onboarding asked its repos). */
@@ -518,7 +518,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 				names: paths.map(nameOf),
 				paths,
 				...(setUp.length
-					? { onGitHub: setUp.map((repo) => ({ path: repo.path, name: nameOf(repo.path), repository: repo.repository, url: repo.url, ...(repo.private === undefined ? {} : { private: repo.private }) })) }
+					? { onGitHub: setUp.flatMap((repo) => repo.repository ? [{ ...repo, name: nameOf(repo.path), repository: repo.repository }] : []) }
 					: {}),
 			}),
 		);
@@ -566,7 +566,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 			setError(repoFailuresText(failures, t("bots.repos.addFailed")));
 			return;
 		}
-		const pending = checks.filter((item) => !item.check.ready);
+		const pending = checks.filter((item) => !canAddRepoDirectly(item.check));
 		if (pending.length) setToSetUp(pending);
 		else await setRepos(paths, keptSetUp(paths));
 	};

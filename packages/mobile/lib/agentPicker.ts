@@ -79,7 +79,7 @@ export function rankAgents(catalog: AgentCatalog | null | undefined): RankedAgen
 	return catalog.supported
 		.map((agent) => {
 			const availability = availabilityOf(agent, catalog);
-			const blocked = isSelectable(availability) && !canStartSessions(agent.id);
+			const blocked = !canStartSessions(agent.id);
 			return {
 				...agent,
 				availability,

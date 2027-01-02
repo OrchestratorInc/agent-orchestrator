@@ -35,6 +35,9 @@ type TerminalSurfaceObservation struct {
 	// visible TUI is still on its initial composer and has no native history to
 	// transfer. False means unknown or started; callers must fail closed.
 	NativeConversationNotStarted bool
+	// Draft is the unsent text of a TerminalComposerDraft composer, or "" when
+	// the screen does not hold all of it, as with a collapsed paste.
+	Draft string
 }
 
 // TerminalSurfaceInspector is an optional agent-adapter capability for

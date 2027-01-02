@@ -24,9 +24,10 @@ export function useChatPROwners(current?: WorkspaceSession, sessions?: readonly 
 	const scope = JSON.stringify([baseUrl, current?.hostId ?? LOCAL_HOST, current?.cloud?.orgId, current?.workspaceId]);
 	const [merges, setMerges] = useState<{ scope: string; urls: Map<string, number> }>();
 	const merged = merges?.scope === scope ? merges.urls : undefined;
-	const { findPR } = useMemo(() => sessionPRLookup(current, sessions, summaries), [current, sessions, summaries]);
+	const { findPR, findMention } = useMemo(() => sessionPRLookup(current, sessions, summaries), [current, sessions, summaries]);
 	return useMemo(() => ({
 		findPR, baseUrl, merged,
+		hostId: current?.hostId,
 		claimantsOf: (url: string, everywhere: readonly WorkspaceSession[]) => current ? sessionPRClaimants(url, current, [...(sessions ?? []), ...everywhere]) : [],
 		rememberMerge(key: string, number: number) {
 			setMerges((previous) => {
@@ -34,7 +35,8 @@ export function useChatPROwners(current?: WorkspaceSession, sessions?: readonly 
 				return urls?.has(key) ? previous : { scope, urls: new Map(urls).set(key, number) };
 			});
 		},
-	}), [findPR, current, sessions, baseUrl, merged, scope]);
+		findMention, sessionId: current?.id, current,
+	}), [findPR, findMention, current, sessions, baseUrl, merged, scope]);
 }
 
 export function pullRequestPreviewQueryKey(url: string) {

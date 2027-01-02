@@ -28,7 +28,7 @@ describe("claimOrchestratorIntro", () => {
 	});
 
 	it("stays false once opened from Settings while a claim was still pending", async () => {
-		const pending = claimOrchestratorIntro(() => false);
+		const pending = claimOrchestratorIntro();
 		markOrchestratorIntroSeen();
 		await expect(pending).resolves.toBe(false);
 		await expect(claimOrchestratorIntro()).resolves.toBe(false);

@@ -19,7 +19,7 @@ import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering
 import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
 import { offlineReason } from "../../lib/remote-host-offline";
-import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { canAddRepoDirectly, checkRepos, repoFailuresText } from "../../lib/repo-add";
 import { cloudAgentOffered } from "../../lib/cloud-agents";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { sameRepository } from "../../lib/cloud-project-repos";
@@ -453,7 +453,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				if (other.length) setStepError(repoFailuresText(other, t("bots.repos.addFailed")));
 				return;
 			}
-			pending = checks.filter((item) => !item.check.ready).map((item) => ({ ...item, hostId }));
+			pending = checks.filter((item) => !canAddRepoDirectly(item.check)).map((item) => ({ ...item, hostId }));
 		} catch (err) {
 			setStepError(apiErrorMessage(err, t("bots.repos.cloneFailed")));
 			return;

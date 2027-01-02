@@ -34,6 +34,8 @@ const (
 	// WakeAbandonAfter ends a wake whose turn never seems to end.
 	WakeAbandonAfter = 2 * time.Hour
 	maxStatusWorkers = 15
+	// maxStatusPRWatches keeps a wake short however many PRs are watched.
+	maxStatusPRWatches = 15
 )
 
 // OutcomeStore is what wake outcomes read and write.
@@ -329,10 +331,21 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 	followUps, err := o.d.Store.ListOrchestratorFollowUps(ctx, projectID)
 	if err == nil {
 		var open []string
+		prs := 0
 		for _, f := range followUps {
-			if f.Status == domain.FollowUpOpen {
-				open = append(open, "- "+followUpSummary(f))
+			if f.Status != domain.FollowUpOpen {
+				continue
 			}
+			if f.ForPR() {
+				prs++
+				if prs > maxStatusPRWatches {
+					continue
+				}
+			}
+			open = append(open, "- "+followUpSummary(f))
+		}
+		if prs > maxStatusPRWatches {
+			open = append(open, fmt.Sprintf("- and %d more PR watches (ao follow-up list)", prs-maxStatusPRWatches))
 		}
 		if len(open) > 0 {
 			lines = append(lines, "Open follow-ups:")
@@ -602,7 +615,7 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 	text, detail := tellParts(wake, message)
 	if o.d.Record != nil {
 		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
-			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, TurnID: wake.TurnID,
+			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, Full: fullTell(wake, message, text, detail), WakeKey: wake.Key, TurnID: wake.TurnID,
 		}); err != nil {
 			return errors.Errorf("show tell in chat: %w", err)
 		}
@@ -625,6 +638,18 @@ func tellParts(wake openWake, message string) (text, detail string) {
 	}
 	text, detail = domain.SplitTell(message)
 	return text, strings.TrimSpace(strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n"))
+}
+
+// fullTell is a tell as written, with the routine results after it, or "" when its headline and the rest already read so.
+func fullTell(wake openWake, message, text, detail string) string {
+	full := saidOrResults(message, wake.RoutineResults)
+	if full == message {
+		full = strings.TrimSpace(strings.Join(append([]string{strings.TrimSpace(message)}, wake.RoutineResults...), "\n\n"))
+	}
+	if full == strings.TrimSpace(text+"\n\n"+detail) {
+		return ""
+	}
+	return full
 }
 
 func (o *Outcomes) notifyTell(ctx context.Context, wake openWake, message string) error {
@@ -657,6 +682,11 @@ func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message 
 	project, _, err := o.d.Store.GetProject(ctx, string(wake.ProjectID))
 	if err != nil {
 		return ports.NotificationIntent{}, false, err
+	}
+	message = domain.NameSessionLinks(ctx, message, o.d.Store.GetSession)
+	wake.RoutineResults = slices.Clone(wake.RoutineResults)
+	for i, result := range wake.RoutineResults {
+		wake.RoutineResults[i] = domain.NameSessionLinks(ctx, result, o.d.Store.GetSession)
 	}
 	key, name := "orchestrator_message:"+wake.Key, cmp.Or(project.DisplayName, "Orchestrator")
 	if wake.NeedsUser {
@@ -1288,6 +1318,8 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 			o.reopen(taken)
 			errs = append(errs, err)
 			continue
+		} else if !w.userJoined {
+			reply = orchestratorv2.CorrectWakeReply(reply)
 		}
 		if _, err := o.endWake(ctx, w, reply, reason); err != nil {
 			if now.Sub(w.StartedAt) >= WakeAbandonAfter {

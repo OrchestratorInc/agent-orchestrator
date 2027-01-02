@@ -19,6 +19,7 @@ import type {
 } from "../../shared/browser-profiles";
 import type { KeybindingOverrides } from "../../shared/shortcuts";
 import type { RemoteTabReport } from "../../shared/remote-tab";
+import type { ElementPicker } from "./element-picker";
 import type { AgentBrowserDebugger, BrowserAutomationRuntime } from "./engine-contract";
 import type { CredentialFiller } from "../browser-vault-fill";
 import type { BrowserProfileStore } from "../browser-profile-store";
@@ -71,6 +72,8 @@ export type BrowserTabState = {
   // shows ("" until its viewer first reports).
   remote?: { tabId: string };
   preview?: boolean;
+  // BrowserEntry.blankPopup: about:blank here is a page, not an empty tab.
+  blankPopup?: boolean;
 };
 
 export type BrowserTabsState = {
@@ -367,6 +370,7 @@ export type BrowserViewHostOptions = {
   isAgentBrowserUrl?: (url: string) => boolean;
   mainWindow: BrowserWindowLike;
   shellWebContents?: WebContents;
+  emptyPageColor?: () => string;
   ipcMain: Pick<IpcMain, "handle" | "on" | "removeHandler" | "off">;
   shell: ShellLike;
   WebContentsView: WebContentsViewConstructor;
@@ -457,11 +461,6 @@ export type BrowserViewHost = {
   isAnnotationDictationSender: (contents: Pick<WebContents, "id">) => boolean;
   // Whether any Browser panel is on screen with a page in it.
   hasVisiblePanel: () => boolean;
-  // Refresh the live page after raising the transparent shell for an overlay.
-  // Hide immediately, then restore visibility with the bounds nudge on the next
-  // tick — a same-turn hide/show can coalesce into a no-op on macOS and leave
-  // the page blank for the whole overlay lifetime.
-  refreshLastFocusedPanelSurface: () => void;
 	startLiveStream: (sessionId: string, streamId: number, sink: BrowserLiveSink) => Promise<BrowserLiveState>;
 	stopLiveStream: (sessionId: string, streamId: number) => Promise<void>;
 	stopAllLiveStreams: () => Promise<void>;
@@ -496,12 +495,16 @@ export type BrowserEntry = {
   sessionId: string;
   tabId: string;
   view: BrowserViewLike;
+  picker?: ElementPicker;
   // What the agent drives this tab through (watchPersonInput).
   agentDebugger?: AgentBrowserDebugger;
   // This tab's driver (tabDriver), picked on each call: a tab is bound to an
   // agent page after it is made.
   driver: () => TabDriver;
   ready: Promise<void>;
+  // A page opened this tab blank and may write into it: about:blank is its page
+  // here, not AO's empty tab. Until the tab goes to an address.
+  blankPopup?: boolean;
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
@@ -658,6 +661,9 @@ export type BrowserSessionEntry = {
   // `tabs` (no target) leaves it pending.
   agentRetargetPending?: boolean;
   nativeActiveTabId?: string;
+  heldPage?: BrowserEntry;
+  drawing?: Promise<void>;
+  leaving?: Promise<void>;
   nativeFrameScoped?: boolean;
   // Agent browser pages whose tabs closed here: they are closing, so the
   // agent tab sync must not bring them back meanwhile. A page a person closed

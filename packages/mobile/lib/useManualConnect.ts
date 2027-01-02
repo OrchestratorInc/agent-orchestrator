@@ -3,17 +3,18 @@ import { AccessibilityInfo, Platform } from "react-native";
 import { loadAccount } from "./account";
 import { ApiError, pingServer } from "./api";
 import { DEFAULT_CONFIG, saveConfig, type ServerConfig } from "./config";
+import { confirmAddresses } from "./confirmAddresses";
 import { configForEndpoint } from "./connect";
 import { manualAddressError, resolveManualAddress } from "./connectionFields";
 import { classifyConnectionFailure, describeConnectionFailure, isLocalNetworkHost } from "./connectionError";
 import { probeEndpoint, probeIdentity } from "./connectRuntime";
 import { MACHINE_CHANGED, MachineSaveError } from "./environmentEditor";
 import { haptics } from "./haptics";
-import { renameHeldHost, saveHeldHost, saveHost, setActiveHost, type Host } from "./hosts";
+import { findHost, renameHeldHost, saveHeldHost, saveHost, setActiveHost, type Host } from "./hosts";
 import { isPairingSecret } from "./deviceToken";
 import { pairThisDevice } from "./deviceTokenRuntime";
 import { setLocalNetworkConfirmed } from "./localNetworkStore";
-import { AccountManagedHostError, adoptManualConnection, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
+import { AccountManagedHostError, adoptManualConnection, DifferentMachineError, manualEndpoint, persistManualHostEdit } from "./manualConnect";
 import { IncompatibleHostVersionError } from "./race";
 import { isTimeoutError } from "./request";
 
@@ -98,6 +99,8 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 				// older daemon without /identity) still goes on to them.
 				if (isTimeoutError(error)) throw error;
 			}
+			const known = hostId ? await findHost(hostId) : null;
+			if (known && !(await confirmAddresses(known, [manualEndpoint(target)]))) return;
 			// Verify BEFORE persisting. pingServer takes the config it is handed, so
 			// nothing needs to be saved to test it — and saving first would leave
 			// known-bad credentials on disk. The background poller retries every 8s,

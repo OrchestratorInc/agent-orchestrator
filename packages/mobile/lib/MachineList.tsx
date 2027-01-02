@@ -11,6 +11,7 @@ import {
 	listRowBackground,
 	listStyle,
 	scrollContentBackground,
+	scrollIndicators,
 	type ModifierConfig,
 } from "@expo/ui/swift-ui/modifiers";
 import { useCallback, useState } from "react";
@@ -38,7 +39,7 @@ export function MachineList({ machines, onReorder, onForget }: MachineListProps)
 		);
 	}, [t]);
 	return (
-		<List modifiers={[listStyle("insetGrouped"), scrollContentBackground("hidden"), environment("editMode", "active")]}>
+		<List modifiers={[listStyle("insetGrouped"), scrollContentBackground("hidden"), scrollIndicators("hidden"), environment("editMode", "active")]}>
 			<List.ForEach
 				key={kept}
 				data={machines}

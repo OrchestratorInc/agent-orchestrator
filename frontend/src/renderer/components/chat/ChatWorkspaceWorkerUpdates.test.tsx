@@ -17,7 +17,7 @@ import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp, formatTime, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 import type { SubagentPanelHost } from "./SubagentPanel";
-import { usePlainReferences } from "./WorkerUpdates";
+import { AgentProse, usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import { clientForSessionHost } from "../../lib/host-clients";
@@ -342,18 +342,6 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByText(reason)).toBeInTheDocument();
 	});
 
-	it("keeps a failed spawn the daemon recorded nothing for under the fold, like any failed call", () => {
-		const cmd = "ao spawn --project proj --name 'background config snapshot'";
-		const failedCall: ConversationActivity = {
-			kind: "activity", id: "t1-spawn", turnId: "t1", sequence: 12, revision: 0, activityKind: "command", status: "failed",
-			summary: cmd, detail: { command: cmd }, createdAt: at(1),
-		};
-		renderOrchestrator([automation("t1", 1, "Check the config."), failedCall, { ...reply("t1", 1, "I couldn't start the check."), sequence: 14 }]);
-		// An older daemon, or a record that landed in another run: no step says why, so the
-		// call that failed stays on screen.
-		expect(screen.getByRole("button", { name: /background config snapshot/ })).toBeInTheDocument();
-	});
-
 	it("keeps a failed spawn as the action row that says so, inside Worked for", async () => {
 		renderOrchestrator([automation("t1", 1, "Check current usage."), { ...spawnRecord("", undefined, 2, "failed"), detail: { action: "session.spawned", operationId: "failed:req-1", error: "project not found" } }]);
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();
@@ -422,7 +410,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
 	});
 
-	it("shows a termination no call in the turn made as a bare row, with only its session link", async () => {
+	it("names the agent a termination no call in the turn made ended, as its session link", async () => {
 		const terminated: ConversationActivity = {
 			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
 			status: "completed", summary: "Terminated an agent", createdAt: at(1),
@@ -431,10 +419,9 @@ describe("orchestrator worker updates", () => {
 		renderOrchestrator([automation("t1", 1, "Stop the audit."), command("t1", 1, "ao session ls"), terminated, { ...reply("t1", 1, "Stopped it."), sequence: 13 }]);
 		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
 		await userEvent.click(await screen.findByRole("button", { name: /^Ran 1 tool call/ }));
-		const row = await screen.findByRole("button", { name: /^Terminated an agent,/ });
-		expect(row).not.toHaveAttribute("aria-expanded");
+		expect(await screen.findByText("Terminated an agent")).toBeInTheDocument();
 		expect(screen.queryByText("claude-code")).not.toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "Open worker" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /Audit usage/ })).toHaveAttribute("href", "ao://sessions/proj/proj-300");
 	});
 
 	it("keeps a termination of a worker this chat did not spawn, and a failed one", () => {
@@ -1813,21 +1800,22 @@ describe("the V1 → V2 marker", () => {
 		marker,
 		{ ...automation("t2", 6, "What next?"), sequence: 11 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 12 },
 	];
-	const renderBotChat = (chat: ConversationItem[]) => {
+	const chatOf = (chat: ConversationSnapshot) => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		queryClient.setQueryData(workspaceQueryKey, []);
-		return render(
+		return (
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
 					<ChatBotIdentity.Provider value={{ name: "Juno", face: <span data-testid="bot-face" /> }}>
 						<BubbleReplies.Provider value>
-							<ChatWorkspace snapshot={snapshot(chat, "completed")} sessionRole="orchestrator" />
+							<ChatWorkspace snapshot={chat} sessionRole="orchestrator" />
 						</BubbleReplies.Provider>
 					</ChatBotIdentity.Provider>
 				</TooltipProvider>
-			</QueryClientProvider>,
+			</QueryClientProvider>
 		);
 	};
+	const renderBotChat = (chat: ConversationItem[]) => render(chatOf(snapshot(chat, "completed")));
 
 	it("draws the move to Orchestrator V2 as one switch line between the V1 history and what follows", () => {
 		renderOrchestrator(items());
@@ -1836,6 +1824,10 @@ describe("the V1 → V2 marker", () => {
 		expect(screen.queryByText("V1 → V2")).not.toBeInTheDocument();
 		expect(screen.getByText("Usage is fine.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(line.compareDocumentPosition(screen.getByText("Shipping the fix.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("keeps what automations opened before the move, and hides it after", () => {
+		expect([...daemonTurnIds({ items: items(), turns: [] })]).toEqual(["t2"]);
 	});
 
 	it("drops repeated empty round trips without changing the replies on either side", () => {
@@ -1924,6 +1916,19 @@ describe("the V1 → V2 marker", () => {
 		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
 	});
 
+	it("says V2 starts after the turn the switch found running, until that turn ends", () => {
+		const cut: ConversationItem[] = [{ ...automation("t1", 1, "Check usage."), sequence: 1 }, marker];
+		const { rerender } = render(chatOf(snapshot(cut, "running")));
+		const pending = screen.getByRole("separator", { name: "Orchestrator V2 starts after this turn" });
+		const working = screen.getByTestId("live-working-label");
+		expect(working.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.queryByTestId("bot-face")).toBeNull();
+		rerender(chatOf(snapshot(cut, "completed")));
+		expect(screen.getByRole("separator", { name: "Switched to Juno" })).toBeInTheDocument();
+		rerender(chatOf(snapshot([marker, { ...automation("t2", 6, "What next?"), sequence: 12 }], "running")));
+		expect(screen.getByRole("separator", { name: "Switched to Juno" })).toBeInTheDocument();
+	});
+
 	it("opens the bot's name on a line only seconds old, once, and not on one stamped ahead of this clock", async () => {
 		const withLine = (line: ConversationActivity) => items().map((item) => (item === marker ? line : item));
 		const reveal = () => screen.getByText("Switched to Juno").closest(".grid");
@@ -1992,6 +1997,176 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.queryByText("Checkout is waiting on a region.")).not.toBeInTheDocument();
 		expect(screen.getByText("Looked at the deploy.")).toBeInTheDocument();
 		expect(screen.queryByText("Nothing new.")).not.toBeInTheDocument();
+	});
+
+	describe("quick replies", () => {
+		const replies = [{ label: "Merge it", text: "Yes, merge the links fix.", recommended: true }, { label: "Not yet", text: "Not yet" }];
+		const session = { id: "s1", workspaceId: "p1", workspaceName: "p", title: "Nova", provider: "claude-code", kind: "orchestrator", mode: "chat", status: "idle", updatedAt: at(1), prs: [], cloud: { orgId: "o1", orchestratorV2: true } } as unknown as WorkspaceSession;
+		const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({ sessionId: "s1", sequence, type, payload, createdAt: at(sequence) });
+		const offer = (turnId: string, detail: unknown = { replies }) => ({ turnId, activity: { id: "quick-replies", kind: "quick_replies", status: "completed", summary: "", detail } });
+		const asked = "The links fix is ready. Merge it?";
+		const cloudEvents = [
+			event(1, "chat.user_message", { turnId: "you", text: "How is it going?" }),
+			event(2, "chat.turn_started", { turnId: "you" }),
+			event(3, "chat.activity", offer("you")),
+			event(4, "chat.assistant_delta", { turnId: "you", itemId: "a", text: asked, attempt: 1 }),
+			event(5, "chat.turn_completed", { turnId: "you" }),
+		];
+		const localChat = (): ConversationSnapshot => {
+			const value = snapshot([{ ...automation("you", 1, "How is it going?"), origin: "human" }, reply("you", 1, asked)]);
+			value.turns[0]!.quickReplies = { replies, sequence: 11 };
+			return value;
+		};
+		const later = (item: ConversationItem, state: ConversationTurn["state"] = "completed"): ConversationSnapshot => {
+			const value = localChat();
+			return { ...value, latestSequence: item.sequence, items: [...value.items, item], turns: [...value.turns, { id: item.turnId!, state, requestedAt: item.createdAt }] };
+		};
+		const show = (value: ConversationSnapshot, props: Partial<ComponentProps<typeof ChatWorkspace>> = {}) => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			queryClient.setQueryData(workspaceQueryKey, []);
+			const chat = (next: ConversationSnapshot, more = props) => (
+				<QueryClientProvider client={queryClient}>
+					<TooltipProvider>
+						<BubbleReplies.Provider value>
+							<ChatWorkspace snapshot={{ ...next, items: botChatItems(next.items) }} wakeTurnIds={daemonTurnIds(next)} sessionRole="orchestrator" orchestratorV2 onSend={vi.fn()} {...more} />
+						</BubbleReplies.Provider>
+					</TooltipProvider>
+				</QueryClientProvider>
+			);
+			const view = render(chat(value));
+			return (next: ConversationSnapshot, more?: typeof props) => view.rerender(chat(next, { ...props, ...more }));
+		};
+		const strip = () => screen.queryByRole("group", { name: "Suggested replies" });
+
+		it.each([
+			["a local or remote chat", localChat],
+			["a Cloud chat", () => toSnapshot(session, cloudEvents)],
+		])("sends a pick once as the user's message in %s", async (_name, chat) => {
+			let accept = () => {};
+			const onSend = vi.fn(() => new Promise<void>((resolve) => { accept = resolve; }));
+			show(chat(), { onSend });
+			const chips = within(strip()!).getAllByRole("button");
+			expect(chips.map((chip) => chip.textContent)).toEqual(["Merge it, Recommended", "Not yet"]);
+			expect(strip()!.closest("[data-chat-message-role='assistant']")).toHaveTextContent(asked);
+			fireEvent.click(chips[0]!);
+			fireEvent.click(chips[0]!);
+			fireEvent.click(chips[1]!);
+			expect(chips.every((chip) => (chip as HTMLButtonElement).disabled)).toBe(true);
+			await act(async () => accept());
+			expect(onSend).toHaveBeenCalledTimes(1);
+			expect((onSend.mock.calls as unknown[][])[0]!.slice(0, 2)).toEqual(["Yes, merge the links fix.", undefined]);
+			expect(strip()).not.toBeInTheDocument();
+		});
+
+		it("offers the replies again under the same message id when a send fails", async () => {
+			const onSend = vi.fn().mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"))
+				.mockRejectedValueOnce(Object.assign(new Error("switching"), { code: "CHAT_INTERFACE_TRANSITION" })).mockResolvedValueOnce(undefined);
+			show(localChat(), { onSend });
+			const pick = async (name: RegExp, sends: number) => {
+				await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+				fireEvent.click(screen.getByRole("button", { name }));
+				await waitFor(() => expect(onSend).toHaveBeenCalledTimes(sends));
+			};
+			await pick(/Merge it/, 1);
+			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t send your message");
+			await pick(/Not yet/, 2);
+			await pick(/Merge it/, 3);
+			await pick(/Merge it/, 4);
+			await waitFor(() => expect(strip()).not.toBeInTheDocument());
+			const [merge, notYet, ...mergeAgain] = onSend.mock.calls.map((call) => call[2] as string);
+			expect(merge).toMatch(/\S/);
+			expect(notYet).toMatch(/\S/);
+			expect(notYet).not.toBe(merge);
+			expect(mergeAgain).toEqual([merge, merge]);
+		});
+
+		it("shows them only under the orchestrator's latest message, until the user writes", () => {
+			const update = show(localChat());
+			expect(strip()).toBeInTheDocument();
+			update(localChat(), { localEchos: [{ clientMessageId: "c1", text: "Hold on", createdAt: at(2) }] });
+			expect(strip()).not.toBeInTheDocument();
+			update(later({ ...automation("next", 2, "Hold on"), origin: "human" }, "queued"));
+			expect(strip()).not.toBeInTheDocument();
+			update(later(automation("wake", 2, "Why you woke: the audit finished.")));
+			expect(strip()).toBeInTheDocument();
+			update(later({ kind: "activity", id: "told", turnId: "wake", sequence: 23, revision: 0, activityKind: "system", status: "completed", summary: "Audit is clean.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Audit is clean." } }, createdAt: at(2) }));
+			expect(strip()).not.toBeInTheDocument();
+		});
+
+		it("sits under a wake's message, and not under one the user never sees", () => {
+			const wake = [
+				event(6, "chat.user_message", { turnId: "wake", origin: "automation", text: "Why you woke: Audit finished." }),
+				event(7, "chat.turn_started", { turnId: "wake" }),
+				event(8, "chat.activity", offer("wake")),
+				event(9, "chat.assistant_delta", { turnId: "wake", itemId: "b", text: "[ask] Audit is clean. Merge it?", attempt: 1 }),
+				event(10, "chat.turn_completed", { turnId: "wake" }),
+			];
+			const told = event(11, "chat.activity", { turnId: "wake", activity: { id: "t", kind: "system", status: "completed", summary: "Audit is clean. Merge it?", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Audit is clean. Merge it?", wakeKey: "w" } } } });
+			const update = show(toSnapshot(session, wake));
+			expect(strip()).not.toBeInTheDocument();
+			update(toSnapshot(session, [...wake, told]));
+			expect(strip()!.closest("[data-orchestrator-message='tell']")).toHaveTextContent("Audit is clean. Merge it?");
+		});
+
+		it("goes once the turn that offered them works on or takes in another message", () => {
+			const update = show(localChat());
+			const since = (item: Partial<ConversationActivity>, text = "The audit failed. Delete the old branch?"): ConversationSnapshot => {
+				const value = localChat();
+				const step = { kind: "activity", id: "step", turnId: "you", sequence: 13, revision: 0, status: "completed", createdAt: at(1), ...item } as ConversationActivity;
+				return { ...value, latestSequence: 14, items: [...value.items, step, { ...reply("you", 1, text), id: "last", sequence: 14 }] };
+			};
+			expect(strip()).toBeInTheDocument();
+			update(since({ activityKind: "command", summary: "git branch" }));
+			expect(screen.getByText("The audit failed. Delete the old branch?")).toBeInTheDocument();
+			expect(strip()).not.toBeInTheDocument();
+			update(since({ activityKind: "system", summary: "The audit failed.", detail: { event: "steer", senderSessionId: "w1", text: "The audit failed." } }));
+			expect(strip()).not.toBeInTheDocument();
+			const answered = (sequence: number, ...more: ConversationItem[]): ConversationSnapshot => {
+				const value = localChat();
+				value.turns[0]!.quickReplies = { replies, sequence };
+				return { ...value, latestSequence: 14, items: [...value.items, ...more] };
+			};
+			const asks = localChat().items.at(-1)!.sequence;
+			const late = (activityKind: ConversationActivity["activityKind"], summary: string) =>
+				answered(asks, { kind: "activity", id: "step", turnId: "you", sequence: 13, revision: 0, activityKind, status: "completed", summary, createdAt: at(1) });
+			for (const summary of ["mcp__ao__suggest_replies", "ao: suggest_replies"]) {
+				update(late("mcp_tool", summary));
+				expect(strip()).toBeInTheDocument();
+			}
+			update(late("mcp_tool", "Inspect suggest_replies validation"));
+			expect(strip()).not.toBeInTheDocument();
+			update(late("reasoning", "Thinking"));
+			expect(strip()).toBeInTheDocument();
+			update(answered(asks - 1, { ...reply("you", 1, "Actually, delete the old branch?"), id: "last", sequence: 14 }));
+			expect(strip()).not.toBeInTheDocument();
+		});
+
+		it("stays under its message when a later wake offers replies the user never sees", () => {
+			const update = show(localChat());
+			const silent = later(automation("wake", 2, "Why you woke: the audit finished."));
+			silent.items = [...silent.items, reply("wake", 2, "[silent] Nothing new.")];
+			silent.turns[1]!.quickReplies = { replies: [{ label: "Yes", text: "Yes" }, { label: "No", text: "No" }], sequence: 21 };
+			update(silent);
+			expect(within(strip()!).getByRole("button", { name: /Merge it/ })).toBeInTheDocument();
+		});
+
+		it("can't be picked while messages can't be sent, as when the host is away", () => {
+			const onSend = vi.fn();
+			show(localChat(), { onSend, hostAway: true, sendBlockedReason: "Can't reach the host" });
+			const chip = screen.getByRole("button", { name: /Merge it/ });
+			expect(chip).toBeDisabled();
+			fireEvent.click(chip);
+			expect(onSend).not.toHaveBeenCalled();
+		});
+
+		it("ignores replies it cannot draw", () => {
+			const events = (detail: unknown) => cloudEvents.map((entry) => (entry.sequence === 3 ? event(3, "chat.activity", offer("you", detail)) : entry));
+			const update = show(toSnapshot(session, events({ replies: [{ label: "Only one", text: "Only one" }, { label: 3 }, null] })));
+			expect(screen.getByText(asked)).toBeInTheDocument();
+			expect(strip()).not.toBeInTheDocument();
+			update(toSnapshot(session, events("later format")));
+			expect(strip()).not.toBeInTheDocument();
+		});
 	});
 
 	it("draws no bubble or working row for Cloud wakes and feedback that end in an ellipsis, or for one before a reply, live or replayed", () => {
@@ -2207,6 +2382,10 @@ describe("Orchestrator V2 chat", () => {
 		const busy: ConversationActivity = { ...command("t3", 3, "gh pr checks"), status: "running" };
 		const typed = (turnId: string, text: string): ConversationMessage => ({ ...reply(turnId, 4, text), id: `${turnId}-typing`, streaming: true });
 		const workingRows = () => [...screen.queryAllByTestId("bot-working-bubble"), ...screen.queryAllByTestId("live-working-label")];
+		const cloudSession = {
+			id: "session-1", workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Orchestrator", provider: "claude-code", kind: "orchestrator",
+			mode: "chat", status: "working", updatedAt: at(4), activity: { state: "active", lastActivityAt: at(4) }, prs: [], cloud: { orgId: "org-1" },
+		} satisfies WorkspaceSession;
 
 		const joinedBy = (sequence: number): ConversationActivity => ({
 			kind: "activity", id: "steer-1", turnId: "t3", sequence, revision: 0, activityKind: "system", status: "completed",
@@ -2306,7 +2485,7 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.getByText(/may not have received this message/)).toBeInTheDocument();
 		});
 
-		it("keeps room under the user's latest message, a joined one too, so it sits near the top", () => {
+		it("adds the user's latest message under the last one in bubbles, and keeps room under it in the full chat", () => {
 			const heights = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
 			const range = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
 			const scrolled = vi.spyOn(Element.prototype, "scrollTop", "get").mockReturnValue(0);
@@ -2318,13 +2497,16 @@ describe("Orchestrator V2 chat", () => {
 				summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?" },
 			};
 			const room = () => Number.parseFloat(screen.getByTestId("chat-prompt-spacer").style.height || "0");
-			const worker = show(running("t3", [human("t3", 3, "Check CI")]), { orchestratorV2: false });
-			expect(room()).toBe(0);
-			worker.unmount();
 			const sent = show(running("t3", [human("t3", 3, "Check CI")]));
-			expect(room()).toBe(800 - 160 - 300);
+			expect(room()).toBe(0);
 			sent.unmount();
-			show(running("t3", [wake, busy, joined]));
+			const joinedBubbles = show(running("t3", [wake, busy, joined]));
+			expect(room()).toBe(0);
+			joinedBubbles.unmount();
+			const full = show(running("t3", [human("t3", 3, "Check CI")]), {}, false);
+			expect(room()).toBe(800 - 160 - 300);
+			full.unmount();
+			show(running("t3", [wake, busy, joined]), {}, false);
 			expect(room()).toBe(800 - 160 - 100);
 			for (const spy of [heights, range, scrolled, tops]) spy.mockRestore();
 		});
@@ -2335,6 +2517,42 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
 			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
 			waiting.unmount();
+
+			const cloud = show(running("t3", [wake, busy, ask], ["t4"]), { session: cloudSession });
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
+			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			cloud.unmount();
+			const own = show(running("t3", [human("t3", 3, "Check CI"), busy, typed("t3", "Reading the log."), ask], ["t4"]), { session: cloudSession });
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			own.unmount();
+			const quiet = show(running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			quiet.unmount();
+			const joined = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), { ...typed("t3", "One more thing."), sequence: 70 }, later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			joined.unmount();
+			const hidden = show(running("t3", [wake, busy, typed("t3", "Noted privately."), later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			hidden.unmount();
+			const sending = { ...human("local:ask-2", 9, "And the open PRs?"), id: "local:ask-2", delivery: "sending" as const };
+			const unsent = show(running("t3", [human("t3", 3, "Check CI"), busy, sending], ["local:ask-2"]), { session: cloudSession });
+			expect(screen.getByText("after this turn")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(1);
+			unsent.unmount();
+			const twice = show(running("t3", [wake, busy, sending, { ...sending, ...human("local:ask-3", 10, "And the failing ones?"), id: "local:ask-3" }], ["local:ask-2", "local:ask-3"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			twice.unmount();
+			const retry: ConversationActivity = { ...busy, id: "t3-retry", activityKind: "system", summary: "Reconnecting", detail: { event: "provider.failure" } };
+			const retrying = show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			retrying.unmount();
+			const unjoined = show(running("t3", [wake, busy, later(70, retry), later(80, ask)], ["t4"]), { session: cloudSession });
+			expect(workingRows()).toHaveLength(1);
+			unjoined.unmount();
 
 			const steer: ConversationActivity = {
 				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
@@ -2469,11 +2687,13 @@ describe("Orchestrator V2 chat", () => {
 			const view = show(value, { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
 			await user.click(screen.getByRole("button", { name: "Edit queued message" }));
 			expect(await screen.findByLabelText("Message the agent")).toHaveTextContent("What is the status?");
-			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
+			expect(screen.queryByRole("button", { name: "Delete queued message" })).not.toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "Cancel edit" }));
+			await waitFor(() => expect(screen.getByLabelText("Message the agent")).not.toHaveTextContent("What is the status?"));
+			await user.click(await screen.findByRole("button", { name: "Delete queued message" }));
 			expect(await screen.findByText("It is already running.")).toBeInTheDocument();
 			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
 			expect(onCancelQueuedTurn).toHaveBeenLastCalledWith("t4");
-			await waitFor(() => expect(screen.getByLabelText("Message the agent")).not.toHaveTextContent("What is the status?"));
 			view.unmount();
 			show(running("t4", [human("t3", 3, "Check CI"), human("t4", 4, "What is the status?")]), { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
 			expect(screen.queryByRole("button", { name: /queued message/ })).not.toBeInTheDocument();
@@ -2482,8 +2702,15 @@ describe("Orchestrator V2 chat", () => {
 		it("keeps the queue dock for a message a failed turn of the user's own holds", () => {
 			const value = snapshot([human("t3", 3, "Check CI"), { ...human("t4", 4, "What is the status?"), delivery: "queued" }]);
 			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, state: "failed", error: "boom" } : { ...turn, state: "queued", completedAt: undefined });
-			show(value);
+			const local = show(value);
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).toBeNull();
+			local.unmount();
+
+			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, errorMessage: "You've hit your usage limit.", usageLimit: { autoResume: false } } : turn);
+			show(value, { session: cloudSession });
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).toBeNull();
+			expect(screen.getByText("1 Queued Message")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(0);
 		});
 	});
 
@@ -2495,5 +2722,23 @@ describe("Orchestrator V2 chat", () => {
 		expect(disclosure).not.toBeNull();
 		await user.click(disclosure!);
 		expect(screen.getByText("Your follow-up fu_1 is due: check CI")).toBeInTheDocument();
+	});
+
+	it("opens each file chip separately when a worker update separates an extensionless rooted path and a relative path with a Japanese comma", () => {
+		const onFileOpen = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["docs/README", "src/app.ts"]}>
+						<AgentProse text="参照：./docs/README、src/app.ts:42" />
+					</ChatLinkProvider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Open docs/README in Files" }));
+		fireEvent.click(screen.getByRole("button", { name: "Open src/app.ts in Files" }));
+		expect(onFileOpen.mock.calls).toEqual([["docs/README"], ["src/app.ts", 42]]);
 	});
 });

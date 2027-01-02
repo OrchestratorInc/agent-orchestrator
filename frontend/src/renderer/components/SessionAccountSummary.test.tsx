@@ -343,6 +343,59 @@ it("rereads a settled local binding once across observers while the old read is 
 	expect(queryClient.getQueryData(["agent-accounts", "session", "s"])).toEqual({ claude: "b" });
 });
 
+it("recovers a completed Codex move after consecutive failed binding reads without another switch", async () => {
+	const first = Promise.withResolvers<unknown>();
+	const binding = vi.fn().mockResolvedValueOnce({ data: { codex: "a" } }).mockReturnValueOnce(first.promise)
+		.mockRejectedValueOnce(new Error("still unavailable")).mockResolvedValue({ data: { codex: "b" } });
+	const transition = { id: "move", phase: "completed", sourceAccountId: "a", targetAccountId: "b" };
+	putMock.mockReset().mockResolvedValue({ data: { transition } });
+	getMock.mockImplementation(async (path: string) => {
+		if (path.includes("accounts/sessions")) return binding();
+		if (path.endsWith("interface-transition")) return { data: putMock.mock.calls.length ? { transition } : {} };
+		return { data: { accounts: ["a", "b"].map((id) => ({ id, provider: "codex", name: id, signedIn: true })) } };
+	});
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { result } = renderHook(() => useSessionAccountSwitch(session("s", { provider: "codex" })), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(result.current.choice?.value).toBe("a"));
+	await act(async () => result.current.choice!.onPick("b"));
+	await waitFor(() => expect(binding).toHaveBeenCalledTimes(2));
+	vi.useFakeTimers();
+	try {
+		await act(async () => {
+			first.reject(new Error("unavailable"));
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		await act(() => vi.advanceTimersByTimeAsync(1100));
+		expect(binding).toHaveBeenCalledTimes(3);
+		expect(result.current.status).toBe("Account unavailable");
+		expect(result.current.choice?.disabled).toBe(true);
+		await act(async () => result.current.choice!.onPick("a"));
+		await act(() => vi.advanceTimersByTimeAsync(2100));
+		expect(result.current.choice).toMatchObject({ value: "b", disabled: false });
+		expect(result.current.choice?.progress).toBeUndefined();
+		await act(() => vi.advanceTimersByTimeAsync(60_000));
+		expect(binding).toHaveBeenCalledTimes(4);
+
+		binding.mockRejectedValueOnce(new Error("background refresh failed"));
+		await act(async () => {
+			await client.invalidateQueries({ queryKey: ["agent-accounts", "session", "s"] });
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		expect(result.current.status).toBe("Account unavailable");
+		expect(result.current.choice?.disabled).toBe(true);
+		await act(() => vi.advanceTimersByTimeAsync(1100));
+		expect(result.current.choice).toMatchObject({ value: "b", disabled: false });
+		expect(result.current.choice?.progress).toBeUndefined();
+		await act(() => vi.advanceTimersByTimeAsync(60_000));
+		expect(binding).toHaveBeenCalledTimes(6);
+		expect(putMock).toHaveBeenCalledOnce();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it("reconciles an accepted move when the first local status read returned an older completion during submission", async () => {
 	const first = Promise.withResolvers<unknown>();
 	const reply = Promise.withResolvers<unknown>();
@@ -351,7 +404,7 @@ it("reconciles an accepted move when the first local status read returned an old
 	const status = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue({ data: { transition } });
 	getMock.mockImplementation(async (path: string) => {
 		if (path.endsWith("interface-transition")) return status();
-		return { data: path.includes("accounts/sessions") ? { claude: "a" } : { accounts: ["a", "b"].map((id) => ({ id, provider: "claude", loggedIn: true })) } };
+		return { data: path.includes("accounts/sessions") ? { claude: "a" } : { accounts: ["a", "b"].map((id) => ({ id, provider: "claude", signedIn: true })) } };
 	});
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const { result } = renderHook(() => useSessionAccountSwitch(session("s")), {
@@ -374,7 +427,7 @@ it("keeps a durable local failure ahead of a late switch acceptance", async () =
 	const status = vi.fn().mockResolvedValue({ data: {} });
 	getMock.mockImplementation(async (path: string) => {
 		if (path.endsWith("interface-transition")) return status();
-		return { data: path.includes("accounts/sessions") ? { claude: "a" } : { accounts: [] } };
+		return { data: path.includes("accounts/sessions") ? { claude: "a" } : { accounts: ["a", "b"].map((id) => ({ id, provider: "claude", signedIn: true })) } };
 	});
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const { result } = renderHook(() => useSessionAccountSwitch(session("s")), {
@@ -404,7 +457,7 @@ it("keeps the original local binding on cancellation and accepts another switch"
 	getMock.mockImplementation(async (path: string) => {
 		if (path.includes("accounts/sessions")) return binding();
 		if (path.endsWith("interface-transition")) return { data: phase ? { transition: { ...transition, phase } } : {} };
-		return { data: { accounts: ["a", "b"].map((id) => ({ id, name: id, provider: "claude", loggedIn: true })) } };
+		return { data: { accounts: ["a", "b"].map((id) => ({ id, name: id, provider: "claude", signedIn: true })) } };
 	});
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const { result } = renderHook(() => useSessionAccountSwitch(session("s")), {
@@ -420,4 +473,61 @@ it("keeps the original local binding on cancellation and accepts another switch"
 	await act(async () => result.current.choice!.onPick("b"));
 	await waitFor(() => expect(result.current.error).toBe("Retry refused"));
 	expect(putMock).toHaveBeenCalledTimes(2);
+});
+
+it("shares one submission across Codex pickers and reuses only the binding verified for this move", async () => {
+	const submitted = Promise.withResolvers<unknown>();
+	const verified = Promise.withResolvers<unknown>();
+	const refresh = Promise.withResolvers<unknown>();
+	const transition = { id: "move", phase: "completed", sourceAccountId: "a", targetAccountId: "b" };
+	const binding = vi.fn().mockResolvedValueOnce({ data: { codex: "a" } }).mockReturnValueOnce(verified.promise)
+		.mockReturnValueOnce(refresh.promise).mockResolvedValue({ data: { codex: "a" } });
+	putMock.mockReset().mockReturnValueOnce(submitted.promise);
+	getMock.mockImplementation(async (path: string) => {
+		if (path.includes("accounts/sessions")) return binding();
+		if (path.endsWith("interface-transition")) return { data: putMock.mock.calls.length ? { transition } : {} };
+		return { data: { accounts: ["a", "b", "c"].map((id) => ({ id, provider: "codex", name: id, signedIn: id !== "c" })) } };
+	});
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000 } } });
+	const value = session("codex", { provider: "codex" });
+	const mount = () => renderHook(() => useSessionAccountSwitch(value), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	const first = mount();
+	const second = mount();
+	await waitFor(() => expect(second.result.current.choice?.value).toBe("a"));
+	await act(async () => first.result.current.choice!.onPick("c"));
+	expect(putMock).not.toHaveBeenCalled();
+	await act(async () => {
+		first.result.current.choice!.onPick("b");
+		second.result.current.choice!.onPick("b");
+	});
+	await waitFor(() => expect(second.result.current.choice?.disabled).toBe(true));
+	expect(second.result.current.status).toBe("Switching account");
+	expect(putMock).toHaveBeenCalledOnce();
+	await act(async () => submitted.resolve({ data: { transition } }));
+	await waitFor(() => expect(binding).toHaveBeenCalledTimes(2));
+	expect(second.result.current.choice?.disabled).toBe(true);
+	await act(async () => verified.resolve({ data: { codex: "b" } }));
+	await waitFor(() => expect(first.result.current.choice).toMatchObject({ value: "b", disabled: false }));
+	first.unmount();
+	second.unmount();
+
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(Date.now() + 25_000);
+		const reopened = mount();
+		await waitFor(() => expect(reopened.result.current.choice).toMatchObject({ value: "b", disabled: false }));
+		expect(binding).toHaveBeenCalledTimes(3);
+		await act(async () => refresh.resolve({ data: { codex: "a" } }));
+		await waitFor(() => expect(reopened.result.current.choice?.value).toBe("a"));
+		reopened.unmount();
+		const changed = mount();
+		expect(changed.result.current.choice?.disabled).toBe(true);
+		await waitFor(() => expect(changed.result.current.choice).toMatchObject({ value: "a", disabled: false }));
+		expect(binding).toHaveBeenCalledTimes(4);
+		expect(putMock).toHaveBeenCalledOnce();
+	} finally {
+		vi.useRealTimers();
+	}
 });

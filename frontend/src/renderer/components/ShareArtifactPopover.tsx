@@ -1,3 +1,4 @@
+import { useArtifactName } from "../hooks/useMoreArtifacts";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,7 +29,7 @@ import { useSettings } from "../hooks/useSettings";
 import { aoBridge } from "../lib/bridge";
 import { useCloseWhenFrameFocused } from "./ui/menu-focus";
 import { publishResultEvent } from "../lib/artifact-telemetry";
-import type { ArtifactRow } from "../lib/artifacts";
+import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
 import { useCloudSession } from "../lib/cloud-session";
 import { clearSignInSource, noteSignInSource, noteUpgradeSource } from "../lib/cloud-telemetry";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -132,11 +133,6 @@ function usePublishing(key: string): boolean {
 function pendingKey(baseUrl: string, file: Pick<CloudShareFile, "sessionId" | "path" | "hostId">): string {
 	// A remote host's session ID can equal one on this computer.
 	return JSON.stringify(file.hostId ? [baseUrl, file.sessionId, file.path, file.hostId] : [baseUrl, file.sessionId, file.path]);
-}
-
-/** The panel names a file without its extension: `report.html` is `report`. A dotfile keeps its name. */
-export function publishTitle(name: string): string {
-	return name.replace(/(?<=[^.])\.[^.]+$/, "");
 }
 
 /** An error's message, without the wrapper Electron puts around one thrown across IPC. */
@@ -589,6 +585,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	/** Whether the artifact list has the file published: the label until the button's own check answers, and when it cannot. */
 	published?: boolean;
 }) {
+	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	// Checked again when the panel changes the link and when it closes.
@@ -640,7 +637,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<span className="inline-flex" tabIndex={0}>
-						<Button aria-label={`${label}: ${name}`} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
+						<Button aria-label={`${label}: ${nameOf(name)}`} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
 							{icon}
 							{iconOnly ? null : label}
 						</Button>
@@ -652,7 +649,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	}
 	const button = (
 		<Button
-			aria-label={`${label}: ${name}`}
+			aria-label={`${label}: ${nameOf(name)}`}
 			// Muted like the header's other actions, bright while hovered, and pressed while open.
 			className={cn(outdated && "relative", className)}
 			size={iconOnly ? "icon-sm" : "sm"}
@@ -1241,7 +1238,7 @@ function SharePanel({
 	const heading = (text: string) => <p className="truncate text-control font-medium text-foreground">{text}</p>;
 	const titled = (action: string) => (
 		<p className="truncate text-control text-foreground" data-share-title="">
-			<span className="font-semibold">{action}</span> <span className="text-muted-foreground">{publishTitle(name)}</span>
+			<span className="font-semibold">{action}</span> <span className="text-muted-foreground">{artifactTitle(name)}</span>
 		</p>
 	);
 	const status = (text: string, role?: "alert" | "status") => (

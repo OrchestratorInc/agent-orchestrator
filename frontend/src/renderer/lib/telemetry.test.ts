@@ -865,7 +865,8 @@ describe("telemetry sanitizers", () => {
 			.toEqual({ already_published: false, signed_in: true });
 		expect(await sanitizeRendererProperties("ao.artifacts.sign_in_prompt_shown", { ...leaks, reason: "session_expired" })).toEqual({ reason: "session_expired" });
 		expect(await sanitizeRendererProperties("ao.artifacts.sign_in_clicked", leaks)).toEqual({});
-		expect(await sanitizeRendererProperties("ao.artifacts.published", { ...leaks, is_republish: true })).toEqual({ is_republish: true });
+		expect(await sanitizeRendererProperties("ao.artifacts.published", { ...leaks, is_republish: true, video_size: "500mb_1gb" })).toEqual({ is_republish: true, video_size: "500mb_1gb" });
+		expect(await sanitizeRendererProperties("ao.artifacts.published", { video_size: "524288001" })).toEqual({});
 		expect(await sanitizeRendererProperties("ao.artifacts.publish_failed", { ...leaks, is_republish: false, reason: "too_large" }))
 			.toEqual({ is_republish: false, reason: "too_large" });
 		expect(await sanitizeRendererProperties("ao.artifacts.publish_cancelled", { ...leaks, is_republish: true })).toEqual({ is_republish: true });

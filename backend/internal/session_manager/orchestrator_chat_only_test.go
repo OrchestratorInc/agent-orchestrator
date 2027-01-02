@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -72,6 +73,57 @@ func TestV2MovesATerminalOrchestratorToChat(t *testing.T) {
 			if rec.Mode != domain.SessionModeChat {
 				latest, _, _ = store.GetLatestSessionInterfaceTransition(ctx, "session-1")
 				t.Fatalf("mode = %q after %+v, want chat", rec.Mode, latest)
+			}
+		})
+	}
+}
+
+func TestV2LeavesATerminalWithUnsentTextAlone(t *testing.T) {
+	ctx := context.Background()
+	manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
+	asOrchestrator(store)
+	useFastInterfaceTransitionTimings(manager)
+	manager.agents = singleAgent{agent: transitionSurfaceAgent{}}
+	runtime.outputs = []string{draftTerminalOutput}
+	setOrchestratorMode(manager, domain.OrchestratorModeV2)
+	if err := manager.RefreshOrchestratorPrompts(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ := store.GetLatestSessionInterfaceTransition(ctx, "session-1"); found {
+		t.Fatal("a terminal holding unsent text was moved to chat")
+	}
+}
+
+func TestV2LeavesAnEarlierTerminalOrchestratorAlone(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		newer   domain.ActivityState
+		restore bool
+	}{
+		"newer one awake":            {newer: domain.ActivityIdle},
+		"newer one asleep":           {newer: domain.ActivityExited},
+		"earlier one restored in V2": {newer: domain.ActivityExited, restore: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
+			asOrchestrator(store)
+			earlier := store.sessions["session-1"]
+			newer := earlier
+			newer.ID, newer.Mode, newer.CreatedAt = "session-2", domain.SessionModeChat, newer.CreatedAt.Add(time.Hour)
+			newer.Activity.State = tc.newer
+			store.sessions["session-2"] = newer
+			setOrchestratorMode(manager, domain.OrchestratorModeV2)
+			if tc.restore {
+				earlier.IsTerminated, earlier.Activity.State = true, domain.ActivityExited
+				store.sessions["session-1"] = earlier
+				if _, err := manager.RestoreWithMode(ctx, "session-1"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := manager.MoveTerminalOrchestratorsToChat(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, found, _ := store.GetLatestSessionInterfaceTransition(ctx, "session-1"); found {
+				t.Fatal("the project's earlier terminal orchestrator was moved to chat beside its newer one")
 			}
 		})
 	}

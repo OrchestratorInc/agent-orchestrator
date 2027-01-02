@@ -278,6 +278,16 @@ func TestClaudeAgentNotice(t *testing.T) {
 			text: "\n\n> **Remote Control connected:** https://claude.ai/code/session_01\n\n",
 			want: true,
 		},
+		{
+			name: "reply Claude Code writes after a stopped turn",
+			text: "No response requested.",
+			want: true,
+		},
+		{
+			name: "the same words in a reply kept",
+			text: "No response requested. I left the branch as it was.",
+			want: false,
+		},
 	} {
 		if got := claudeAgentNotice(tc.text, tc.meta); got != tc.want {
 			t.Errorf("%s: claudeAgentNotice() = %v, want %v", tc.name, got, tc.want)
@@ -343,6 +353,7 @@ func TestNativeCheckpointSettlesTurnsClaudeNeverAnswered(t *testing.T) {
 			jsonString(text) + `}],"stop_reason":"stop_sequence"}}` + "\n"
 	}
 	cancelled := prompt("user-p", "prompt-p", "assistant-0", "P") + submissionHookRecord("hook-p", "user-p", 9)
+	asked := cancelled + `{"type":"assistant","sessionId":"native","uuid":"ask-p","parentUuid":"hook-p","message":{"content":[{"type":"text","text":"Which one?"},{"type":"tool_use","id":"t","name":"AskUserQuestion","input":{}}],"stop_reason":"tool_use"}}` + "\n"
 	filler := synthetic("hook-p", "", "No response requested.")
 	next := func(parent string) string {
 		return prompt("user-b", "prompt-b", parent, "B") + submissionHookRecord("hook-b", "user-b", 8) +
@@ -379,6 +390,12 @@ func TestNativeCheckpointSettlesTurnsClaudeNeverAnswered(t *testing.T) {
 			later: []domain.NativeCheckpointObservation{submitP, submitB, stopB}, wantUser: "user-b", wantAnswer: "answer B"},
 		{name: "cancelled on a dead branch", transcript: answered + cancelled + next("assistant-0"),
 			later: []domain.NativeCheckpointObservation{submitP, submitB, stopB}, wantUser: "user-b", wantAnswer: "answer B"},
+		{name: "cut off on a question", transcript: answered + asked, later: []domain.NativeCheckpointObservation{submitP},
+			wantUser: "user-p", wantAnswer: "Which one?", interrupted: true, afterWindow: true},
+		{name: "cut off on a question, then a normal turn", transcript: answered + asked + next("ask-p"),
+			later: []domain.NativeCheckpointObservation{submitP, submitB, stopB}, wantUser: "user-b", wantAnswer: "answer B"},
+		{name: "Stop seen but its reply is missing", transcript: answered + asked, later: []domain.NativeCheckpointObservation{submitP, {PromptID: "prompt-p"}},
+			wantError: "observed native turn not completed"},
 		{name: "Stop still owed", transcript: answered + cancelled, later: []domain.NativeCheckpointObservation{submitP, {PromptID: "prompt-p"}},
 			wantError: "observed native turn not completed"},
 		{name: "newer turn off the live chain", transcript: answered + next("assistant-0") + stray, later: []domain.NativeCheckpointObservation{submitB, stopB},
@@ -650,7 +667,7 @@ func TestNativeCheckpointSettlesEscInterruptedTurns(t *testing.T) {
 			name:      "turn still running a tool",
 			lines:     join(startA, []string{assistant("tool-a", "attach-a", `"tool_use"`, toolUse)}),
 			events:    []domain.NativeCheckpointObservation{submitA},
-			wantError: "observed native turn not completed",
+			wantError: "native tail never finished",
 		},
 		{
 			name: "turn still running after its tool result",
@@ -659,7 +676,7 @@ func TestNativeCheckpointSettlesEscInterruptedTurns(t *testing.T) {
 				toolResult("result-a", "prompt-a", "tool-a"),
 			}),
 			events:    []domain.NativeCheckpointObservation{submitA},
-			wantError: "observed native turn not completed",
+			wantError: "native tail never finished",
 		},
 		{
 			name: "turn went on after the marker",
@@ -668,7 +685,7 @@ func TestNativeCheckpointSettlesEscInterruptedTurns(t *testing.T) {
 				assistant("tool-a", "marker-a", `"tool_use"`, toolUse),
 			}),
 			events:    []domain.NativeCheckpointObservation{submitA},
-			wantError: "observed native turn not completed",
+			wantError: "native tail never finished",
 		},
 		{
 			name: "tool result after the marker",
@@ -678,7 +695,7 @@ func TestNativeCheckpointSettlesEscInterruptedTurns(t *testing.T) {
 				toolResult("result-a", "prompt-a", "marker-a"),
 			}),
 			events:    []domain.NativeCheckpointObservation{submitA},
-			wantError: "observed native turn not completed",
+			wantError: "native tail never finished",
 		},
 		{
 			// A typed prompt is recorded as a string, however it reads.
@@ -688,7 +705,7 @@ func TestNativeCheckpointSettlesEscInterruptedTurns(t *testing.T) {
 				prompt("marker-a", "prompt-a", "tool-a", textInterrupt),
 			}),
 			events:    []domain.NativeCheckpointObservation{submitA},
-			wantError: "observed native turn not completed",
+			wantError: "native tail never finished",
 		},
 		{
 			name: "marker beside another block",
@@ -709,7 +726,7 @@ func TestNativeCheckpointSettlesEscInterruptedTurns(t *testing.T) {
 					textInterrupt + `"}]}`),
 			}),
 			events:    []domain.NativeCheckpointObservation{submitA},
-			wantError: "observed native turn not completed",
+			wantError: "native tail never finished",
 		},
 		{
 			name: "a later turn still running after an interrupt",
@@ -719,7 +736,7 @@ func TestNativeCheckpointSettlesEscInterruptedTurns(t *testing.T) {
 				assistant("tool-b", "attach-b", `"tool_use"`, toolUse),
 			}),
 			events:    []domain.NativeCheckpointObservation{submitA, submitB},
-			wantError: "observed native turn not completed",
+			wantError: "native tail never finished",
 		},
 	}
 	for _, test := range tests {

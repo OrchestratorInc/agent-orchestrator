@@ -65,6 +65,25 @@ func TestWakeTurnReplyIsTheTextAfterTheLastToolCall(t *testing.T) {
 		t.Fatalf("reply opening with dots as code = %q %v, want them kept as code", reply, err)
 	}
 
+	for i, c := range []struct{ summary, want string }{
+		{"mcp__ao__suggest_replies", "D is merged; start E?"},
+		{"Called ao/suggest_replies", "D is merged; start E?"},
+		{"Inspect suggest_replies validation", ""},
+	} {
+		turn := fmt.Sprintf("wake-offer-%d", i)
+		start(turn)
+		say(turn, turn+"-text", "D is merged; start E?")
+		if err := s.UpsertActivity(ctx, conversation, "provider-"+turn, domain.ConversationActivity{
+			ID: turn + "-call", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Summary: c.summary, ProviderItemID: turn + "-call",
+		}, histClock); err != nil {
+			t.Fatal(err)
+		}
+		settle(turn, domain.TurnStateCompleted)
+		if _, reply, err := s.WakeTurnReply(ctx, turn); err != nil || reply != c.want {
+			t.Fatalf("reply written before %q = %q %v, want %q", c.summary, reply, err, c.want)
+		}
+	}
+
 	start("wake-silent")
 	say("wake-silent", "narration-2", "Let me message B.")
 	activity("wake-silent", "send-2", domain.ActivityKindCommand)
@@ -118,11 +137,25 @@ func TestWakeTurnUserFollowsTheRedeliveredWakeAndReadsWhatTheUserHeard(t *testin
 	if endedIn, joined, said, err := s.WakeTurnUser(ctx, "wake"); err != nil || endedIn != "again" || joined || len(said) != 0 {
 		t.Fatalf("before the user = %q %v %v %v", endedIn, joined, said, err)
 	}
+	react := func(id string) {
+		must(s.UpsertActivity(ctx, conversation, "provider-again", domain.ConversationActivity{
+			ID: id, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "👍", ProviderItemID: id,
+			Detail: []byte(`{"event":"steer","origin":"human","text":"👍","content":[{"type":"excerpt","excerpt":{"reference":{"id":"bot-reaction:1"}}}]}`),
+		}, histClock))
+	}
+	react("reaction-alone")
+	if _, joined, _, err := s.WakeTurnUser(ctx, "wake"); err != nil || joined {
+		t.Fatalf("after a reaction = %v %v, want the wake still nobody's", joined, err)
+	}
+	if steered, err := s.UserSteeredTurn(ctx, "again"); err != nil || steered {
+		t.Fatalf("steered by a reaction = %v %v", steered, err)
+	}
 	must(s.UpsertActivity(ctx, conversation, "provider-again", domain.ConversationActivity{
 		ID: "ask", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "Status?", ProviderItemID: "ask",
 		Detail: []byte(`{"event":"steer","origin":"human","text":"Status?"}`),
 	}, histClock))
 	must(s.AppendAssistantDelta(ctx, conversation, "after", "provider-again", "All green.", "after", histClock))
+	react("reaction-after-the-answer")
 	if endedIn, joined, said, err := s.WakeTurnUser(ctx, "wake"); err != nil || endedIn != "again" || !joined || !slices.Equal(said, []string{"All green."}) {
 		t.Fatalf("after the user = %q %v %v %v", endedIn, joined, said, err)
 	}

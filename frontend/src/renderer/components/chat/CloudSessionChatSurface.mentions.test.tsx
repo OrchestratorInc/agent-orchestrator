@@ -6,6 +6,7 @@ import type { CloudCpClientEvent, CloudCpNotification } from "../../lib/cloud-cp
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { clearMentionFocus, mentionOpenTarget, peekMentionFocus, requestMentionFocus } from "../../lib/cloud-mention-open";
 import { recordCloudInboxSupport, resetCloudInboxSupport } from "../../lib/cloud-notifications";
+import { peekSessionSearchReveal, requestSessionSearchReveal, takeSessionSearchReveal } from "../../lib/session-search-reveal";
 import type { ConversationActivity, ConversationMessage } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CloudSessionChatSurface, toSnapshot } from "./CloudSessionChatSurface";
@@ -120,6 +121,23 @@ beforeEach(() => {
 	cloudMocks.listMentionCandidates.mockReset().mockResolvedValue({ people: [], teams: [] });
 });
 
+it("comes forward for a request opened from an orchestrator's list, before and after it is open", () => {
+	const onSelectChat = vi.fn();
+	const reveal = { messageId: "cloud-input-ask-1", text: "", docked: true };
+	requestSessionSearchReveal(session.id, reveal);
+	render(<QueryClientProvider client={new QueryClient()}><CloudSessionChatSurface session={session} onSelectChat={onSelectChat} /></QueryClientProvider>);
+	expect(onSelectChat).toHaveBeenCalledTimes(1);
+	act(() => requestSessionSearchReveal(session.id, reveal));
+	expect(onSelectChat).toHaveBeenCalledTimes(2);
+	expect(peekSessionSearchReveal(session.id)).toBeUndefined();
+});
+
+it("leaves a request to the page that can bring the chat forward", () => {
+	requestSessionSearchReveal(session.id, { messageId: "cloud-input-ask-1", text: "", docked: true });
+	render(<QueryClientProvider client={new QueryClient()}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
+	expect(takeSessionSearchReveal(session.id)).toBeDefined();
+});
+
 describe("chips in the timeline", () => {
 	it("keeps a message's mentions, with the names they had, for drawing chips", () => {
 		const snapshot = toSnapshot(session, events, "u-priya");
@@ -223,6 +241,15 @@ describe("sending mentions", () => {
 		await waitFor(() => expect(lastProps().composerMentions).toBeDefined());
 		act(() => lastProps().composerMentions?.onQuery(""));
 		await waitFor(() => expect(lastProps().composerBots).toEqual([{ id: "p-nova", name: "Nova", look: "violet" }]));
+	});
+
+	it("has the orchestrators ready before @ is first typed, so the menu opens with them", async () => {
+		recordCloudInboxSupport(BASE, "supported");
+		offering.features = ["mentions", "mentions.orchestrators"];
+		cloudMocks.listMentionCandidates.mockResolvedValue({ people: [], teams: [], orchestrators: [{ projectId: "p-nova", name: "Nova", look: "violet" }] });
+		renderSurface();
+		await waitFor(() => expect(lastProps().composerBots).toEqual([{ id: "p-nova", name: "Nova", look: "violet" }]));
+		expect(cloudMocks.listMentionCandidates).toHaveBeenCalledWith("org-1", session.id, { q: "", limit: 20 }, expect.anything());
 	});
 
 	it("never offers one chat's orchestrators in the next while its own load", async () => {

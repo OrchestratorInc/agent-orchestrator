@@ -16,7 +16,7 @@ import { ArtifactThumbnail, hasContentThumbnail } from "../../lib/ArtifactThumbn
 import { artifactVisual } from "../../lib/artifactVisual";
 import { headerTitleWidth } from "../../lib/pagerTitle";
 import { useArtifactActions } from "../../lib/artifact-menu";
-import { ARTIFACT_PROBE_BYTES, artifactCacheEntry, artifactCommentTarget, artifactFormatLabel, OPEN_CLOUD_FILE_HINT, openOnMachineHint, artifactLanguage, artifactPageAt, artifactViewerPages, artifactViewKind, canShowArtifactHistory, looksBinary, MAX_ARTIFACT_TEXT_BYTES, shownText, type SessionArtifact } from "../../lib/artifacts";
+import { ARTIFACT_PROBE_BYTES, artifactCacheEntry, artifactTitle, artifactCommentTarget, artifactFormatLabel, OPEN_CLOUD_FILE_HINT, openOnMachineHint, artifactLanguage, artifactPageAt, artifactViewerPages, artifactViewKind, canShowArtifactHistory, looksBinary, MAX_ARTIFACT_TEXT_BYTES, shownText, type SessionArtifact } from "../../lib/artifacts";
 import { backOr } from "../../lib/backNavigation";
 import { HighlightedCodeText } from "../../lib/chat/HighlightedCodeText";
 import { useRenderTheme } from "../../lib/chat/RenderFrame";
@@ -235,7 +235,7 @@ function ArtifactViewerContent() {
 	// The toolbar beside the title: ⋯, and version history where the file has one.
 	const headerActions = artifact && canShowArtifactHistory(artifact) ? 2 : 1;
 	useLayoutEffect(() => {
-		const title = artifact?.name ?? path.split("/").pop() ?? "Artifact";
+		const title = artifactTitle(artifact?.name ?? path.split("/").pop() ?? "Artifact");
 		navigation.setOptions({
 			title,
 			// In a gallery of several, the title also says where this page sits.
@@ -295,7 +295,7 @@ function ArtifactViewerContent() {
 			{ask ? (
 				<SelectionComposer
 					key={ask.key}
-					label={`${artifact.name} · ${ask.quote ? "Selected text" : "Whole file"}`}
+					label={`${artifactTitle(artifact.name)} · ${ask.quote ? "Selected text" : "Whole file"}`}
 					busy={busy}
 					error={actionError}
 					onAction={(action, text) => void act(action, text)}
@@ -490,7 +490,7 @@ const StripTile = memo(function StripTile({ backend, sessionId, artifact, positi
 		<View style={{ marginLeft: position > 0 ? STRIP_GAP : 0 }}>
 			<Pressable
 				accessibilityRole="button"
-				accessibilityLabel={`${artifact.name}, ${position + 1} of ${count}`}
+				accessibilityLabel={`${artifactTitle(artifact.name)}, ${position + 1} of ${count}`}
 				accessibilityState={{ selected }}
 				onPress={() => { haptics.tap(); onSelect(position); }}
 				style={[styles.tile, { backgroundColor: visual.tint }, selected ? styles.tileSelected : { opacity: 0.6 }]}
@@ -906,7 +906,7 @@ function ArtifactImage({ backend, sessionId, artifact, source }: { backend: Arti
 		<ScrollView style={styles.screen} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.imageContent} maximumZoomScale={4} minimumZoomScale={1} centerContent>
 			<Image
 				source={current.uri ? { uri: current.uri } : imageSourceForPlatform(source)}
-				accessibilityLabel={artifact.name}
+				accessibilityLabel={artifactTitle(artifact.name)}
 				accessibilityIgnoresInvertColors
 				resizeMode="contain"
 				// Android: decoded near the size it is drawn, whether it comes from the

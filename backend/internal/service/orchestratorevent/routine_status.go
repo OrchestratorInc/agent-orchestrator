@@ -14,8 +14,10 @@ import (
 type RoutineStatus struct {
 	Routine      domain.OrchestratorRoutine
 	ScheduleText string
-	NextRunAt    time.Time
-	Run          domain.OrchestratorRoutineRun
+	// Timezone is the zone it runs in, the machine's when the routine names none; empty when that has no known name.
+	Timezone  string
+	NextRunAt time.Time
+	Run       domain.OrchestratorRoutineRun
 }
 
 // RoutineStatusStore is what routine statuses are read from.
@@ -65,6 +67,9 @@ func (s *RoutineStatuses) List(ctx context.Context, projectID domain.ProjectID) 
 		status := RoutineStatus{Routine: r, ScheduleText: cron.Describe(r.Schedule), Run: byID[r.ID]}
 		if r.Timezone != "" {
 			status.ScheduleText += " (" + r.Timezone + ")"
+		}
+		if zone := r.Location(s.loc).String(); zone != "Local" {
+			status.Timezone = zone
 		}
 		if schedule, err := r.Cron(); err == nil && !r.Paused {
 			status.NextRunAt = schedule.Next(now.In(r.Location(s.loc))).UTC()

@@ -4832,6 +4832,17 @@ describe("useTaskLaunch agent choices", () => {
 			.toEqual(["claude-code", "codex: Not installed", "goose: Not signed in"]));
 	});
 
+	it.each(["configured", "unauthorized"] as const)("lists an agent that cannot start sessions only with that reason when it is %s", async (authentication) => {
+		h.get.mockResolvedValue({ data: { status: "ok", project: { agent: "claude-code", config: {} } } });
+		h.agentCatalog = { agents: [
+			agentReadiness("claude-code", "Claude Code"),
+			agentReadiness("freebuff", "Freebuff", { authentication }),
+		] };
+		render(<Wrap><Choices /></Wrap>);
+		await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent).sort())
+			.toEqual(["claude-code", "freebuff: Can't start yet"]));
+	});
+
 	it("passes a not-installed Antigravity to the picker with its setup reason instead of dropping it (#7640)", async () => {
 		h.get.mockResolvedValue({ data: { status: "ok", project: { agent: "claude-code", config: {} } } });
 		h.agentCatalog = { agents: [
@@ -6714,5 +6725,36 @@ describe("useTaskLaunch untouched effort defaults across model and project switc
 				})],
 			},
 		});
+	});
+
+	it("offers unverified effort choices in New Task for a gateway provider catalog", async () => {
+		h.post.mockResolvedValue({ data: { taskPreparation: "" } });
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						source: "provider",
+						customEndpoint: true,
+						selectionMode: "catalog",
+						allowCustom: true,
+						models: [{ id: "gateway-model", label: "Gateway Model", isDefault: true }],
+					},
+				};
+			}
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "codex" } } } } };
+		});
+
+		let launched!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			launched = useTaskLaunch({ projectId: "proj-1" });
+			return null;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(launched.effort.options).toEqual(["low", "medium", "high"]));
+		expect(launched.showEffort).toBe(true);
+		expect(launched.catalogSource).toBe("provider");
+		expect(launched.customEndpointCatalog).toBe(true);
 	});
 });

@@ -86,13 +86,11 @@ A separate Electron 33.4.11 smoke loaded the built highlighting worker over `app
 
 ## Screenshots
 
-No layout redesign is included. The before/after images show the same long-chat fixture; the native image identifies the isolated app smoke.
+No layout redesign is included. The before/after images show the same long-chat fixture. The native smoke's screenshot of the home screen is no longer in the repository: it showed the retired mascot artwork.
 
 | Before | After |
 | --- | --- |
 | ![Before: 250-turn AO chat fixture](assets/baseline-history.png) | ![After: same 250-turn AO chat fixture](assets/after-history.png) |
-
-![Native AO startup with isolated data](assets/native-home.png)
 
 ## Deliberate limits
 
