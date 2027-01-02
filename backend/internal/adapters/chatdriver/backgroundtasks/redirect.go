@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -142,8 +143,8 @@ type logTail struct {
 	dropped, ok, newer, escapes, retry bool
 }
 
-// readLogTail reads at most MaxOutputBytes from the end of the log at rel
-// inside dir, starting on a whole line. os.Root keeps every step of rel,
+// readLogTail keeps at most MaxOutputBytes from the end of the log at rel
+// inside dir, preferring whole lines. os.Root keeps every step of rel,
 // symlinked parents included, inside dir. A non-zero notAfter refuses a log
 // last written after it, checked on the opened file after the read too, so a
 // rewrite during the read is never returned as the earlier run's log.
@@ -175,8 +176,11 @@ func readLogTail(dir, rel string, notBefore, notAfter time.Time) logTail {
 		return logTail{retry: true}
 	}
 	start := max(0, opened.Size()-MaxOutputBytes)
-	buffer := make([]byte, opened.Size()-start)
-	n, err := file.ReadAt(buffer, start)
+	// Look back at most three bytes to distinguish a split rune from
+	// malformed bytes at the start of the retained tail.
+	readFrom := max(0, start-(utf8.UTFMax-1))
+	buffer := make([]byte, opened.Size()-readFrom)
+	n, err := file.ReadAt(buffer, readFrom)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return logTail{retry: true}
 	}
@@ -190,7 +194,7 @@ func readLogTail(dir, rel string, notBefore, notAfter time.Time) logTail {
 			return logTail{newer: true}
 		}
 	}
-	raw := string(buffer[:n])
+	raw := string(clippedTail(buffer[:n], min(n, int(start-readFrom))))
 	if start > 0 {
 		// The cut can land mid-line; that partial first line is not output,
 		// unless the newest line alone is longer than the bound: then its
