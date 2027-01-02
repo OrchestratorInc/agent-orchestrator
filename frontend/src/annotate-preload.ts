@@ -354,6 +354,12 @@ function handleFocus(event: Event): void {
 	if (enabled && session.draft && event.target !== window) event.stopImmediatePropagation();
 }
 
+function annotationEnterAction(event: KeyboardEvent): "add" | "submit" | undefined {
+	if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+	if (event.shiftKey || event.altKey || (event.metaKey && event.ctrlKey)) return;
+	return event.metaKey || event.ctrlKey ? "submit" : "add";
+}
+
 function handleKeyDown(event: KeyboardEvent): void {
 	if (!enabled || isOverlayEvent(event)) return;
 	if (event.key === "Escape") {
@@ -363,7 +369,7 @@ function handleKeyDown(event: KeyboardEvent): void {
 		if (dictation.phase !== "idle") finishDictation();
 		else if (session.draft) closeComposer();
 		else setEnabled(false, "escape");
-	} else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+	} else if (annotationEnterAction(event) === "submit") {
 		event.preventDefault();
 		event.stopImmediatePropagation();
 		void submitBatch();
@@ -792,10 +798,11 @@ function renderComposer(): void {
 	});
 	textarea.addEventListener("keydown", (event) => {
 		event.stopPropagation();
-		if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); saveDraft(); }
+		const action = annotationEnterAction(event);
+		if (action === "add") { event.preventDefault(); saveDraft(); }
+		else if (action === "submit") { event.preventDefault(); void submitBatch(); }
 		else if (event.key === "Escape" && dictation.phase !== "idle") { event.preventDefault(); finishDictation(); }
 		else if (event.key === "Escape") { event.preventDefault(); closeComposer(); }
-		else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submitBatch(); }
 	});
 	form.addEventListener("submit", (event) => { event.preventDefault(); saveDraft(); });
 	form.addEventListener("keydown", (event) => {
