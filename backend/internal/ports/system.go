@@ -57,6 +57,10 @@ type InstallScriptCommand struct {
 	DropEnvPrefix string
 }
 
+// ErrInstallerDownload reports that an official installer could not be fetched
+// before it began running, so a package-manager fallback may be attempted.
+var ErrInstallerDownload = errors.New("installer download failed before execution")
+
 // InstallScriptResult records display-safe evidence about a downloaded script.
 type InstallScriptResult struct {
 	SHA256 string

@@ -61,7 +61,7 @@ func TestAgentJobTransitionPersistenceIsBounded(t *testing.T) {
 	job := &Job{Target: TargetCodex, Status: StatusInstalling, StartedAt: &now, UpdatedAt: &now}
 
 	started := time.Now()
-	err := s.transitionAgentJob(job, StatusVerifying, "", "", "")
+	err := s.transitionAgentJob(job, StatusVerifying, "")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("transitionAgentJob error = %v, want deadline exceeded", err)
 	}
@@ -632,6 +632,48 @@ func TestStartAgentSuccessCallbackRunsAfterPersistedVerification(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for durable agent-install success callback")
+	}
+}
+
+func TestAgentInstallDownloadFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status Status
+		method string
+	}{
+		{"download failure", ports.ErrInstallerDownload, StatusSucceeded, "homebrew"},
+		{"execution failure", errors.New("installer exited"), StatusFailed, "official-installer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestService("darwin", "bash", "brew")
+			s.installScripts = installScriptRunnerFunc(func(context.Context, ports.InstallScriptCommand, io.Writer, io.Writer) (ports.InstallScriptResult, error) {
+				return ports.InstallScriptResult{}, tc.err
+			})
+			var commands [][]string
+			s.commands = commandRunnerFunc(func(_ context.Context, argv []string, _, _ io.Writer) error {
+				commands = append(commands, argv)
+				return nil
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: "/usr/local/bin/qwen", Output: "1.2.3"}, nil
+			})
+			job, err := s.StartAgent(t.Context(), TargetQwen, "")
+			if err != nil || job.Method != "official-installer" {
+				t.Fatalf("start = %+v, %v", job, err)
+			}
+			waitForStatus(t, s, TargetQwen, tc.status)
+			final, err := s.Status(t.Context(), TargetQwen)
+			if err != nil || final.Method != tc.method {
+				t.Fatalf("final = %+v, %v", final, err)
+			}
+			if tc.status == StatusFailed && (len(commands) != 0 || final.Error != tc.err.Error()) {
+				t.Fatalf("execution failure = %q, commands = %v", final.Error, commands)
+			}
+			if tc.status == StatusSucceeded && (len(commands) != 1 || !strings.Contains(strings.Join(commands[0], " "), "install qwen-code")) {
+				t.Fatalf("fallback commands = %v", commands)
+			}
+		})
 	}
 }
 

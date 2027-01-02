@@ -1580,6 +1580,29 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	if interrupted() {
 		return
 	}
+	if operation == AgentOperationInstall && plan.Method == "official-installer" && errors.Is(runErr, ports.ErrInstallerDownload) {
+		if planner, err := s.newRequestPlanner(ctx); err == nil {
+			for _, fallback := range planner.agentMethodPlans(plan.Target, operation) {
+				if fallback.Unsupported || fallback.Method == "official-installer" || fallback.Package == "" {
+					continue
+				}
+				s.mu.Lock()
+				job.Method = fallback.Method
+				job.Command = displayCommand(fallback)
+				job.ExpectedDestination = fallback.ExpectedDestination
+				job.Notice = fallback.Notice
+				job.Progress = nil
+				s.mu.Unlock()
+				_, _ = fmt.Fprintf(out, "\n%v. Continuing with %s.\n", runErr, installMethodLabel(fallback.Method))
+				if err := s.transitionAgentJob(job, StatusInstalling, out.String()); err != nil {
+					s.finishAgentJob(job, StatusFailed, "", err.Error(), "")
+					return
+				}
+				s.runAgentOperation(ctx, fallback, operation, job, baseline)
+				return
+			}
+		}
+	}
 	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()
 	// Autohand's Windows installer can finish replacing the CLI, then fail
 	// while installing its separate Computer control component. Verify the
@@ -1625,7 +1648,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		return
 	}
 
-	if err := s.transitionAgentJob(job, StatusVerifying, out.String(), "", ""); err != nil {
+	if err := s.transitionAgentJob(job, StatusVerifying, out.String()); err != nil {
 		// AO's own state write failed; network and user-environment install
 		// failures are expected and are not reported.
 		sentryobs.CaptureBackground(parent, err, "systeminstall", "agent_install", map[string]string{"agent": string(job.Target), "reason": "persist"})
@@ -1769,16 +1792,13 @@ func (s *Service) runAgentVerification(ctx context.Context, job *Job, baseline *
 	s.finishAgentJob(job, StatusSucceeded, output, "", result.ResolvedPath)
 }
 
-func (s *Service) transitionAgentJob(job *Job, status Status, output, errorMessage, resolvedPath string) error {
+func (s *Service) transitionAgentJob(job *Job, status Status, output string) error {
 	now := time.Now().UTC()
 	s.mu.Lock()
 	job.Status = status
 	job.Output = combineOutput(job.Output, output)
-	job.Error = errorMessage
-	job.FailureCause = classifyFailure(status, errorMessage, job.Output)
-	if resolvedPath != "" {
-		job.ExpectedDestination = resolvedPath
-	}
+	job.Error = ""
+	job.FailureCause = classifyFailure(status, "", job.Output)
 	job.UpdatedAt = &now
 	snapshot := *job
 	s.mu.Unlock()

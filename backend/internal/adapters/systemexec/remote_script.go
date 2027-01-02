@@ -226,6 +226,8 @@ func (e *installerDownloadError) Error() string {
 	return fmt.Sprintf("Installer download failed after %d attempt(s). The installer was not run. See diagnostics for details before trying again.", e.attempts)
 }
 
+func (e *installerDownloadError) Is(target error) bool { return target == ports.ErrInstallerDownload }
+
 func (e *installerDownloadError) Unwrap() error { return e.cause }
 
 // downloadInstallScriptAttempt reports whether a failure may be retried and,
