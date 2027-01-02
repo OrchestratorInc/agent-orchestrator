@@ -6393,6 +6393,15 @@ func (s *Store) RetryTurnIDForSource(ctx context.Context, conversationID, source
 	return row, true, nil
 }
 
+// TurnStops counts how often the work of a running turn was stopped and queued again.
+func (s *Store) TurnStops(ctx context.Context, conversationID, turnID string) (int, error) {
+	stops, err := s.qr.CountConversationTurnStops(ctx, gen.CountConversationTurnStopsParams{ConversationID: conversationID, TurnID: turnID})
+	if err != nil {
+		return 0, errors.Errorf("count stops of turn %s: %w", turnID, err)
+	}
+	return int(stops), nil
+}
+
 // ErrQueuedEditDeliveryConflict is domain.ErrQueuedEditDeliveryConflict.
 var ErrQueuedEditDeliveryConflict = domain.ErrQueuedEditDeliveryConflict
 

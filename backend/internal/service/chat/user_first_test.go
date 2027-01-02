@@ -771,3 +771,185 @@ func TestWorkerMessageStillQueuesBehindARunningTurn(t *testing.T) {
 		t.Fatalf("provider got %q, want one batch with everything waiting", sent)
 	}
 }
+
+type movingAgent struct {
+	*steerRecorder
+	tasks    []ports.ChatBackgroundTask
+	tasksErr error
+}
+
+func (a *movingAgent) BackgroundTasks(context.Context) ([]ports.ChatBackgroundTask, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.tasks), a.tasksErr
+}
+
+func TestAnAgentThatMovesWorkToTheBackgroundIsNotStoppedWhileItRunsThere(t *testing.T) {
+	agent := &movingAgent{steerRecorder: newSteerRecorder(), tasks: []ports.ChatBackgroundTask{{ID: "shell-1", State: "running"}}}
+	caps := productionCaps()
+	caps[ports.ChatCapabilitySteer] = true
+	caps[ports.ChatCapabilityMoveToBackground] = true
+	agent.setCapabilities(caps)
+	r := &userFirstRig{provider: agent.steerRecorder, harness: newHarnessWithConversation(t, agent)}
+	r.v2.Store(true)
+	agent.onInterrupt = func(id string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.interrupted = append(r.interrupted, id)
+	}
+	r.send(t, wakeText, domain.MessageOriginAutomation)
+	r.started(t, 1)
+	r.hold(t, 50*time.Millisecond)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+
+	r.send(t, questionText, domain.MessageOriginHuman)
+
+	calls := agent.steers()
+	if len(calls) != 1 || !calls[0].msg.MoveWorkToBackground || !strings.Contains(calls[0].msg.Text, orchestratorv2.MovedWorkNote) {
+		t.Fatalf("steers = %+v, want one that moves the work and says so", calls)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if stopped := r.interrupts(); len(stopped) != 0 {
+		t.Fatalf("stopped %v, which ends the background work for good", stopped)
+	}
+	agent.mu.Lock()
+	agent.tasks, agent.tasksErr = nil, errors.New("the agent did not answer")
+	agent.mu.Unlock()
+	time.Sleep(300 * time.Millisecond)
+	if stopped := r.interrupts(); len(stopped) != 0 {
+		t.Fatalf("stopped %v without knowing what runs in the background", stopped)
+	}
+	agent.mu.Lock()
+	agent.tasksErr = nil
+	agent.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.interrupts()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if stopped := r.interrupts(); !slices.Equal(stopped, []string{providerTurn(1)}) {
+		t.Fatalf("stopped %v, want the wake once nothing runs in the background", stopped)
+	}
+}
+
+func TestACommandSentIntoABackgroundTurnSaysThatWorkMoved(t *testing.T) {
+	agent := &movingAgent{steerRecorder: newSteerRecorder()}
+	caps := productionCaps()
+	caps[ports.ChatCapabilitySteer] = true
+	caps[ports.ChatCapabilityMoveToBackground] = true
+	agent.setCapabilities(caps)
+	r := &userFirstRig{provider: agent.steerRecorder, harness: newHarnessWithConversation(t, agent)}
+	r.v2.Store(true)
+	r.send(t, wakeText, domain.MessageOriginAutomation)
+	r.started(t, 1)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+
+	r.send(t, "/goal clear", domain.MessageOriginHuman)
+
+	calls := agent.steers()
+	if len(calls) != 1 || !calls[0].msg.MoveWorkToBackground || !strings.HasPrefix(calls[0].msg.Text, "/goal clear") || !strings.Contains(calls[0].msg.Text, orchestratorv2.MovedWorkNote) {
+		t.Fatalf("steered %+v, want the command with the note", calls)
+	}
+}
+
+func TestAMessageDuringTheAgentsOwnWorkSaysThatItMoved(t *testing.T) {
+	agent := &movingAgent{steerRecorder: newSteerRecorder()}
+	caps := productionCaps()
+	caps[ports.ChatCapabilityMoveToBackground] = true
+	agent.setCapabilities(caps)
+	r := &userFirstRig{provider: agent.steerRecorder, harness: newHarnessWithConversation(t, agent)}
+	r.v2.Store(true)
+	r.send(t, questionText, domain.MessageOriginHuman)
+	r.started(t, 1)
+	r.end(t, 1, domain.TurnStateCompleted)
+	r.quiet(t)
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusActive}})
+	awaitActivityEvent(t, r.activity, "chat.provider.running", domain.ActivityActive)
+
+	r.send(t, questionText+"?", domain.MessageOriginHuman)
+
+	sent := r.awaitSent(t, 2)
+	if strings.Contains(sent[0], orchestratorv2.MovedWorkNote) || !strings.Contains(sent[1], orchestratorv2.MovedWorkNote) {
+		t.Fatalf("provider got %q, want the note only on the message sent during the agent's own work", sent)
+	}
+	r.started(t, 2)
+	r.end(t, 2, domain.TurnStateCompleted)
+	r.quiet(t)
+
+	r.send(t, "/goal clear", domain.MessageOriginHuman)
+
+	if sent := r.awaitSent(t, 3); sent[2] != "/goal clear" {
+		t.Fatalf("provider got %q, want the command unchanged", sent[2])
+	}
+	if sent := agent.sentMessages(); !sent[1].MoveWorkToBackground || sent[2].MoveWorkToBackground {
+		t.Fatal("want work moved for the message only, since a command cannot carry the note")
+	}
+}
+
+func TestRetryResendsALimitedRelayedMessageThatMovedWork(t *testing.T) {
+	agent := &movingAgent{steerRecorder: newSteerRecorder()}
+	caps := productionCaps()
+	caps[ports.ChatCapabilityMoveToBackground] = true
+	agent.setCapabilities(caps)
+	r := &userFirstRig{provider: agent.steerRecorder, harness: newHarnessWithConversation(t, agent)}
+	r.v2.Store(true)
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusActive}})
+	awaitActivityEvent(t, r.activity, "chat.provider.running", domain.ActivityActive)
+	turn, err := r.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: questionText, ClientMessageID: "relayed", Origin: domain.MessageOriginAutomation, AuthoredByUser: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent := r.awaitSent(t, 1); !strings.Contains(sent[0], orchestratorv2.MovedWorkNote) {
+		t.Fatalf("provider got %q, want the note", sent[0])
+	}
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failedTurnSnapshot(t, r.harness, turn.ID)
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusIdle}})
+
+	if _, err := r.svc.RetryTurn(context.Background(), testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	r.awaitSent(t, 2)
+	if sent := agent.sentMessages()[1]; !strings.HasPrefix(sent.Text, questionText) || sent.Continuation {
+		t.Fatalf("sent = %+v, want the user's own message again", sent)
+	}
+	snapshot, err := r.st.LoadConversationSnapshot(context.Background(), turn.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := snapshot.Messages[len(snapshot.Messages)-1]; last.Text != questionText || !last.AuthoredByUser {
+		t.Fatalf("retried message = %+v, want it unchanged and still credited to the user", last)
+	}
+}
+
+func TestWorkThatMessagesKeepStoppingIsHeldLongerEachTime(t *testing.T) {
+	const hold = 100 * time.Millisecond
+	for name, steers := range map[string]bool{"steered": true, "queued": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newUserFirstRig(t, steers)
+			r.hold(t, hold)
+			for i, want := range []time.Duration{hold, 3 * hold, 9 * hold} {
+				if i == 0 && !steers {
+					want = 0
+				}
+				work := 2*i + 1
+				r.awaitTool(t, work, domain.ActivityStatusRunning)
+				asked := time.Now()
+				r.send(t, questionText+strings.Repeat("?", i), domain.MessageOriginHuman)
+				sent := r.awaitSent(t, work+1)
+				if waited := time.Since(asked); waited < want || waited > want+2*hold+time.Second {
+					t.Fatalf("message %d waited %s, want about %s", i+1, waited, want)
+				}
+				if !strings.HasPrefix(sent[work], questionText) {
+					t.Fatalf("provider got %q, want the message next", sent)
+				}
+				r.started(t, work+1)
+				r.end(t, work+1, domain.TurnStateCompleted)
+				r.started(t, work+2)
+			}
+		})
+	}
+}

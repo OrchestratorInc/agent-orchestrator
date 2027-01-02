@@ -55,6 +55,7 @@ type preparedTurn struct {
 	id              string
 	clientMessageID string
 	prompt          []acpsdk.ContentBlock
+	moveWork        bool
 	// endedCycle is the agent's own cycle this turn ended, settled when the
 	// turn runs (see settleEndedCycle).
 	endedCycle *providerCycle
@@ -827,7 +828,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		return ports.ChatTurnRef{}, errors.New("ACP conversation already has a turn in flight")
 	}
 	id := uuid.NewString()
-	c.prepared = &preparedTurn{id: id, clientMessageID: msg.ClientMessageID, prompt: prompt}
+	c.prepared = &preparedTurn{id: id, clientMessageID: msg.ClientMessageID, prompt: prompt, moveWork: msg.MoveWorkToBackground}
 	return ports.ChatTurnRef{ProviderTurnID: id}, nil
 }
 
@@ -1489,11 +1490,15 @@ func (c *conversation) runTurn(ctx context.Context, sessionID string, turn prepa
 	if c.promptErrorTracker != nil {
 		c.promptErrorTracker.PromptStarted()
 	}
-	resp, err := c.conn.Prompt(ctx, acpsdk.PromptRequest{
+	request := acpsdk.PromptRequest{
 		SessionId: acpsdk.SessionId(sessionID),
 		MessageId: &messageID,
 		Prompt:    turn.prompt,
-	})
+	}
+	if turn.moveWork {
+		request.Meta = map[string]any{moveWorkMetaKey: true}
+	}
+	resp, err := c.conn.Prompt(ctx, request)
 
 	if c.promptReturned != nil {
 		c.promptReturned(0)

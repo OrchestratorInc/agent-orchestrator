@@ -27,6 +27,9 @@ var errStopNotWanted = errors.New("the running turn no longer keeps the user's m
 // userHoldLimit is long enough for most commands to end, and short enough that the user is not left waiting.
 const userHoldLimit = 10 * time.Second
 
+// maxHoldGrowth ends the growth at nine times the first hold, 90 seconds.
+const maxHoldGrowth = 2
+
 // userFirstCheck reads the session once, since its kind never changes and the check runs whenever a turn settles.
 func (s *Service) userFirstCheck(ctx context.Context, cfg StartConfig) func(context.Context) bool {
 	if s.v2Orchestrator == nil {
@@ -69,6 +72,57 @@ func (c *Controller) withReactionNote(ctx context.Context, msg ports.ChatUserMes
 		msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorv2.ReactionNote)
 	}
 	return msg
+}
+
+// movesWork reports an agent that can keep a running tool call going in the background while it answers.
+func (c *Controller) movesWork() bool {
+	return c.Capabilities().Has(ports.ChatCapabilityMoveToBackground)
+}
+
+// movedWorkNote is empty for a slash command, whose arguments it would change.
+func movedWorkNote(text string) string {
+	if strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return ""
+	}
+	return orchestratorv2.MovedWorkNote
+}
+
+// workingOnItsOwn reports an agent busy with work it started itself, outside any turn.
+func (c *Controller) workingOnItsOwn() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.providerCycle
+}
+
+// stopLosesWork reports work in the agent's background, which stopping a turn would end for good. A failed read counts
+// as work, since it cannot rule any out.
+func (c *Controller) stopLosesWork(ctx context.Context) bool {
+	inspector, ok := c.conv.(ports.ChatBackgroundTaskInspector)
+	if !ok || !c.movesWork() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	tasks, err := inspector.BackgroundTasks(ctx)
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) && !errors.Is(err, ports.ErrBackgroundTasksUnsupported) {
+		return true
+	}
+	return slices.ContainsFunc(tasks, func(task ports.ChatBackgroundTask) bool {
+		return task.State == "running" || task.State == "paused"
+	})
+}
+
+// holdLimit triples each time the same work was stopped, so work that messages keep stopping still gets to end.
+func (c *Controller) holdLimit(ctx context.Context, turnID string) time.Duration {
+	stops, err := c.store.TurnStops(ctx, c.conversation.ID, turnID)
+	if err != nil {
+		c.log.Warn("chat: read how often the turn was stopped", "session", c.sessionID, "turn", turnID, "error", err)
+	}
+	limit := c.userHold
+	for range min(stops, maxHoldGrowth) {
+		limit *= 3
+	}
+	return limit
 }
 
 func typedByUser(q domain.QueuedTurn) bool {
@@ -124,7 +178,7 @@ func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUser
 	}
 	hold, err := c.store.SteerHold(ctx, c.conversation.ID, lead.TurnID)
 	switch {
-	case background && err == nil && !hold.Asking && c.preemptLocked(context.WithoutCancel(ctx), lead, turn.ID, true):
+	case background && err == nil && !hold.Asking && c.holdLimit(ctx, lead.TurnID) == c.userHold && c.preemptLocked(context.WithoutCancel(ctx), lead, turn.ID, true):
 	case background || msg.QueuedProviderSwitch == "":
 		c.watchUserMessage(lead, turn.ID, since, background)
 	}
@@ -167,6 +221,9 @@ func (c *Controller) userWaits(ctx context.Context) bool {
 func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart, messageTurnID string, anyStep bool) bool {
 	fail := func(err error) bool {
 		c.log.Error("chat: turn not stopped for the user's message", "session", c.sessionID, "turn", lead.TurnID, "error", err)
+		return false
+	}
+	if c.stopLosesWork(ctx) {
 		return false
 	}
 	if _, stopping, err := c.store.RetryTurnIDForSource(ctx, c.conversation.ID, lead.TurnID); err != nil || stopping {
@@ -214,7 +271,7 @@ func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart, m
 		return fail(err)
 	}
 	c.bgWG.Go(func() {
-		err := c.interruptTurn(c.bgCtx, lead.TurnID, true, wanted)
+		err := c.interruptTurn(c.bgCtx, lead.TurnID, true, func() bool { return !c.stopLosesWork(c.bgCtx) && wanted() })
 		if err == nil || c.bgCtx.Err() != nil {
 			return
 		}
@@ -263,12 +320,12 @@ func (c *Controller) usersTurn(ctx context.Context, lead domain.TurnStart) (bool
 }
 
 // watchUserMessage stops the running turn once one of its tool calls has kept the user's message from the agent past
-// the limit, counted from since. anyStep stops it at the limit whatever it is doing. An open approval or question restarts the wait.
+// the limit (see holdLimit), counted from since. anyStep stops it at the limit whatever it is doing. An open approval or question restarts the wait.
 func (c *Controller) watchUserMessage(lead domain.TurnStart, messageTurnID string, since time.Time, anyStep bool) {
-	limit := c.userHold
+	limit, tick := c.holdLimit(c.bgCtx, lead.TurnID), c.userHold/20
 	c.bgWG.Go(func() {
 		ctx := c.bgCtx
-		ticker := time.NewTicker(max(limit/20, time.Millisecond))
+		ticker := time.NewTicker(max(tick, time.Millisecond))
 		defer ticker.Stop()
 		var seen []string
 		for {

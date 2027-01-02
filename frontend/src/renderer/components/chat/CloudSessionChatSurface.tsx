@@ -3629,7 +3629,7 @@ export function CloudSessionChatSurface({
 				: undefined}
 			composerNotice={
 				<>
-					<CloudBackgroundTasks client={client} orgId={cloud?.orgId} sessionId={session.id} live={live} />
+					{hidesWakes ? null : <CloudBackgroundTasks client={client} orgId={cloud?.orgId} sessionId={session.id} live={live} />}
 					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
 					{switchError ? (
 						<ComposerErrorNotice

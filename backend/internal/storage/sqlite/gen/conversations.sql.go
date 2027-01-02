@@ -739,6 +739,36 @@ func (q *Queries) ConversationActivityExistsForProviderItem(ctx context.Context,
 	return exists, err
 }
 
+const countConversationTurnStops = `-- name: CountConversationTurnStops :one
+WITH RECURSIVE stopped(turn_id, stops) AS (
+    SELECT turn.id, 0
+    FROM conversation_turns AS turn
+    WHERE turn.conversation_id = ?1 AND turn.id = ?2
+    UNION
+    SELECT source.id, stopped.stops + (source.state = 'interrupted')
+    FROM stopped
+    JOIN conversation_turns AS turn ON turn.id = stopped.turn_id OR (turn.promoted_to_turn_id = stopped.turn_id AND turn.batched_input = 1)
+    JOIN conversation_turns AS source ON source.id = turn.retry_of_turn_id
+    WHERE source.state <> 'completed'
+    LIMIT 16
+)
+SELECT CAST(COALESCE(MAX(stops), 0) AS INTEGER) AS stops FROM stopped
+`
+
+type CountConversationTurnStopsParams struct {
+	ConversationID string
+	TurnID         string
+}
+
+// How often the work a turn carries was stopped and queued again. Stopped work keeps its count when it runs again
+// batched into a turn with newer input. A retry after a failure or a usage limit is not a stop.
+func (q *Queries) CountConversationTurnStops(ctx context.Context, arg CountConversationTurnStopsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countConversationTurnStops, arg.ConversationID, arg.TurnID)
+	var stops int64
+	err := row.Scan(&stops)
+	return stops, err
+}
+
 const deleteSettledProviderEvents = `-- name: DeleteSettledProviderEvents :execrows
 DELETE FROM conversation_provider_events
 WHERE conversation_provider_events.id > ?1

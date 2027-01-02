@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
@@ -156,6 +157,8 @@ type Store interface {
 	UndoTurnStop(ctx context.Context, conversationID, turnID string, now time.Time) (bool, error)
 	PromotedTurnSteer(ctx context.Context, conversationID, sourceTurnID string) (providerTurnID, activityID string, found bool, err error)
 	RetryTurnIDForSource(ctx context.Context, conversationID, sourceTurnID string) (string, bool, error)
+	// TurnStops counts how often the work of a running turn was stopped and queued again.
+	TurnStops(ctx context.Context, conversationID, turnID string) (int, error)
 
 	TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error)
 	TurnByProviderID(ctx context.Context, conversationID, providerTurnID string) (domain.ConversationTurn, error)
@@ -312,7 +315,8 @@ type Controller struct {
 	bgWG             sync.WaitGroup
 	// userFirst reports a V2 orchestrator, whose user's newest message never waits behind a long step.
 	userFirst func(context.Context) bool
-	// userHold is how long one tool call may keep the user's message from the agent before its turn is stopped.
+	// userHold is how long one tool call may keep the user's message from the agent before its turn is stopped the
+	// first time. It triples each time the same work is stopped again.
 	userHold time.Duration
 
 	// sendMu serializes command dispatch so only one operation mutates the
@@ -2278,6 +2282,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 		return domain.ConversationTurn{}, err
 	}
 
+	if prompt.ProviderInputText == reportsvc.AppendNoteToUserMessage(prompt.Text, movedWorkNote(prompt.Text)) {
+		prompt.ProviderInputText = "" // dispatch adds the note again if it still applies
+	}
 	relayed := prompt.AuthoredByUser && cmp.Or(prompt.ProviderInputText, prompt.Text) == prompt.Text
 	if limitedEvent && !relayed {
 		if prompt, err = c.usageLimitEventContinuation(ctx, source); err != nil {
@@ -2593,6 +2600,12 @@ func (c *Controller) dispatch(
 	msg.Settings = c.turnSettings()
 	preModel, preEffort := msg.Settings.Model, msg.Settings.Effort
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
+	msg.MoveWorkToBackground = c.movesWork() && (c.goesFirst(ctx, msg) || msg.MoveWorkToBackground && c.putsUserFirst(ctx))
+	if msg.MoveWorkToBackground && c.workingOnItsOwn() {
+		note := movedWorkNote(msg.Text)
+		msg.MoveWorkToBackground = note != "" // without the note, the moved work's result could stay hidden
+		msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, note)
+	}
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
 	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
 		if len(followers) > 0 {
@@ -3139,6 +3152,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		}
 	}
 	followers := queuedBatchIDs(batch[1:])
+	msg.MoveWorkToBackground = slices.ContainsFunc(batch, typedByUser)
 	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers, queuedClientIDs(batch)); err != nil {
 		c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
