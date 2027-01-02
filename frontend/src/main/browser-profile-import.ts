@@ -303,6 +303,10 @@ function isAccessDenied(error: unknown): boolean {
 	return code === "EACCES" || code === "EPERM";
 }
 
+function isUnreadable(error: unknown): boolean {
+	return isAccessDenied(error) || (error as NodeJS.ErrnoException | undefined)?.code === "EBUSY";
+}
+
 function safariAccessError(): Error {
 	return Object.assign(new Error(
 		"Orchestrator couldn't access Safari's data. In System Settings, open Privacy & Security > Full Disk Access, "
@@ -970,17 +974,22 @@ async function readProfileData(
 		if (!cookieDatabase) {
 			warnings.push({ code: "cookie-database-missing" });
 		} else {
-			const outcome = source.descriptor.family === "safari"
-				? readSafariCookies(await readFile(await snapshotFile(cookieDatabase, profile.root, staging, budget)), now)
-				: source.descriptor.family === "chromium"
-					? readChromiumCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget, source.public.name), decryptor, now)
-					: readFirefoxCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget), now);
-			if (!outcome) {
-				warnings.push({ code: "cookie-database-missing" });
-			} else {
-				cookies = outcome.cookies;
-				skippedCookies += outcome.skipped;
-				warnings.push(...outcome.warnings);
+			try {
+				const outcome = source.descriptor.family === "safari"
+					? readSafariCookies(await readFile(await snapshotFile(cookieDatabase, profile.root, staging, budget)), now)
+					: source.descriptor.family === "chromium"
+						? readChromiumCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget, source.public.name), decryptor, now)
+						: readFirefoxCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget), now);
+				if (!outcome) {
+					warnings.push({ code: "cookie-database-missing" });
+				} else {
+					cookies = outcome.cookies;
+					skippedCookies += outcome.skipped;
+					warnings.push(...outcome.warnings);
+				}
+			} catch (error) {
+				if (!request.includeHistory || !(error instanceof TemporarySnapshotError)) throw error;
+				warnings.push({ code: "cookie-database-unreadable" });
 			}
 		}
 	}
@@ -1078,7 +1087,9 @@ async function snapshotSQLite(
 	}
 	if (!sidecars.includes("-wal") || !sidecars.includes("-shm")) {
 		const noFollow = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
-		const input = await open(canonical, constants.O_RDONLY | noFollow);
+		const input = await open(canonical, constants.O_RDONLY | noFollow).catch((error: unknown) => {
+			throw browserName && isUnreadable(error) ? new TemporarySnapshotError(browserName) : error;
+		});
 		const versions = Buffer.alloc(2);
 		try {
 			await input.read(versions, 0, versions.length, 18);
@@ -1091,7 +1102,7 @@ async function snapshotSQLite(
 				await copySQLiteSnapshot(canonical, sidecars, staging, destination);
 				return destination;
 			} catch (error) {
-				if (browserName) throw temporarySnapshotError(browserName);
+				if (browserName) throw new TemporarySnapshotError(browserName);
 				throw error;
 			}
 		}
@@ -1104,7 +1115,7 @@ async function snapshotSQLite(
 			await copySQLiteSnapshot(canonical, sidecars, staging, destination);
 			return destination;
 		} catch {
-			if (browserName) throw temporarySnapshotError(browserName);
+			if (browserName) throw new TemporarySnapshotError(browserName);
 			throw error;
 		}
 	}
@@ -1148,7 +1159,7 @@ async function snapshotSQLite(
 		} catch {
 			// Report the original failure below.
 		}
-		if (browserName) throw temporarySnapshotError(browserName);
+		if (browserName) throw new TemporarySnapshotError(browserName);
 		if (backupError !== undefined) throw backupError;
 		throw new Error("Orchestrator's temporary browser data snapshot disappeared before it could be read. Restart Orchestrator and retry the import.");
 	} catch (error) {
@@ -1232,12 +1243,14 @@ async function copyRegularFile(source: string, destination: string, maxBytes: nu
 	}
 }
 
-function temporarySnapshotError(browserName: string): Error {
-	return new Error(
-		`Orchestrator couldn't create a temporary copy of ${browserName}'s profile database. `
-		+ `Fully close ${browserName}, including background processes, then retry the import. `
-		+ "If this keeps happening, restart Orchestrator and try again.",
-	);
+class TemporarySnapshotError extends Error {
+	constructor(browserName: string) {
+		super(
+			`Orchestrator couldn't create a temporary copy of ${browserName}'s profile database. `
+			+ `Fully close ${browserName}, including background processes, then retry the import. `
+			+ "If this keeps happening, restart Orchestrator and try again.",
+		);
+	}
 }
 
 async function preflightContainedFile(

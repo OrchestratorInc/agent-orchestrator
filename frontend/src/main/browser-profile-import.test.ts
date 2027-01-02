@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createCipheriv, createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { SqliteDatabase as Database } from "./sqlite";
@@ -882,6 +882,43 @@ describe("BrowserProfileImportService", () => {
 		} finally {
 			for (const lock of locks) lock.close();
 		}
+	});
+
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("imports history when the browser keeps its cookie file unreadable", async () => {
+		const root = await fixtureRoot();
+		const { localAppData, profileRoot } = await createChromeFixture(root);
+		await chmod(path.join(profileRoot, "Network", "Cookies"), 0);
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "win32",
+			homeDir: root,
+			env: { LOCALAPPDATA: localAppData },
+			fromPartition: () => ({ cookies: { set: async () => undefined }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+		});
+		const source = (await service.discover()).sources[0]!;
+		const request = {
+			requestId: "24242424-2424-4424-8424-242424242424",
+			sourceId: source.id,
+			profileIds: [source.profiles[0]!.id],
+			includeCookies: true,
+			includeHistory: true,
+			destination: { mode: "merge" as const, name: "Locked Chrome" },
+		};
+
+		await expect(service.import({ ...request, includeHistory: false }, vi.fn())).rejects.toThrow("Fully close Google Chrome");
+		expect(profileStore.profiles).toEqual([]);
+
+		const result = await service.import(request, vi.fn());
+		expect(result.entries[0]).toMatchObject({
+			importedCookies: 0,
+			importedHistoryEntries: 2,
+			warnings: [{ code: "cookie-database-unreadable" }],
+		});
 	});
 
 	it("removes Chromium v24's domain hash from decrypted Windows cookie values", () => {

@@ -53,6 +53,8 @@ export function BrowserImportDialog({
 	const [destinationMode, setDestinationMode] = useState<"separate" | "merge">("separate");
 	const [destinationNames, setDestinationNames] = useState<Record<string, string>>({});
 	const [mergeName, setMergeName] = useState("");
+	const [takenNames, setTakenNames] = useState<string[]>([]);
+	const [replacedDefault, setReplacedDefault] = useState<ReplacedDefault | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [loadingSourceId, setLoadingSourceId] = useState("");
 	const [error, setError] = useState<ImportFailure | null>(null);
@@ -62,6 +64,7 @@ export function BrowserImportDialog({
 	const errorRef = useRef<HTMLParagraphElement>(null);
 	const selectedSourceIdRef = useRef("");
 	const sourcesRef = useRef<BrowserImportSource[]>([]);
+	const takenNamesRef = useRef<string[]>([]);
 
 	const source = sources.find((candidate) => candidate.id === sourceId);
 	const selectedProfiles = source?.profiles.filter((profile) => selectedProfileIds.includes(profile.id)) ?? [];
@@ -70,7 +73,11 @@ export function BrowserImportDialog({
 	const sourceLoading = source ? loadingSourceId === source.id : false;
 	const showSafariAccessDenied = source?.family === "safari" && safariAccessDenied;
 	const resultEmpty = result?.entries.every((entry) => entry.importedCookies + entry.importedHistoryEntries === 0) ?? false;
-	const resultTitle = resultEmpty ? "settings.browserImport.empty" : "settings.browserImport.complete";
+	const resultTitle = resultEmpty
+		? "settings.browserImport.empty"
+		: result?.entries.every(signInsBlocked)
+			? "settings.browserImport.historyOnly"
+			: "settings.browserImport.complete";
 
 	async function loadSourceProfiles(id: string): Promise<BrowserImportSource | null> {
 		if (!bridge) return null;
@@ -92,7 +99,7 @@ export function BrowserImportDialog({
 					const fallback = nextSources.find((candidate) => !candidate.profilesDeferred) ?? nextSources[0];
 					if (fallback) {
 						selectedSourceIdRef.current = fallback.id;
-						applySourceDefaults(fallback, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
+						applySourceDefaults(fallback, takenNamesRef.current, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
 					} else {
 						selectedSourceIdRef.current = "";
 						setSourceId("");
@@ -134,8 +141,11 @@ export function BrowserImportDialog({
 			return;
 		}
 		setLoading(true);
-		void bridge.discoverImportSources().then(
-			(discovery) => {
+		const existingNames = bridge.list().then(({ profiles }) => profiles.map((profile) => profile.name), () => []);
+		void Promise.all([bridge.discoverImportSources(), existingNames]).then(
+			([discovery, names]) => {
+				takenNamesRef.current = names;
+				setTakenNames(names);
 				sourcesRef.current = discovery.sources;
 				setSources(discovery.sources);
 				setSafariAccessDenied(discovery.warnings?.includes("safari-access-denied") ?? false);
@@ -144,11 +154,11 @@ export function BrowserImportDialog({
 					?? discovery.sources[0];
 				if (first) {
 					selectedSourceIdRef.current = first.id;
-					applySourceDefaults(first, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
+					applySourceDefaults(first, takenNamesRef.current, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
 					if (first.profilesDeferred) {
 						void loadSourceProfiles(first.id).then((hydrated) => {
 							if (hydrated && selectedSourceIdRef.current === first.id) {
-								applySourceDefaults(hydrated, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
+								applySourceDefaults(hydrated, takenNamesRef.current, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
 							}
 						});
 					}
@@ -181,12 +191,12 @@ export function BrowserImportDialog({
 		const next = sources.find((candidate) => candidate.id === id);
 		if (!next) return;
 		selectedSourceIdRef.current = id;
-		applySourceDefaults(next, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
+		applySourceDefaults(next, takenNamesRef.current, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
 		setError(null);
 		if (next.profilesDeferred) {
 			void loadSourceProfiles(id).then((hydrated) => {
 				if (hydrated && selectedSourceIdRef.current === id) {
-					applySourceDefaults(hydrated, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
+					applySourceDefaults(hydrated, takenNamesRef.current, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
 				}
 			});
 		}
@@ -195,10 +205,11 @@ export function BrowserImportDialog({
 	const selectProfiles = (ids: string[]) => {
 		if (!source) return;
 		setSelectedProfileIds(ids);
-		setDestinationNames((current) => Object.fromEntries(
-			source.profiles
-				.filter((profile) => ids.includes(profile.id))
-				.map((profile) => [profile.id, current[profile.id] ?? suggestedName(source.name, profile.name)]),
+		setDestinationNames((current) => suggestedNames(
+			source.name,
+			source.profiles.filter((profile) => ids.includes(profile.id)),
+			takenNames,
+			current,
 		));
 		if (ids.length <= 1) setDestinationMode("merge");
 		else if (selectedProfileIds.length <= 1) setDestinationMode("separate");
@@ -213,6 +224,7 @@ export function BrowserImportDialog({
 		setError(null);
 		let imported: BrowserImportResult | undefined;
 		try {
+			const before = await bridge.list().catch(() => null);
 			imported = await bridge.import({
 				requestId: id,
 				sourceId: source.id,
@@ -229,6 +241,7 @@ export function BrowserImportDialog({
 								),
 							},
 			});
+			setReplacedDefault(before && await findReplacedDefault(bridge, before, imported).catch(() => null));
 			setResult(imported);
 			setView("result");
 		} catch (reason) {
@@ -239,10 +252,8 @@ export function BrowserImportDialog({
 		}
 	};
 
-	const namesValid =
-		destinationMode === "merge"
-			? mergeName.trim().length > 0
-			: selectedProfiles.every((profile) => (destinationNames[profile.id]?.trim().length ?? 0) > 0);
+	const chosenNames = destinationMode === "merge" ? [mergeName] : selectedProfiles.map((profile) => destinationNames[profile.id] ?? "");
+	const namesValid = chosenNames.every((name, index) => name.trim().length > 0 && !isNameTaken(name, [...takenNames, ...chosenNames.slice(0, index)]));
 
 	return (
 		<Dialog open={open} onOpenChange={(next) => canClose && onOpenChange(next)}>
@@ -287,6 +298,7 @@ export function BrowserImportDialog({
 							source={source}
 							sourceId={sourceId}
 							sources={sources}
+							takenNames={takenNames}
 						/>
 					) : null}
 					{view === "running" ? (
@@ -301,7 +313,7 @@ export function BrowserImportDialog({
 							</div>
 						</div>
 					) : null}
-					{view === "result" && result ? <ResultStep empty={resultEmpty} includeCookies={includeCookies} includeHistory={includeHistory} result={result} /> : null}
+					{view === "result" && result ? <ResultStep empty={resultEmpty} includeCookies={includeCookies} includeHistory={includeHistory} replacedDefault={replacedDefault} result={result} /> : null}
 				</div>
 
 				<div className={settingsDialogFooterClass}>
@@ -372,6 +384,7 @@ function ImportForm({
 	setDestinationMode,
 	setDestinationNames,
 	setMergeName,
+	takenNames,
 }: {
 	sources: BrowserImportSource[];
 	source?: BrowserImportSource;
@@ -393,6 +406,7 @@ function ImportForm({
 	setDestinationMode: (value: "separate" | "merge") => void;
 	setDestinationNames: React.Dispatch<React.SetStateAction<Record<string, string>>>;
 	setMergeName: (value: string) => void;
+	takenNames: string[];
 }) {
 	const { t } = useTranslation();
 	if (loading) return (
@@ -457,6 +471,7 @@ function ImportForm({
 						setIncludeHistory={setIncludeHistory}
 						setMergeName={setMergeName}
 						source={source}
+						takenNames={takenNames}
 					/>
 				</>
 			) : null}
@@ -502,6 +517,7 @@ function OptionsStep({
 	setDestinationMode,
 	setDestinationNames,
 	setMergeName,
+	takenNames,
 }: {
 	source: BrowserImportSource;
 	profiles: BrowserImportSource["profiles"];
@@ -515,6 +531,7 @@ function OptionsStep({
 	setDestinationMode: (value: "separate" | "merge") => void;
 	setDestinationNames: React.Dispatch<React.SetStateAction<Record<string, string>>>;
 	setMergeName: (value: string) => void;
+	takenNames: string[];
 }) {
 	const { t } = useTranslation();
 	return (
@@ -553,18 +570,27 @@ function OptionsStep({
 					</div>
 				) : null}
 				{destinationMode === "merge" ? (
-					<label className="grid gap-1.5 text-xs text-muted-foreground">
-						{t("settings.browserImport.destinationName")}
-						<Input maxLength={64} onChange={(event) => setMergeName(event.target.value)} value={mergeName} />
-					</label>
+					<div className="space-y-1.5">
+						<label className="grid gap-1.5 text-xs text-muted-foreground">
+							{t("settings.browserImport.destinationName")}
+							<Input {...takenNameProps("browser-import-merge", isNameTaken(mergeName, takenNames))} maxLength={64} onChange={(event) => setMergeName(event.target.value)} value={mergeName} />
+						</label>
+						<TakenNameError id="browser-import-merge" taken={isNameTaken(mergeName, takenNames)} />
+					</div>
 				) : (
 					<div className="grid gap-2">
-						{profiles.map((profile) => (
-							<label className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] items-center gap-3 text-xs" key={profile.id}>
-								<span className="truncate text-muted-foreground">{profile.name.toLowerCase() === "default" ? t("settings.browserImport.defaultProfile") : profile.name}</span>
-								<Input maxLength={64} onChange={(event) => setDestinationNames((current) => ({ ...current, [profile.id]: event.target.value }))} value={destinationNames[profile.id] ?? ""} />
-							</label>
-						))}
+						{profiles.map((profile, index) => {
+							const taken = isNameTaken(destinationNames[profile.id] ?? "", [...takenNames, ...profiles.slice(0, index).map((other) => destinationNames[other.id] ?? "")]);
+							return (
+								<div className="space-y-1.5" key={profile.id}>
+									<label className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] items-center gap-3 text-xs">
+										<span className="truncate text-muted-foreground">{profile.name.toLowerCase() === "default" ? t("settings.browserImport.defaultProfile") : profile.name}</span>
+										<Input {...takenNameProps(profile.id, taken)} maxLength={64} onChange={(event) => setDestinationNames((current) => ({ ...current, [profile.id]: event.target.value }))} value={destinationNames[profile.id] ?? ""} />
+									</label>
+									<TakenNameError id={profile.id} taken={taken} />
+								</div>
+							);
+						})}
 					</div>
 				)}
 			</section>
@@ -572,10 +598,29 @@ function OptionsStep({
 	);
 }
 
-function ResultStep({ empty, includeCookies, includeHistory, result }: { empty: boolean; includeCookies: boolean; includeHistory: boolean; result: BrowserImportResult }) {
+function takenNameProps(id: string, taken: boolean) {
+	return taken ? { "aria-describedby": `${id}-name-error`, "aria-invalid": true } : {};
+}
+
+function TakenNameError({ id, taken }: { id: string; taken: boolean }) {
+	const { t } = useTranslation();
+	const messageRef = useRef<HTMLParagraphElement>(null);
+	useEffect(() => {
+		if (taken) messageRef.current?.scrollIntoView?.({ block: "nearest" });
+	}, [taken]);
+	return taken ? <p className="text-xs text-destructive" id={`${id}-name-error`} ref={messageRef} role="alert">{t("settings.browserImport.nameTaken")}</p> : null;
+}
+
+function ResultStep({ empty, includeCookies, includeHistory, replacedDefault, result }: { empty: boolean; includeCookies: boolean; includeHistory: boolean; replacedDefault: ReplacedDefault | null; result: BrowserImportResult }) {
 	const { t } = useTranslation();
 	return (
 		<div className="space-y-3">
+			{replacedDefault ? (
+				<p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-foreground" role="alert">{t("settings.browserImport.defaultReplaced", replacedDefault)}</p>
+			) : null}
+			{includeCookies && result.entries.some(signInsBlocked) ? (
+				<p className="text-sm text-foreground" role="status">{t("settings.browserImport.signInsNotCopied", { browser: result.sourceName })}</p>
+			) : null}
 			{result.entries.map((entry) => (
 				<div className="rounded-lg border border-border px-3" key={entry.destinationProfile.id}>
 					<p className="pt-3 text-sm font-medium">{entry.destinationProfile.name}</p>
@@ -617,13 +662,56 @@ export function warningText(warning: BrowserImportWarning): string {
 	return appI18n.t(warningKey(warning.code), { count: warning.count ?? 0 });
 }
 
-function suggestedName(browser: string, profile: string): string {
-	const name = profile.toLowerCase() === "default" ? browser : `${browser} — ${profile}`;
-	return name.slice(0, 64);
+type ReplacedDefault = { previous: string; current: string };
+
+async function findReplacedDefault(
+	bridge: AoBridge["browserProfiles"],
+	before: Awaited<ReturnType<AoBridge["browserProfiles"]["list"]>>,
+	imported: BrowserImportResult,
+): Promise<ReplacedDefault | null> {
+	const { defaultProfileId } = await bridge.list();
+	const current = imported.entries.find((entry) => entry.destinationProfile.id === defaultProfileId);
+	const previous = before.profiles.find((profile) => profile.id === before.defaultProfileId);
+	if (!current || current.importedCookies > 0 || !previous || !(await bridge.hasSiteData(previous.id))) return null;
+	return { previous: previous.name, current: current.destinationProfile.name };
+}
+
+function signInsBlocked(entry: BrowserImportResult["entries"][number]): boolean {
+	return entry.importedCookies === 0
+		&& entry.warnings.some(({ code }) => code === "cookie-database-missing" || code === "cookie-database-unreadable" || code === "encrypted-cookies-skipped");
+}
+
+function isNameTaken(name: string, others: string[]): boolean {
+	const wanted = name.trim().toLowerCase();
+	return wanted.length > 0 && others.some((other) => other.trim().toLowerCase() === wanted);
+}
+
+function freeName(name: string, taken: string[]): string {
+	let candidate = name.slice(0, 64);
+	for (let number = 2; isNameTaken(candidate, taken); number += 1) {
+		const suffix = ` ${number}`;
+		candidate = `${name.slice(0, 64 - suffix.length)}${suffix}`;
+	}
+	return candidate;
+}
+
+function suggestedNames(
+	browser: string,
+	profiles: BrowserImportSource["profiles"],
+	taken: string[],
+	current: Record<string, string> = {},
+): Record<string, string> {
+	const names: Record<string, string> = {};
+	for (const profile of profiles) {
+		const name = profile.name.toLowerCase() === "default" ? browser : `${browser} — ${profile.name}`;
+		names[profile.id] = current[profile.id] ?? freeName(name, [...taken, ...Object.values(current), ...Object.values(names)]);
+	}
+	return names;
 }
 
 function applySourceDefaults(
 	source: BrowserImportSource,
+	taken: string[],
 	setSourceId: (value: string) => void,
 	setSelectedProfileIds: (value: string[]) => void,
 	setDestinationNames: (value: Record<string, string>) => void,
@@ -634,8 +722,8 @@ function applySourceDefaults(
 	const selected = defaults.length > 0 ? defaults : source.profiles[0] ? [source.profiles[0]] : [];
 	setSourceId(source.id);
 	setSelectedProfileIds(selected.map((profile) => profile.id));
-	setDestinationNames(Object.fromEntries(selected.map((profile) => [profile.id, suggestedName(source.name, profile.name)])));
-	setMergeName(source.name);
+	setDestinationNames(suggestedNames(source.name, selected, taken));
+	setMergeName(freeName(source.name, taken));
 	setDestinationMode(selected.length > 1 ? "separate" : "merge");
 }
 
@@ -648,6 +736,7 @@ function capabilityKey(reason: BrowserImportSource["cookieSupportReason"]): Mess
 function warningKey(code: BrowserImportWarning["code"]): MessageKey {
 	switch (code) {
 		case "cookie-database-missing": return "settings.browserImport.warning.cookie-database-missing";
+		case "cookie-database-unreadable": return "settings.browserImport.warning.cookie-database-unreadable";
 		case "history-database-missing": return "settings.browserImport.warning.history-database-missing";
 		case "isolated-cookies-skipped": return "settings.browserImport.warning.isolated-cookies-skipped";
 		case "cookie-limit-truncated": return "settings.browserImport.warning.cookie-limit-truncated";

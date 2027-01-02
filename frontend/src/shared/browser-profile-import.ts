@@ -53,6 +53,7 @@ export type BrowserImportRequest = {
 
 export type BrowserImportWarningCode =
 	| "cookie-database-missing"
+	| "cookie-database-unreadable"
 	| "history-database-missing"
 	| "isolated-cookies-skipped"
 	| "cookie-limit-truncated"
