@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -404,6 +405,16 @@ func providerCatalogFingerprint(agentID string, env map[string]string) string {
 	var stamp strings.Builder
 	for _, path := range paths {
 		if info, err := os.Stat(path); err == nil {
+			if listsRunnableModels(agentID) {
+				// Discovery itself rewrites this cache, often unchanged: a modification time would reset the retry budget.
+				if !info.Mode().IsRegular() {
+					continue
+				}
+				if raw, err := readProviderCatalog(path); err == nil {
+					_, _ = fmt.Fprintf(&stamp, ";%s:%x", path, sha256.Sum256(raw))
+				}
+				continue
+			}
 			_, _ = fmt.Fprintf(&stamp, ";%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
 		}
 	}
