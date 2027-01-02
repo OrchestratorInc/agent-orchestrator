@@ -7867,6 +7867,7 @@
 	"needsYou.untitled.stuck": "工作代理卡住了",
 	"needsYou.openPR": "{{action}}：打开拉取请求 {{title}}",
 	"quickDetails.viewAll": "查看全部",
+	"quickDetails.links": "链接",
 	"quickDetails.viewUsage": "查看用量",
 	"quickDetails.accountUnavailable": "账户不可用",
 	"quickDetails.design": "设计",

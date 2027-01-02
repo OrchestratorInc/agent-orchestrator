@@ -8007,6 +8007,7 @@
 	"needsYou.untitled.stuck": "Worker is stuck",
 	"needsYou.openPR": "{{action}}: open the pull request {{title}}",
 	"quickDetails.viewAll": "View all",
+	"quickDetails.links": "Links",
 	"quickDetails.viewUsage": "View usage",
 	"quickDetails.accountUnavailable": "Account unavailable",
 	"quickDetails.design": "Design",

@@ -8406,6 +8406,7 @@
 	"needsYou.untitled.stuck": "Воркер застрял",
 	"needsYou.openPR": "{{action}}: открыть пул-реквест {{title}}",
 	"quickDetails.viewAll": "Показать всё",
+	"quickDetails.links": "Ссылки",
 	"quickDetails.viewUsage": "Показать использование",
 	"quickDetails.accountUnavailable": "Аккаунт недоступен",
 	"quickDetails.design": "Дизайн",

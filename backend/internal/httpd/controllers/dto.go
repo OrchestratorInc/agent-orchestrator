@@ -52,6 +52,11 @@ type ConversationFindWindowQuery struct {
 // ConversationFindResponse returns occurrence positions and complete counts.
 type ConversationFindResponse chatsvc.FindResult
 
+// ConversationLinksResponse lists the web links in a chat, newest first.
+type ConversationLinksResponse struct {
+	Links []chatsvc.ConversationLink `json:"links"`
+}
+
 // CreateReportRequest is the local caller-to-daemon report submission contract.
 // SessionID attributes the report; like the rest of AO's unauthenticated
 // loopback API, it is not cryptographic proof of worker authorship. Reports do

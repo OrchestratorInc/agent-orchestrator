@@ -1,6 +1,6 @@
 import { useWorkerLabels } from "./WorkerLabelContext";
 import { opensInMainView, type SessionOpenOptions } from "../lib/session-panel";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
@@ -38,22 +38,30 @@ import type { NeedsYouItem } from "../hooks/useNeedsYou";
 import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
 import { useSessionCanvas } from "../hooks/useSessionCanvas";
+import { useLoopbackReach } from "../hooks/useHostLoopback";
+import type { components } from "../../api/schema";
 import {
 	isChangedWorkspaceFile,
 	sessionWorkspaceFilesQueryOptions,
 	type WorkspaceFilesResponse,
 } from "../hooks/useSessionWorkspaceFiles";
+import { apiErrorException } from "../lib/api-error-exception";
 import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
 import { artifactTypeLabel } from "./artifact-file-icon";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
 import { prAwaitingChecks, prChecksBreakdownLabel, prDisplayTitle, prQuickStatus, prRepositoryFromUrl, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
+import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
+import { readPullRequestLink } from "../lib/pull-request-link";
+import { usePullRequestLinkOpen } from "../lib/use-pr-link-open";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
-import { labelForHost } from "../lib/host-clients";
+import { clientForSessionHost, labelForHost } from "../lib/host-clients";
+import { isWebLink } from "../lib/external-link-policy";
+import { isHostLocalWebLink } from "../lib/loopback";
 import { useShellMaybe } from "../lib/shell-context";
 import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { moveKey, useMoveStore } from "../lib/move-runner";
@@ -83,6 +91,9 @@ import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { SubagentIcon } from "./icons";
 import { isUnfinished, subagentsToList, type SubagentEntry } from "./chat/subagent-team";
 import { AgentAvatar } from "./AgentAvatar";
+import { AppLink } from "./AppLink";
+import { InlineLinkFavicon } from "./chat/ChatMarkdown";
+import { PullRequestChipContent } from "./chat/PullRequestLink";
 import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -122,6 +133,8 @@ export const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: 
 const BOT_SUBAGENT_LIMIT = 3;
 /** How many items its card lists before Show more, besides permission requests. */
 const NEEDS_YOU_LIMIT = 3;
+const LINK_LIMIT = 3;
+const LINK_STEP = 50;
 /** How many of a bot's routines its card lists before Show more. */
 const BOT_ROUTINE_LIMIT = 3;
 
@@ -376,6 +389,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		</>
 	) : null;
 
+	const linksSection = <QuickLinks hostId={hostId} session={session} />;
+
 	// A session's PR, local or Cloud, opens in its PR view.
 	// ⌘-click (Ctrl-click off macOS) opens it on its provider instead, as a link would.
 	const openPR = (url: string, event?: { metaKey: boolean; ctrlKey: boolean }, browserUrl = url) => {
@@ -591,6 +606,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			) : null}
 
 			{botCard ? null : artifactsSection}
+			{botCard ? null : linksSection}
 
 			{/* Quick Inspector links */}
 			{(botCard || summaryGone) && listedSubagents.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
@@ -688,6 +704,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</>
 			) : null}
 			{botCard ? artifactsSection : null}
+			{botCard ? linksSection : null}
 		</div>
 	);
 });
@@ -869,6 +886,78 @@ function QuickControlsDisclosure({ title, children }: { title: string; children:
 			</Pressable>
 			{open ? <div className="px-2 pb-1" data-testid="quick-details-session-controls">{children}</div> : null}
 		</>
+	);
+}
+
+function QuickLinks({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
+	const { t } = useTranslation();
+	const [limit, setLimit] = useState(LINK_LIMIT);
+	const loopbackReach = useLoopbackReach(hostId);
+	const prOwners = useChatPROwners(session);
+	const openPullRequest = usePullRequestLinkOpen(session, hostId);
+	const { data } = useQuery({
+		queryKey: ["session-conversation-links", hostId ?? LOCAL_HOST, session.id, session.activity?.lastActivityAt],
+		queryFn: async ({ signal }) => {
+			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation/links", {
+				params: { path: { sessionId: session.id } },
+				signal,
+			});
+			if (response.status === 404) return [];
+			if (error) throw apiErrorException(error, "Could not read the chat's links");
+			return data.links.filter((link) => isWebLink(link.url));
+		},
+		enabled: session.mode === "chat" && !session.cloud,
+		placeholderData: keepPreviousData,
+		retry: false,
+	});
+	const links = hostId && hostId !== LOCAL_HOST && !loopbackReach ? data?.filter((link) => !isHostLocalWebLink(link.url)) : data;
+	if (!links?.length) return null;
+	const hidden = links.length - limit;
+	return (
+		<ChatPROwners.Provider value={prOwners}>
+			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
+			<div className="flex flex-col gap-0.5" data-testid="quick-details-links-section">
+				<div className="flex items-center justify-between px-2 py-1 text-xs text-muted-foreground">
+					<span>{t("quickDetails.links")}</span>
+					<span className="font-mono tabular-nums text-passive">{links.length}</span>
+				</div>
+				{links.slice(0, limit).map((link) => <QuickLinkRow key={link.url} link={link} onPullRequestOpen={openPullRequest} />)}
+				{links.length > LINK_LIMIT ? (
+					<QuickOverflowToggle
+						expanded={hidden <= 0}
+						moreLabel={t("pr.checks.more", { count: hidden })}
+						onToggle={() => setLimit(hidden > 0 ? limit + LINK_STEP : LINK_LIMIT)}
+						testId="quick-details-link-overflow-toggle"
+					/>
+				) : null}
+			</div>
+		</ChatPROwners.Provider>
+	);
+}
+
+function QuickLinkRow({ link, onPullRequestOpen }: { link: components["schemas"]["ConversationLink"]; onPullRequestOpen?: (url: string) => boolean }) {
+	const pullRequest = readPullRequestLink(link.url);
+	const label = link.text ?? (pullRequest?.plain ? `${pullRequest.repo}#${pullRequest.number}` : link.url.replace(/^https?:\/\//, "").replace(/\/$/, ""));
+	return (
+		<AppLink
+			className={cn("flex min-w-0 items-center rounded-md px-2 py-1.5 text-sm text-foreground no-underline hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60", pullRequest ? "gap-2" : "gap-1")}
+			data-quick-details-row=""
+			data-testid="quick-details-chat-link"
+			href={link.url}
+			noHoverPreview
+			onClick={(event) => {
+				if (pullRequest?.plain && !event.metaKey && !event.ctrlKey && !event.altKey && onPullRequestOpen?.(link.url)) event.preventDefault();
+			}}
+			title={link.url}
+		>
+			{pullRequest ? <PullRequestChipContent href={pullRequest.url} number={pullRequest.number}>{label}</PullRequestChipContent> : (
+				<>
+					<InlineLinkFavicon href={link.url} />
+					<span className="truncate">{label}</span>
+				</>
+			)}
+			{link.text ? <span className="ms-auto max-w-2/5 shrink-0 truncate ps-1 text-xs text-passive">{new URL(link.url).host.replace(/^www\./, "")}</span> : null}
+		</AppLink>
 	);
 }
 

@@ -7865,6 +7865,7 @@
 	"needsYou.untitled.stuck": "Çalışan takıldı",
 	"needsYou.openPR": "{{action}}: {{title}} pull request'ini aç",
 	"quickDetails.viewAll": "Tümünü gör",
+	"quickDetails.links": "Bağlantılar",
 	"quickDetails.viewUsage": "Kullanımı gör",
 	"quickDetails.accountUnavailable": "Hesap kullanılamıyor",
 	"quickDetails.design": "Tasarım",

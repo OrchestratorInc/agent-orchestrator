@@ -8151,6 +8151,7 @@
 	"needsYou.untitled.stuck": "Le worker est bloqué",
 	"needsYou.openPR": "{{action}} : ouvrir la pull request {{title}}",
 	"quickDetails.viewAll": "Tout afficher",
+	"quickDetails.links": "Liens",
 	"quickDetails.viewUsage": "Voir l’utilisation",
 	"quickDetails.accountUnavailable": "Compte indisponible",
 	"quickDetails.design": "Design",
