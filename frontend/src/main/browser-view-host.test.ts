@@ -6287,6 +6287,35 @@ describe("agent browser runtime", () => {
 			expect(covers()).toBe(true);
 		});
 
+		it("keeps a page that an agent page opened blank on screen until it goes to an address, unlike the person's own new tab", async () => {
+			const { emit, invoke, agent, viewId, views } = await openAgent();
+			running(agent);
+			const covers = (view: number) => views[view].setVisible.mock.calls.at(-1)?.[0];
+			const opener = { id: "R1", title: "Shop", url: "https://shop.example/" };
+			const list = (...pages: { id: string; title: string; url: string }[]) => {
+				agent.emitConsoleMessage(0, report({ url: opener.url, title: opener.title, tabs: [opener, ...pages] }));
+				return settle();
+			};
+			const blank = (id: string) => ({ id, title: "about:blank", url: "about:blank" });
+			emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await list(blank("R2"));
+			await invoke("browser:selectTab", { viewId, tabId: "a2" });
+			await vi.waitFor(() => expect(covers(2)).toBe(true));
+			await list({ id: "R2", title: "Receipt", url: "https://shop.example/receipt" });
+			await list(blank("R2"));
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await invoke("browser:selectTab", { viewId, tabId: "a2" });
+			await vi.waitFor(() => expect(covers(2)).toBe(false));
+
+			const opening = invoke("browser:openTab", { viewId, url: viewer, show: true });
+			await vi.waitFor(() => expect(agent.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining("newtab")));
+			await list(blank("R2"), blank("R3"));
+			await opening;
+			await vi.waitFor(() => expect(views[3].webContents.getURL()).toContain("tab=R3"));
+			await vi.waitFor(() => expect(covers(3)).toBe(false));
+		});
+
 		it("streams the agent tab in front only while its panel is on screen", async () => {
 			const { emit, invoke, agent, viewId } = await openAgent();
 			const shows = () => agent.executeJavaScript.mock.calls.map((call: unknown[]) => String(call[0])).filter((script) => script.includes("__rbHost.show("));

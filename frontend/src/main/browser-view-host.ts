@@ -1197,6 +1197,7 @@ export function createBrowserViewHost(
       const isFrontBlank = () => front?.view.webContents !== undefined && isBlankBrowserEntry(front);
       const wasBlank = isFrontBlank();
       entry.remote = report;
+      if (!entry.agentTab && report.tabs.length === 1) entry.emptyWhenBlank = true;
       entry.agentTab ||= report.tabId;
       if (entry.pendingRemoteURL && report.tabs.some(({ id }) => id === report.tabId)) {
         const pending = entry.pendingRemoteURL;
@@ -1214,6 +1215,7 @@ export function createBrowserViewHost(
       for (const tab of session.tabs.values()) {
         const page = tab.agentTab && report.tabs.find(({ id }) => id === tab.agentTab);
         if (page) tab.listed = page;
+        if (page && page.url) tab.emptyWhenBlank = true;
       }
       pushTabsState(options, session);
       if (front && isFrontBlank() !== wasBlank) applySessionBounds(session, front);
@@ -2049,6 +2051,7 @@ export function createBrowserViewHost(
     agentTab: string,
     activate: boolean,
     listed?: { title: string; url: string },
+    emptyWhenBlank = false,
   ): Promise<void> =>
     withBrowserOperation(session, async () => {
       const id = `a${(session.agentTabNumber = (session.agentTabNumber ?? 0) + 1)}`;
@@ -2058,6 +2061,7 @@ export function createBrowserViewHost(
       const entry = createTab(session, activate, false, id);
       entry.agentTab = agentTab;
       entry.listed = listed;
+      entry.emptyWhenBlank = emptyWhenBlank;
       // A viewer holds a socket and a CDP session on the agent's host, and
       // every session showing the agent's browser has its own: a page not
       // brought to the front gets its viewer when first shown (loadViewer).
@@ -2124,7 +2128,7 @@ export function createBrowserViewHost(
       url.searchParams.set("tab", id);
       const asked = page.url ? undefined : session.personAgentPages?.shift();
       if (asked) clearTimeout(asked.timer);
-      void openAgentTab(session, url.href, id, asked !== undefined || (inUse && id === followed), page).then(
+      void openAgentTab(session, url.href, id, asked !== undefined || (inUse && id === followed), page, asked !== undefined).then(
         () => {
           const opened = [...session.tabs.values()].find((tab) => tab.agentTab === id);
           if (opened) asked?.resolve(opened);

@@ -405,9 +405,9 @@ export function isBlankView(entry: BrowserEntry): boolean {
 
 // Viewers report only web addresses: a titled agent page without one is a file or the like.
 export function isBlankBrowserEntry(entry: BrowserEntry): boolean {
-  const { listed, remote } = entry;
+  const { emptyWhenBlank, listed, remote } = entry;
   return isBlankView(entry) ||
-    (listed !== undefined && !listed.url && !remote?.url && (!listed.title || listed.title === "about:blank"));
+    (emptyWhenBlank === true && listed !== undefined && !listed.url && !remote?.url && (!listed.title || listed.title === "about:blank"));
 }
 
 // agent-browser-runtime.ts's parseAgentBrowserJSON throws this exact code for

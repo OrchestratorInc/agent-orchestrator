@@ -540,6 +540,8 @@ export type BrowserEntry = {
   // Its page as the viewers' tab lists show it: what the tab shows until its
   // own viewer reports.
   listed?: { title: string; url: string };
+  // Blank, it is AO's empty tab: no page opened it, or it has been to an address (see blankPopup).
+  emptyWhenBlank?: boolean;
   // Whether the page is playing sound right now (webContents
   // "audio-state-changed"). Mute state itself is read live from the
   // webContents, so there is no second copy to keep in step.
