@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -54,14 +55,22 @@ func Lacks(ctx context.Context, need string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, dockerStartTimeout)
 	defer cancel()
-	if out, err := shell(ctx, "docker version --format '{{.Server.Version}}'").CombinedOutput(); err != nil {
+	if out, err := dockerQuestion(ctx, "docker version --format '{{.Server.Version}}'").CombinedOutput(); err != nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 		return "Docker does not answer on this machine (" + strings.TrimSpace(lines[len(lines)-1]) + ")"
 	}
-	if shell(ctx, "docker compose version").Run() != nil {
+	if dockerQuestion(ctx, "docker compose version").Run() != nil {
 		return "Docker Compose is not installed on this machine"
 	}
 	return ""
+}
+
+// dockerQuestion is a shell that ends with ctx, also when docker left a child that holds its output open.
+func dockerQuestion(ctx context.Context, line string) *exec.Cmd {
+	cmd := shell(ctx, line)
+	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = time.Second
+	return cmd
 }
 
 // shell runs line in a shell. A person that was just added to the docker group

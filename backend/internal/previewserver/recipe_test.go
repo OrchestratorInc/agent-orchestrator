@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,5 +197,55 @@ func TestTheRecipesAppNeedsTheTestSuite(t *testing.T) {
 	}
 	if sessions := manager.RecipeSessions(); len(sessions) != 1 || sessions[0] != "ao-1" {
 		t.Fatalf("sessions with the app of a recipe = %v", sessions)
+	}
+}
+
+// The switch goes off after the first look at it: nobody can find the run yet to stop it.
+func TestARecipesAppDoesNotOutliveASwitchTurnedOffAsItStarts(t *testing.T) {
+	manager := recipeManager(t)
+	var asked atomic.Int32
+	manager.UseRecipes(func(context.Context) bool { return asked.Add(1) == 1 })
+	_, err := manager.Start(t.Context(), "ao-1", recipeWorkspace(t, "."), "", nil)
+	assertPreviewErrorCode(t, err, "PREVIEW_START_CANCELED")
+	if sessions, status := manager.RecipeSessions(), manager.Status("ao-1"); len(sessions) > 0 || status.State != StateStopped {
+		t.Fatalf("still there: %v, %+v", sessions, status)
+	}
+}
+
+func TestStopRecipeLeavesTheServerThatReplacesTheAppAlone(t *testing.T) {
+	manager := recipeManager(t)
+	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
+	launch := filepath.Join(workspace, filepath.FromSlash(ConfigPath))
+	if err := os.Rename(launch, launch+".later"); err != nil {
+		t.Fatal(err)
+	}
+	addRecipe(t, workspace, "AO_PREVIEW_TEST_HELPER=1 PORT=$AO_VERIFY_PORT exec '"+os.Args[0]+"' -test.run='^TestPreviewServerHelper$'")
+	recipe := filepath.Join(workspace, filepath.FromSlash(verify.RecipePath))
+	text, err := os.ReadFile(recipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recipe, []byte(strings.Replace(string(text), "echo stopping", "sleep 1", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Start(t.Context(), "ao-1", workspace, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(launch+".later", launch); err != nil {
+		t.Fatal(err)
+	}
+
+	replaced := make(chan error, 1)
+	go func() {
+		_, err := manager.Start(t.Context(), "ao-1", workspace, "", nil)
+		replaced <- err
+	}()
+	waitUntil(t, 5*time.Second, func() bool { return manager.Status("ao-1").State == StateStopping }, "the app was never asked to stop")
+	stopped, stopErr := manager.StopRecipe(t.Context(), "ao-1")
+	if err := <-replaced; err != nil || stopErr != nil || stopped.URL != "" {
+		t.Fatalf("replaced: %v; stopped %+v, %v", err, stopped, stopErr)
+	}
+	if status := manager.Status("ao-1"); status.State != StateReady || status.Configuration != "web" || !serves(status) {
+		t.Fatalf("status = %+v", status)
 	}
 }
