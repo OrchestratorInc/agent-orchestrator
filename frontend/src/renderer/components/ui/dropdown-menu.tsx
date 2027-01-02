@@ -1,4 +1,4 @@
-import { useCallback, useContext, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 import { Check, ChevronRight } from "@/components/app-icons";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { cn } from "../../lib/utils";
@@ -52,14 +52,15 @@ export function DropdownMenuContent({
 }) {
 	const rememberReturnTarget = useMenuReturnTarget<HTMLDivElement>();
 	const shield = useContext(ShieldOutsideClick);
+	const outsideClick = useRef<Promise<void> | undefined>(undefined);
 	return (
 		<DropdownMenuPrimitive.Portal container={portalContainer}>
 			<DropdownMenuPrimitive.Content
 				ref={rememberReturnTarget}
-				onCloseAutoFocus={composeMenuCloseAutoFocus(onCloseAutoFocus)}
+				onCloseAutoFocus={composeMenuCloseAutoFocus(onCloseAutoFocus, outsideClick)}
 				onPointerDownOutside={(event) => {
 					onPointerDownOutside?.(event);
-					if (shield) swallowClickAfter(event);
+					if (shield) outsideClick.current = swallowClickAfter(event);
 				}}
 				onContextMenu={(event) => {
 					onContextMenu?.(event);
