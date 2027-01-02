@@ -1401,6 +1401,32 @@ describe("ChatWorkspace timeline", () => {
 		expect(onLoadOlder).toHaveBeenCalledTimes(1);
 	});
 
+	it("retries a failed older page on a new gesture without looping during momentum", () => {
+		const onLoadOlder = vi.fn();
+		const snapshot = chatFixtureLongHistory(8);
+		const page = (loadingOlder: boolean) => <ChatWorkspace snapshot={snapshot} hasOlder loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} />;
+		const view = render(page(false));
+		const log = screen.getByRole("log");
+		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 0 });
+		const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+		try {
+			fireEvent.wheel(log, { deltaY: -120 });
+			view.rerender(page(true));
+			view.rerender(page(false));
+			fireEvent.wheel(log, { deltaY: -15 });
+			expect(onLoadOlder).toHaveBeenCalledTimes(1);
+			now.mockReturnValue(1500);
+			fireEvent.wheel(log, { deltaY: -120 });
+			expect(onLoadOlder).toHaveBeenCalledTimes(2);
+			view.rerender(page(true));
+			view.rerender(page(false));
+			fireEvent.keyDown(log, { key: "PageUp" });
+			expect(onLoadOlder).toHaveBeenCalledTimes(3);
+		} finally {
+			now.mockRestore();
+		}
+	});
+
 	// A send reloads the chat's pages from its new newest row, which drops the oldest
 	// rows: the content shrinks and the browser clamps the view to the new end, which
 	// can be near the top. Loading a page above then showed some earlier turn and rode

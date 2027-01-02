@@ -7504,7 +7504,7 @@ export function Timeline({
 	// A history too short to scroll never produces the scroll that loads older
 	// pages, so keep loading them until the chat fills the view or runs out. Once
 	// per page: a page that failed or added nothing is not asked for again here;
-	// the button above the first turn still retries.
+	// a fresh upward gesture or the button can retry.
 	const olderPages = useRef({ hasOlder, loadingOlder, onLoadOlder });
 	olderPages.current = { hasOlder, loadingOlder, onLoadOlder };
 	// The oldest loaded row: an older page moves it (or oldestSequence when a page
@@ -7513,14 +7513,23 @@ export function Timeline({
 	const oldestRowRef = useRef(oldestRow);
 	oldestRowRef.current = oldestRow;
 	const requestedFor = useRef<string | undefined>(undefined);
+	const startedOlder = useRef(false);
+	const lastUp = useRef(-Infinity);
+	function noteUpwardGesture(discrete = false) {
+		const now = performance.now();
+		if (startedOlder.current && !loadingOlder && (discrete || now - lastUp.current > 200)) requestedFor.current = undefined;
+		lastUp.current = now;
+	}
 	const upward = useRef<{ session: string; at: number; lead: number; pending?: string } | undefined>(undefined);
 	const requestOlder = useCallback((manual = false) => {
 		const { hasOlder, loadingOlder, onLoadOlder } = olderPages.current;
 		if (!hasOlder || loadingOlder || !onLoadOlder || (!manual && requestedFor.current === oldestRowRef.current)) return;
+		startedOlder.current = false;
 		requestedFor.current = oldestRowRef.current;
 		onLoadOlder();
 	}, []);
 	useEffect(() => {
+		if (loadingOlder) startedOlder.current = true;
 		const motion = upward.current;
 		const node = scroller.current;
 		if (!motion?.pending || loadingOlder || motion.pending === oldestRow || motion.session !== uiSessionId) return;
@@ -7747,6 +7756,7 @@ export function Timeline({
 		if (!own && hasOlder) {
 			if (movedUp && distance > 2 && !findPausedFollow.current && markerParkedAt.current === undefined) {
 				const at = performance.now();
+				noteUpwardGesture();
 				const elapsed = at - (upward.current?.at ?? -Infinity);
 				const speed = elapsed < 150 ? travel / Math.max(16, elapsed) : 0;
 				const lead = Math.min(8 * node.clientHeight, 3 * node.clientHeight + speed * 700);
@@ -7763,13 +7773,14 @@ export function Timeline({
 
 	// Already at the top, an upward wheel or key moves nothing, so no scroll comes
 	// to load older history by: ask for it here.
-	function loadOlderAtTop(target: EventTarget) {
+	function loadOlderAtTop(target: EventTarget, discrete = false) {
 		const node = scroller.current;
-		if (!node || !hasOlder || loadingOlder || !onLoadOlder || node.scrollTop > 1) return;
+		if (!node || !hasOlder || !onLoadOlder || node.scrollTop > 1) return;
 		// A nested scroller (a code block) that can still move up takes the input.
 		for (let element = target instanceof Element ? target : null; element && element !== node; element = element.parentElement) {
 			if (element.scrollTop > 0) return;
 		}
+		noteUpwardGesture(discrete);
 		requestOlder();
 	}
 
@@ -7803,7 +7814,7 @@ export function Timeline({
 		if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home" || (event.key === " " && event.shiftKey)) {
 			noteReaderIntent();
 			holdScrollFollow(READER_INTENT_HOLD_MS);
-			loadOlderAtTop(target);
+			loadOlderAtTop(target, !event.repeat);
 		}
 	}
 
