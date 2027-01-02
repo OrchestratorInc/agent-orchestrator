@@ -357,6 +357,11 @@ func TestResolverLaunchesAgyACPFromANewEnoughCLI(t *testing.T) {
 }
 
 func TestLaunchStartsAgyACPWithTheChatDataFolder(t *testing.T) {
+	// Launch links sign-in files under agy's folder: keep it off the real one.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GEMINI_HOME", "")
 	cli := writeExecutable(t, filepath.Join(t.TempDir(), "agy"))
 	r := testResolver(t, nil)
 	r.agyCLI = func(context.Context) (string, error) { return cli, nil }
@@ -374,8 +379,8 @@ func TestLaunchStartsAgyACPWithTheChatDataFolder(t *testing.T) {
 		t.Fatalf("launch env = %v", launch.Env)
 	}
 
-	launch, err = cfg.Launch(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"GEMINI_HOME": "/srv/gemini"}})
-	want := []string{"acp", "--app-data-dir", "antigravity-acp", "--gemini-dir", "/srv/gemini"}
+	launch, err = cfg.Launch(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"GEMINI_HOME": home}})
+	want := []string{"acp", "--app-data-dir", "antigravity-acp", "--gemini-dir", home}
 	if err != nil || !reflect.DeepEqual(launch.Args, want) {
 		t.Fatalf("launch with GEMINI_HOME = %v, %v; want %v", launch.Args, err, want)
 	}
@@ -389,6 +394,136 @@ func TestLaunchStartsAgyACPWithTheChatDataFolder(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(launch.Args, want) {
 		t.Fatalf("launch with an inherited GEMINI_HOME = %v, %v; want %v", launch.Args, err, want)
 	}
+}
+
+func TestLaunchSharesTheTerminalsFileSignInWithChat(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need Developer Mode")
+	}
+	cli := writeExecutable(t, filepath.Join(t.TempDir(), "agy"))
+	r := testResolver(t, nil)
+	r.agyCLI = func(context.Context) (string, error) { return cli, nil }
+	r.cliVersion = func(context.Context, string) (string, error) { return "1.6.4", nil }
+	home := t.TempDir()
+	launch := func() {
+		t.Helper()
+		if _, err := buildConfig(nil, r, nil).Launch(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"GEMINI_HOME": home}}); err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+	}
+	const token = "antigravity-oauth-token-unified"
+	terminal, chat := filepath.Join(home, "antigravity-cli"), filepath.Join(home, "antigravity-acp")
+	signIn := func(dir, value string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "new"), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, token)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, token+"-session")); os.IsNotExist(err) {
+			if err := os.WriteFile(filepath.Join(dir, token+"-session"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	wantChat := func(want string) {
+		t.Helper()
+		launch()
+		got, err := os.ReadFile(filepath.Join(chat, token))
+		if (err != nil) != (want == "") || string(got) != want {
+			t.Fatalf("Chat sign-in = %q, %v; want %q", got, err, want)
+		}
+	}
+
+	wantChat("")
+	if _, err := os.Lstat(chat); !os.IsNotExist(err) {
+		t.Fatalf("a signed-out launch touched the Chat folder: %v", err)
+	}
+
+	signIn(chat, "Chat's own")
+	signIn(terminal, "first account")
+	wantChat("Chat's own")
+	wantChat("Chat's own")
+	if err := os.RemoveAll(chat); err != nil {
+		t.Fatal(err)
+	}
+	wantChat("first account")
+
+	unreadable := filepath.Join(terminal, "antigravity-oauth-token")
+	if err := os.Symlink(unreadable, unreadable); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(chat); err != nil {
+		t.Fatal(err)
+	}
+	wantChat("first account")
+
+	signIn(chat, "first account, renewed by Chat")
+	signIn(terminal, "second account")
+	wantChat("second account")
+
+	signIn(chat, "second account, renewed by Chat")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Fatal(err)
+	}
+	home = alias
+	if err := os.Remove(filepath.Join(terminal, token)); err != nil {
+		t.Fatal(err)
+	}
+	wantChat("")
+
+	signIn(chat, "Chat's own, after the terminal signed out")
+	wantChat("Chat's own, after the terminal signed out")
+	signIn(terminal, "third account")
+	wantChat("Chat's own, after the terminal signed out")
+
+	if err := os.RemoveAll(chat); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(chat, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// agy ignores a sign-in without its session file.
+	if err := os.WriteFile(filepath.Join(chat, token), []byte("leftover"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// agy before 1.5.30 renewed its sign-in here, then was upgraded.
+	old := filepath.Join(chat, "antigravity-oauth-token")
+	if err := os.WriteFile(old, []byte("old copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantChat("third account")
+	if got, err := os.ReadFile(old); err != nil || string(got) != "old copy" {
+		t.Fatalf("old sign-in file = %q, %v; want it left alone", got, err)
+	}
+
+	// The terminal's file links to Chat's, so replacing Chat's would lose both.
+	for _, dir := range []string{chat, terminal} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		filepath.Join(terminal, token):        filepath.Join(chat, token),
+		filepath.Join(chat, token+"-session"): filepath.Join(terminal, token+"-session"),
+	} {
+		if err := os.WriteFile(target, []byte("shared"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantChat("shared")
+	wantChat("shared")
 }
 
 func TestProbeReportsAMissingServerAsUnavailable(t *testing.T) {

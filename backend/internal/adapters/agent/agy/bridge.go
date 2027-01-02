@@ -3,9 +3,11 @@ package agy
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -25,6 +27,138 @@ const GeminiHomeEnv = "GEMINI_HOME"
 // FileTokenEnv makes agy keep its sign-in in a file of its folder instead of
 // the OS keyring, so each folder can hold a sign-in of its own.
 const FileTokenEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" //nolint:gosec // a variable name, not a credential
+
+// SignInFile is agy's sign-in where it has no OS keyring to use. It sits in
+// the storage folder agy runs with. UnifiedSignInFile replaces it in agy
+// 1.5.30 and later, with UnifiedSignInSessionFile beside it.
+const (
+	SignInFile               = "antigravity-oauth-token" //nolint:gosec // a file name, not a credential
+	UnifiedSignInFile        = SignInFile + "-unified"
+	UnifiedSignInSessionFile = UnifiedSignInFile + "-session"
+)
+
+// SignInFiles are every file a file sign-in leaves in a storage folder.
+var SignInFiles = []string{UnifiedSignInFile, UnifiedSignInSessionFile, SignInFile}
+
+// ShareSignInWithACP links the ACP folder's sign-in files to the terminal
+// CLI's, and removes those links once the terminal is signed out.
+//
+// agy renews a sign-in by renaming a new file over the link, but leaves the
+// session file's link, so a sign-in file beside that link is a renewed copy.
+// Any other session file means a sign-in made in the ACP folder: leave it alone.
+// agy ignores a unified sign-in without a session file, and reads SignInFile
+// only where there is no complete unified one.
+func ShareSignInWithACP(geminiHome string) error {
+	shareSignInMu.Lock()
+	defer shareSignInMu.Unlock()
+	geminiHome, err := filepath.Abs(geminiHome)
+	if err != nil {
+		return err
+	}
+	cliDir, acpDir := filepath.Join(geminiHome, CLIStorageDir), filepath.Join(geminiHome, ACPStorageDir)
+	share := func(name string, signedIn, replaceCopy bool) error {
+		if err := shareSignInFile(filepath.Join(cliDir, name), filepath.Join(acpDir, name), signedIn, replaceCopy); err != nil {
+			return errors.Errorf("link %s: %w", name, err)
+		}
+		return nil
+	}
+	var errs []error
+	if signedIn, err := fileExists(filepath.Join(cliDir, SignInFile)); err == nil {
+		errs = append(errs, share(SignInFile, signedIn, false))
+	}
+
+	signedIn, err := fileExists(filepath.Join(cliDir, UnifiedSignInFile))
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	hasSession, err := fileExists(filepath.Join(cliDir, UnifiedSignInSessionFile))
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	session := filepath.Join(acpDir, UnifiedSignInSessionFile)
+	shared := linksTo(session, filepath.Join(cliDir, UnifiedSignInSessionFile))
+	if _, err := os.Lstat(session); err == nil && !shared {
+		return errors.Join(errs...)
+	}
+	// The session file's link goes last: it is what marks a copy as one.
+	if err := share(UnifiedSignInFile, signedIn, shared || signedIn && hasSession); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	return errors.Join(append(errs, share(UnifiedSignInSessionFile, signedIn && hasSession, false))...)
+}
+
+var shareSignInMu sync.Mutex
+
+// shareSignInFile replaces or removes a regular file at acp only if replaceCopy.
+func shareSignInFile(cli, acp string, signedIn, replaceCopy bool) error {
+	info, err := os.Lstat(acp)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err == nil {
+		linked := linksTo(acp, cli)
+		terminal, err := os.Stat(cli)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		isCopy := replaceCopy && info.Mode().IsRegular() && (err != nil || !os.SameFile(terminal, info))
+		if !linked && !isCopy || linked && signedIn {
+			return nil
+		}
+		if !signedIn {
+			return os.Remove(acp)
+		}
+		if err == nil && !terminal.Mode().IsRegular() {
+			return errors.Errorf("%s is not a regular file", cli)
+		}
+		// Stat also succeeds on a file this user may not read.
+		file, err := os.Open(cli)
+		if err != nil {
+			return err
+		}
+		_ = file.Close()
+	}
+	if !signedIn {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(acp), 0o700); err != nil {
+		return err
+	}
+	link := acp + ".ao-link"
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Symlink(cli, link); err != nil {
+		return err
+	}
+	if err := os.Rename(link, acp); err != nil {
+		_ = os.Remove(link)
+		return err
+	}
+	return nil
+}
+
+// linksTo also accepts another name of path's folder, and a path that is gone.
+func linksTo(link, path string) bool {
+	target, err := os.Readlink(link)
+	if err != nil || filepath.Base(target) != filepath.Base(path) {
+		return false
+	}
+	if target == path {
+		return true
+	}
+	targetDir, targetErr := os.Stat(filepath.Dir(target))
+	pathDir, pathErr := os.Stat(filepath.Dir(path))
+	return targetErr == nil && pathErr == nil && os.SameFile(targetDir, pathDir)
+}
+
+func fileExists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
 
 // GeminiHome resolves Antigravity's storage directory (~/.gemini or $GEMINI_HOME).
 func GeminiHome(env map[string]string) (string, error) {

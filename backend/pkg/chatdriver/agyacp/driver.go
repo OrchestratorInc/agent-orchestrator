@@ -142,6 +142,9 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 				return acpdriver.Launch{}, err
 			}
 			if target.cli {
+				if err := agy.ShareSignInWithACP(root); err != nil && log != nil {
+					log.Warn("agy: Chat may not find the terminal's sign-in", "error", err)
+				}
 				logPath := rollbackLogPath(cfg)
 				if err := prepareRollbackLog(logPath); err != nil {
 					// Only rollback reads this log; the session still starts without it.
@@ -206,7 +209,8 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 // handoff find it, and a Chat started on the separate server resumes. `agy acp`
 // ignores the GEMINI_HOME variable and stores under its --gemini-dir, so a
 // GEMINI_HOME set for the session or inherited by the daemon is passed as that
-// flag, the same precedence agy.GeminiHome uses.
+// flag, the same precedence agy.GeminiHome uses. Without an OS keyring agy also
+// reads its sign-in from this folder, so Launch links the terminal's there.
 //
 // logPath, when set, moves agy's log to a file AO reads back for the port of the
 // server rollback uses; see rollback.go.

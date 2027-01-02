@@ -3,6 +3,7 @@ package agy
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -324,5 +325,30 @@ func TestBridgeBrainHandlesExistingSymlinksSafely(t *testing.T) {
 	}
 	if _, err := os.Stat(outsideFile); err != nil {
 		t.Fatalf("outside file was deleted when absent-source cleaned symlink: %v", err)
+	}
+}
+
+func TestShareSignInFileKeepsACopyWhenTheTerminalFileCannotBeRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a path below a file as missing")
+	}
+	dir := t.TempDir()
+	notADir, denied, acp := filepath.Join(dir, "file"), filepath.Join(dir, "denied"), filepath.Join(dir, "token")
+	for path, mode := range map[string]os.FileMode{notADir: 0o600, denied: 0, acp: 0o600} {
+		if err := os.WriteFile(path, []byte("chat"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	terminals := []string{filepath.Join(notADir, "token"), dir}
+	if os.Geteuid() != 0 {
+		terminals = append(terminals, denied)
+	}
+	for _, terminal := range terminals {
+		if err := shareSignInFile(terminal, acp, true, true); err == nil {
+			t.Errorf("an unreadable terminal sign-in was not reported: %s", terminal)
+		}
+		if info, err := os.Lstat(acp); err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("the Chat sign-in was replaced: %v, %v", info, err)
+		}
 	}
 }
