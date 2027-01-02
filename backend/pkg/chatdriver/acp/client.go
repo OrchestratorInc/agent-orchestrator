@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
@@ -168,7 +169,7 @@ func (c *conversation) RequestPermission(
 	}
 	selected, err := c.requestApproval(ctx, stableACPRequestID(params.Meta), ClientApprovalRequest{
 		Summary: summary, ActivityKind: activityKindFromTool(pointerValue(params.ToolCall.Kind)),
-		Detail:    approvalToolDetail(params.ToolCall, activityKindFromTool(pointerValue(params.ToolCall.Kind))),
+		Detail:    approvalToolDetail(params.ToolCall, activityKindFromTool(pointerValue(params.ToolCall.Kind)), approvalReason(params.Meta)),
 		Decisions: decisions,
 	})
 	if err != nil || selected == "" {
@@ -543,7 +544,7 @@ func (c *conversation) requestApproval(
 	}
 }
 
-func approvalToolDetail(tool acpsdk.ToolCallUpdate, activityKind domain.ActivityKind) []byte {
+func approvalToolDetail(tool acpsdk.ToolCallUpdate, activityKind domain.ActivityKind, reason string) []byte {
 	detail := map[string]any{
 		"protocol": "acp", "toolKind": pointerValue(tool.Kind),
 		"subjectKind": string(activityKind),
@@ -554,11 +555,33 @@ func approvalToolDetail(tool acpsdk.ToolCallUpdate, activityKind domain.Activity
 	if claude := nestedMap(tool.Meta, "claudeCode"); claude != nil {
 		copyDetail(detail, claude, "toolName", "providerToolName")
 	}
+	if reason != "" {
+		detail["reason"] = reason
+	}
 	encoded, err := json.Marshal(detail)
 	if err != nil {
 		return nil
 	}
 	return encoded
+}
+
+const maxApprovalReasonRunes = 500
+
+// approvalReason reduces the untrusted reason claude-agent-acp sends to one bounded plain line.
+func approvalReason(meta map[string]any) string {
+	permission := nestedMap(nestedMap(nestedMap(meta, "jetbrains"), "air"), "permission")
+	description, _ := permission["description"].(string)
+	line := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if !unicode.IsSpace(r) && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+			return -1
+		}
+		return r
+	}, description)), " ")
+	line = strings.TrimSpace(strings.TrimPrefix(line, "Reason:"))
+	if runes := []rune(line); len(runes) > maxApprovalReasonRunes {
+		return string(runes[:maxApprovalReasonRunes-1]) + "…"
+	}
+	return line
 }
 
 // UnstableCreateElicitation bridges ACP's structured input request into AO's

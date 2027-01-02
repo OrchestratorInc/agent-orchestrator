@@ -1276,14 +1276,16 @@ export function otherAnswerLabel(property: PropertyEntry[1]): string | undefined
 export function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {
 	const values: Record<string, InputValue> = {};
 	for (const [name, property] of properties) {
-		if (
+		if (property.type === "array") {
+			const defaults = Array.isArray(property.default) ? property.default : [];
+			const offered = new Set(enumOptions(property).map((option) => option.value));
+			values[name] = [...new Set(defaults.filter((value) => offered.has(value)))];
+		} else if (
 			typeof property.default === "string" ||
 			typeof property.default === "number" ||
 			typeof property.default === "boolean"
 		) {
 			values[name] = property.default;
-		} else if (property.type === "array") {
-			values[name] = [];
 		}
 	}
 	return values;

@@ -21,6 +21,8 @@ type switchContinueFakeConversation struct {
 	cfgMu             sync.Mutex
 	options           []ports.ChatConfigOption
 	validateSwitchErr error
+	setOptionErr      map[string]error
+	onSetOption       func(id string)
 	interruptCalls    int
 	interruptMode     string // "interrupt" | "already_completed" | "no_active_turn"
 	onInterruptHook   func(turnID string)
@@ -56,8 +58,14 @@ func (c *switchContinueFakeConversation) ListConfigOptions(context.Context) ([]p
 }
 
 func (c *switchContinueFakeConversation) SetConfigOption(_ context.Context, id string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	if c.onSetOption != nil {
+		c.onSetOption(id)
+	}
 	c.cfgMu.Lock()
 	defer c.cfgMu.Unlock()
+	if err := c.setOptionErr[id]; err != nil {
+		return nil, err
+	}
 	for i := range c.options {
 		if c.options[i].ID == id {
 			c.options[i].Current = value
@@ -606,5 +614,127 @@ func TestSwitchAndContinuePreservesExplicitPermissionOverStaleModeCatalog(t *tes
 		if opt.ID == "mode" && opt.Current.Select != "auto" {
 			t.Fatalf("mode config option = %q, want auto", opt.Current.Select)
 		}
+	}
+}
+
+func TestSetModel(t *testing.T) {
+	refused := errors.New("refused")
+	previous := domain.ConversationSettings{Model: "sonnet", ReasoningEffort: "high", ApprovalMode: domain.PermissionModeAuto}
+	for _, tc := range []struct {
+		name          string
+		model, effort string
+		setup         func(*switchContinueFakeConversation)
+		wantErr       bool
+		wantModel     string
+		wantEffort    string
+	}{
+		{name: "no effort takes the default", model: "opus", wantModel: "opus"},
+		{name: "cleared effort on the same model takes the default", model: "sonnet", wantModel: "sonnet"},
+		{name: "saved effort", model: "opus", effort: "low", wantModel: "opus", wantEffort: "low"},
+		{name: "unoffered effort keeps the provider's", model: "sonnet", effort: "ultra", wantModel: "sonnet", wantEffort: "high",
+			setup: func(c *switchContinueFakeConversation) { c.options[2].Current.Select = "auto" }},
+		{name: "refused switch", model: "opus", wantErr: true, wantModel: "sonnet", wantEffort: "high",
+			setup: func(c *switchContinueFakeConversation) { c.validateSwitchErr = refused }},
+		{name: "failed provider model write", model: "opus", wantErr: true, wantModel: "sonnet", wantEffort: "high",
+			setup: func(c *switchContinueFakeConversation) { c.setOptionErr = map[string]error{"model": refused} }},
+		{name: "failed provider effort write", model: "opus", effort: "low", wantErr: true, wantModel: "sonnet", wantEffort: "high",
+			setup: func(c *switchContinueFakeConversation) { c.setOptionErr = map[string]error{"effort": refused} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := newSwitchContinueFakeConversation()
+			conv.options = append(conv.options, ports.ChatConfigOption{
+				ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "high"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "low"}, {Value: "high"}},
+			}, ports.ChatConfigOption{
+				ID: "mode", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "default"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "auto"}},
+			})
+			if tc.setup != nil {
+				tc.setup(conv)
+			}
+			h := newHarnessWithConversation(t, conv)
+			ctx := context.Background()
+			if _, err := h.svc.SetTurnSettings(ctx, testSession, previous); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := h.svc.SetModel(ctx, testSession, tc.model, tc.effort, "run-1"); (err != nil) != tc.wantErr {
+				t.Fatalf("SetModel err = %v, want error %v", err, tc.wantErr)
+			}
+			controller, err := h.svc.Controller(testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := controller.Settings()
+			if got.Model != tc.wantModel || got.ReasoningEffort != tc.wantEffort || got.ApprovalMode != previous.ApprovalMode {
+				t.Fatalf("settings = %+v, want %s/%s with approvals kept", got, tc.wantModel, tc.wantEffort)
+			}
+			options, err := conv.ListConfigOptions(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if options[0].Current.Select != tc.wantModel || strings.TrimPrefix(options[1].Current.Select, "default") != tc.wantEffort {
+				t.Fatalf("provider = %s/%s, want %s/%s", options[0].Current.Select, options[1].Current.Select, tc.wantModel, tc.wantEffort)
+			}
+		})
+	}
+}
+
+// A run retried after its prompt was accepted must reach the chat's own
+// deduplication, not an error that starts a second session with the prompt.
+func TestSetModelLeavesADeliveredTurnAlone(t *testing.T) {
+	conv := newSwitchContinueFakeConversation()
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "check", ClientMessageID: "run-1", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	conv.cfgMu.Lock()
+	conv.validateSwitchErr = errors.New("refused")
+	conv.cfgMu.Unlock()
+	if err := h.svc.SetModel(ctx, testSession, "opus", "", "run-1"); err != nil {
+		t.Fatalf("delivered run: %v", err)
+	}
+	if err := h.svc.SetModel(ctx, testSession, "opus", "", "run-2"); err == nil {
+		t.Fatal("undelivered run: want the refused switch")
+	}
+}
+
+func TestSetModelHoldsSendsUntilTheEffortIsApplied(t *testing.T) {
+	conv := newSwitchContinueFakeConversation()
+	conv.options = append(conv.options, ports.ChatConfigOption{
+		ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "high"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "high"}},
+	})
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "sonnet", ReasoningEffort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	sent := make(chan error, 1)
+	conv.onSetOption = func(id string) {
+		if id != "effort" {
+			return
+		}
+		go func() {
+			_, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "hi", ClientMessageID: "user-1", Origin: domain.MessageOriginHuman})
+			sent <- err
+		}()
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	if err := h.svc.SetModel(ctx, testSession, "opus", "low", "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	conv.mu.Lock()
+	defer conv.mu.Unlock()
+	if len(conv.sent) != 1 || conv.sent[0].Settings.Model != "opus" || conv.sent[0].Settings.Effort != "low" {
+		t.Fatalf("sent = %+v, want one turn on opus/low", conv.sent)
 	}
 }

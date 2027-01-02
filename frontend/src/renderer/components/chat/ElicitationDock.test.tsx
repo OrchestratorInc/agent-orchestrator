@@ -489,6 +489,29 @@ describe("ElicitationDock", () => {
 		expect(onResolve).toHaveBeenCalledWith("request-1", "accept", { name: "Alice", name_custom: "Alias" });
 	});
 
+	it("checks and submits only distinct offered multi-select defaults", async () => {
+		const user = userEvent.setup();
+		const onResolve = vi.fn();
+		const schema = {
+			type: "object" as const,
+			required: ["formats"],
+			properties: {
+				formats: {
+					type: "array",
+					items: { anyOf: [{ const: "PDF" }, { const: "CSV" }, { const: "JSON" }] },
+					default: ["JSON", "unknown", "PDF", "JSON", 1],
+				},
+			},
+		};
+		render(<ElicitationDock activity={activity({ inputMode: "form", schema })} onResolve={onResolve} />);
+
+		expect(screen.getByRole("checkbox", { name: /PDF/ })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: /CSV/ })).not.toBeChecked();
+		expect(screen.getByRole("checkbox", { name: /JSON/ })).toBeChecked();
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { formats: ["JSON", "PDF"] });
+	});
+
 	it("keeps required fields actionable instead of sending an invalid form", async () => {
 		const user = userEvent.setup();
 		const onResolve = vi.fn();
@@ -1160,7 +1183,8 @@ describe("Review question card", () => {
 	it("is a card in every chat, and says afterwards what came of it", () => {
 		expect(asksInTimeline(question(), "codex", false)).toBe(true);
 		show(<ElicitationHistory activity={{ ...question(), status: "resolved", inputResponse: { action: "accept", content: { question_0: "Review started with Codex for #7" } } }} />);
-		expect(screen.getByRole("link", { name: /^Change 7/ })).toHaveAttribute("href", pr(7).url);
+		expect(screen.getByRole("link", { name: "#7" })).toHaveAttribute("href", pr(7).url);
+		expect(screen.getByText(/^Change 7/)).toBeInTheDocument();
 		expect(screen.getByRole("group", { name: "Review started with Codex for #7" })).toBeInTheDocument();
 		expect(screen.queryByText("No review")).toBeNull();
 	});

@@ -115,7 +115,7 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 	);
 }
 
-function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
+export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	label: string;
 	percent: string;
 	used: number;

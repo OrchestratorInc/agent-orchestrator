@@ -83,6 +83,7 @@ var switchRoutes = map[string]bool{
 	"POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue": true,
 	"POST /api/v1/sessions/{sessionId}/conversation/usage-limit/resume":  true,
 	"PUT /api/v1/agents/accounts/sessions/{sessionId}":                   true,
+	"PUT /api/v1/agents/accounts/sessions/{sessionId}/next":              true,
 }
 
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:

@@ -17,7 +17,7 @@ func (s *Store) InsertBotMention(ctx context.Context, m domain.BotMention) (bool
 	rows, err := s.qw.InsertBotMention(ctx, gen.InsertBotMentionParams{
 		OriginSessionID: m.OriginSessionID, OriginProjectID: m.OriginProjectID, ClientMessageID: m.ClientMessageID,
 		OriginName: m.OriginName, TargetProjectID: m.TargetProjectID, TargetSessionID: m.TargetSessionID,
-		TargetName: m.TargetName, CreatedAt: m.CreatedAt,
+		TargetName: m.TargetName, CloudOrgID: m.CloudOrgID, CreatedAt: m.CreatedAt,
 	})
 	if err != nil {
 		return false, errors.Errorf("insert bot mention: %w", err)
@@ -66,6 +66,15 @@ func (s *Store) SetBotMentionNeedsInputTold(ctx context.Context, m domain.BotMen
 	})
 }
 
+// SetBotMentionCloudSequence records where the mention's message is in its Cloud chat.
+func (s *Store) SetBotMentionCloudSequence(ctx context.Context, m domain.BotMention, sequence int64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.SetBotMentionCloudSequence(ctx, gen.SetBotMentionCloudSequenceParams{
+		CloudSequence: sequence, OriginSessionID: m.OriginSessionID, ClientMessageID: m.ClientMessageID, TargetProjectID: m.TargetProjectID,
+	})
+}
+
 // MarkBotReplyShared records that the origin orchestrator was given the reply.
 func (s *Store) MarkBotReplyShared(ctx context.Context, m domain.BotMention) error {
 	s.writeMu.Lock()
@@ -109,6 +118,7 @@ func botMentionsFromGen(rows []gen.BotMention) []domain.BotMention {
 			OriginSessionID: row.OriginSessionID, OriginProjectID: row.OriginProjectID, ClientMessageID: row.ClientMessageID,
 			OriginName: row.OriginName, TargetProjectID: row.TargetProjectID, TargetSessionID: row.TargetSessionID,
 			TargetName: row.TargetName, State: row.State, NeedsInputTold: row.NeedsInputTold != 0, Reply: row.Reply, CreatedAt: row.CreatedAt,
+			CloudOrgID: row.CloudOrgID, CloudSequence: row.CloudSequence,
 		}
 	}
 	return out

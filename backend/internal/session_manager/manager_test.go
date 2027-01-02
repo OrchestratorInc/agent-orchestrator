@@ -1881,6 +1881,30 @@ func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 
 // A moved session's artifact files must be in place before its agent can look,
 // and a move cancelled by then must not leave a session here.
+func TestSpawn_StopsWaitingForTheProjectAtItsDeadline(t *testing.T) {
+	m, st, _, _ := newManager()
+	release := m.acquireWorkspaceGate("mer")
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Prompt: "check"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Spawn = %v, want its deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Spawn still waits for the project after its deadline")
+	}
+	if len(st.sessions) != 0 {
+		t.Fatalf("sessions = %+v, want the waiting start rolled back", st.sessions)
+	}
+}
+
 func TestSpawn_RunsBeforeStartAheadOfTheAgent(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
@@ -15088,6 +15112,34 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	nested := domain.SessionRecord{ID: "ao-2", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutNested}
 	if got, err := m.loadSessionProject(ctx, nested); err != nil || got.Kind != domain.ProjectKindWorkspace || got.Path != "/data/projects/ao" {
 		t.Fatalf("nested session's project = %+v, %v; want the owned root", got, err)
+	}
+}
+
+// An old single-repo session that never recorded its repo finds it from its
+// checkout's git link, even when every repo row was registered after it.
+func TestOldSingleRepoSessionFindsItsRepoFromItsCheckout(t *testing.T) {
+	ctx := context.Background()
+	source, landing, checkout := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(checkout, ".git"), []byte("gitdir: "+filepath.Join(source, ".git", "worktrees", "ao-orchestrator")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().Add(-48 * time.Hour)
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Path: "/data/projects/ao", Kind: domain.ProjectKindWorkspace, RootManaged: true}
+	st.workspaceRepo["ao"] = []domain.WorkspaceRepoRecord{
+		{Name: "landing", RelativePath: "landing", SourcePath: landing, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now().Add(-time.Hour)},
+		{Name: "ao", RelativePath: "ao", SourcePath: source, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+	}
+	m := &Manager{store: st, logger: slog.Default()}
+
+	rec := domain.SessionRecord{ID: "ao-48", ProjectID: "ao", CreatedAt: created, WorkspaceLayout: domain.SessionWorkspaceLayoutSingle,
+		Metadata: domain.SessionMetadata{WorkspacePath: checkout}}
+	got, err := m.loadSessionProject(ctx, rec)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.Kind != domain.ProjectKindSingleRepo || got.Path != source {
+		t.Fatalf("project = %+v, want single-repo on %s", got, source)
 	}
 }
 

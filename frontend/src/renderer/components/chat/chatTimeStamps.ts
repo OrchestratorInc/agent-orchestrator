@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import type { ConversationItem } from "../../types/conversation";
+import { isPosted } from "../../lib/render-frame";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 
 /**
@@ -10,9 +11,9 @@ import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 export const TimelineStartTime = createContext<string | undefined>(undefined);
 
 /** How long a chat stays quiet before the next message opens a new group under its time. */
-const QUIET_SPELL_MS = 15 * 60_000;
+const QUIET_SPELL_MS = 10 * 60_000;
 
-/** What a bubbles chat draws as a message: the person's words, the bot's replies and its tells. */
+/** What a bubbles chat draws as a message: the person's words, the bot's replies, its tells and what it posts. */
 export function drawnAsMessage(item: ConversationItem): boolean {
 	if (item.kind === "message") {
 		// The hidden note that asks a new orchestrator to greet is not a message on screen.
@@ -20,7 +21,7 @@ export function drawnAsMessage(item: ConversationItem): boolean {
 		// An automation or PR feedback prompt, or a continue after a stop, draws no bubble of the person's.
 		return item.role === "user" ? item.origin === "human" && !item.continuation : item.text.trim() !== "";
 	}
-	return item.kind === "activity" && item.detail?.event === "orchestrator_message" && Boolean(item.detail.orchestratorMessage);
+	return isPosted(item) || item.kind === "activity" && item.detail?.event === "orchestrator_message" && Boolean(item.detail.orchestratorMessage);
 }
 
 function dayOf(at: number): number {

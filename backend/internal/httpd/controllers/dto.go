@@ -4428,7 +4428,36 @@ type ConversationBotMentionRequest struct {
 	Name string `json:"name,omitempty"`
 	// Host is the name of the user's other machine the orchestrator runs on.
 	// The desktop delivers to it; the daemon only tells this chat's orchestrator.
-	Host string `json:"host,omitempty" maxLength:"200"`
+	Host           string           `json:"host,omitempty" maxLength:"200"`
+	CloudOrgID     string           `json:"cloudOrgId,omitempty"`
+	CloudSessionID domain.SessionID `json:"cloudSessionId,omitempty"`
+}
+
+// ListCloudBotMentionsResponse lists the mentions of orchestrators in Cloud that still wait for an answer.
+type ListCloudBotMentionsResponse struct {
+	Mentions []CloudBotMentionView `json:"mentions"`
+}
+
+// CloudBotMentionView is one of them.
+type CloudBotMentionView struct {
+	SessionID       domain.SessionID `json:"sessionId"`
+	ClientMessageID string           `json:"clientMessageId"`
+	ProjectID       domain.ProjectID `json:"projectId"`
+	CloudOrgID      string           `json:"cloudOrgId"`
+	CloudSessionID  domain.SessionID `json:"cloudSessionId"`
+	Sequence        int64            `json:"sequence"`
+	CreatedAt       time.Time        `json:"createdAt"`
+}
+
+// RecordCloudBotMentionRequest is what became of a message sent to an orchestrator in Cloud.
+type RecordCloudBotMentionRequest struct {
+	SessionID       domain.SessionID      `json:"sessionId"`
+	ClientMessageID string                `json:"clientMessageId"`
+	ProjectID       domain.ProjectID      `json:"projectId"`
+	Status          domain.BotReplyStatus `json:"status" enum:"working,needs_input,answered,failed"`
+	Reason          domain.BotReplyReason `json:"reason,omitempty" enum:"not_delivered,unconfirmed"`
+	Text            string                `json:"text,omitempty"`
+	Sequence        int64                 `json:"sequence,omitempty"`
 }
 
 // ResolveFileReferenceResponse describes the current availability of captured source.
@@ -6002,6 +6031,8 @@ type SideDraftRequest struct {
 // feedback waits to go with the user's message. Repeat it while the text stays.
 type ComposerDraftRequest struct {
 	HasDraft *bool `json:"hasDraft" nullable:"false"`
+	// ComposerID names the reporting composer, so its clear leaves other composers' holds.
+	ComposerID string `json:"composerId,omitempty" description:"Names the reporting composer. Reports without it share one hold."`
 }
 
 // SideDraftResponse returns a launch-scoped side draft.
@@ -6236,6 +6267,14 @@ type SwitchSessionAgentAccountRequest struct {
 	// once the move completes: queued messages wait for it on the new account. With
 	// no such request the move is refused.
 	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
+}
+
+// SetNextAgentAccountRequest picks the account the session uses once it switches
+// to another agent.
+type SetNextAgentAccountRequest struct {
+	// Harness is the agent the session will switch to, not the one it runs now.
+	Harness   string `json:"harness" minLength:"1"`
+	AccountID string `json:"accountId" minLength:"1"`
 }
 
 // SessionImportRequest carries opaque handles returned by the local preview.

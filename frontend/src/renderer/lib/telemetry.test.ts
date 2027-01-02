@@ -700,6 +700,9 @@ describe("telemetry sanitizers", () => {
 			await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "v2", to: "v1", source: "settings", project_id: "secret" }),
 		).toEqual({ from: "v2", to: "v1", source: "settings" });
 		expect(await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "x", to: 2, source: "cmdk" })).toEqual({});
+		expect(
+			await sanitizeRendererProperties("ao.orchestrators.v2_intro_action", { action: "turn_on", opened_from: "offer", project_id: "secret" }),
+		).toEqual({ action: "turn_on", opened_from: "offer" });
 	});
 
 	it("keeps only bounded session-state fallback diagnostics", async () => {

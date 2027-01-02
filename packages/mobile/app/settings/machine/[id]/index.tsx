@@ -4,12 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { backOr } from "../../../../lib/backNavigation";
 import { forgetEnvironmentMachine } from "../../../../lib/environmentActions";
-import { useExperiment } from "../../../../lib/experiments/store";
 import { postEnvironmentNotice } from "../../../../lib/environmentNotice";
 import { environmentStatus, FORGET_MACHINE_MESSAGE } from "../../../../lib/environmentView";
 import { haptics } from "../../../../lib/haptics";
 import { activeHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineDetail } from "../../../../lib/MachineDetail";
+import { useOrchestratorV2 } from "../../../../lib/orchestrator/v2Setting";
 import { useOrchestratorMode } from "../../../../lib/orchestratorMode";
 import { hostIdFromMachineRoute, machineRouteId, machineRouteParams } from "../../../../lib/machineRoute";
 import { useApp } from "../../../../lib/store";
@@ -39,7 +39,7 @@ export default function MachineDetailScreen() {
 	const [defaultHostId, setDefaultHostId] = useState<string | null>(null);
 	const [switching, setSwitching] = useState(false);
 	const [forgetting, setForgetting] = useState(false);
-	const v2Enabled = useExperiment("orchestrator-v2");
+	const v2Enabled = useOrchestratorV2();
 	const v2 = useOrchestratorMode(id) === "v2" && v2Enabled;
 
 	// The machines as the app knows them, keyed by id only, so a fleet poll

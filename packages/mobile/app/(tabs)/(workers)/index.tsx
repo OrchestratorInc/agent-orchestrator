@@ -53,10 +53,10 @@ import {
 } from "../../../lib/worker-controls";
 import { space } from "../../../lib/tokens";
 import { hostedProjectSections } from "../../../lib/hostedRows";
-import { useExperiment } from "../../../lib/experiments/store";
 import { orchestratorRows as v2OrchestratorRows } from "../../../lib/orchestrator/orchestratorList";
 import { useReadLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames } from "../../../lib/orchestrator/useOrchestratorPresentation";
+import { useOrchestratorNames } from "../../../lib/orchestrator/useOrchestratorPresentation";
+import { useOrchestratorV2 } from "../../../lib/orchestrator/v2Setting";
 import { useOrchestratorModes } from "../../../lib/orchestratorMode";
 import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
 import { useStripOrderLoaded } from "../../../lib/stripOrder";
@@ -109,13 +109,13 @@ export default function FleetScreen() {
 	);
 	const environments = useMachineOrder(machinesByName);
 	const editMachines = useCallback(() => router.push("/sheets/machines"), [router]);
-	// Experiment: every project's orchestrator as a row of squares, scoped like
+	// Orchestrator V2: every project's orchestrator as a row of squares, scoped like
 	// the board: to the machine chip, and to the project the filter picked.
 	// Rows follow the Projects page's order (needs attention first).
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
 	const prevOrchestratorRows = useRef<readonly HostedProjectRow[]>([]);
 	const projectRows = useMemo(() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data), [cloud, hostStates]);
-	const v2On = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const v2On = useOrchestratorV2();
 	const modeOf = useOrchestratorModes();
 	const stripRows = useMemo(() => projectRows.filter((row) =>
 		(workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId)
@@ -350,7 +350,7 @@ export default function FleetScreen() {
 	const freshnessLine = boardEmpty && emptyView === "machine"
 		? null
 		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} retrying={retrying} onRetry={retry} />;
-	// Experiment: with the orchestrator strip up, the strip is the page's
+	// Orchestrator V2: with the orchestrator strip up, the strip is the page's
 	// header and the board has no title at rest ("Workers" over the squares read
 	// as if orchestrators were workers; the tab bar already names the page). The
 	// title comes into the bar once the strip has scrolled under it, when only

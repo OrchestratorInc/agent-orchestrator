@@ -47,6 +47,7 @@ import { useSplitPanesEnabled } from "../lib/split-panes";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { useSessionSplitGroups, useSplitPanesStore } from "../stores/split-panes-store";
 import { SessionPane } from "./SessionPane";
+import { EarlyTypingSessionContext } from "./chat/ChatComposer";
 import { notifySessionPaneFocus, registerSessionPaneTarget } from "../lib/session-pane-target";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { PANE_HEADER_PX, SplitDivider, SplitGroupTab, SplitJunction, SplitPaneHeader, SplitPaneTerminal, findJunctions, type SplitGroupMember } from "./SplitView";
@@ -994,10 +995,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		onSettled: async (_data, error, id) => {
 			const archived = apiErrorCode(error) === "SESSION_TERMINATED";
 			if (archived) await markSessionArchived(queryClient, id, hostId);
-			await Promise.all([
-				!archived && refreshWorkspaces(),
-				queryClient.invalidateQueries({ queryKey: conversationQueryKey(id, hostId) }),
-			]);
+			const chat = { queryKey: conversationQueryKey(id, hostId) };
+			const firstReadPredatesResume = queryClient.getQueryData(chat.queryKey) === undefined;
+			await Promise.all([!archived && refreshWorkspaces(), queryClient.invalidateQueries(chat)]);
+			if (firstReadPredatesResume) await queryClient.invalidateQueries(chat, { cancelRefetch: false });
 		},
 	});
 	// True while a background resume owns the chat surface: hide the stopped
@@ -4574,6 +4575,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 								inert={mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl ? true : undefined}
 								style={paneStyle(SESSION_TAB_KEY)}
 							>
+							<EarlyTypingSessionContext.Provider value={mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl ? null : uiSessionId}>
 							{/* Every Cloud Chat target stays on the Cloud surface: the local one
 							    asks this machine's daemon, which has never heard of a Cloud
 							    session and answers "session not found". */}
@@ -4732,6 +4734,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 									onAuxiliaryTabOrderChange={setMainAuxiliaryTabOrder}
 								/>
 							) : null}
+							</EarlyTypingSessionContext.Provider>
 							</div>
 							</SessionTabAgentMenuContext.Provider>
 							</TabSplitMenuContext.Provider>
@@ -4803,7 +4806,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 									style={{ ...(reviewerInPane ? paneStyle(reviewerPaneKey) : FULL_PANE_STYLE), visibility: reviewerVisible ? undefined : "hidden" }}
 								>
 									<Activity mode={reviewerVisible ? "visible" : "hidden"}>
-										{renderReviewerChat(retainedReviewerChatId)}
+										<EarlyTypingSessionContext.Provider value={uiSessionId}>{renderReviewerChat(retainedReviewerChatId)}</EarlyTypingSessionContext.Provider>
 									</Activity>
 								</div>
 							) : null}
@@ -4916,7 +4919,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 							{stripTabChats.map((chat) => (
 								<div className={cn("absolute inset-0 z-10 bg-background", chat !== activeTabChat && "invisible pointer-events-none")} data-tab-chat={chat.id} inert={chat !== activeTabChat ? true : undefined} key={chat.id}>
 									<Activity mode={chat === activeTabChat ? "visible" : "hidden"}>
-										<SessionPane daemonReady={paneDaemonReady} focusRequested={false} projectSessions={projectSessions} session={chat} takesFocus theme={theme} {...tabChatPaneProps(chat)} />
+										<EarlyTypingSessionContext.Provider value={uiSessionId}>
+											<SessionPane daemonReady={paneDaemonReady} focusRequested={false} projectSessions={projectSessions} session={chat} takesFocus theme={theme} {...tabChatPaneProps(chat)} />
+										</EarlyTypingSessionContext.Provider>
 									</Activity>
 								</div>
 							))}

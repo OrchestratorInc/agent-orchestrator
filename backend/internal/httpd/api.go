@@ -783,6 +783,9 @@ func newAgentAccountsController(deps APIDeps) *controllers.AgentAccountsControll
 	if mover, ok := deps.Sessions.(controllers.AgentAccountSessionMover); ok {
 		c.Sessions = mover
 	}
+	if next, ok := deps.Conversations.(controllers.AgentAccountNextSetter); ok {
+		c.Next = next
+	}
 	return c
 }
 

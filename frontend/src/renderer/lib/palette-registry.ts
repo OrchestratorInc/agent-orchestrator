@@ -112,6 +112,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "project-avatars", section: "general", label: "settings.projectAvatars", keywords: ["repo icons", "project icons", "github avatars"] },
 	{ id: "language", section: "general", label: "settings.language", keywords: ["locale", "translation", "chinese", "japanese", "spanish"] },
 	{ id: "render-math", section: "general", label: "settings.renderMath", keywords: ["latex", "katex", "equations", "formulas", "tex"] },
+	{ id: "orchestrator-v2", section: "general", label: "settings.orchestratorMode", keywords: ["v1", "v2", "bots", "orchestrator mode"] },
 	{ id: "open-orchestrator-on-project-click", section: "general", label: "settings.openOrchestratorOnProjectClick", keywords: ["project click", "orchestrator", "board", "kanban", "sidebar", "default"] },
 	{ id: "navigation-gestures", section: "general", label: "settings.navigationGestures", keywords: ["swipe", "trackpad", "back gesture"] },
 	{ id: "session-interface", section: "general", label: "settings.sessionInterface.label", keywords: ["chat or terminal", "default view"] },

@@ -662,7 +662,7 @@ export interface CloudCpClient {
 	/** Ask a shared project's owner to merge a pull request this person may not merge. */
 	requestPullRequestMerge(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<{ mergeRequest: CloudCpMergeRequest }>;
 	/** A pull request's details in local AO's shapes: description, labels, requested reviewers, commits, conversation, every check and review thread. */
-	getPullRequestDetails(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<CloudCpPullRequestDetails>;
+	getPullRequestDetails(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions & { allowPartial?: boolean }): Promise<CloudCpPullRequestDetails>;
 	/** Posts a comment, or a reply in a review thread, as the person. */
 	postPullRequestComment(orgId: string, sessionId: string, number: number, input: { prUrl: string; body: string; threadId?: string }, options?: CloudCpRequestOptions): Promise<unknown>;
 	resolvePullRequestThread(orgId: string, sessionId: string, number: number, threadId: string, prUrl: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
@@ -726,7 +726,7 @@ export interface CloudCpClient {
 		sessionId: string,
 		body: CloudCpSendMessageRequest,
 		/** quotesOthers: the text is not the sender's own, such as a pull request's comment. */
-		options?: CloudCpMutationOptions & { quotesOthers?: boolean },
+		options?: CloudCpMutationOptions & { quotesOthers?: boolean; keepQuestionsOpen?: boolean },
 	): Promise<CloudCpSendMessageResponse>;
 	sendSessionReviewToWorker(
 		orgId: string,
@@ -1576,7 +1576,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 			}),
 		getPullRequestDetails: (orgId, sessionId, number, prUrl, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/details`, { query: { prUrl }, signal: o?.signal }),
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/details`, { query: { prUrl, allowPartial: o?.allowPartial ? "true" : undefined }, signal: o?.signal }),
 		postPullRequestComment: (orgId, sessionId, number, input, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/comments`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		resolvePullRequestThread: (orgId, sessionId, number, threadId, prUrl, o) =>
@@ -1645,7 +1645,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 
 		sendSessionMessage: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages${o?.quotesOthers ? "?quotesOthers=true" : ""}`, {
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages`, {
+				query: { quotesOthers: o?.quotesOthers ? "true" : undefined, keepQuestionsOpen: o?.keepQuestionsOpen ? "true" : undefined },
 				body,
 				headers: userTimezoneHeaders(),
 				signal: o?.signal,

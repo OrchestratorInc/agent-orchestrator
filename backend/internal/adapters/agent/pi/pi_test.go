@@ -77,6 +77,20 @@ func TestGetLaunchCommandWorkerWithPromptIsInteractive(t *testing.T) {
 	}
 }
 
+func TestGetLaunchCommandKeepsPromptPiWouldParse(t *testing.T) {
+	for _, prompt := range []string{"- Review the failing tests\n- Fix them", "@docs/plan.md needs an update"} {
+		p := &Plugin{resolvedBinary: "pi"}
+		cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{Kind: domain.KindWorker, Prompt: prompt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"pi", "\n" + prompt}
+		if !reflect.DeepEqual(cmd, want) {
+			t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
+		}
+	}
+}
+
 func TestGetLaunchCommandAppendsConfiguredModelBeforePrompt(t *testing.T) {
 	p := &Plugin{resolvedBinary: "pi"}
 	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{

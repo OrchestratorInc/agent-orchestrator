@@ -325,6 +325,15 @@ describe("mention chips", () => {
 		expect(lexicalEditorText(second.field)).toBe("@Chen Wei hi");
 	});
 
+	it("keeps where a saved orchestrator chip lives, so a restored draft still reaches Cloud or the other machine", () => {
+		const bots = [
+			{ kind: "bot" as const, id: "p1", name: "Nova", host: "Cloud", cloudOrgId: "org" },
+			{ kind: "bot" as const, id: "p2", name: "Max", hostId: "h1", host: "Mac mini" },
+		];
+		writeDraftMentions("draft-bots", bots);
+		expect(readDraftMentions("draft-bots")).toEqual(bots);
+	});
+
 	it("clears the saved chips once the draft is sent, so a later draft never revives them", async () => {
 		const scope = chatDraftScopeKey({ sessionId: "session-chips", incarnation: "session-chips" });
 		const first = renderComposer({ mentions: mentions(), draftSessionId: "session-chips" });

@@ -34,6 +34,7 @@ import { artifactTypeLabel } from "../artifact-file-icon";
 import { useChatEntrance } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
 import { fetchActivityOutput } from "../../hooks/useConversation";
+import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	AlertTriangle,
@@ -673,10 +674,12 @@ function TwoRowTimelineMarker({
  *
  * While a compaction runs in a live turn the live row says so (see
  * LiveResponseStatus); this row is what stays in the turn. It has the live row's
- * height, slot and type, so the handoff between the two moves nothing.
+ * height, slot and type, so the handoff between the two moves nothing. In a chat
+ * drawn as bubbles it is a quiet reply bubble, as the usage limit's line is.
  */
 export function CompactionMarker({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
+	const bubbles = useContext(BubbleReplies);
 	const running = activity.status === "running";
 	const failed = activity.status === "failed" || activity.status === "cancelled";
 	const label = running
@@ -698,17 +701,21 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 			data-chat-activity-id={activity.id}
 			data-testid="compaction-row"
 			data-compaction-failed={failed || undefined}
-			className="-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"
+			className={bubbles
+				? cn(REPLY_BUBBLE_CLASS, "flex min-w-0 select-none items-center gap-2 text-muted-foreground")
+				: "-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"}
 		>
 			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
 				<ScrollText className="size-icon-xs" />
 			</span>
-			<span className="shrink-0">{label}</span>
-			{detail ? (
-				<span className="min-w-0 truncate tabular-nums text-passive" title={detail}>
-					{detail}
-				</span>
-			) : null}
+			<span className={bubbles ? "min-w-0" : "contents"}>
+				<span className={bubbles ? undefined : "shrink-0"}>{label}</span>
+				{detail ? (
+					<span className={cn("tabular-nums text-passive", bubbles ? "ml-2" : "min-w-0 truncate")} title={detail}>
+						{detail}
+					</span>
+				) : null}
+			</span>
 		</div>
 	);
 }
@@ -2880,6 +2887,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		return (
 			<div className="min-w-0" hidden={hideStartup === "all" || (hideStartup && Boolean(startupLabel))}>
 				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={typing || phrase === "you" || (phrase === "waiting" && !stepSettled)}
+					time={compacting && Number.isFinite(labelStarted) ? elapsed(labelStarted) : undefined}
 					immediate={Boolean(startupLabel) || compacting || phrase === "you"} enters={labelEnters && Boolean(entranceKey)} />
 			</div>
 		);
@@ -3113,6 +3121,8 @@ export const ActivityRow = memo(function ActivityRow({
 	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail, renderSource) : undefined;
 	const mediaRef = activity.activityKind === "system" ? readMediaRef(activity.detail) : undefined;
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
+	const bubble = useContext(BubbleReplies);
+	const timeStamped = useTimeStamped(activity.id) && bubble;
 
 	let content: ReactNode;
 	if (activity.activityKind === "mcp_tool") content = <McpToolRow activity={activity} />;
@@ -3136,6 +3146,7 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
+			{timeStamped ? <MessageTimeStamp createdAt={activity.createdAt} /> : null}
 			{renderRef ? <RenderFrame render={renderRef} /> : mediaRef ? <InlineMedia media={mediaRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
 		</div>
 	);
@@ -6019,9 +6030,11 @@ export function ApprovalCard({
 			: approvalDecisionLabel(decision, subjectKind);
 	const subject = detail?.rawCommand ?? command;
 	const question = approvalQuestion(activity);
+	const reason = approvalReason(activity);
 	const questionId = useId();
 	const subjectId = useId();
 	const lockedReasonId = useId();
+	const reasonId = useId();
 	const requestId = activity.requestId ?? "";
 	const cardRef = useRef<HTMLDivElement>(null);
 
@@ -6136,7 +6149,7 @@ export function ApprovalCard({
 			tabIndex={-1}
 			title={lockedReason}
 			aria-labelledby={questionId}
-			aria-describedby={lockedReason ? `${subjectId} ${lockedReasonId}` : subjectId}
+			aria-describedby={[reason && reasonId, subjectId, lockedReason && lockedReasonId].filter(Boolean).join(" ")}
 			className={
 				embedded
 					? "flex flex-col gap-1.5 outline-none"
@@ -6171,7 +6184,7 @@ export function ApprovalCard({
 					{/* Laid out like the composer it stands in for: what is asked about sits where
 					    a draft sits, and the question and its answers sit in the toolbar row. */}
 					<div className="relative" data-approval-subject="">
-						<div id={subjectId} className="scrollbar-none max-h-40 min-h-[4.5rem] overflow-y-auto py-1 pr-8 pl-[7px]">
+						<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-40" className="min-h-[4.5rem] py-1 pr-8 pl-[7px]">
 							{plan !== undefined ? (
 								<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
 							) : (
@@ -6179,7 +6192,7 @@ export function ApprovalCard({
 									{subject}
 								</pre>
 							)}
-						</div>
+						</ApprovalSubject>
 						<CopyButton
 							compact
 							size="icon-xs"
@@ -6188,6 +6201,7 @@ export function ApprovalCard({
 							className="absolute top-0.5 right-0 [&_svg]:size-icon-sm"
 						/>
 					</div>
+					{reason ? <p id={reasonId} className="pl-1.75 text-xs leading-relaxed break-words text-foreground">{reason}</p> : null}
 					<div className="flex min-h-7 flex-wrap items-center justify-end gap-1.5">
 						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
 						<div id={questionId} className="mr-auto min-w-0">
@@ -6202,21 +6216,24 @@ export function ApprovalCard({
 					<div id={questionId}>
 						<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
 					</div>
+					{reason ? <p id={reasonId} className="mt-1 break-words text-xs leading-relaxed text-foreground">{reason}</p> : null}
 
 					<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
 						{plan !== undefined ? (
 							<>
 								<ChatBoxHeader label="Plan" copyText={plan} copyLabel="Copy plan" />
-								<div id={subjectId} className="scrollbar-none max-h-64 overflow-auto px-3 pt-1 pb-3">
+								<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-64" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
 									<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
-								</div>
+								</ApprovalSubject>
 							</>
 						) : (
 							<>
 								<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
-								<pre id={subjectId} className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
-									{subject}
-								</pre>
+								<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-32" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
+									<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">
+										{subject}
+									</pre>
+								</ApprovalSubject>
 							</>
 						)}
 					</div>
@@ -6225,6 +6242,66 @@ export function ApprovalCard({
 				</div>
 			)}
 		</div>
+	);
+}
+
+function ApprovalSubject({
+	id,
+	foldedClassName,
+	className,
+	toggleClassName,
+	children,
+}: {
+	id: string;
+	foldedClassName: string;
+	className: string;
+	toggleClassName?: string;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const viewportRef = useRef<HTMLDivElement>(null);
+	const contentRef = useRef<HTMLDivElement>(null);
+	const [open, setOpen] = useState(false);
+	const [folds, setFolds] = useState(false);
+	useEdgeFade(viewportRef);
+	useLayoutEffect(() => {
+		const viewport = viewportRef.current;
+		const content = contentRef.current;
+		if (!viewport || !content || open) return;
+		const measure = () => setFolds(viewport.scrollHeight > viewport.clientHeight + 1);
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(viewport);
+		observer.observe(content);
+		return () => observer.disconnect();
+	}, [open]);
+	return (
+		<>
+			<div
+				ref={viewportRef}
+				id={id}
+				className={cn("edge-fade scrollbar-none overflow-y-auto", className, open ? "max-h-96" : foldedClassName)}
+			>
+				<div ref={contentRef}>{children}</div>
+			</div>
+			{folds ? (
+				<Button
+					type="button"
+					variant="quiet"
+					size="xs"
+					aria-expanded={open}
+					aria-controls={id}
+					onClick={() => setOpen(!open)}
+					className={cn("mt-1 flex w-fit", toggleClassName)}
+				>
+					{t(open ? "shell.showLess" : "shell.showMore")}
+					<ChevronDown
+						aria-hidden="true"
+						className={cn("size-icon-sm transition-transform duration-normal ease-out motion-reduce:transition-none", open && "rotate-180")}
+					/>
+				</Button>
+			) : null}
+		</>
 	);
 }
 
@@ -6243,16 +6320,23 @@ function approvalSubjectKind(activity: ConversationActivity): ActivityKind | und
 	return undefined;
 }
 
+/** Untrusted plain text beside the question; Codex words its reason as the question itself. */
+function approvalReason(activity: ConversationActivity): string | undefined {
+	return activity.detail?.protocol === "acp" ? activity.detail.reason?.trim() || undefined : undefined;
+}
+
 function approvalQuestion(activity: ConversationActivity): string {
-	return activity.detail?.reason ?? (approvalPlanText(activity) !== undefined ? activity.detail?.command ?? activity.summary : approvalPrompt(approvalSubjectKind(activity)));
+	const asked = activity.detail?.protocol === "acp" ? undefined : activity.detail?.reason;
+	return asked ?? (approvalPlanText(activity) !== undefined ? activity.detail?.command ?? activity.summary : approvalPrompt(approvalSubjectKind(activity)));
 }
 
 /** What a pending approval asks, as one line to read aloud. */
 export function approvalAnnouncement(activity: ConversationActivity): string {
 	if (approvalPlanText(activity) !== undefined) return approvalQuestion(activity);
 	const subject = activity.detail?.rawCommand ?? activity.detail?.command ?? activity.summary;
-	const question = approvalQuestion(activity).trim();
-	return `${question}${/[.?!:]$/.test(question) ? "" : "."} ${subject.length > 200 ? `${subject.slice(0, 200)}…` : subject}`;
+	const sentence = (text: string) => `${text}${/[.?!:]$/.test(text) ? "" : "."}`;
+	const reason = approvalReason(activity);
+	return `${sentence(approvalQuestion(activity).trim())}${reason ? ` ${sentence(reason)}` : ""} ${subject.length > 200 ? `${subject.slice(0, 200)}…` : subject}`;
 }
 
 function approvalPrompt(subjectKind?: ActivityKind): string {

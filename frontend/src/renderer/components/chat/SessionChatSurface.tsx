@@ -3,7 +3,8 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { markAgentSwitched } from "../../lib/agent-switch-coachmark";
 import type { components } from "../../../api/schema";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { useSessionAccountSwitch } from "../SessionAccountSummary";
+import { useNextAgentAccount, useSessionAccountSwitch } from "../SessionAccountSummary";
+import { agentAccountProviderFor } from "../../hooks/useAgentAccounts";
 import type { OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { ForkSessionContext } from "../SessionForkControls";
 import { useTranslation } from "react-i18next";
@@ -12,6 +13,7 @@ import { useImportedAgentBlock } from "../../lib/session-import";
 import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
+import { remoteSideChatBackend } from "./remoteSideChatBackend";
 import { useSideChatSurface } from "./sideChatSelection";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
@@ -35,6 +37,7 @@ import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cloudBotTarget, cloudMentionTooLong, sendToCloudBots } from "../../lib/cloud-bot-mentions";
 import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
@@ -64,7 +67,7 @@ import { useRememberProjectPermissions } from "../../hooks/useRememberProjectPer
 import { useLatestCallback } from "../../hooks/useStable";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { subscribeSessionSearchReveal, takeSessionSearchReveal, type SessionSearchReveal } from "../../lib/session-search-reveal";
-import { sessionUiKey } from "../../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
@@ -95,7 +98,7 @@ import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
-import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
+import { ChatHostId, ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest, type ChatWorkspaceProps } from "./ChatWorkspace";
 import { HiddenWorkerReportsContext } from "./WorkerUpdates";
 import { ChatGoalBar } from "./ChatGoalBar";
@@ -452,6 +455,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const switchError = providerSwitch.error ?? sendSwitchError;
 	const clearSwitchError = useCallback(() => { setSendSwitchError(undefined); providerSwitch.reset(); }, [providerSwitch.reset]);
 	const currentHarness = snapshot?.harness;
+	const firstRead = isLoading && !snapshot;
+	const shownHarness = currentHarness ?? (firstRead ? savedSnapshot?.harness ?? session.provider : undefined);
 	const pendingSwitch = currentHarness && chosenSwitch?.harness !== currentHarness ? chosenSwitch : undefined;
 	const queueEndHarness = useMemo(
 		() => snapshot?.turns.findLast((turn) => turn.state === "queued" && turn.switchTo)?.switchTo,
@@ -636,11 +641,17 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
 	const accountSwitch = useSessionAccountSwitch(session, hostId ?? session.hostId);
 	const account = accountSwitch.loading ? undefined : accountSwitch.choice;
+	const nextAccount = useNextAgentAccount(session, displayedSwitch?.harness, hostId ?? session.hostId);
+	// A sent switch stays shown after the session already runs the picked agent.
+	const pendingAccount = nextAccount.shown ? nextAccount.choice
+		: agentAccountProviderFor(displayedSwitch?.harness) === agentAccountProviderFor(session.provider) ? account : undefined;
+	const accountError = accountSwitch.error || nextAccount.error;
+	const clearAccountError = accountSwitch.error ? accountSwitch.clearError : nextAccount.clearError;
 	const agentSwitch = useMemo(
-		() => currentHarness && !session.cloud && !newWorkDisabled
-			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account }
+		() => shownHarness && !session.cloud && !newWorkDisabled
+			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account, pendingAccount }
 			: undefined,
-		[account, autoCompact, chatPermissionMode, choosePendingSwitch, currentHarness, displayedSwitch, hostId, newWorkDisabled, pendingPermissionModes, session.cloud, session.workspaceId, switchBlocked, ultracode],
+		[account, autoCompact, chatPermissionMode, choosePendingSwitch, displayedSwitch, hostId, newWorkDisabled, pendingAccount, pendingPermissionModes, session.cloud, session.workspaceId, shownHarness, switchBlocked, ultracode],
 	);
 	useEffect(() => {
 		if (acceptedLocalTurnObserved && pendingAcceptedTurnId) {
@@ -677,11 +688,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// A sleeping, waking or reconnecting agent cannot report its settings yet; the bar shows the saved ones.
 	const waking = snapshot?.harness === session.provider &&
 		(snapshot.controller?.state === "hibernated" || snapshot.controller?.state === "connecting" || snapshot.controller?.state === "recovering");
-	// An archived chat has no agent until a message restores it; meanwhile its bar
-	// shows the saved settings too, as a sleeping one does.
-	const archivedAgent = !sessionIsActive(session) && snapshot?.harness === session.provider && snapshot.controller?.state === "stopped";
+	// A stopped agent reports nothing either; its bar shows the saved settings too, as a sleeping one does.
+	const stoppedAgent = snapshot?.harness === session.provider && snapshot.controller?.state === "stopped";
 	// An account move restarts the agent under the other login; its bar keeps the saved settings meanwhile.
-	const savedSettingsOnly = waking || archivedAgent || Boolean(accountMoving);
+	const savedSettingsOnly = firstRead || waking || stoppedAgent || Boolean(accountMoving);
 	const controllerCatalogsEnabled = !hostUnreachable && targetChatControllerReady && !controllerTransitioning && !newWorkDisabled;
 	const configOptions = useConversationConfigOptions(
 		session.id,
@@ -711,9 +721,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		Boolean(controllerCatalogsEnabled && snapshot) && !hasProviderModel,
 		hostId,
 	);
-	const allowDeviceCatalog = !session.cloud && !accountMoving && snapshot?.harness === session.provider && accountSwitch.allowDeviceCatalog;
+	const allowDeviceCatalog = !session.cloud && !accountMoving && shownHarness === session.provider && accountSwitch.allowDeviceCatalog;
 	const { models, configOptions: offeredConfigOptions, catalogSource, customEndpointCatalog } = useChatModelChoices(
-		snapshot?.harness, controllerModels, configOptions.options, snapshot?.settings?.model, hostId, controllerModelsLoaded, allowDeviceCatalog,
+		shownHarness, controllerModels, configOptions.options, (snapshot ?? savedSnapshot)?.settings?.model, hostId, controllerModelsLoaded, allowDeviceCatalog,
 	);
 	// A new chat of this agent offers these "/" skills before its own session runs,
 	// and so does this chat while its agent starts, wakes or reattaches.
@@ -836,7 +846,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			sideChat: true,
 		},
 		configOptions: offeredConfigOptions,
-	} : undefined, [hostId, offeredConfigOptions, session.workspaceId, sideHarness]);
+		sendHeldReason: hostSilent ? t("remote.sendWhenConnected") : undefined,
+	} : undefined, [hostId, hostSilent, offeredConfigOptions, session.workspaceId, sideHarness, t]);
 	const sideChats = useIndependentSideChats(
 		session.id, models, skills, stageAttachments, Boolean(snapshot && can(snapshot, "images")), sideEnabled,
 		(annotation) => {
@@ -846,7 +857,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		undefined,
 		sideCreationEnabled,
 		updateAttachmentLeases,
-		undefined,
+		hostId && hostId !== LOCAL_HOST && !session.cloud ? remoteSideChatBackend(hostId) : undefined,
 		sideComposerOptions,
 		sideMainSettings(snapshot?.settings, providerOptions),
 		true,
@@ -895,14 +906,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// A task started from the new chat page already shows its brief, so its first
 	// read keeps that frame instead of flashing a loading state.
 	const openingSend = localEchos.some((echo) => echo.opening);
-	const optimisticChat = ((session.kind === "orchestrator" || openingSend) && isLoading && !savedSnapshot && !renderShellFallback) || optimisticArrival;
+	const optimisticChat = (isLoading && !savedSnapshot && !renderShellFallback) || optimisticArrival;
 	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number } | null>(null);
 	const renderSnapshot =
 		(optimisticArrival
 			? { ...startingConversationSnapshot(session.id, session.provider), controller: { state: "stopped" as const } }
 			: snapshot) ??
 		(renderShellFallback ? undefined : savedSnapshot) ??
-		(optimisticChat ? startingConversationSnapshot(session.id, session.provider) : undefined) ??
+		(optimisticChat ? { ...startingConversationSnapshot(session.id, session.provider), settings: { model: session.model, reasoningEffort: session.effort } } : undefined) ??
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
@@ -1086,6 +1097,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const conversationShown = Boolean(snapshot) && renderSnapshot === snapshot;
 	const showingSavedPage = Boolean(savedSnapshot) && renderSnapshot === savedSnapshot;
 	const savedCopy = hostUnreachable || showingSavedPage;
+	const loadingQuietly = optimisticChat && !optimisticArrival && session.provisionState !== "provisioning";
 	const appliedReveal = useRef<SessionSearchReveal | undefined>(undefined);
 	useEffect(() => {
 		if (!heldReveal || !conversationShown) return;
@@ -1100,8 +1112,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [conversationShown, heldReveal, navigateToAnnotation, openFind, uiSessionId]);
 	const settingsLoading = savedSettingsOnly || Boolean(renderSnapshot && can(renderSnapshot, "config_options") && !configOptions.loaded && !configOptions.error);
 	// The model the running agent reports, kept so this chat names it at once the next time it loads.
+	const liveModelOption = providerOptions.find((option) => option.category === "model" || option.id === "model");
 	const liveModel = settingsLoading || !targetChatControllerReady || controllerTransitioning ? undefined
-		: providerOptions.find((option) => option.category === "model" || option.id === "model")?.currentValue ?? snapshot?.settings?.model;
+		: liveModelOption?.currentValue ?? snapshot?.settings?.model;
+	const defaultModelName = liveModel === "default" ? liveModelOption?.choices.find((choice) => choice.value === "default")?.description?.trim().toLowerCase() : undefined;
+	const liveModelId = liveModelOption?.choices.find((choice) => choice.name.toLowerCase() === defaultModelName)?.value ?? liveModel;
 	const [runningBaseline, setRunningBaseline] = useState<{ turnId: string; modelId?: string; effort?: string }>();
 	const currentModelOption = useMemo(
 		() => offeredConfigOptions?.find((option) => option.category === "model" || option.id === "model"),
@@ -1278,8 +1293,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		}
 	});
 	useEffect(() => {
-		if (liveModel && snapshot?.harness) rememberChatLastModel(uiSessionId, snapshot.harness, liveModel);
-	}, [liveModel, snapshot?.harness, uiSessionId]);
+		if (liveModelId && snapshot?.harness) rememberChatLastModel(uiSessionId, snapshot.harness, liveModelId);
+	}, [liveModelId, snapshot?.harness, uiSessionId]);
 	const lastModel = useMemo(
 		() => settingsLoading ? readChatLastModel(uiSessionId, renderSnapshot?.harness) : undefined,
 		[renderSnapshot?.harness, settingsLoading, uiSessionId],
@@ -1303,9 +1318,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [error, hostId, isLoading, renderShellFallback, session.kind, session.provisionState, session.workspaceId, targetChatControllerReady, unavailable]);
 
 	// Until the agent's own settings arrive the bar shows the saved ones, disabled. With
-	// none saved yet it waits, so defaults never pass for the chat's own.
-	const settingsReady = Boolean(renderSnapshot) && !optimisticChat && (targetChatControllerReady || agentResuming || savedSettingsOnly) &&
-		(!settingsLoading || Boolean(renderSnapshot?.settings?.model || renderSnapshot?.settings?.approvalMode));
+	// none saved yet it waits, so defaults never pass for the chat's own; the session list
+	// names no model only for a chat on its agent's default.
+	const settingsReady = Boolean(renderSnapshot) && !optimisticArrival && (targetChatControllerReady || agentResuming || savedSettingsOnly) &&
+		(firstRead || !settingsLoading || Boolean(renderSnapshot?.settings?.model || renderSnapshot?.settings?.approvalMode));
 	// The session's own settings have taken over; a later restart must not bring the launch chips back.
 	useEffect(() => {
 		if (settingsReady && !settingsLoading && launchSettings) forgetLaunchSettings(queryClient, session.id, hostId);
@@ -1356,11 +1372,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						message={apiErrorMessage(switchError)}
 						onDismiss={clearSwitchError}
 					/>
-				) : accountSwitch.error ? (
+				) : accountError ? (
 					<ComposerErrorNotice
 						title={t("settings.agentAccounts.switchFailed")}
-						message={accountSwitch.error}
-						onDismiss={accountSwitch.clearError}
+						message={accountError}
+						onDismiss={clearAccountError}
 					/>
 				) : undefined)}
 			</>
@@ -1387,8 +1403,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			interfaceSwitch?.errorNotice,
 			switchError,
 			clearSwitchError,
-			accountSwitch.error,
-			accountSwitch.clearError,
+			accountError,
+			clearAccountError,
 			t,
 		],
 	);
@@ -1402,15 +1418,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		const timer = window.setTimeout(() => reportSetUp(), STALLED_SETUP_MS);
 		return () => window.clearTimeout(timer);
 	}, [reportSetUp, noChat]);
-
-	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
-		return (
-			<Centered>
-				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
-				<span className="text-xs text-muted-foreground">Loading conversation</span>
-			</Centered>
-		);
-	}
 
 	// These screens mount no connectors menu, so Quick Details must stop waiting for its row.
 	const noConnectorsRow = connectorsContainer ? createPortal(<span hidden />, connectorsContainer) : null;
@@ -1454,9 +1461,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	return (
 		<>
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation</span> : null}
-		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
+		<div ref={surfaceRef} className="relative h-full min-h-0">
+			{loadingQuietly && session.kind !== "orchestrator" && !openingSend ? (
+				<div role="status" className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
+					<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
+					<span className="text-xs text-muted-foreground">Loading conversation</span>
+				</div>
+			) : null}
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			<ChatImageSourceProvider sessionId={session.id} artifacts={session.artifactFiles} artifactsLoaded>{sideChatPanel}</ChatImageSourceProvider>
+			<ChatImageSourceProvider sessionId={session.id} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(hostId)} hostId={hostId} artifacts={session.artifactFiles} artifactsLoaded><ChatHostId.Provider value={hostId}>{sideChatPanel}</ChatHostId.Provider></ChatImageSourceProvider>
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
@@ -1480,8 +1493,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				promptSuggestion={promptSuggestion}
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation" : restoreInFlight ? t("shell.restoringSession") : undefined}
-				sendBlockedReason={hostSilent && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : restoreInFlight ? t("shell.restoringSession") : undefined}
+				sendBlockedReason={newWorkDisabled ? undefined : hostSilent ? t("remote.sendWhenConnected") : showingSavedPage || loadingQuietly ? t("chat.sendWhenLoaded") : undefined}
 				savedCopy={savedCopy}
 				hostAway={hostMissedCheck !== undefined}
 				importBlock={importBlock}
@@ -1528,7 +1541,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				controllerTransitioning={controllerTransitioning || Boolean(arrival)}
 				accountMoving={accountMoving}
 				accountMoveQueues={accountMoveQueues || Boolean(arrival)}
-				loadingQuietly={optimisticChat && !optimisticArrival && session.provisionState !== "provisioning"}
+				loadingQuietly={loadingQuietly}
 				// A stand-in is on screen until the conversation is read; an existing
 				// session may hold messages, so its composer opens docked. One still
 				// being created has none and opens centered, like the start before it.
@@ -1542,7 +1555,21 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
 				onSend={dropPreviewOnFailure(async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
-					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name, ...(mention.hostId ? { host: mention.host || mention.hostId } : {}) }));
+					const cloudBots = (mentions ?? []).flatMap((mention) => {
+						if (mention.kind !== "bot" || !mention.cloudOrgId) return [];
+						const bot = { name: mention.name, host: mention.host ?? "" };
+						const target = cloudBotTarget(queryClient, mention.cloudOrgId, mention.id);
+						if (target?.paused) throw new AoError("BOT_PAUSED", t("mention.refused.orchestratorPaused"));
+						if (!target) throw new AoError("BOT_UNAVAILABLE", t("mention.bot.remoteUnavailable", bot));
+						if (cloudMentionTooLong(text)) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", bot));
+						return [target];
+					});
+					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({
+						projectId: mention.id,
+						name: mention.name,
+						...(mention.hostId ? { host: mention.host || mention.hostId } : {}),
+						...(mention.cloudOrgId ? { cloudOrgId: mention.cloudOrgId, cloudSessionId: cloudBots.find((bot) => bot.projectId === mention.id)?.sessionId } : {}),
+					}));
 					const remoteBots = (mentions ?? []).flatMap((mention): RemoteBotTarget[] => {
 						if (mention.kind !== "bot" || !mention.hostId) return [];
 						const host = mention.host || mention.hostId;
@@ -1599,6 +1626,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					const relay = remoteBot ? await remoteRelay(text, { name: orchestratorProject?.identity?.name || session.workspaceId, sessionId: session.id, projectId: session.workspaceId }) : undefined;
 					if (remoteBot && !relay) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", { name: remoteBot.name, host: remoteBot.host }));
 					const sent = await sendThroughPick(message);
+					if (cloudBots.length && clientMessageId) void sendToCloudBots(queryClient, session.id, cloudBots, text, clientMessageId);
 					if (relay) {
 						void relayToRemoteBots(remoteBots, relay, clientMessageId).then((missed) => {
 							for (const bot of missed) useUiStore.getState().showGlobalToast(t("mention.bot.remoteNotDelivered", { name: bot.name, host: bot.host }), undefined, "error");
@@ -1609,8 +1637,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				commandError={commands.error}
 				agentSwitch={agentSwitchWithActive}
 				composerNotice={composerNotice}
-				onDecide={commands.resolve}
-				onResolveInput={commands.resolveInput}
+				// Request ids can repeat after an agent restart: an answer on a stale copy could reach another request.
+				onDecide={showingSavedPage ? undefined : commands.resolve}
+				onResolveInput={showingSavedPage ? undefined : commands.resolveInput}
 				onInterrupt={commands.interrupt}
 				stoppingTurn={commands.stoppingTurn}
 				onContinueTurn={hostSilent ? undefined : () => {
@@ -1636,6 +1665,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				shellError={shellError}
 				settingsReady={settingsReady}
 				settingsLoading={settingsLoading}
+				settingsHeld={firstRead || (stoppedAgent && !agentResuming)}
 				allowDeviceCatalog={allowDeviceCatalog}
 				lastModel={lastModel}
 				openingStartedAt={openingStartedAt}
@@ -1671,7 +1701,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onOpenFileDefault={onOpenFileDefault}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
-				retryControl={resumeOnPickedAgent ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}
+				retryControl={pendingSwitch ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent, resumeOn: agentLabel(pendingSwitch.harness) } : commands.retryControl}
 				onEditMessage={commands.editMessage}
 				editMessagePending={commands.editMessagePending}
 				editMessageError={commands.editMessageError}

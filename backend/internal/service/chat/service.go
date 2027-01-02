@@ -124,10 +124,10 @@ type Service struct {
 	viewMu                sync.Mutex
 	viewLeases            map[domain.SessionID]map[string]time.Time
 	viewClosedAt          map[domain.SessionID]time.Time
-	// drafts holds, per session, the expiry of the app's report that its
-	// composer has unsent text (see SetComposerDraft).
+	// drafts holds, per session and composer, the expiry of the report that
+	// the composer has unsent text (see SetComposerDraft).
 	draftMu            sync.Mutex
-	drafts             map[domain.SessionID]composerDraft
+	drafts             map[domain.SessionID]map[string]composerDraft
 	draftGen           uint64
 	draftCleared       func(domain.SessionID)
 	wakeMu             sync.Mutex
@@ -148,6 +148,7 @@ type Service struct {
 	// does not mark the loop idle when it finishes.
 	autoResumeArms     uint64
 	usageLimitAccounts usageLimitAccountReader
+	accountBinder      AccountBinder
 	handoffMu          sync.Mutex
 	handoff            accountHandoffDeps
 	handoffSince       time.Time
@@ -4234,6 +4235,9 @@ func (s *Service) relayChatTurn(
 			return domain.ConversationTurn{}, err
 		}
 		turn, err := controller.Send(ctx, msg)
+		if err != nil && turn.ID != "" {
+			turn, err = s.acceptedRelay(ctx, controller, turn, err)
+		}
 		release()
 		if err != nil {
 			return domain.ConversationTurn{}, err
@@ -4280,6 +4284,25 @@ func (s *Service) RelaySessionChatTurnState(ctx context.Context, id domain.Sessi
 		return turn.ID, domain.TurnStateQueued, nil
 	}
 	return turn.ID, "", nil
+}
+
+// acceptedRelay settles a send that failed after recording its message. One that
+// is still queued or already running was accepted, so its sender must not treat
+// it as unsent. A deadline that cut the queue short gets one more try, which can
+// fold the message into another turn, so its state is read first.
+func (s *Service) acceptedRelay(ctx context.Context, controller *Controller, turn domain.ConversationTurn, sendErr error) (domain.ConversationTurn, error) {
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
+	current, err := s.store.TurnByID(settleCtx, turn.ID)
+	if err != nil || (current.State != domain.TurnStateQueued && current.State != domain.TurnStateRunning) {
+		return domain.ConversationTurn{}, sendErr
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if err := controller.drain(settleCtx); err != nil {
+			controller.log.Warn("chat: drain after a relay's deadline failed", "session", controller.sessionID, "turn", turn.ID, "error", err)
+		}
+	}
+	return current, nil
 }
 
 func relayedTurnID(turn domain.ConversationTurn, err error) (string, error) {

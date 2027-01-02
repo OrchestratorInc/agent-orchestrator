@@ -505,6 +505,14 @@ function eventContent(payload: Payload): ConversationContentSummary[] | undefine
 	});
 	return content.length > 0 ? content : undefined;
 }
+/** An empty typed text is not recorded, so a message with captures and no display text was only the captures, and one with neither only its files. */
+function shownMessageText(payload: Payload, text: string | undefined, automation: boolean, hasContent: boolean): string {
+	const displayText = typeof payload.displayText === "string" ? payload.displayText : undefined;
+	if (automation) return displayText ?? text ?? "";
+	if (hasContent) return displayText ?? "";
+	if (payload.content === undefined && displayText) return displayText;
+	return text ?? "";
+}
 /**
  * Whether the items show any of the conversation: a message, or a step of one
  * of its turns. Session and pull request updates, comments between people and
@@ -1358,16 +1366,7 @@ export function cloudConversationSnapshot(
 				role: "user",
 				origin: automation ? "automation" : "human",
 				authorName: automation ? undefined : promptAuthorName(payload, viewerUserId),
-				// An empty typed text is not recorded, so a message with captures and
-				// no display text was only the captures, and one with neither only its files.
-				text:
-					automation && typeof payload.displayText === "string"
-						? payload.displayText
-						: content
-							? typeof payload.displayText === "string"
-								? payload.displayText
-								: ""
-							: (text ?? ""),
+				text: shownMessageText(payload, text, automation, content !== undefined),
 				...(content ? { content } : {}),
 				senderLabel: automation && typeof payload.senderLabel === "string" ? payload.senderLabel : undefined,
 				senderSessionId,
@@ -1399,10 +1398,12 @@ export function cloudConversationSnapshot(
 			const steerMentions = mentionsOf(payload);
 			// A steer of only files names them in its text, for a client that shows text alone.
 			const queuedTurnID = queuedSteerTurnID(event);
-			// A queued message with quotes or captures reads as it did in the queue, not as the agent's text.
+			// A queued message reads as it did in the queue, not as the agent's text.
 			const quoted = queuedTurnID ? humanMessages.get(queuedTurnID) : undefined;
 			const quotedContent = quoted?.content?.length ? quoted.content : undefined;
-			const steerText = quotedContent ? quoted!.text : attachments.length > 0 && payload.displayText === "" ? "" : (text ?? "");
+			let steerText = text ?? "";
+			if (quoted) steerText = quoted.text;
+			else if (attachments.length > 0 && payload.displayText === "") steerText = "";
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
 			items.push({
 				kind: "activity",

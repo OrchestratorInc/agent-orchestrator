@@ -760,13 +760,14 @@ describe("ChatMarkdown", () => {
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
-	it("opens a web link to a session this chat lists in the app and leaves another host's as a web link", async () => {
+	it("opens a session's web link in the app, naming its machine or Cloud when this chat does not list it", async () => {
 		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
 		const otherHost = "https://orchestrator.inc/open/session/project/session?host=h_2";
+		const cloud = "https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1";
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
 		const onSessionLinkOpen = vi.fn();
-		renderWithSessionLinkHandler(`${url} and ${otherHost}`, onSessionLinkOpen);
-		const [own, other] = screen.getAllByRole("link");
+		renderWithSessionLinkHandler(`${url} and ${otherHost} and ${cloud}`, onSessionLinkOpen);
+		const [own, other, inCloud] = screen.getAllByRole("link");
 		expect(own).toHaveAttribute("href", url);
 		sessionPreview.mockClear();
 		fireEvent.pointerOver(own, { pointerType: "mouse" });
@@ -777,12 +778,14 @@ describe("ChatMarkdown", () => {
 		fireEvent.click(own, { metaKey: true });
 		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(url));
 		await userEvent.setup().click(other);
-		expect(openExternal).toHaveBeenCalledWith(otherHost);
-		expect(onSessionLinkOpen).toHaveBeenCalledOnce();
+		expect(onSessionLinkOpen).toHaveBeenLastCalledWith("ao://sessions/project/session?host=h_2");
+		await userEvent.setup().click(inCloud);
+		expect(onSessionLinkOpen).toHaveBeenLastCalledWith("ao://sessions/prj_1/ses_1?host=cloud");
+		expect(openExternal).toHaveBeenCalledOnce();
 		openExternal.mockRestore();
 	});
 
-	it("keeps a listed session's web link a web link while its source is not ready", async () => {
+	it("opens a listed session's web link by its machine while its source is not ready", async () => {
 		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
 		linkSource.ready = false;
@@ -790,8 +793,8 @@ describe("ChatMarkdown", () => {
 		renderWithSessionLinkHandler(url, onSessionLinkOpen);
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		await userEvent.setup().click(screen.getByRole("link"));
-		expect(openExternal).toHaveBeenCalledWith(url);
-		expect(onSessionLinkOpen).not.toHaveBeenCalled();
+		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session?host=h_1");
+		expect(openExternal).not.toHaveBeenCalled();
 		openExternal.mockRestore();
 	});
 

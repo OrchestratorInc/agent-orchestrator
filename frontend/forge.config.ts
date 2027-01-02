@@ -590,6 +590,7 @@ const config: ForgeConfig = {
 					icon: "assets/icon.png",
 					categories: LINUX_DESKTOP_CATEGORIES,
 					maintainer: appPackage.author,
+					depends: ["libasound2t64 | libasound2"],
 					homepage: "https://github.com/aoagents/agent-orchestrator",
 					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},
@@ -601,8 +602,10 @@ const config: ForgeConfig = {
 				options: {
 					icon: "assets/icon.png",
 					categories: LINUX_DESKTOP_CATEGORIES,
+					requires: ["libasound.so.2()(64bit)"],
 					// rpmbuild rejects a spec with an empty License field.
-					license: "MIT",
+					// The installer has no spec option, so the build-id macro rides on the License line.
+					license: "MIT\n%define _build_id_links none",
 					homepage: "https://github.com/aoagents/agent-orchestrator",
 					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},

@@ -102,3 +102,11 @@ func (c *Controller) SetUserHold(limit time.Duration) {
 	defer c.sendMu.Unlock()
 	c.userHold = limit
 }
+
+// ExpireComposerDraft runs the expiry of composerID's current draft report now.
+func (s *Service) ExpireComposerDraft(id domain.SessionID, composerID string) {
+	s.draftMu.Lock()
+	gen := s.drafts[id][composerID].gen
+	s.draftMu.Unlock()
+	s.expireComposerDraft(id, composerID, gen)
+}

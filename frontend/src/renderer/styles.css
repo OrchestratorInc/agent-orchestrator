@@ -4800,6 +4800,27 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	flex-direction: column;
 }
 
+/* The usage-limit row is plain text on the page: fade the chat only where the row sits, rounded at its left end. */
+[data-composer-placement][data-limit-row] .chat-scroll-viewport.edge-fade {
+	--limit-row-radius: 1rem;
+	--limit-row-fade: calc(var(--limit-row-radius) + 0.5rem);
+	--limit-row-x: calc(var(--limit-row-width) + 0.5rem - var(--limit-row-radius));
+	--limit-row-y: calc(var(--limit-row-height) - var(--limit-row-radius));
+	mask-image:
+		linear-gradient(to bottom, transparent, #000 var(--edge-fade-start), #000 calc(100% - var(--edge-fade-end)), transparent),
+		radial-gradient(circle at 100% 100%, transparent var(--limit-row-radius), #000 var(--limit-row-fade)),
+		linear-gradient(to top, transparent var(--limit-row-radius), #000 var(--limit-row-fade)),
+		linear-gradient(to left, transparent var(--limit-row-radius), #000 var(--limit-row-fade));
+	mask-position: 0 0, 0 0, 100% 0, 0 100%;
+	mask-size:
+		100% 100%,
+		calc(100% - var(--limit-row-x)) calc(100% - var(--limit-row-y)),
+		var(--limit-row-x) calc(100% - var(--limit-row-y)),
+		calc(100% - var(--limit-row-x)) var(--limit-row-y);
+	mask-repeat: no-repeat;
+	mask-composite: intersect, add, add;
+}
+
 [data-composer-placement="dock"] .chat-composer-floating-stack {
 	position: absolute;
 	right: 0;
@@ -4824,8 +4845,8 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	bottom: min(calc(0.75rem + var(--composer-float-overlap, var(--composer-float-height, 0px))), calc(100% - 3.5rem));
 }
 
-/* When an in-flow notice sits directly above the composer (UsageLimitNotice,
-   RolledBackNotice, connectorDock), keep the stack in flow below that notice so
+/* When an in-flow notice sits directly above the composer (RolledBackNotice,
+   connectorDock), keep the stack in flow below that notice so
    floating controls never cover its actions, and skip the transcript padding and
    jump-to-latest lift since the stack no longer overlaps the transcript. */
 [data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
@@ -5856,6 +5877,12 @@ html [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-code]
 
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) li::marker,
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised li::marker {
+	color: inherit;
+}
+
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) blockquote,
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised blockquote {
+	border-color: currentColor;
 	color: inherit;
 }
 
@@ -8705,6 +8732,18 @@ html[data-theme="light"][data-window-translucent="true"] .center-panel-surface {
 	--surface: var(--color-bg-secondary);
 }
 
+/* Dark: the user's bubble in a bubble chat is a solid fill, not the material.
+ * Code and chips on it keep the opaque centre's surfaces, or they would show
+ * the fill. */
+html[data-window-translucent="true"]:not([data-theme="light"]) [data-bubble-turn] :is(.cursor-chat-human-message:not([data-queued]), [data-chat-focus-bubble].bg-raised) {
+	--color-bg-primary: var(--solid-bg-sidebar);
+	--color-bg-secondary: var(--solid-bg-secondary);
+	--color-bg-tertiary: var(--solid-bg-tertiary);
+	--muted: var(--solid-muted);
+	--secondary: var(--solid-secondary);
+	--accent: var(--solid-accent);
+}
+
 /* A Cloud session's startup, startup-failure and interface-switch screens
  * cover the session beneath them; on a clear canvas that session would show
  * through, so they keep the solid one. */
@@ -9108,6 +9147,11 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 
 .onboarding-preview-window :is(.text-background, .hover\:text-background:hover) {
 	color: var(--solid-bg-primary);
+}
+
+[data-session-preview-card] [data-testid="board-session-card"] {
+	max-height: var(--radix-hover-card-content-available-height);
+	overflow-y: auto;
 }
 
 /* Sidebar hover preview: lift the card off the sidebar. In dark it resolves to
@@ -10049,11 +10093,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 /* That outline sits 1px outside the composer, so the box resting on it ends
  * 1px higher and its side edges stop where the outline starts instead of
  * stacking on it at the corners (the tray does the same from below). */
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :last-child {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :last-child:not(.chat-composer-limit-row) {
 	margin-bottom: 1px;
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> :not(.chat-composer-top-row:empty)) + .cursor-chat-composer:not([data-composer-tray] *) {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> :not(.chat-composer-top-row:empty, .chat-composer-limit-row)) + .cursor-chat-composer:not([data-composer-tray] *) {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 8%, transparent);
 }
 
@@ -10099,10 +10143,10 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 
 /* Below another box, a strip's corners square off so the column runs straight.
  * The shared row is always mounted, so an empty one is not a box. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ :is(.chat-composer-tasks, [data-composer-notice]),
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ .chat-composer-top-row > :is(.chat-composer-tasks, .chat-composer-handoff),
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ div > .chat-composer-band-tray,
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty) ~ [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ :is(.chat-composer-tasks, [data-composer-notice]),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ .chat-composer-top-row > :is(.chat-composer-tasks, .chat-composer-handoff),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ div > .chat-composer-band-tray,
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
 }

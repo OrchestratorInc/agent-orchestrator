@@ -1284,6 +1284,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// A chat the daemon stopped following goes back to notices on this stream.
 						if (frame.mode === "error") stream.pushed.delete(frame.sessionId);
 						applyConversationRows(queryClient, undefined, frame, () => refreshLocalChat(frame.sessionId));
+						// A first read still in flight may predate this frame, which only a loaded chat keeps.
+						if (queryClient.getQueryData(conversationQueryKey(frame.sessionId)) === undefined) refreshLocalChat(frame.sessionId);
 					});
 					// EventSource auto-reconnects and resumes via Last-Event-ID while
 					// CONNECTING; scheduleRetry only covers the terminal CLOSED state.

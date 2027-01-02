@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 func TestPostHogSinkCapturesEvent(t *testing.T) {
@@ -800,6 +801,21 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	}
 	if got := sanitizeRemotePayload("ao.artifacts.register_failed", map[string]any{"reason": "ARTIFACT_PATH_OUTSIDE_DIR: /Users/alice"}); len(got) != 0 {
 		t.Fatalf("accepted a raw error as reason: %#v", got)
+	}
+}
+
+func TestBrowserRunPayloadIsClosedVocabulary(t *testing.T) {
+	got := sanitizeRemotePayload("ao.browser_runs.finished", map[string]any{
+		"outcome": "script_error", "error_code": "ELEMENT_NOT_FOUND", "duration_ms": int64(12), "harness": "codex", "engine_version": "0.5.15", "step_open_tab": 2,
+		"code": "page.goto()", "title": "Checking Alice's bank", "message": "https://bank.example",
+	})
+	if len(got) != 6 || got["outcome"] != "script_error" || got["error_code"] != "ELEMENT_NOT_FOUND" || got["step_open_tab"] != int64(2) || got["engine_version"] != "0.5.15" {
+		t.Fatalf("payload = %#v", got)
+	}
+	for _, key := range telemetrymeta.BrowserRunKeys() {
+		if got := sanitizeRemotePayload("ao.browser_runs.finished", map[string]any{key: "alice@bank.example"}); len(got) != 0 {
+			t.Fatalf("accepted a page's text as %s: %#v", key, got)
+		}
 	}
 }
 

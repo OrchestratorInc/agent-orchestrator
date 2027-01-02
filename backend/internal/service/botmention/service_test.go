@@ -564,3 +564,86 @@ func TestARecoveredTurnStillGivesItsAnswer(t *testing.T) {
 		t.Fatalf("replies = %+v", f.chat.replies)
 	}
 }
+
+func (f *fixture) shareCloud(t *testing.T, id string) {
+	t.Helper()
+	plan, err := f.service.Prepare(context.Background(), f.origin, id, []botmention.Mention{
+		{ProjectID: "cloud", Name: "Cy", CloudOrgID: "org", CloudSessionID: "cloud-1"},
+	})
+	must(t, err)
+	if !strings.Contains(plan.OriginNote, "The user mentioned Cy") {
+		t.Fatalf("note = %q", plan.OriginNote)
+	}
+	f.service.Deliver(context.Background(), plan, "@Cy what broke?")
+}
+
+func TestCloudMentionIsFollowedByTheAppAndSettledOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.shareCloud(t, "m1")
+	f.shareCloud(t, "m1")
+	pending, err := f.service.PendingCloud(ctx)
+	must(t, err)
+	if len(f.chat.delivered) != 0 || len(pending) != 1 || pending[0].TargetSessionID != "cloud-1" || pending[0].CloudSequence != 0 {
+		t.Fatalf("delivered %v, pending %+v", f.chat.delivered, pending)
+	}
+	record := func(outcome botmention.CloudOutcome) {
+		t.Helper()
+		must(t, f.service.RecordCloud(ctx, f.origin, "m1", "cloud", outcome))
+	}
+	record(botmention.CloudOutcome{Status: domain.BotReplyWorking, Sequence: 7})
+	f.now = f.now.Add(time.Hour)
+	f.service.RunPending(ctx)
+	if pending, err = f.service.PendingCloud(ctx); err != nil || len(pending) != 1 || pending[0].CloudSequence != 7 {
+		t.Fatalf("pending after delivery = %+v, %v", pending, err)
+	}
+	record(botmention.CloudOutcome{Status: domain.BotReplyNeedsInput})
+	record(botmention.CloudOutcome{Status: domain.BotReplyNeedsInput})
+	record(botmention.CloudOutcome{Status: domain.BotReplyAnswered, Text: "The migration."})
+	record(botmention.CloudOutcome{Status: domain.BotReplyAnswered, Text: "Again."})
+	record(botmention.CloudOutcome{Status: domain.BotReplyFailed})
+	if len(f.chat.replies) != 2 || f.chat.replies[0].Status != domain.BotReplyNeedsInput ||
+		f.chat.replies[1].Text != "The migration." || f.chat.replies[1].CloudOrgID != "org" {
+		t.Fatalf("replies = %+v", f.chat.replies)
+	}
+	origin, _, err := f.store.GetSession(ctx, f.origin)
+	must(t, err)
+	if note, _ := f.service.UserMessage(ctx, origin); !strings.Contains(note, "Cy: The migration.") {
+		t.Fatalf("note = %q", note)
+	}
+}
+
+func TestCloudMentionTheAppNeverDeliveredIsReported(t *testing.T) {
+	f := newFixture(t)
+	f.shareCloud(t, "m1")
+	f.service.RunPending(context.Background())
+	if len(f.chat.replies) != 0 {
+		t.Fatalf("settled before the grace period: %+v", f.chat.replies)
+	}
+	f.now = f.now.Add(2 * time.Minute)
+	f.service.RunPending(context.Background())
+	if len(f.chat.replies) != 1 || f.chat.replies[0].Reason != domain.BotReplyUnconfirmed {
+		t.Fatalf("replies = %+v", f.chat.replies)
+	}
+}
+
+func TestCloudDeliveryConfirmedDuringTheTimeoutCheckStaysPending(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.shareCloud(t, "m1")
+	f.now = f.now.Add(2 * time.Minute)
+	confirm := true
+	service := botmention.New(botmention.Deps{
+		Store: f.store, Chat: f.chat, Now: func() time.Time {
+			if confirm {
+				confirm = false
+				must(t, f.service.RecordCloud(ctx, f.origin, "m1", "cloud", botmention.CloudOutcome{Status: domain.BotReplyWorking, Sequence: 7}))
+			}
+			return f.now
+		},
+	})
+	service.RunPending(ctx)
+	if pending, err := service.PendingCloud(ctx); err != nil || len(pending) != 1 || pending[0].CloudSequence != 7 {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+}

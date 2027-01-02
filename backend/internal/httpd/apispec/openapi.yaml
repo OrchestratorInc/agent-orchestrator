@@ -2510,6 +2510,57 @@ paths:
         handoff
       tags:
       - agents
+  /api/v1/agents/accounts/sessions/{sessionId}/next:
+    put:
+      operationId: setNextAgentAccount
+      parameters:
+      - description: AO session identifier.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: AO session identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetNextAgentAccountRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionAgentAccountsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pick the account a session uses once it switches to another agent
+      tags:
+      - agents
   /api/v1/agents/accounts/usage:
     get:
       operationId: getAgentAccountUsage
@@ -4731,6 +4782,69 @@ paths:
       summary: Let a Cloud session use this computer, or not
       tags:
       - sessions
+  /api/v1/cloud-bot-mentions:
+    get:
+      operationId: listCloudBotMentions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListCloudBotMentionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List messages to orchestrators in Cloud that still wait for an answer
+      tags:
+      - conversations
+    post:
+      operationId: recordCloudBotMention
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordCloudBotMentionRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Record what became of a message sent to an orchestrator in Cloud
+      tags:
+      - conversations
   /api/v1/cloud-spawns:
     post:
       operationId: cloudSpawnSession
@@ -26635,6 +26749,25 @@ components:
           - "null"
           - integer
       type: object
+    AgentAccountBalance:
+      properties:
+        bonus:
+          $ref: '#/components/schemas/AgentCreditAllowance'
+        credits:
+          type:
+          - "null"
+          - number
+        included:
+          items:
+            $ref: '#/components/schemas/AgentIncludedUsage'
+          type: array
+        includedUnavailable:
+          type: boolean
+        pool:
+          $ref: '#/components/schemas/AgentCreditPool'
+        seat:
+          $ref: '#/components/schemas/AgentCreditAllowance'
+      type: object
     AgentAccountExtraUsage:
       properties:
         currency:
@@ -26681,6 +26814,8 @@ components:
           type: string
         usage:
           type: string
+        usageDetails:
+          $ref: '#/components/schemas/AgentAccountBalance'
       type: object
     AgentAccountLimitWindow:
       properties:
@@ -27028,6 +27163,32 @@ components:
           - "null"
           - boolean
       type: object
+    AgentCreditAllowance:
+      properties:
+        total:
+          format: double
+          type: number
+        used:
+          format: double
+          type: number
+      required:
+      - used
+      - total
+      type: object
+    AgentCreditPool:
+      properties:
+        cap:
+          type:
+          - "null"
+          - number
+        depleted:
+          type: boolean
+        used:
+          format: double
+          type: number
+      required:
+      - used
+      type: object
     AgentEndpointResponse:
       properties:
         endpoint:
@@ -27073,6 +27234,28 @@ components:
       - authStyles
       - defaultAuthStyle
       - supportsModel
+      type: object
+    AgentIncludedUsage:
+      properties:
+        kind:
+          enum:
+          - weekly
+          - instant
+          - higher_modes
+          type: string
+        resetsAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        usedPercent:
+          format: double
+          maximum: 100
+          minimum: 0
+          type: number
+      required:
+      - kind
+      - usedPercent
       type: object
     AgentInfo:
       properties:
@@ -29484,6 +29667,33 @@ components:
       - reasons
       - wouldShow
       type: object
+    CloudBotMentionView:
+      properties:
+        clientMessageId:
+          type: string
+        cloudOrgId:
+          type: string
+        cloudSessionId:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        projectId:
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - clientMessageId
+      - projectId
+      - cloudOrgId
+      - cloudSessionId
+      - sequence
+      - createdAt
+      type: object
     CloudSpawnOrigin:
       properties:
         name:
@@ -31420,6 +31630,10 @@ components:
       type: object
     ControllersComposerDraftRequest:
       properties:
+        composerId:
+          description: Names the reporting composer. Reports without it share one
+            hold.
+          type: string
         hasDraft:
           type: boolean
       required:
@@ -32989,6 +33203,10 @@ components:
       type: object
     ConversationBotMentionRequest:
       properties:
+        cloudOrgId:
+          type: string
+        cloudSessionId:
+          type: string
         host:
           maxLength: 200
           type: string
@@ -36215,6 +36433,15 @@ components:
       required:
       - providers
       type: object
+    ListCloudBotMentionsResponse:
+      properties:
+        mentions:
+          items:
+            $ref: '#/components/schemas/CloudBotMentionView'
+          type: array
+      required:
+      - mentions
+      type: object
     ListCompactSessionUsageResponse:
       properties:
         sessions:
@@ -38823,6 +39050,37 @@ components:
       properties:
         releasedKey:
           type: string
+      type: object
+    RecordCloudBotMentionRequest:
+      properties:
+        clientMessageId:
+          type: string
+        projectId:
+          type: string
+        reason:
+          enum:
+          - not_delivered
+          - unconfirmed
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+        status:
+          enum:
+          - working
+          - needs_input
+          - answered
+          - failed
+          type: string
+        text:
+          type: string
+      required:
+      - sessionId
+      - clientMessageId
+      - projectId
+      - status
       type: object
     RecordSnapshotShareRequest:
       properties:
@@ -42111,6 +42369,18 @@ components:
           type: string
       required:
       - title
+      type: object
+    SetNextAgentAccountRequest:
+      properties:
+        accountId:
+          minLength: 1
+          type: string
+        harness:
+          minLength: 1
+          type: string
+      required:
+      - harness
+      - accountId
       type: object
     SetOrchestratorIdentityInput:
       properties:

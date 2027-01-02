@@ -24,9 +24,22 @@ trusted. It leaves PATH unchanged under `CI`, which AO sets, so the versioned
 
 Settings → Agents → Log in runs `perplexity login`. AO reads the result from
 `perplexity account status --json`, which asks Perplexity's service, and shows
-the account's email and plan. The same check runs `perplexity computer usage` and
-shows its credit lines as the CLI words them; a failed read only hides them.
-Computer has to be available on the account.
+the account's email and plan. Computer has to be available on the account.
+
+The same check runs `perplexity computer usage` twice, and a failed read never
+changes the sign-in. `--json` gives the balance (`credits` for a personal
+account, `seat` with the member's seat and pool for an organization) and the
+weekly `included` usage of paid Pro accounts, with its reset time. The Perplexity
+for Engineering bonus is only in the text output (2026.12.26). Settings shows
+one row per reported allowance, in the order Perplexity spends them. When AO does
+not recognize any part of the balance, including a new or renamed line, it shows
+the CLI's lines unchanged. The CLI translates those lines, so AO asks for English.
+The CLI does not report when the bonus expires, when monthly credits refresh, or
+the size of the weekly allowance or organization pool, so AO does not either; the
+notes about refresh dates come from Perplexity's
+[credit](https://www.perplexity.ai/help-center/en/articles/13838041-how-credits-work-on-perplexity)
+and [Enterprise](https://www.perplexity.ai/help-center/en/articles/13901321-how-credits-work-for-enterprise-organizations-member-guide)
+guides. API Platform credits are a separate product the CLI does not use.
 
 The computer AO runs on must also be connected with `perplexity connect`. It is
 separate from signing in, keeps running in the background, and also lets the

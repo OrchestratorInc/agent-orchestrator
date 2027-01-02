@@ -12,6 +12,7 @@ import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, typ
 import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
 import { EmptyState } from "./EmptyState";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
 import { prStateIcon } from "./PRPills";
@@ -60,10 +61,10 @@ function PullRequestsList() {
 
 export function SessionPullRequestsList({ session, prs, onOpen }: { session: WorkspaceSession; prs: readonly SessionPRSummary[]; onOpen: (url: string) => void }) {
 	const rows = useMemo(() => sessionPullRequestRows(session, prs), [prs, session]);
-	return <PullRequestsTabs onOpen={(row) => onOpen(row.pr.url)} rows={rows} />;
+	return <PullRequestsTabs onOpen={(row) => onOpen(row.pr.url)} rows={rows} session={session} />;
 }
 
-function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly PullRequestListRow[]; compact?: boolean; onOpen: (row: PullRequestListRow) => void }) {
+function PullRequestsTabs({ rows, compact = true, onOpen, session }: { rows: readonly PullRequestListRow[]; compact?: boolean; onOpen: (row: PullRequestListRow) => void; session?: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const [query, setQuery] = useState("");
 	const [projectId, setProjectId] = useState("");
@@ -169,7 +170,7 @@ function PullRequestsTabs({ rows, compact = true, onOpen }: { rows: readonly Pul
 					<ul className="flex flex-col gap-0.5" role="list">
 						{shown.map((row) => (
 							<li key={row.key}>
-								<PullRequestRow compact={compact} onOpen={() => onOpen(row)} row={row} />
+								<PullRequestRow compact={compact} onOpen={() => onOpen(row)} row={row} session={session} />
 							</li>
 						))}
 					</ul>
@@ -183,7 +184,7 @@ function projectKey(row: PullRequestListRow): string {
 	return row.hostId ? `${row.hostId}/${row.projectId ?? ""}` : (row.projectId ?? "");
 }
 
-function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; compact: boolean; onOpen: () => void }) {
+function PullRequestRow({ row, compact, onOpen, session }: { row: PullRequestListRow; compact: boolean; onOpen: () => void; session?: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const { pr } = row;
 	const state = prStateIcon[pr.state];
@@ -204,6 +205,7 @@ function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; com
 		closed: t("pullRequests.tab.closed"),
 	};
 	return (
+		<PullRequestContextMenu hostId={row.hostId} onOpen={onOpen} ownerId={row.sessionId} session={session} url={pr.url}>
 		<Pressable
 			className={cn(
 				"group grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-0.5 rounded-lg transition-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
@@ -228,5 +230,6 @@ function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; com
 				))}
 			</span>
 		</Pressable>
+		</PullRequestContextMenu>
 	);
 }

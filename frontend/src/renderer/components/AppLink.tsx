@@ -7,6 +7,8 @@ import { isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/
 import { useLinkPreview } from "../hooks/useLinkPreview";
 import { ChatPROwners } from "../hooks/usePullRequestPreview";
 import { canonicalPRUrl } from "../lib/pr-display";
+import { readPullRequestLink } from "../lib/pull-request-link";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { usePointerRest } from "../hooks/usePointerRest";
 import { observeLinkForPreload } from "../lib/link-preload";
 import { LinkPreviewHoverCard } from "./LinkPreviewCard";
@@ -62,7 +64,8 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	useImperativeHandle(ref, () => anchorRef.current as HTMLAnchorElement);
 	// Gaining or losing a card remounts the anchor, so that re-runs this too.
 	const prUrl = hoverPreview && href ? canonicalPRUrl(href) : undefined;
-	const tracked = Boolean(prUrl && use(ChatPROwners)?.findPR(prUrl));
+	const owners = use(ChatPROwners);
+	const tracked = Boolean(prUrl && owners?.findPR(prUrl));
 	useEffect(() => (hasHoverPreview && !tracked ? observeLinkForPreload(anchorRef.current, href, Boolean(prUrl)) : undefined), [hasHoverPreview, href, prUrl, tracked]);
 	const anchor = (
 		<a
@@ -94,32 +97,33 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	);
 	if (!href || href.startsWith("#") || (href.startsWith("/") && !browserLink && !filePath)) return anchor;
 	const trigger = hasHoverPreview ? (
-		<ContextMenuTrigger asChild>
-			<HoverCardTrigger
-				asChild
-				onPointerEnter={() => rest.start(() => {
-					setResting(true);
-					onHoverIntent?.();
-				})}
-				onPointerLeave={() => {
-					rest.stop();
-					setResting(false);
-				}}
-				onFocus={(event) => {
-					// Keyboard focus opens the preview. Focus returning to a clicked
-					// link, as when the window regains focus, must not.
-					if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
-				}}
-			>
-				{anchor}
-			</HoverCardTrigger>
-		</ContextMenuTrigger>
-	) : (
-		<ContextMenuTrigger asChild>{anchor}</ContextMenuTrigger>
-	);
-	const menu = (
-		<ContextMenu>
+		<HoverCardTrigger
+			asChild
+			onPointerEnter={() => rest.start(() => {
+				setResting(true);
+				onHoverIntent?.();
+			})}
+			onPointerLeave={() => {
+				rest.stop();
+				setResting(false);
+			}}
+			onFocus={(event) => {
+				// Keyboard focus opens the preview. Focus returning to a clicked
+				// link, as when the window regains focus, must not.
+				if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+			}}
+		>
+			{anchor}
+		</HoverCardTrigger>
+	) : anchor;
+	const pullRequest = readPullRequestLink(href);
+	const menu = pullRequest ? (
+		<PullRequestContextMenu copyUrl={href} hostId={owners?.hostId} onOpen={() => anchorRef.current?.click()} sessionId={owners?.sessionId} url={pullRequest.url}>
 			{trigger}
+		</PullRequestContextMenu>
+	) : (
+		<ContextMenu>
+			<ContextMenuTrigger asChild>{trigger}</ContextMenuTrigger>
 			<ContextMenuContent className="min-w-52">
 				{showBrowserAction && (
 					<ContextMenuItem disabled={!openBrowser} onSelect={() => openBrowser?.(href)}>

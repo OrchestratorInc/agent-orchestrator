@@ -11,7 +11,7 @@ import { stagedAttachmentParts } from "../components/chat/messageAttachments";
 import { isOpeningBrief, relayedVia, sentFromAnotherMachine } from "../components/chat/WorkerUpdates";
 import { isSteer, isUserQueuePrompt, orchestratorMessageText, type ConversationItem } from "../types/conversation";
 
-export type ChatMessageWords = { text: string; attachments: boolean };
+export type ChatMessageWords = { text: string; attachments: boolean; /** The short headline a one-line preview reads instead. */ headline?: string };
 
 /** What the daemon stores for a send that had attachments and no words (`chatUserMessage` in the conversations controller). */
 const GENERATED_ATTACHMENT_TEXT = /^(?:Attached \d+ item\(s\) for context|Use the attached \d+ (?:annotation|chat excerpt)\(s\) as context)$/;
@@ -55,7 +55,8 @@ export function chatMessageWords(item: ConversationItem): (ChatMessageWords & { 
 		// A bot still working, or one that did not answer, has said nothing.
 		const said = reply?.status === "answered" || reply?.status === "needs_input" ? reply.text : undefined;
 		const text = tell ? orchestratorMessageText(tell) : said;
-		return text ? { role: "assistant", text, attachments: false } : undefined;
+		const headline = tell?.full === undefined ? undefined : orchestratorMessageText({ ...tell, full: undefined });
+		return text ? { role: "assistant", text, attachments: false, ...(headline ? { headline } : {}) } : undefined;
 	}
 	return userWrote(item) ? { role: "user", ...userSideWords(item) } : undefined;
 }

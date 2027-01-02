@@ -1,6 +1,6 @@
 import type { createAgentCommandExecutor } from "./agent-commands";
 import type { BrowserControl, Hold, HoldEnd } from "./browser-control";
-import { browserError, throwIfAborted } from "./utils";
+import { browserError, ENGINE_VERSION, throwIfAborted } from "./utils";
 
 type Execute = ReturnType<typeof createAgentCommandExecutor>;
 type GatedExecute = (...args: [...Parameters<Execute>, context?: { receivedAt?: number }]) => ReturnType<Execute>;
@@ -55,9 +55,11 @@ export function gateAgentCommands(execute: Execute, host: AgentGateHost): GatedE
     throwIfAborted(signal);
     const hold = control.hold(sessionId);
     const isRun = action === "run";
+    const waitFrom = Date.now();
     const end = hold ? await waitFor(hold, isRun ? host.maxWaitMs : Math.min(host.maxWaitMs, SHELL_WAIT_MS), signal) : "returned";
+    const userWaitMs = Date.now() - waitFrom;
     if (end === "held") {
-      if (isRun) return runNotice("held", STILL_HELD);
+      if (isRun) return { ...runNotice("held", STILL_HELD), userWaitMs };
       throw browserError("BROWSER_USER_HAS_CONTROL", STILL_HELD);
     }
     const touched = host.tabUrls(sessionId, control.claimReturn(sessionId)?.touched ?? []);
@@ -66,7 +68,7 @@ export function gateAgentCommands(execute: Execute, host: AgentGateHost): GatedE
       `The user took over the browser${hold ? ` for ${seconds(hold)} s` : ""} and gave it back. ` +
       (started ? "This command was stopped partway; what it already did stays done. " : "This command did not run. ") +
       AFTER_RETURN;
-    if (isRun) return runNotice("interrupted", notice, pages(from, to, touched));
+    if (isRun) return { ...runNotice("interrupted", notice, pages(from, to, touched)), userWaitMs };
     throw browserError("BROWSER_USER_TOOK_OVER", from === to ? notice : `${notice} The page went from ${from} to ${to}.`);
   };
 }
@@ -74,9 +76,9 @@ export function gateAgentCommands(execute: Execute, host: AgentGateHost): GatedE
 const STILL_HELD = "The user still has control of the browser. End your turn; they will tell you when to go on.";
 const AFTER_RETURN = "Take a fresh snapshot of every page the user worked in, not only your last tab, before you act. Keep what the user changed; ask if it conflicts with the task.";
 
-function runNotice(userControl: "interrupted" | "held", notice: string, output = ""): unknown {
+function runNotice(userControl: "interrupted" | "held", notice: string, output = "") {
   // `output` is page-derived (URLs) and stays inside the untrusted fence; `notice` is ours.
-  return { ok: true, output, logs: [], truncated: false, durationMs: 0, untrustedExternalContent: true, userControl, notice };
+  return { ok: true, output, logs: [], truncated: false, durationMs: 0, untrustedExternalContent: true, userControl, notice, engineVersion: ENGINE_VERSION };
 }
 
 function pages(from: string, to: string, touched: string[] = []): string {

@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, MoreHorizontal, Reply } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { cloudPRDetailsRecovery } from "../hooks/useCloudPRDetails";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { usePRCommentWrites } from "../hooks/usePRCommentWrites";
@@ -25,6 +26,30 @@ import { Pressable } from "./ui/pressable";
 type Thread = NonNullable<SessionPRSummary["threads"]>[number];
 type Comment = Thread["comments"][number];
 type Review = NonNullable<SessionPRSummary["review"]["reviews"]>[number];
+
+export function CloudDetailsNotice({ read, pr }: { read: ReturnType<typeof cloudPRDetailsRecovery>; pr: SessionPRSummary }) {
+	const { t, i18n } = useTranslation();
+	const labels = new Map([
+		["reviews", t("inspector.reviewTab")], ["threads", t("pr.details.threads")], ["conversation", t("pr.tab.comments")],
+		["checks", t("pr.tab.checks")], ["requestedReviewers", t("pr.tab.reviewers")], ["labels", t("pr.labels")], ["commits", t("files.commits")],
+	]);
+	const sections = (pr.unavailableSections ?? []).flatMap((key) => labels.get(key) ?? []);
+	const message = read.githubLimited ? t("pr.details.githubLimit")
+		: sections.length ? t("pr.details.partial", { sections: new Intl.ListFormat(i18n.language).format(sections) })
+			: t("pr.description.unavailable");
+	const time = read.retryAt && read.retryAt > Date.now() ? new Date(read.retryAt).toLocaleTimeString(i18n.language) : undefined;
+	return (
+		<div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-3 text-control text-muted-foreground" role="alert">
+			<span>{message}{time ? ` ${t("pr.details.retryAfter", { time })}` : null}</span>
+			<Button loading={read.retrying} loadingLabel={t("chat.startup.retrying")} onClick={read.retry} size="sm" variant="secondary">{t("inspector.review.retry")}</Button>
+			<ProductExternalLink className="underline underline-offset-2" href={prBrowserUrl(pr)}>{t("pr.comments.openOnProvider")}</ProductExternalLink>
+		</div>
+	);
+}
+
+export function prCommentsIncomplete(pr: SessionPRSummary): boolean {
+	return pr.unavailableSections?.some((key) => key === "threads" || key === "reviews" || key === "conversation") ?? false;
+}
 
 /** Everything the Comments section lists for a PR: top-level comments, reviews with a body, and review threads. */
 export function prCommentCount(pr: SessionPRSummary): number {
@@ -142,8 +167,8 @@ function useReveal(reveal: number | undefined, open: () => void) {
 function useCommentFold(body: string, reveal?: number) {
 	const [expanded, setExpanded] = useState<boolean>();
 	useReveal(reveal, () => setExpanded(true));
-	// Sections and media start open: six lines would cut a picture in half.
-	const open = expanded ?? /<details[\s>]|<img[\s>]|!\[|<video[\s>]|user-attachments\/assets\//i.test(body);
+	// Sections, media and diagrams start open: six lines would cut a picture in half.
+	const open = expanded ?? /<details[\s>]|<img[\s>]|!\[|<video[\s>]|user-attachments\/assets\/|(?:```|~~~)[ \t]*mermaid/i.test(body);
 	const long = isLong(body);
 	const id = useId();
 	return {
@@ -366,11 +391,12 @@ function useAttachmentConsent(location: string) {
 	return { confirm, dialog };
 }
 
-export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, onViewInDiff, pr, session }: {
+export function PRComments({ detailsFailed, detailsUnsupported, hostId, incomplete, linked, onViewInDiff, pr, session }: {
 	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
 	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
 	detailsUnsupported?: boolean;
+	incomplete?: boolean;
 	hostId?: string;
 	/** The comment a link asked for; a new key asks again. */
 	linked?: { anchor: string; key: number };
@@ -595,7 +621,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, 
 	};
 
 	const revealOf = (url?: string) => linked && prCommentAnchor(url) === linked.anchor ? linked.key : undefined;
-	const linkedMissing = linked && detailsStatus !== "pending" && !prShowsComment(pr, linked.anchor);
+	const linkedMissing = !incomplete && linked && detailsStatus !== "pending" && !prShowsComment(pr, linked.anchor);
 	const revealResolved = resolved.some((item) => item.kind === "thread" && item.thread.comments.some((comment) => revealOf(comment.url))) ? linked?.key : undefined;
 
 	// A thread's replies as they are; a quote reply without the quote and the @mention of `answering`.
@@ -734,7 +760,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, 
 					</Button>
 				</div>
 			) : null}
-			{items.length === 0 ? (
+			{!incomplete && items.length === 0 ? (
 				<p className="m-0 px-0.5 text-xs text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.none")}</p>
 			) : null}
 			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main">{[...main].reverse().map(card)}</div> : null}

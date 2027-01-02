@@ -1,4 +1,5 @@
-import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, type ReactElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -26,7 +27,7 @@ import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
-import { orchestratorTellText, type ConversationMessage } from "../../types/conversation";
+import { orchestratorTellText, type ConversationActivity, type ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 
@@ -1595,6 +1596,58 @@ describe("ApprovalCard outside the composer", () => {
 		expect(screen.queryByText("Command")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
+	});
+
+	const commandApproval = (detail: ConversationActivity["detail"]): ConversationActivity => ({
+		kind: "activity",
+		id: "approval-command",
+		turnId: "turn-1",
+		sequence: 1,
+		revision: 0,
+		activityKind: "approval",
+		status: "pending",
+		summary: "cd build\nrm -rf out/*",
+		requestId: "command-request",
+		decisions: [
+			{ id: "allow-once", label: "Yes", kind: "allow_once" },
+			{ id: "reject", label: "No", kind: "reject_once" },
+		],
+		detail: { protocol: "acp", subjectKind: "command", ...detail },
+		createdAt: "2026-08-08T00:00:00Z",
+	});
+
+	it("shows an ACP agent's reason as plain text beside the question", () => {
+		const reason = "Dangerous rm on 'out/*' and [a link](https://example.com) *here*";
+		const { rerender } = render(<ApprovalCard embedded activity={commandApproval({ reason })} />);
+		const card = screen.getByRole("group", { name: "Do you want to run this command?" });
+		expect(within(card).getByText(reason)).toBeInTheDocument();
+		expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+		expect(card).toHaveAccessibleDescription(expect.stringContaining(reason));
+
+		rerender(<ApprovalCard embedded activity={commandApproval({})} />);
+		expect(screen.queryByText(reason)).not.toBeInTheDocument();
+		expect(screen.getByRole("group", { name: "Do you want to run this command?" })).toHaveAccessibleDescription(expect.stringMatching(/^cd build\s+rm -rf out/));
+	});
+
+	it.each([true, false])("says when a command continues past the card (embedded: %s)", async (embedded) => {
+		const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(300);
+		const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(160);
+		try {
+			const onDecide = vi.fn();
+			render(<ApprovalCard embedded={embedded} activity={commandApproval({})} onDecide={onDecide} />);
+			const toggle = screen.getByRole("button", { name: "Show more" });
+			expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")).toHaveTextContent("rm -rf out/*");
+			await userEvent.click(toggle);
+			expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+			await userEvent.keyboard("{Enter}");
+			expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
+			expect(onDecide).not.toHaveBeenCalled();
+			await userEvent.keyboard("{Escape}");
+			expect(onDecide).toHaveBeenCalledWith("command-request", "reject");
+		} finally {
+			scrollHeight.mockRestore();
+			clientHeight.mockRestore();
+		}
 	});
 });
 

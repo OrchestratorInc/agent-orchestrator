@@ -123,6 +123,9 @@ describe("messagePreviewText", () => {
 		expect(messagePreviewText("Docs are at https://www.example.com/a/b.")).toBe("Docs are at example.com.");
 		expect(messagePreviewText("Opened ao://sessions/proj/proj-1 for you.")).toBe("Opened for you.");
 		expect(messagePreviewText("Moved it (ao://sessions/proj/proj-1) over.")).toBe("Moved it over.");
+		const title = ({ sessionId, hostId }: { sessionId: string; hostId?: string }) => (sessionId === "ses_1" && hostId === "cloud" ? "Fix login" : undefined);
+		expect(messagePreviewText("Moved to https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1.", title)).toBe("Moved to Fix login.");
+		expect(messagePreviewText("Moved to https://orchestrator.inc/open/session/prj_1/ses_2?host=cloud&org=org_1.", title)).toBe("Moved to orchestrator.inc.");
 	});
 
 	it("drops Markdown marks and runs a lead-in into what follows", () => {

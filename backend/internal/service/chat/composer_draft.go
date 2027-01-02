@@ -11,28 +11,33 @@ import (
 // whatever waited for the user's message goes after this long.
 const composerDraftTTL = 60 * time.Second
 
-// SetComposerDraft records whether the app's composer for id holds unsent
-// text. While it does, AO's PR feedback waits in the queue to go with the
-// user's message. Clearing it, or no report for composerDraftTTL, tells the
-// hook set by SetDraftClearedHook so that feedback can go on its own.
-func (s *Service) SetComposerDraft(id domain.SessionID, hasDraft bool) {
+// SetComposerDraft records whether one of id's composers holds unsent text.
+// While any does, AO's PR feedback waits in the queue to go with the user's
+// message. When the last one clears, or sends no report for composerDraftTTL,
+// the hook set by SetDraftClearedHook is told so that feedback can go on its
+// own. Apps that send no composerID share the empty one.
+func (s *Service) SetComposerDraft(id domain.SessionID, composerID string, hasDraft bool) {
 	s.draftMu.Lock()
-	draft, had := s.drafts[id]
+	draft, had := s.drafts[id][composerID]
 	if had {
 		draft.timer.Stop()
-		delete(s.drafts, id)
+		s.dropComposerDraftLocked(id, composerID)
 	}
 	if hasDraft {
 		if s.drafts == nil {
-			s.drafts = map[domain.SessionID]composerDraft{}
+			s.drafts = map[domain.SessionID]map[string]composerDraft{}
+		}
+		if s.drafts[id] == nil {
+			s.drafts[id] = map[string]composerDraft{}
 		}
 		s.draftGen++
 		gen := s.draftGen
-		s.drafts[id] = composerDraft{gen: gen, timer: time.AfterFunc(composerDraftTTL, func() { s.expireComposerDraft(id, gen) })}
+		s.drafts[id][composerID] = composerDraft{gen: gen, timer: time.AfterFunc(composerDraftTTL, func() { s.expireComposerDraft(id, composerID, gen) })}
 	}
+	last := had && len(s.drafts[id]) == 0
 	cleared := s.draftCleared
 	s.draftMu.Unlock()
-	if had && !hasDraft && cleared != nil {
+	if last && cleared != nil {
 		cleared(id)
 	}
 }
@@ -42,28 +47,35 @@ type composerDraft struct {
 	timer *time.Timer
 }
 
+func (s *Service) dropComposerDraftLocked(id domain.SessionID, composerID string) {
+	delete(s.drafts[id], composerID)
+	if len(s.drafts[id]) == 0 {
+		delete(s.drafts, id)
+	}
+}
+
 // A newer report (gen) may have replaced this one while its timer fired.
-func (s *Service) expireComposerDraft(id domain.SessionID, gen uint64) {
+func (s *Service) expireComposerDraft(id domain.SessionID, composerID string, gen uint64) {
 	s.draftMu.Lock()
-	if draft, ok := s.drafts[id]; !ok || draft.gen != gen {
+	if draft, ok := s.drafts[id][composerID]; !ok || draft.gen != gen {
 		s.draftMu.Unlock()
 		return
 	}
-	delete(s.drafts, id)
+	s.dropComposerDraftLocked(id, composerID)
+	last := len(s.drafts[id]) == 0
 	cleared := s.draftCleared
 	s.draftMu.Unlock()
-	if cleared != nil {
+	if last && cleared != nil {
 		cleared(id)
 	}
 }
 
-// HasComposerDraft reports whether the app last said id's composer holds
+// HasComposerDraft reports whether any of id's composers last said it holds
 // unsent text, within composerDraftTTL.
 func (s *Service) HasComposerDraft(id domain.SessionID) bool {
 	s.draftMu.Lock()
 	defer s.draftMu.Unlock()
-	_, has := s.drafts[id]
-	return has
+	return len(s.drafts[id]) > 0
 }
 
 // SetDraftClearedHook is called with a session whose composer draft was sent,

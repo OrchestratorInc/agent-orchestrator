@@ -1450,6 +1450,8 @@ export type CloudCpPullRequestMergeAccess = Schemas["PullRequestMergeAccess"];
 
 /** A pull request's details the PR tab reads, in local AO's SessionPRSummary shapes. */
 export interface CloudCpPullRequestDetails {
+	summary?: CloudCpPullRequestSummary;
+	unavailableSections?: string[];
 	description: string;
 	descriptionTruncated: boolean;
 	labels: Array<{ name: string; color?: string }>;

@@ -98,14 +98,27 @@ func (s *Service) SessionForkSource(ctx context.Context, rec domain.SessionRecor
 	if !ok {
 		return sessionfork.Source{Refusal: sessionfork.CodeNoFinishedTurn}, nil
 	}
+	source := sessionfork.Source{LatestTurnID: turn.ID, ContextMode: domain.ForkContextNativeTurn, AnyTurn: anyTurn}
 	if mode == forkIntoWorkspace {
 		if plan.upToMessage = lastAssistantAPIMessageID(rows, turn.ID); plan.upToMessage == "" {
 			return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
 		}
 	} else if plan.nativeAnchor = codexNativeTurnID(turn.ProviderTurnID); plan.nativeAnchor == "" {
-		return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
+		if rec.Harness != domain.HarnessCodex {
+			return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
+		}
+		source.ContextMode = domain.ForkContextTextHandoff
+		source.Handoff = func(ctx context.Context, target ports.ForkTarget) (string, error) {
+			upTo := turn.RequestedAt
+			if turn.CompletedAt != nil {
+				upTo = *turn.CompletedAt
+			}
+			return s.forkHandoffNote(ctx, rec, target, "", upTo, &turn)
+		}
 	}
-	source := sessionfork.Source{LatestTurnID: turn.ID, ContextMode: domain.ForkContextNativeTurn, AnyTurn: anyTurn, PrepareChat: plan.prepare}
+	if source.Handoff == nil {
+		source.PrepareChat = plan.prepare
+	}
 	// Attachments sent after this turn aren't the fork's.
 	source.LimitAttachments, source.AttachmentNames = true, attachmentsUpToTurn(rows, turn.ID)
 	if next.ID != "" {

@@ -20,6 +20,7 @@ import { useSettings } from "../../hooks/useSettings";
 import { useShareSkillsWithHosts, type HostSkillSharing } from "../../hooks/useShareSkillsWithHosts";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
+import { isLoopbackHost } from "../../../shared/browser-site-block";
 import { fitHostLabel } from "../../../../../packages/shared/hosts/host-label";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -33,11 +34,21 @@ import { ThisComputerAccess } from "./ThisComputerAccess";
 import { ThisComputerPairing } from "./ThisComputerPairing";
 
 type SavedHost = { hostId: string; label: string; url: string };
+type AddLink = { label: string; url: string; code: string };
+
+// A link main handed over after this page had already closed, for its next mount.
+let undeliveredLink: AddLink | null = null;
+
 type Replacement = { label: string; url: string; lent: boolean; nextUrl: string };
 
 function withScheme(address: string): string {
 	if (!address || address.includes("://")) return address;
 	return `${/:(?!443$)\d+$/.test(address) ? "http" : "https"}://${address}`;
+}
+
+function sendsCodeUnencrypted(address: string): boolean {
+	const parsed = URL.parse(withScheme(address.trim()));
+	return parsed?.protocol === "http:" && !isLoopbackHost(parsed.hostname);
 }
 
 async function tailscaleIsOff(url: string): Promise<boolean> {
@@ -90,6 +101,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const setAutoUpdate = useUiStore((state) => state.setAutoUpdateRemoteHosts);
 	const syncHarnessUpdates = useUiStore((state) => state.syncHarnessUpdates);
 	const setSyncHarnessUpdates = useUiStore((state) => state.setSyncHarnessUpdates);
+	const setPageOpen = useUiStore((state) => state.setRemoteHostsPageOpen);
 	const shareSkills = useUiStore((state) => state.shareSkillsWithRemoteHosts);
 	const setShareSkills = useUiStore((state) => state.setShareSkillsWithRemoteHosts);
 	const skillSharing = useShareSkillsWithHosts();
@@ -111,6 +123,8 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const [editing, setEditing] = useState<SavedHost | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [formError, setFormError] = useState("");
+	const [fromLink, setFromLink] = useState(false);
+	const [offeredLink, setOfferedLink] = useState<AddLink | null>(null);
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [confirmingUpdate, setConfirmingUpdate] = useState<(SavedHost & { version: string }) | null>(null);
 	const [askingUpdate, setAskingUpdate] = useState("");
@@ -118,6 +132,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
 	const formRef = useRef<HTMLFormElement>(null);
+	const formInUseRef = useRef(false);
 	const localVersion = useHostUpdateStore((state) => state.localVersion);
 	const hostUpdates = useHostUpdateStore((state) => state.byUrl);
 	const localUpdate = useUpdateStatus();
@@ -141,6 +156,52 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [status]);
 
+	useEffect(() => {
+		setPageOpen(true);
+		return () => setPageOpen(false);
+	}, [setPageOpen]);
+
+	const formInUse = busy || editing !== null || link !== "" || label !== "" || url !== "" || password !== "";
+	useEffect(() => {
+		formInUseRef.current = formInUse;
+	}, [formInUse]);
+
+	const fillFromLink = (incoming: AddLink) => {
+		formInUseRef.current = true;
+		setEditing(null);
+		setByAddress(true);
+		setLink("");
+		setLabel(incoming.label);
+		setUrl(incoming.url);
+		setPassword(incoming.code);
+		setFormError("");
+		setFromLink(true);
+		setOfferedLink(null);
+	};
+
+	useEffect(() => {
+		if (status === "loading") return;
+		let live = true;
+		const take = async () => {
+			const link = await aoBridge.remotes.takePendingAddLink() ?? undeliveredLink;
+			undeliveredLink = null;
+			if (!link) return;
+			if (!live) {
+				undeliveredLink = link;
+				return;
+			}
+			if (formInUseRef.current) setOfferedLink(link);
+			else fillFromLink(link);
+			formRef.current?.scrollIntoView?.({ block: "nearest" });
+		};
+		void take();
+		const off = aoBridge.remotes.onAddLink(() => void take());
+		return () => {
+			live = false;
+			off();
+		};
+	}, [status]);
+
 	const askAppHost = async (host: SavedHost) => {
 		if (askingUpdate) return;
 		setAskingUpdate(host.url);
@@ -162,6 +223,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		setPassword("");
 		setLink("");
 		setFormError("");
+		setFromLink(false);
 	};
 	const pasting = !editing && !byAddress;
 	const incomplete = pasting ? !link.trim() : !label.trim() || !url.trim() || (!editing?.hostId && !password);
@@ -322,6 +384,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 							setUrl(host.url);
 							setPassword("");
 							setFormError("");
+							setFromLink(false);
 							formRef.current?.scrollIntoView?.({ block: "nearest" });
 						}} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-md" /></Button>
 						<Button aria-label={t("remote.removeHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
@@ -352,6 +415,15 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		<form className="flex w-full flex-col" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void save(); }} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t(pasting ? "remote.setupHintLink" : "remote.setupHint")}{signedIn && !editing ? ` ${t("remote.addJoinsAccount")}` : ""}</p>
+				{fromLink && !editing && !pasting ? <p className="settings-content-row text-pretty text-control leading-4 text-warning" role="status">{t("remote.filledFromLink")}{sendsCodeUnencrypted(url) ? <span className="mt-1 block">{t("remote.linkPlainHttp")}</span> : null}</p> : null}
+				{offeredLink ? (
+					<SettingsRow label={t("remote.linkOffered")} description={<span className="wrap-anywhere" role="status">{t("remote.linkOfferedDescription", { name: offeredLink.label, address: offeredLink.url })}</span>}>
+						<div className="flex items-center gap-1">
+							<Button onClick={() => setOfferedLink(null)} size="sm" type="button" variant="quiet">{t("usage.plan.dismiss")}</Button>
+							<Button disabled={busy} onClick={() => fillFromLink(offeredLink)} size="sm" type="button" variant="quiet">{t("remote.replace")}</Button>
+						</div>
+					</SettingsRow>
+				) : null}
 				{pasting ? (
 					<SettingsRow label={t("remote.pairingLink")}><Input aria-label={t("remote.pairingLink")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setLink(event.target.value)} required value={link} /></SettingsRow>
 				) : (

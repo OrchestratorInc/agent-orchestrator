@@ -32,7 +32,7 @@ Use `GET /api/v1/bots` and `GET /api/v1/bots/{botId}` on the old build.
 To recreate a bot as a project:
 
 1. Create a project, or open an existing one, and turn on Orchestrator V2 in
-   Settings.
+   Settings if it is off.
 2. Add any of the bot's repos that the project does not already include with
    `ao project repo add` or `POST /api/v1/projects/{id}/repos` (skip the
    project's own root repo, which is already represented).

@@ -38,7 +38,16 @@ func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.
 		SessionOptions:       sessionOptions,
 		ValidateTurnSettings: validateTurnSettings,
 		VersionProbe:         probe,
+		PromptErrorFailure:   promptErrorFailure,
 	}, log)
+}
+
+func promptErrorFailure(err error, _ bool) error {
+	sentence := acpdriver.RequestErrorUsageLimit(err)
+	if sentence == "" {
+		return nil
+	}
+	return ports.NewChatProviderFailure(sentence, "", err)
 }
 
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {

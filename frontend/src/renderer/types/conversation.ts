@@ -393,6 +393,7 @@ export interface ApprovalDetail {
 	subjectKind?: ActivityKind;
 	/** ACP's tool category, retained for diagnostics and forward compatibility. */
 	toolKind?: string;
+	protocol?: string;
 }
 
 /** Provider-supplied recovery information carried by an error activity. */
@@ -667,6 +668,8 @@ export interface OrchestratorMessageDetail {
 	text: string;
 	/** A long tell's rest, shown when opened. */
 	detail?: string;
+	/** A tell as it was written, when `text` and `detail` do not read as it. */
+	full?: string;
 	/** A digest's lines. */
 	items?: string[];
 	wakeKey?: string;
@@ -682,6 +685,7 @@ export interface BotReplyDetail {
 	/** Ties the notices of one mention together. */
 	mention?: string;
 	reason?: "not_delivered" | "unconfirmed";
+	cloudOrgId?: string;
 	/** AO Cloud: it answered in its own chat, which someone who can open this one can't. */
 	private?: boolean;
 }
@@ -707,7 +711,7 @@ export function orchestratorTellText(text: string, detail?: string): string {
 
 /** What a tell or digest says, as the chat draws it. */
 export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
-	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(orchestratorTellText(message.text, message.detail));
+	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(message.full ?? orchestratorTellText(message.text, message.detail));
 
 export interface SystemEventDetail {
 	event?:

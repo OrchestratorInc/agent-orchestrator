@@ -17,6 +17,7 @@ import (
 // initial Changes paint. Callers should normally use GetWorkspaceManifest so
 // this work is shared and retained across UI mounts.
 func (s *Service) computeWorkspaceManifest(ctx context.Context, id domain.SessionID) (WorkspaceManifest, error) {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
 		return WorkspaceManifest{}, err
@@ -101,6 +102,9 @@ func (s *Service) gitWorkspaceManifest(
 			if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
 				return WorkspaceManifest{}, err
 			}
+			if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+				return WorkspaceManifest{}, err
+			}
 			manifest.Degraded = true
 			manifest.DegradedCode = workspaceDegradedCode(err)
 			return finalizeWorkspaceManifest(manifest), nil
@@ -111,6 +115,9 @@ func (s *Service) gitWorkspaceManifest(
 	sections, err := workspaceGitSections(ctx, root, compare.gitBase())
 	if err != nil {
 		if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+			return WorkspaceManifest{}, err
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
 			return WorkspaceManifest{}, err
 		}
 		manifest.Degraded = true
@@ -195,6 +202,9 @@ func (s *Service) workspaceProjectManifest(ctx context.Context, rec domain.Sessi
 		if errors.Is(uncommittedErr, ports.ErrWorkspaceRepoUnavailable) {
 			return WorkspaceManifest{}, uncommittedErr
 		}
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(uncommittedErr, ctxErr) {
+			return WorkspaceManifest{}, uncommittedErr
+		}
 		manifest.Degraded = true
 		manifest.DegradedCode = workspaceDegradedCode(uncommittedErr)
 		return finalizeWorkspaceManifest(manifest), nil
@@ -235,8 +245,8 @@ func workspaceGitSections(ctx context.Context, root, base string) (WorkspaceFile
 		if err != nil {
 			return err
 		}
-		sections.Untracked = buildUntrackedSummaries(root, paths)
-		return nil
+		sections.Untracked, err = buildUntrackedSummaries(gctx, root, paths)
+		return err
 	})
 	if base = strings.TrimSpace(base); base != "" && base != "HEAD" {
 		g.Go(func() error {

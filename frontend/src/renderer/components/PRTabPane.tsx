@@ -26,12 +26,14 @@ import { blockReasonLabel, PRActionButton, PRMergeOutsideAO, PRStateMenu, stackB
 import { AppLink } from "./AppLink";
 import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } from "./PRCardDetails";
 import { Button } from "./ui/button";
-import { PRAvatar, PRComments, prCommentCount, prShowsComment } from "./PRComments";
+import { CloudDetailsNotice, PRAvatar, PRComments, prCommentCount, prCommentsIncomplete, prShowsComment } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 import { PRFiles } from "./PRFiles";
+import { PRUrlContext } from "./PRMarkdown";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { prStateIcon } from "./PRPills";
 import { PRStackSection, usePRStackSection } from "./PRStack";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { TabCloseButton, TerminalTabFrame } from "./TerminalTabFrame";
 import { Skeleton } from "./ui/skeleton";
@@ -44,7 +46,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
  */
 export function useSessionPR(session: WorkspaceSession | undefined, url: string, hostId?: string): SessionPRSummary | undefined {
 	const query = useSessionScmSummary(session?.id, Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
-	if (!session) return undefined;
+	if (!session || (session.cloud && query.isLoading)) return undefined;
 	// The summary keeps its provider's spelling of the URL, which a tab opened
 	// from elsewhere may not share (issues/N, a query or fragment).
 	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => samePRUrl(pr.url, url));
@@ -193,7 +195,7 @@ function PRTabMergeAction({ access, hostId, pr, session }: { access: { writes: b
 	const canMerge = prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 	if (session.cloud) {
 		const route = prMergeRoute(pr);
-		if (route === "maintainer" && pr.state === "open") return <div className="max-w-full shrink-0"><PRMergeOutsideAO pr={pr} route="maintainer" /></div>;
+		if (route === "maintainer" && pr.state === "open") return null;
 		if (route === "github" && canMerge) return <div className="max-w-full shrink-0"><PRMergeOutsideAO pr={pr} route="github" /></div>;
 		if (!access.writes) return null;
 	}
@@ -204,12 +206,16 @@ function PRTabMergeAction({ access, hostId, pr, session }: { access: { writes: b
 	);
 }
 
-function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sidebar = false }: { detailsFailed: boolean; detailsUnsupported: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession; sidebar?: boolean }) {
+function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, refreshing, session, sidebar = false }: { detailsFailed: boolean; detailsUnsupported: boolean; hostId?: string; pr: SessionPRSummary; refreshing: boolean; session: WorkspaceSession; sidebar?: boolean }) {
 	const { t } = useTranslation();
 	const stackRead = usePRStack(pr, hostId, !session.cloud).data;
 	const stack = session.cloud ? undefined : stackRead;
 	const stackSection = usePRStackSection(pr, session, stack);
 	const loaded = Boolean(pr.detailsObservedAt);
+	const failed = session.cloud && detailsFailed;
+	const missing = pr.unavailableSections ?? [];
+	const reviewersUnavailable = failed || missing.includes("reviews") || missing.includes("requestedReviewers");
+	const checksUnavailable = failed || missing.includes("checks");
 	// Details that are not coming say so; only a read still on its way is a shape.
 	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	const notLoaded = (status: PRDetailsStatus | undefined) =>
@@ -222,14 +228,15 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 	const countOf = (key: keyof CheckCounts) => decidingChecks.filter((check) => checkTone[check.status].key === key).length;
 	const checkCounts: CheckCounts = { failed: countOf("failed"), passed: countOf("passed"), running: countOf("running") };
 	const passedChecks = checkCounts.passed;
-	const showBar = listed.complete && decidingChecks.length > 0;
-	const failingChecks = listed.complete ? checks.filter((check) => checkTone[check.status].key === "failed" || check.status === "cancelled") : checks;
+	const complete = listed.complete && !checksUnavailable;
+	const showBar = complete && decidingChecks.length > 0;
+	const visibleChecks = complete ? checks.filter((check) => checkTone[check.status].key === "failed" || check.status === "cancelled") : checks;
 	const checksUrl = prChecksUrl(pr);
-	const namedChecks = checksUrl ? failingChecks.slice(0, PR_CHECKS_SHOWN) : failingChecks;
-	const unnamedChecks = failingChecks.length - namedChecks.length;
+	const namedChecks = checksUrl ? visibleChecks.slice(0, PR_CHECKS_SHOWN) : visibleChecks;
+	const unnamedChecks = visibleChecks.length - namedChecks.length;
 	const namedKeys = checkKeys(namedChecks);
 	// Failures alone can't say how many passed.
-	const checksNote = listed.complete && decidingChecks.length > 0 ? {
+	const checksNote = showBar ? {
 		label: t("pr.tab.checksPassed", { passed: passedChecks, total: decidingChecks.length }),
 		text: `${passedChecks}/${decidingChecks.length}`,
 	} : undefined;
@@ -245,6 +252,7 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 					// Ready, but only a maintainer can merge it: no pass mark, and not "Ready to merge".
 					: prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) ? (prMergeRoute(pr) === "maintainer" ? { label: t("pr.card.readyForMaintainer") } : { state: "passed", label: t("pr.card.readyToMerge") })
 						: { ...(blockReason ? blockMark[blockReason] : undefined), label: blockReason === "checks" && failedChecks(checks) > 0 ? t("pr.blocker.checksFailing", { count: failedChecks(checks) }) : t(blockReason ? blockReasonLabel[blockReason] : "pr.card.mergeBlocked") };
+	if (reviewersUnavailable && checksUnavailable && !reviewers.length && !checks.length && !merge) return null;
 	const stackGroup = stackSection ? (
 		<SideGroup label={stackSection.label}>
 			<PRStackSection hostId={hostId} pr={pr} section={stackSection} session={session} />
@@ -255,7 +263,7 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 		<aside aria-label={t("pr.tab.status")} className={cn("mb-3 min-w-0 rounded-(--radius-control) bg-card py-1 @3xl:absolute @3xl:inset-y-0 @3xl:mb-0 @3xl:w-[220px] @3xl:rounded-none @3xl:bg-transparent @3xl:pb-0", sidebar ? "@3xl:right-4 @3xl:pt-4" : "@3xl:right-6 @3xl:pt-6")} data-testid="pr-tab-side">
 			<div className={cn("flex min-w-0 flex-col @3xl:sticky", sidebar ? "@3xl:top-4" : "@3xl:top-6")}>
 				{stack?.stack ? stackGroup : null}
-				<SideGroup label={t("pr.tab.reviewers")}>
+				{reviewersUnavailable && !reviewers.length ? null : <SideGroup label={t("pr.tab.reviewers")}>
 					{reviewers.length > 0 ? (
 						<ul aria-label={t("pr.tab.reviewers")} className={sideListClass}>
 							{reviewers.map((reviewer) => {
@@ -271,14 +279,14 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 							})}
 						</ul>
 					) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : notLoaded(detailsStatus)}
-				</SideGroup>
-				<SideGroup label={t("pr.tab.checks")} note={checksNote}>
+				</SideGroup>}
+				{checksUnavailable && !checks.length ? null : <SideGroup label={t("pr.tab.checks")} note={checksNote}>
 					{checks.length > 0 ? (
 						<div className="flex min-w-0 flex-1 flex-col gap-1.5 @3xl:w-full">
 							{showBar ? <ChecksProgress counts={checkCounts} /> : null}
-							{listed.complete && !showBar ? <SideEmpty>{t("pr.checks.count.skipped", { count: checks.length })}</SideEmpty> : null}
+							{complete && !showBar ? <SideEmpty>{t("pr.checks.count.skipped", { count: checks.length })}</SideEmpty> : null}
 							{namedChecks.length > 0 ? (
-								<ul aria-label={t("pr.checks.group.failed")} className={sideListClass}>
+								<ul aria-label={t(checksUnavailable ? "pr.tab.checks" : "pr.checks.group.failed")} className={sideListClass}>
 									{namedChecks.map((check, index) => {
 										const tone = checkTone[check.status];
 										return (
@@ -298,8 +306,8 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 							) : null}
 							{listed.complete ? null : <span className="text-xs text-passive" data-testid="pr-tab-checks-failing-only">{t("pr.checks.failingOnly")}</span>}
 						</div>
-					) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
-				</SideGroup>
+					) : loaded && !refreshing ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
+				</SideGroup>}
 				{merge ? (
 					<SideGroup>
 						<span className={sideRowClass}>
@@ -393,11 +401,11 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	// An AO Cloud PR's details come from the control plane, a local one's from the daemon.
 	const access = useCloudPRAccess(session);
 	const detailsUnsupported = access.unsupported;
-	const cloudDetails = useCloudPRDetails(session.cloud && access.details ? listed : undefined, session);
+	const cloudDetails = useCloudPRDetails(session.cloud ? listed : undefined, session);
 	const pr = session.cloud ? cloudDetails.pr ?? listed : listed;
 	const localDetailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
 	const detailsFailed = session.cloud ? cloudDetails.failed || access.failed : localDetailsFailed;
-	usePRNoChecksClock([pr]);
+	usePRNoChecksClock([pr?.unavailableSections?.includes("checks") ? undefined : pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
 	const scrollerRef = useRef<HTMLDivElement>(null);
 	const stripRef = useRef<HTMLDivElement>(null);
@@ -540,28 +548,33 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	// A Cloud thread opens on the PR's own diff, which a clean worktree would not show.
 	const prSource: FilesSource = { kind: "snapshot", view: { prNumber: pr.number, sourceUrl: pr.url, expectedTipSha: pr.headSha || undefined }, label: `PR #${pr.number}` };
 	const viewInDiff = session.cloud && onViewInDiff ? (target: { line?: number; path: string; threadId?: string }) => onViewInDiff({ ...target, source: prSource }) : onViewInDiff;
-	const comments = prCommentCount(pr);
+	const missing = pr.unavailableSections ?? [];
+	const showNotice = cloudDetails.failed || missing.length > 0;
+	const commentsIncomplete = cloudDetails.failed || prCommentsIncomplete(pr);
+	const comments = commentsIncomplete ? 0 : prCommentCount(pr);
 	// The PR's own commits as the provider counts them, once its details are read.
 	const commitCount = prCommitCount(pr);
 
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
+			<PRUrlContext value={prBrowserUrl(pr)}>
 			<div className={cn("h-full overflow-y-auto", !sidebar && "pr-tab-scroll")} data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", shownSection === "summary" ? "flex min-h-full flex-col" : null, sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
+					<PullRequestContextMenu onOpen={() => show("summary")} session={session} url={pr.url}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
 							<PRStateMenu cloud={session.cloud} hostId={hostId} pr={pr} readOnly={!access.writes} sessionId={session.id} />
 							<span className="min-w-0 truncate text-control text-muted-foreground">{pr.repo.split("/").pop()} #{pr.number}</span>
-							<Button asChild className="ml-auto shrink-0" size="sm" variant="secondary">
+							{showNotice ? null : <Button asChild className="ml-auto shrink-0" size="sm" variant="secondary">
 								<ProductExternalLink ariaLabel={t("pr.comments.openOnProvider")} href={prBrowserUrl(pr)}>
 									{pr.provider === "github" ? <GitHubIcon className="size-icon-sm" /> : <ArrowUpRight aria-hidden="true" className="size-icon-sm" />}
 									<span className="hidden @md:inline">{t("pr.comments.openOnProvider")}</span>
 								</ProductExternalLink>
-							</Button>
+							</Button>}
 						</div>
 						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
 							<h2 className={cn("m-0 min-w-0 flex-1 font-semibold leading-tight text-foreground [overflow-wrap:anywhere]", sidebar ? "text-heading-sm" : "text-heading")}>{pr.title}</h2>
-							{pr.state === "open" || pr.state === "draft" ? (
+							{!showNotice && (pr.state === "open" || pr.state === "draft") ? (
 								<PRTabMergeAction access={access} hostId={hostId} pr={pr} session={session} />
 							) : null}
 						</div>
@@ -593,8 +606,9 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							) : null}
 						</div>
 					</header>
+					</PullRequestContextMenu>
 					{/* The files take the whole width, as a provider's Files tab does. */}
-					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />}
+					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} pr={pr} refreshing={cloudDetails.refreshing} session={session} sidebar={sidebar} />}
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
 						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">
@@ -616,14 +630,15 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</TabsList>
 					</div>
 					<div className={cn("min-w-0", shownSection === "summary" ? "flex flex-1 flex-col" : null, filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
+						{showNotice ? <CloudDetailsNotice pr={pr} read={cloudDetails} /> : null}
 						<TabsContent className="flex min-w-0 flex-1 flex-col data-[state=inactive]:hidden" forceMount value="summary">
 							<MainViewVisibleContext.Provider value={onScreen && shownSection === "summary"}>
-								<PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />
+								{cloudDetails.failed ? null : <PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />}
 							</MainViewVisibleContext.Provider>
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<MainViewVisibleContext.Provider value={onScreen && shownSection === "comments"}>
-								<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} linked={request && linkedAnchor ? { anchor: linkedAnchor, key: request.key } : undefined} onViewInDiff={viewInDiff} pr={pr} session={session} />
+								<PRComments incomplete={commentsIncomplete} detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} linked={request && linkedAnchor ? { anchor: linkedAnchor, key: request.key } : undefined} onViewInDiff={viewInDiff} pr={pr} session={session} />
 							</MainViewVisibleContext.Provider>
 						</TabsContent>
 						{hasFiles ? (
@@ -634,6 +649,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 					</div>
 				</Tabs>
 			</div>
+			</PRUrlContext>
 		</section>
 	);
 }

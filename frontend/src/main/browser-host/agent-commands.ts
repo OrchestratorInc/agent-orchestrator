@@ -16,6 +16,7 @@ import {
   type BrowserViewHostOptions,
 } from "./types";
 import {
+  ENGINE_VERSION,
   agentActionTarget,
   agentEntry,
   agentNavState,
@@ -451,14 +452,12 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     };
     switch (action) {
       case "run":
-        return replSessions.run(
-          session,
-          args,
-          signal,
-          () => {
+        return {
+          ...(await replSessions.run(session, args, signal, () => {
             reportedRetarget = true;
-          },
-        );
+          })),
+          engineVersion: ENGINE_VERSION,
+        };
       case "open": {
         const url = stringArg(
           args,

@@ -9,6 +9,9 @@ import type { ExternalLinkComponent } from "./external-link";
 import {
 	CircleDotIcon,
 	GitBranchIcon,
+	GitMergeIcon,
+	GitPullRequestClosedIcon,
+	GitPullRequestDraftIcon,
 	GitPullRequestIcon,
 	LoaderCircleIcon,
 	MessageSquareIcon,
@@ -654,9 +657,16 @@ function BoardPullRequestGroup({
 	);
 }
 
+const lifecycleIcon = {
+	open: GitPullRequestIcon,
+	draft: GitPullRequestDraftIcon,
+	merged: GitMergeIcon,
+	closed: GitPullRequestClosedIcon,
+} satisfies Record<BoardPullRequestState, typeof GitPullRequestIcon>;
+
 function PullRequestLifecycleIcon({ state }: { state: BoardPullRequestState }) {
-	const className = cn("size-icon-sm shrink-0", lifecycleClassName(state));
-	return <GitPullRequestIcon aria-hidden="true" className={className} />;
+	const Icon = lifecycleIcon[state];
+	return <Icon aria-hidden="true" className={cn("size-icon-sm shrink-0", lifecycleClassName(state))} />;
 }
 
 export const BOARD_MERGED_PR_LIMIT = 3;

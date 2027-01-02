@@ -57,8 +57,10 @@ const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as con
 const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
 export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
 const ORCHESTRATOR_MODES = ["v1", "v2"] as const;
-const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_got_it", "intro_dismissed", "intro_not_now"] as const;
+const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_offer", "intro_not_now"] as const;
 export type OrchestratorModeChangeSource = (typeof ORCHESTRATOR_MODE_CHANGE_SOURCES)[number];
+const ORCHESTRATOR_V2_INTRO_ACTIONS = ["shown", "turn_on", "not_now", "dismissed"] as const;
+const ORCHESTRATOR_V2_INTRO_OPENERS = ["offer", "settings"] as const;
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -1437,6 +1439,13 @@ export async function sanitizeRendererProperties(
 			if (from) safe.from = from;
 			if (to) safe.to = to;
 			if (source) safe.source = source;
+			break;
+		}
+		case "ao.orchestrators.v2_intro_action": {
+			const action = oneOf(properties?.action, ORCHESTRATOR_V2_INTRO_ACTIONS);
+			const openedFrom = oneOf(properties?.opened_from, ORCHESTRATOR_V2_INTRO_OPENERS);
+			if (action) safe.action = action;
+			if (openedFrom) safe.opened_from = openedFrom;
 			break;
 		}
 		case "ao.exit_feedback.shown":

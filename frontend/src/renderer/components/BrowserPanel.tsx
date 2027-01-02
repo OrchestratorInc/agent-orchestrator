@@ -1722,7 +1722,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									{profileState.profileName ?? t("browser.profile.temporary")}
 								</span>
 							</DropdownMenuSubTrigger>
-							<DropdownMenuSubContent className="w-64" data-browser-native-overlay="true">
+							<DropdownMenuSubContent
+								className="max-h-(--radix-dropdown-menu-content-available-height) w-64 overflow-y-auto [&>*]:shrink-0"
+								data-browser-native-overlay="true"
+							>
 								<DropdownMenuItem className="gap-2" disabled={agentBrowserActive} onSelect={() => selectBrowserProfile(null)}>
 									<span className="flex size-4 shrink-0 items-center justify-center">
 										{profileState.profileId === null ? <Check aria-hidden="true" className="text-accent" /> : null}

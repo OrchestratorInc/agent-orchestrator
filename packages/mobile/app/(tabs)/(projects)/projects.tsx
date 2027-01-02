@@ -33,14 +33,13 @@ import { TabPageScroll } from "../../../lib/TabPageScroll";
 import { space } from "../../../lib/tokens";
 import { Button, EmptyState, ListSectionHeader } from "../../../lib/ui";
 import { reachIsLoading } from "../../../lib/machineConnection";
-import { useExperiment } from "../../../lib/experiments/store";
 import { useOrchestratorModes } from "../../../lib/orchestratorMode";
-import { ORCHESTRATOR_V2_EXPERIMENT } from "../../../lib/orchestrator/useOrchestratorPresentation";
 import { orchestratorListSections, orchestratorRows, type OrchestratorListRow as OrchestratorEntry } from "../../../lib/orchestrator/orchestratorList";
 import { OrchestratorListRow } from "../../../lib/orchestrator/OrchestratorListRow";
 import { useCloudReadMarks } from "../../../lib/orchestrator/unreadReplies";
 import { useLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
 import { useCloudOrchestratorOffer } from "../../../lib/orchestrator/useOrchestratorPlaces";
+import { useOrchestratorV2 } from "../../../lib/orchestrator/v2Setting";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -91,7 +90,7 @@ export default function ProjectsScreen() {
 	// clone, or in Orchestrator Cloud; the sheet offers whichever can be made.
 	const canCreateLocalProject = useMemo(() => connectedSpawnHosts(hostStates).length > 0, [hostStates]);
 	// On an Orchestrator V2 machine a new project is a new orchestrator.
-	const orchestratorsOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const orchestratorsOn = useOrchestratorV2();
 	const modeOf = useOrchestratorModes();
 	const cloudOrchestrators = useCloudOrchestratorOffer();
 	const newOrchestrator = orchestratorsOn && (cloudOrchestrators || hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2"));

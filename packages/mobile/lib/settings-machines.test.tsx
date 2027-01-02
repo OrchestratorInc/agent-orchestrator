@@ -30,6 +30,9 @@ const fixtures = vi.hoisted(() => ({
 	config: null as { host: string; httpPort: string } | null,
 	pushStatus: { supported: true, granted: false, canAskAgain: true, registered: false },
 	emulating: false,
+	v2: false,
+	markSeen: vi.fn(),
+	setV2: vi.fn(async (_on: boolean) => {}),
 	setEmulated: vi.fn(),
 }));
 vi.mock("./native-header-button", async () => {
@@ -76,6 +79,8 @@ vi.mock("./emulatedMachines", () => ({
 	useEmulatedMachines: () => fixtures.emulating,
 }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("./orchestrator/v2Setting", () => ({ useOrchestratorV2: () => fixtures.v2, setOrchestratorV2: fixtures.setV2 }));
+vi.mock("./orchestrator/intro", () => ({ markOrchestratorIntroSeen: fixtures.markSeen }));
 vi.mock("./experiments/store", () => ({ experimentsAvailable: () => [], useExperimentsState: () => ({ enabled: false, chosen: {} }) }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "1.0", nativeBuildVersion: "1" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
@@ -564,6 +569,22 @@ describe("Settings", () => {
 		expect(accountRow.props).toMatchObject({ status: { label: "Sign-in didn't finish", tone: "bad" }, action: "Try again" });
 		await act(async () => { accountRow.props.onPress(); });
 		expect(fixtures.signIn).toHaveBeenCalledWith(undefined);
+	});
+
+	it("asks in the sheet before Orchestrator V2 turns on, and turns it off at once", async () => {
+		const row = (root: ReactTestInstance) => section(root, "Preferences").findByProps({ testID: "settings-orchestrator-v2" });
+		const labels = (await renderSettings()).findAll((node) => ROW_TYPES.includes(node.type as unknown as string)).map((node) => node.props.label);
+		expect(labels.slice(labels.indexOf("Appearance"), labels.indexOf("Appearance") + 3)).toEqual(["Appearance", "Theme", "Orchestrator V2"]);
+		const off = row(await renderSettings());
+		await act(async () => { off.props.onValueChange(true); });
+		expect(fixtures.push).toHaveBeenCalledWith("/sheets/orchestrator-intro?from=settings");
+		expect(fixtures.markSeen).toHaveBeenCalledOnce();
+		expect(fixtures.setV2).not.toHaveBeenCalled();
+		fixtures.v2 = true;
+		const on = row(await renderSettings());
+		await act(async () => { on.props.onValueChange(false); });
+		fixtures.v2 = false;
+		expect(fixtures.setV2.mock.calls).toEqual([[false]]);
 	});
 
 	// Settings is the first page of its own stack on iOS, so it adds the back

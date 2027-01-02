@@ -400,6 +400,7 @@ var shippedMigrations = map[int64]string{
 	20261228171300595: "20261228171300595_account_move_resume.sql",
 	20261228190505137: "20261228190505137_review_run_focus.sql",
 	20261229090644238: "20261229090644238_session_artifacts_saved_at.sql",
+	20261230094706385: "20261230094706385_bot_mentions_cloud.sql",
 	20261230100631377: "20261230100631377_conversation_turn_quick_replies.sql",
 	20261230195522143: "20261230195522143_conversation_turns_auth_completed.sql",
 	20270101044440402: "20270101044440402_orchestrator_list.sql",

@@ -123,6 +123,55 @@ func TestAgyPrepareLetsACPFindTheSignIn(t *testing.T) {
 	absent(t, filepath.Join(device, "antigravity-cli", "antigravity-oauth-token"))
 }
 
+func TestAgyPrepareRejectsLinkedPrivateDirectoriesBeforeSharing(t *testing.T) {
+	for _, tc := range []struct{ name, storage, link string }{
+		{"home", "antigravity-cli", ""},
+		{"cli", "antigravity-cli", "antigravity-cli"},
+		{"acp", "antigravity-acp", "antigravity-acp"},
+		{"cli cache", "antigravity-cli", "antigravity-cli/cache"},
+		{"acp cache", "antigravity-acp", "antigravity-acp/cache"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			device, outside := t.TempDir(), t.TempDir()
+			home := filepath.Join(t.TempDir(), "acct")
+			link := filepath.Join(home, tc.link)
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			onboarding := filepath.Join(tc.storage, "cache", "onboarding.json")
+			write(t, filepath.Join(device, onboarding), `{"onboardingComplete":true}`)
+			write(t, filepath.Join(home, onboarding), "preserve")
+			write(t, filepath.Join(device, "projects.json"), "{}")
+
+			err := (&Agy{DeviceHome: device}).Prepare(home)
+			if !errors.Is(err, ports.ErrAgentAccountUnshared) {
+				t.Errorf("Prepare = %v, want ErrAgentAccountUnshared", err)
+			}
+			linksTo(t, link, outside)
+			if data, err := os.ReadFile(filepath.Join(home, onboarding)); err != nil || string(data) != "preserve" {
+				t.Errorf("outside onboarding = %q, %v, want unchanged", data, err)
+			}
+			absent(t, filepath.Join(home, "projects.json"))
+			absent(t, filepath.Join(home, "antigravity-cli", "conversations"))
+		})
+	}
+}
+
+func TestAgyPrepareKeepsPrivateDirectoryNamesOutOfSharing(t *testing.T) {
+	device, home := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(device, "Antigravity-ACP", "private"), "device")
+	write(t, filepath.Join(device, "antigravity-cli", "Cache", "private"), "device")
+
+	if err := (&Agy{DeviceHome: device}).Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	absent(t, filepath.Join(home, "Antigravity-ACP", "private"))
+	absent(t, filepath.Join(home, "antigravity-cli", "Cache", "private"))
+}
+
 func TestAgyPrepareNeedsTheComputersFolder(t *testing.T) {
 	err := (&Agy{}).Prepare(filepath.Join(t.TempDir(), "acct"))
 	if !errors.Is(err, ports.ErrAgentAccountUnshared) {
