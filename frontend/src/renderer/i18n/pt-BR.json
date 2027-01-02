@@ -5558,6 +5558,7 @@
 	"remote.setupHint": "No outro computador, escolha Mostrar endereço e código ao lado do link de pareamento ou execute ao remote pair nele. Se o acesso remoto estiver desativado, ative-o antes nele.",
 	"remote.filledFromLink": "Preenchido a partir de um link aberto por outro app. Confira o nome e o endereço antes de adicionar o host.",
 	"remote.linkPlainHttp": "Este endereço usa HTTP sem criptografia, então outras pessoas na rede podem ler o código de pareamento. Adicione-o apenas em uma rede confiável.",
+	"remote.linkConnectsTo": "Conecta a {{address}}",
 	"remote.linkOffered": "Outro app abriu um link para adicionar um host",
 	"remote.linkOfferedDescription": "{{name}} em {{address}}. Substituir sobrescreve o que está neste formulário agora.",
 	"remote.addJoinsAccount": "Isso também adiciona o computador à sua conta.",

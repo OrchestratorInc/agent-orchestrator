@@ -5409,6 +5409,7 @@
 	"remote.setupHint": "別のコンピューターで、ペアリングリンクの横にある「アドレスとコードを表示」を選ぶか、ao remote pair を実行してください。リモートアクセスがオフの場合は、先にそのコンピューターでオンにしてください。",
 	"remote.filledFromLink": "別のアプリが開いたリンクから入力されました。ホストを追加する前に名前とアドレスを確認してください。",
 	"remote.linkPlainHttp": "このアドレスは暗号化されていない HTTP を使うため、ネットワーク上の他の人がペアリングコードを読み取れます。信頼できるネットワークでのみ追加してください。",
+	"remote.linkConnectsTo": "接続先: {{address}}",
 	"remote.linkOffered": "別のアプリがホストを追加するリンクを開きました",
 	"remote.linkOfferedDescription": "{{name}}（{{address}}）。「置き換え」を選ぶと、このフォームの現在の内容が上書きされます。",
 	"remote.addJoinsAccount": "そのコンピューターはアカウントにも追加されます。",

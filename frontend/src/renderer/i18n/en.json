@@ -5468,6 +5468,7 @@
 	"remote.setupHint": "On the other computer, choose Show address and code beside its pairing link, or run ao remote pair there. If remote access is off, turn it on there first.",
 	"remote.filledFromLink": "Filled in from a link another app opened. Check the name and address before you add the host.",
 	"remote.linkPlainHttp": "This address uses plain HTTP, so others on the network can read the pairing code. Add it only on a network you trust.",
+	"remote.linkConnectsTo": "Connects to {{address}}",
 	"remote.linkOffered": "Another app opened a link to add a host",
 	"remote.linkOfferedDescription": "{{name}} at {{address}}. Replace overwrites what is in this form now.",
 	"remote.addJoinsAccount": "This also adds the computer to your account.",

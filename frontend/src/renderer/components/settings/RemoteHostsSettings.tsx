@@ -123,7 +123,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const [editing, setEditing] = useState<SavedHost | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [formError, setFormError] = useState("");
-	const [fromLink, setFromLink] = useState(false);
+	const [filledLink, setFilledLink] = useState<AddLink | null>(null);
 	const [offeredLink, setOfferedLink] = useState<AddLink | null>(null);
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [confirmingUpdate, setConfirmingUpdate] = useState<(SavedHost & { version: string }) | null>(null);
@@ -132,6 +132,8 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
 	const formRef = useRef<HTMLFormElement>(null);
+	const addressRef = useRef<HTMLInputElement>(null);
+	const linkNoticeRef = useRef<HTMLDivElement>(null);
 	const formInUseRef = useRef(false);
 	const localVersion = useHostUpdateStore((state) => state.localVersion);
 	const hostUpdates = useHostUpdateStore((state) => state.byUrl);
@@ -175,7 +177,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		setUrl(incoming.url);
 		setPassword(incoming.code);
 		setFormError("");
-		setFromLink(true);
+		setFilledLink(incoming);
 		setOfferedLink(null);
 	};
 
@@ -192,7 +194,6 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 			}
 			if (formInUseRef.current) setOfferedLink(link);
 			else fillFromLink(link);
-			formRef.current?.scrollIntoView?.({ block: "nearest" });
 		};
 		void take();
 		const off = aoBridge.remotes.onAddLink(() => void take());
@@ -201,6 +202,18 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 			off();
 		};
 	}, [status]);
+
+	useEffect(() => {
+		if (offeredLink) formRef.current?.scrollIntoView?.({ block: "nearest" });
+	}, [offeredLink]);
+
+	useEffect(() => {
+		if (!filledLink) return;
+		addressRef.current?.scrollIntoView?.({ block: "center" });
+		// A long address makes the notice tall: show its start too, unless that hides the field.
+		linkNoticeRef.current?.scrollIntoView?.({ block: "nearest" });
+		addressRef.current?.scrollIntoView?.({ block: "nearest" });
+	}, [filledLink]);
 
 	const askAppHost = async (host: SavedHost) => {
 		if (askingUpdate) return;
@@ -223,7 +236,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		setPassword("");
 		setLink("");
 		setFormError("");
-		setFromLink(false);
+		setFilledLink(null);
 	};
 	const pasting = !editing && !byAddress;
 	const incomplete = pasting ? !link.trim() : !label.trim() || !url.trim() || (!editing?.hostId && !password);
@@ -384,7 +397,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 							setUrl(host.url);
 							setPassword("");
 							setFormError("");
-							setFromLink(false);
+							setFilledLink(null);
 							formRef.current?.scrollIntoView?.({ block: "nearest" });
 						}} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-md" /></Button>
 						<Button aria-label={t("remote.removeHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
@@ -415,7 +428,12 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 		<form className="flex w-full flex-col" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void save(); }} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t(pasting ? "remote.setupHintLink" : "remote.setupHint")}{signedIn && !editing ? ` ${t("remote.addJoinsAccount")}` : ""}</p>
-				{fromLink && !editing && !pasting ? <p className="settings-content-row text-pretty text-control leading-4 text-warning" role="status">{t("remote.filledFromLink")}{sendsCodeUnencrypted(url) ? <span className="mt-1 block">{t("remote.linkPlainHttp")}</span> : null}</p> : null}
+				{filledLink && !editing && !pasting ? (
+					<div className="settings-content-row text-control leading-4" ref={linkNoticeRef}>
+						<p className="text-pretty text-warning" role="status">{t("remote.filledFromLink")}{sendsCodeUnencrypted(url) ? <span className="mt-1 block">{t("remote.linkPlainHttp")}</span> : null}</p>
+						{url.trim() ? <p className="mt-1 break-all text-foreground">{t("remote.linkConnectsTo", { address: withScheme(url.trim()) })}</p> : null}
+					</div>
+				) : null}
 				{offeredLink ? (
 					<SettingsRow label={t("remote.linkOffered")} description={<span className="wrap-anywhere" role="status">{t("remote.linkOfferedDescription", { name: offeredLink.label, address: offeredLink.url })}</span>}>
 						<div className="flex items-center gap-1">
@@ -429,7 +447,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 				) : (
 					<>
 						<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
-						<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
+						<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" ref={addressRef} onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
 						<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>
 					</>
 				)}

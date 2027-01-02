@@ -5391,6 +5391,7 @@
 	"remote.setupHint": "在另一台电脑上，选择配对链接旁的“显示地址和配对码”，或在那里运行 ao remote pair。如果远程访问已关闭，请先在那台电脑上开启。",
 	"remote.filledFromLink": "已根据另一个应用打开的链接填写。添加主机前请检查名称和地址。",
 	"remote.linkPlainHttp": "此地址使用未加密的 HTTP，网络中的其他人可能会读取配对码。请仅在你信任的网络中添加。",
+	"remote.linkConnectsTo": "连接到 {{address}}",
 	"remote.linkOffered": "另一个应用打开了添加主机的链接",
 	"remote.linkOfferedDescription": "{{name}}，地址为 {{address}}。点击“替换”会覆盖此表单中的现有内容。",
 	"remote.addJoinsAccount": "这也会将该电脑添加到你的账户。",

@@ -5558,6 +5558,7 @@
 	"remote.setupHint": "Sur l’autre ordinateur, choisissez Afficher l’adresse et le code à côté de son lien d’appairage, ou exécutez-y ao remote pair. Si l’accès à distance est désactivé, activez-le d’abord sur cet ordinateur.",
 	"remote.filledFromLink": "Rempli à partir d’un lien ouvert par une autre app. Vérifiez le nom et l’adresse avant d’ajouter l’hôte.",
 	"remote.linkPlainHttp": "Cette adresse utilise HTTP sans chiffrement : d’autres personnes sur le réseau peuvent lire le code d’appairage. Ne l’ajoutez que sur un réseau de confiance.",
+	"remote.linkConnectsTo": "Se connecte à {{address}}",
 	"remote.linkOffered": "Une autre app a ouvert un lien pour ajouter un hôte",
 	"remote.linkOfferedDescription": "{{name}} à l’adresse {{address}}. Remplacer écrase le contenu actuel de ce formulaire.",
 	"remote.addJoinsAccount": "Cela ajoute aussi l’ordinateur à votre compte.",

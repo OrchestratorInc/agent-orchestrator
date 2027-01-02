@@ -5409,6 +5409,7 @@
 	"remote.setupHint": "다른 컴퓨터에서 페어링 링크 옆의 주소와 코드 표시를 선택하거나 ao remote pair를 실행하세요. 원격 액세스가 꺼져 있으면 먼저 그 컴퓨터에서 켜세요.",
 	"remote.filledFromLink": "다른 앱이 연 링크로 채워졌습니다. 호스트를 추가하기 전에 이름과 주소를 확인해 주세요.",
 	"remote.linkPlainHttp": "이 주소는 암호화되지 않은 HTTP를 사용하므로 네트워크의 다른 사람이 페어링 코드를 볼 수 있습니다. 신뢰하는 네트워크에서만 추가해 주세요.",
+	"remote.linkConnectsTo": "연결할 주소: {{address}}",
 	"remote.linkOffered": "다른 앱이 호스트를 추가하는 링크를 열었습니다",
 	"remote.linkOfferedDescription": "{{name}}({{address}}). 바꾸기를 누르면 이 양식의 현재 내용을 덮어씁니다.",
 	"remote.addJoinsAccount": "그 컴퓨터는 내 계정에도 추가됩니다.",

@@ -5558,6 +5558,7 @@
 	"remote.setupHint": "En el otro equipo, elige Mostrar dirección y código junto a su enlace de emparejamiento, o ejecuta allí ao remote pair. Si el acceso remoto está desactivado, actívalo antes en ese equipo.",
 	"remote.filledFromLink": "Rellenado desde un enlace que abrió otra app. Revisa el nombre y la dirección antes de añadir el host.",
 	"remote.linkPlainHttp": "Esta dirección usa HTTP sin cifrar, así que otras personas de la red pueden leer el código de emparejamiento. Añádela solo en una red de confianza.",
+	"remote.linkConnectsTo": "Se conecta a {{address}}",
 	"remote.linkOffered": "Otra app abrió un enlace para añadir un host",
 	"remote.linkOfferedDescription": "{{name}} en {{address}}. Reemplazar sobrescribe lo que hay ahora en este formulario.",
 	"remote.addJoinsAccount": "Esto también añade el equipo a tu cuenta.",

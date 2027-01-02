@@ -5349,6 +5349,7 @@
 	"remote.setupHint": "Diğer bilgisayarda eşleştirme bağlantısının yanındaki Adresi ve kodu göster seçeneğini seçin veya orada ao remote pair komutunu çalıştırın. Uzaktan erişim kapalıysa önce o bilgisayarda açın.",
 	"remote.filledFromLink": "Başka bir uygulamanın açtığı bağlantıdan dolduruldu. Ana bilgisayarı eklemeden önce adı ve adresi kontrol edin.",
 	"remote.linkPlainHttp": "Bu adres şifrelenmemiş HTTP kullanıyor, bu yüzden ağdaki başkaları eşleştirme kodunu okuyabilir. Yalnızca güvendiğiniz bir ağda ekleyin.",
+	"remote.linkConnectsTo": "Bağlanılacak adres: {{address}}",
 	"remote.linkOffered": "Başka bir uygulama ana bilgisayar ekleme bağlantısı açtı",
 	"remote.linkOfferedDescription": "{{name}}, adres: {{address}}. Değiştir, bu formda şu anda yazanların üzerine yazar.",
 	"remote.addJoinsAccount": "Bu işlem bilgisayarı hesabınıza da ekler.",
