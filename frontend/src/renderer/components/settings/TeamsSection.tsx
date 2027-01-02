@@ -772,7 +772,7 @@ function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, on
 		: detail;
 	return (
 		<SettingsRow
-			leading={<PersonAvatar name={member.name} email={member.email} invited={member.invited} />}
+			leading={<PersonAvatar avatarUrl={member.avatarUrl} name={member.name} email={member.email} invited={member.invited} />}
 			label={<>{name}{member.you ? <span className="text-settings-muted"> {t("share.you")}</span> : null}</>}
 			description={description}
 			data-team-member={member.id}

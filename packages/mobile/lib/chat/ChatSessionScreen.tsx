@@ -121,11 +121,11 @@ import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchest
 import type { MessageSource } from "./messageFinder";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./messageActions";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
-import { useExperiment } from "../experiments/store";
 import { isCloudHost } from "../cloud/mapping";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
+import { useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
+import { useOrchestratorV2 } from "../orchestrator/v2Setting";
 import { DeliveryNotice } from "./DeliveryNotice";
 import { failedSendBanner } from "./pendingSend";
 import { ULTRACODE_HARNESS, withUltracode } from "./ultracode";
@@ -200,11 +200,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	);
 	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
-	// With the Orchestrator V2 experiment on, a V2 orchestrator's chat reads as its messages, not its working turns.
-	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	// With Orchestrator V2 on, a V2 orchestrator's chat reads as its messages, not its working turns.
+	const orchestratorOn = useOrchestratorV2();
 	const orchestratorV2 = useShownOrchestratorModes()(currentHostId) === "v2";
 	const orchestratorLink = "projectName" in session ? session : undefined;
-	// Its own name and face, with the Orchestrator V2 experiment on.
+	// Its own name and face, with Orchestrator V2 on.
 	const presentation = useOrchestratorPresentation(currentHostId, orchestratorLink?.projectName ?? "", orchestratorLink?.identity);
 	const orchestratorFace = orchestratorLink && presentation.kind === "orchestrator" ? presentation : undefined;
 	// An orchestrator made on V2 owns its folder, named after it: its machine says more under its name.
@@ -233,6 +233,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// The catalog is asked for again too if it has none of its own yet: a page
 	// cached as ready loads it before the wake, and that load can fail unseen.
 	const { refresh: refreshOnView, loadTurnOptions: loadTurnOptionsOnView } = conversation;
+	const conversationRetry = useRefreshActions(conversation.refresh, { scope: session.id });
 	const onViewing = useCallback(() => {
 		void refreshOnView();
 		void loadTurnOptionsOnView({ refresh: true, ifMissing: true }).catch(() => {});
@@ -265,7 +266,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		if (currentHostId) await getAppState().refreshHost(currentHostId);
 		if (shownSessionId.current !== tappedIn) return;
 		await latestRefresh.current();
-	});
+	}, { scope: session.id });
+	const onRetryMachine = useCallback(() => { void retryMachine().catch(() => {}); }, [retryMachine]);
 	const refreshConversation = conversation.refresh;
 	useEffect(() => {
 		if (connection === "open" && loadFailed) void refreshConversation();
@@ -672,7 +674,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// Re-read git's totals when a turn reports edits, not on a timer.
 	const lastTurn = conversation.snapshot?.turns.at(-1);
 	const changeSignal = `${changedPathCount(conversation.snapshot?.turns)}:${lastTurn?.id ?? ""}:${lastTurn?.state ?? ""}:${lastTurn?.diff?.files.length ?? 0}`;
-	const changeSummary = useChangeSummary(config, machine, session.id, changeSignal);
+	const changeSummary = useChangeSummary(config, machine, conversation.snapshot ? session.id : "", changeSignal);
 	// Desktop derives one name from the session (useWorkspaceQuery: displayName ??
 	// issueId ?? id) and its chat header prefers it over the conversation's own
 	// title (ChatWorkspace: sessionTitle || session.title || snapshot.title). This
@@ -703,7 +705,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// The ⋯ menu's "Pull requests" asks the composer for the list by bumping this.
 	const [pullRequestListRequest, setPullRequestListRequest] = useState(0);
 	// Session fork: offered when the daemon supports it.
-	const forkOptions = useForkOptions(config, session.id, conversation.snapshot?.turns.length ?? 0, conversation.snapshot?.turns.at(-1)?.state);
+	const forkOptions = useForkOptions(chatFocused && foreground && conversation.snapshot ? config : null, session.id, conversation.snapshot?.turns.length ?? 0, conversation.snapshot?.turns.at(-1)?.state);
 	const forkTurn = useCallback(async (turnId: string) => {
 		if (!config) return;
 		const fork = await forkSession(config, session.id, turnId, clientMessageId());
@@ -1362,17 +1364,17 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Failure>;
 	}
 	if (!conversation.snapshot && unreachable) {
-		return <Failure><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Failure>;
+		return <Failure><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={onRetryMachine} />} /></Failure>;
 	}
 	// The first read went unanswered before the board's check found the machine
 	// down (a silent machine times out first): it is being reached again, not a
 	// conversation that failed to load. It reads again on its own; Retry checks
 	// the machine now.
 	if (!conversation.snapshot && conversation.errorUnreachable) {
-		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Failure>;
+		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={onRetryMachine} />} /></Failure>;
 	}
 	if (!conversation.snapshot) {
-		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error || "The machine didn't return this conversation. Try again."} action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Failure>;
+		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Failure>;
 	}
 
 	const snapshot = conversation.snapshot;
@@ -1441,7 +1443,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				dismissed={dismissedBanners}
 				onDismiss={dismissBanner}
 			/>
-			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action="Retry" onPress={() => void conversation.refresh()} /> : null}
+			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
 			{conversation.actionError && conversation.actionError !== conversation.error ? <DismissibleBanner copy={errorBanner("action", conversation.actionError)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="error" /> : null}
 			{rolledBack ? <DismissibleBanner copy={rolledBackBanner(rolledBack)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="muted" icon={{ ios: "arrow.uturn.backward", android: "undo" }} /> : null}
 		</>
@@ -1605,7 +1607,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					wakesOnSend={wakesOnSend}
 					bots={bots}
 					onReferences={isCloudHost(currentHostId) ? undefined : composerReferences}
-					onRetryMachine={() => void retryMachine()}
+					retryingMachine={retryingMachine}
+					onRetryMachine={onRetryMachine}
 					snapshot={composerView ?? snapshot}
 					changes={composerChanges}
 					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}

@@ -7,7 +7,7 @@ import { LOCAL_HOST } from "../lib/hosts";
 import type { WorkspaceSession } from "../types/workspace";
 import { sessionScmSummaryQueryOptions, type SessionPRSummary } from "./useSessionScmSummary";
 import { useSettings } from "./useSettings";
-import { canonicalPRUrl, prRepositoryFromUrl, samePRUrl, sessionPRLookup, sessionPRDisplaySummaries } from "../lib/pr-display";
+import { canonicalPRUrl, prRepositoryFromUrl, samePRUrl, sessionPRClaimants, sessionPRLookup, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { queryClient } from "../lib/query-client";
 
 export type PullRequestPreview = components["schemas"]["PRPreviewResponse"];
@@ -24,16 +24,19 @@ export function useChatPROwners(current?: WorkspaceSession, sessions?: readonly 
 	const scope = JSON.stringify([baseUrl, current?.hostId ?? LOCAL_HOST, current?.cloud?.orgId, current?.workspaceId]);
 	const [merges, setMerges] = useState<{ scope: string; urls: Map<string, number> }>();
 	const merged = merges?.scope === scope ? merges.urls : undefined;
-	const { findPR } = useMemo(() => sessionPRLookup(current, sessions, summaries), [current, sessions, summaries]);
+	const { findPR, findMention } = useMemo(() => sessionPRLookup(current, sessions, summaries), [current, sessions, summaries]);
 	return useMemo(() => ({
 		findPR, baseUrl, merged,
+		hostId: current?.hostId,
+		claimantsOf: (url: string, everywhere: readonly WorkspaceSession[]) => current ? sessionPRClaimants(url, current, [...(sessions ?? []), ...everywhere]) : [],
 		rememberMerge(key: string, number: number) {
 			setMerges((previous) => {
 				const urls = previous?.scope === scope ? previous.urls : undefined;
 				return urls?.has(key) ? previous : { scope, urls: new Map(urls).set(key, number) };
 			});
 		},
-	}), [findPR, baseUrl, merged, scope]);
+		findMention, sessionId: current?.id,
+	}), [findPR, findMention, current, sessions, baseUrl, merged, scope]);
 }
 
 export function pullRequestPreviewQueryKey(url: string) {

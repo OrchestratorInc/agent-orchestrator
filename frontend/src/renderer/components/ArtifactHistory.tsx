@@ -5,11 +5,12 @@ import { useArtifactVersion, useArtifactVersions, useSyncArtifactVersions, type 
 import { GithubAvatar } from "@aoagents/product-ui";
 import { useQuery } from "@tanstack/react-query";
 import { AgentAvatar } from "./AgentAvatar";
+import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { fileMediaKind } from "../lib/file-media";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { cn } from "../lib/utils";
 import { FileMediaPreview } from "./FileMediaPreview";
-import { MarkdownFileView } from "./markdown/MarkdownFileView";
+import { SwitchedMarkdownFileView } from "./markdown/SwitchedMarkdownFileView";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "./ui/dropdown-menu";
 import { PanelMessage } from "./WorkspaceDiffView";
@@ -182,6 +183,8 @@ export function ArtifactHistoryMenu({
  * anything else, HTML included for now, shows as source. A long version shows only its
  * start, and a restore still writes all of it.
  */
+let versionPageOpens = 0;
+
 export function ArtifactVersionPreview({
 	active = true,
 	artifactOrigin,
@@ -189,6 +192,7 @@ export function ArtifactVersionPreview({
 	hostId,
 	onBack,
 	onRestore,
+	pageUrl,
 	path,
 	rawUrl,
 	restoreError,
@@ -204,6 +208,7 @@ export function ArtifactVersionPreview({
 	onBack: () => void;
 	/** Absent when this person only views the file. */
 	onRestore?: () => void;
+	pageUrl?: string;
 	path: string;
 	/** The live file's link, which a local media version loads through. */
 	rawUrl?: string;
@@ -213,6 +218,7 @@ export function ArtifactVersionPreview({
 	version: number;
 }) {
 	const { t } = useTranslation();
+	const [pageOpen] = useState(() => String(++versionPageOpens));
 	const media = fileMediaKind(path);
 	// A media version is loaded by its viewer, so only its row is read here.
 	const query = useArtifactVersion({ cloud, hostId, path, sessionId, version: media ? null : version });
@@ -225,6 +231,14 @@ export function ArtifactVersionPreview({
 				<span className="min-w-0 flex-1 truncate text-muted-foreground">
 					{createdAt ? t("artifacts.history.viewing", { time: formatVersionTime(createdAt) }) : ""}
 				</span>
+				{pageUrl && query.isError ? (
+					<>
+						<span className="truncate text-caption text-destructive">{query.error.message}</span>
+						<Button onClick={() => void query.refetch()} size="sm" type="button" variant="ghost">
+							{t("artifacts.history.retry")}
+						</Button>
+					</>
+				) : null}
 				{restoreError ? <span className="truncate text-caption text-destructive">{restoreError}</span> : null}
 				<Button onClick={onBack} size="sm" type="button" variant="ghost">
 					{t("artifacts.history.backToCurrent")}
@@ -239,6 +253,10 @@ export function ArtifactVersionPreview({
 				<div className="flex min-h-0 flex-1 flex-col">
 					<FileMediaPreview active={active} hostId={hostId} kind={media} path={path} sessionId={sessionId} source={{ kind: "artifact", rawUrl, savedVersion: version }} version={version} />
 				</div>
+			) : pageUrl ? (
+				<div className="relative min-h-0 flex-1">
+					<ArtifactPageFrame owner={{ sessionId, path }} revision={pageOpen} src={`${pageUrl}${pageUrl.includes("?") ? "&" : "?"}artifactVersion=${version}`} title={path} />
+				</div>
 			) : <div data-artifact-find-content="" data-artifact-find-unavailable={query.data?.truncated ? "partial" : undefined} className="board-scrollbar min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain">
 				{query.isPending ? (
 					<PanelMessage>
@@ -252,7 +270,7 @@ export function ArtifactVersionPreview({
 							<div className="border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">{t("artifacts.history.truncated")}</div>
 						) : null}
 						{markdown ? (
-							<MarkdownFileView artifactOrigin={artifactOrigin} content={query.data.content} filePath={path} hostId={hostId} sessionId={sessionId} truncated={false} version={query.dataUpdatedAt} />
+							<SwitchedMarkdownFileView artifactOrigin={artifactOrigin} content={query.data.content} filePath={path} hostId={hostId} sessionId={sessionId} truncated={false} version={query.dataUpdatedAt} />
 						) : (
 							<pre className="whitespace-pre-wrap break-words p-4 font-mono text-sm text-foreground">{query.data.content}</pre>
 						)}

@@ -1,4 +1,5 @@
 import { markFileMenuPainted, markFileViewerPerformance } from "../../lib/file-viewer-performance";
+import { branchDisplayName } from "../../lib/files-review-selection";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GitBranch, GitPullRequest } from "@/components/app-icons";
@@ -67,12 +68,12 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 	if (trigger.kind === "pull_request") {
 		triggerLabel = t("files.branches.prLabel", { number: trigger.number, branch: trigger.branch });
 	} else if (trigger.kind === "branch") {
-		triggerLabel = trigger.name.replace(/^refs\/remotes\//, "");
+		triggerLabel = branchDisplayName(trigger.name);
 	} else if (trigger.detached) {
 		triggerLabel = t("files.branches.detached");
 		monoLabel = false;
 	} else if (trigger.name) {
-		triggerLabel = trigger.name.replace(/^refs\/remotes\//, "");
+		triggerLabel = trigger.name;
 	} else {
 		// The checked-out branch's name arrives with the list.
 		triggerLabel = t("files.branches.checkedOut");

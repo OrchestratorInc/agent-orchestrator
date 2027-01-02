@@ -1,19 +1,27 @@
 import { createRef } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppLink } from "../components/AppLink";
 import { linkPreviewQueryKey } from "../hooks/useLinkPreview";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import { isPullRequestLink, observeLinkForPreload } from "./link-preload";
+import { observeLinkForPreload } from "./link-preload";
+import { isPullRequestLink } from "./pull-request-link";
 import { queryClient } from "./query-client";
 
 const { getMock, readArtifact } = vi.hoisted(() => ({ getMock: vi.fn(), readArtifact: vi.fn() }));
 
-vi.mock("./api-client", () => ({
+vi.mock("./api-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./api-client")>()),
 	apiClient: { GET: getMock },
 	apiErrorMessage: () => "request failed",
 }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ workspaceQueryKey: ["workspaces"] }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({
+	workspaceQueryKey: ["workspaces"],
+	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
+	useWorkspaceQuery: () => ({ data: [] }),
+	useRemoteWorkspaces: () => ({ data: [] }),
+}));
 vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 	sessionArtifactFileQueryOptions: (sessionId: string, path: string, rawUrl: string) => ({
 		queryKey: ["session-artifact-file", rawUrl, sessionId, path],
@@ -97,6 +105,15 @@ describe("observeLinkForPreload", () => {
 		expect(observed.has(element)).toBe(false);
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("reads the PR for a page under it, never the page's own address", async () => {
+		vi.useFakeTimers();
+		getMock.mockResolvedValue({ data: { url: pullRequest(7) }, error: undefined });
+		visibleLink(`${pullRequest(7)}/files?token=secret`);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(linkPreviewCalls()).toHaveLength(0);
+		expect(prPreviewCalls()).toEqual([["/api/v1/pr-preview", { params: { query: { url: pullRequest(7) } }, signal: expect.any(AbortSignal) }]]);
 	});
 
 	it("loads only the PR, leaving the page fallback until a failed hover", async () => {
@@ -196,7 +213,7 @@ describe("observeLinkForPreload", () => {
 			readArtifact.mockResolvedValue({ content: "# Notes", binary: false });
 			await settleVisibleLink(artifactLink("notes.md"));
 			expect(readArtifact).toHaveBeenCalledExactlyOnceWith("notes.md");
-			expect(queryClient.getQueryData(["session-artifact-file", "http://127.0.0.1/raw/notes.md", "session", "notes.md"])).toMatchObject({ content: "# Notes" });
+			expect(queryClient.getQueryData(["session-artifact-file", "http://127.0.0.1/raw/notes.md", "session", "notes.md", artifactFile("notes.md").updatedAt])).toMatchObject({ content: "# Notes" });
 		});
 
 		it.each([
@@ -234,7 +251,7 @@ describe("AppLink preloading", () => {
 	it("opens a preloaded pull request card with its content and no second request", async () => {
 		const url = pullRequest(30);
 		getMock.mockResolvedValue({ data: { ...previewResponse(url).data, imageUrl: "https://og.example/1.png", faviconUrl: "https://github.example/favicon.svg" } });
-		render(<AppLink href={url}>pull request</AppLink>);
+		render(<QueryClientProvider client={queryClient}><AppLink href={url}>pull request</AppLink></QueryClientProvider>);
 		const link = screen.getByRole("link", { name: "pull request" });
 		expect(observed.has(link)).toBe(true);
 

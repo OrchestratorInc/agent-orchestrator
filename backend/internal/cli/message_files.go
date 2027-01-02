@@ -40,13 +40,6 @@ func (b *daemonBody) openFile(ctx context.Context, path string) error {
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return usageError{errors.New("expected a non-empty regular file, not a symlink, directory or device")}
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return err
-	}
-	if filepath.Clean(path) != resolved {
-		return usageError{errors.New("symlinks are not supported")}
-	}
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
@@ -116,7 +109,7 @@ func (c *commandContext) postMessage(ctx context.Context, path string, body, out
 			return errors.New("invalid session")
 		}
 		upload.data, _ = json.Marshal(map[string]string{"text": msg.Message})
-		err = c.cloudCall(ctx, http.MethodPost, "/sessions/"+id+"/messages", upload, handle, nil)
+		err = c.cloudSessionFailure(ctx, id, c.cloudCall(ctx, http.MethodPost, "/sessions/"+id+cloudMessagesPath, upload, handle, nil))
 	} else {
 		err = c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/"+path, upload, out, headers, 0)
 	}

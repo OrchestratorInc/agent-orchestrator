@@ -1097,6 +1097,22 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 	return s.accountLaunchEnv(s.providers[p], account)
 }
 
+// DefaultKnownUnusable reports whether the last reading of harness's default
+// account found it unusable, or the default cannot be told. DefaultLaunchEnv
+// may then run the CLI to choose an account; this never does. A custom endpoint
+// does not use the account's sign-in, so there it is never unusable.
+func (s *Service) DefaultKnownUnusable(ctx context.Context, harness domain.AgentHarness) bool {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok || s.providers[p] == nil {
+		return false
+	}
+	if active, _ := s.observeEndpointPolicy(p); active {
+		return false
+	}
+	def, err := s.defaultID(ctx, p)
+	return err != nil || s.cachedReading(def).knownUnusable()
+}
+
 // DefaultAccountEnv is the environment of the account marked default for p's
 // harness, signed in or not, with the computer's shared settings brought into
 // its folder first.
@@ -1376,6 +1392,11 @@ func (s *Service) StartSignInAgain(ctx context.Context, accountID string, req Lo
 	return s.startLogin(ctx, account.Provider, &account, req)
 }
 
+func (s *Service) newAccountPath(provider ports.AgentAccountProviderCLI) (id, home string) {
+	id = uuid.NewString()
+	return id, filepath.Join(s.root, string(provider.Provider()), id)
+}
+
 func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider, account *domain.AgentAccount, req LoginRequest) (LoginStart, error) {
 	if req.Method != "" {
 		return s.startUILogin(ctx, p, account, req)
@@ -1387,8 +1408,7 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	if provider == nil || terminals == nil {
 		return LoginStart{}, ports.ErrAgentAccountProviderMismatch
 	}
-	id := uuid.NewString()
-	home := filepath.Join(s.root, string(p), id)
+	id, home := s.newAccountPath(provider)
 	title := map[domain.AgentAccountProvider]string{
 		domain.AgentAccountProviderClaude: "Add Claude account",
 		domain.AgentAccountProviderCodex:  "Add Codex account",
@@ -1863,11 +1883,11 @@ func (s *Service) prepare(provider ports.AgentAccountProviderCLI, home string) e
 		return nil
 	}
 	err := provider.Prepare(home)
-	if errors.Is(err, ports.ErrAgentAccountUnshared) {
-		return err
-	}
 	if err != nil {
 		s.log.Warn("prepare account folder", "home", home, "error", err)
+	}
+	if errors.Is(err, ports.ErrAgentAccountUnshared) {
+		return err
 	}
 	return nil
 }

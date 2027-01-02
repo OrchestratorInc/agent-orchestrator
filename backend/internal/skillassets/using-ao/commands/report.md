@@ -78,7 +78,15 @@ scheduled for delivery about 15 seconds after no other project worker is still
 working, and at the latest when the window closes. Provisioning counts as work.
 After provisioning, idle, waiting, or exited workers do not hold the batch.
 Killed workers do not hold it. Reports stay pending without an active orchestrator.
-Under Orchestrator V2, `--blocked` (a question, or you cannot proceed) and
+Under Orchestrator V2, a worker in Chat asks questions with `ask_user`: the
+orchestrator sees the card first and answers what it can, and the user gets the
+rest in your chat. If the orchestrator leaves a `--blocked` report, or does not
+answer it within 3 minutes, the user is asked about it in your chat too. A
+question or `--blocked` report about work the user asked you for in your chat
+goes straight to them and does not wake the orchestrator. A worker in a terminal
+reports its questions with `--blocked`.
+
+Under Orchestrator V2, `--blocked` (you cannot proceed) and
 `--done` wake the orchestrator after a gather window of up to 20 seconds, so
 reports arriving together come in one wake. When the orchestrator's
 `doneReports` setting is `log`, a done report that nothing is waiting for does
@@ -110,6 +118,11 @@ too, also send a plain `--done` report without the id:
 ```bash
 ao report --done --follow-up fu_3f9a2c1d7e4b --note "CI passed on PR #42"
 ```
+
+When nothing is registered but the session's artifact directory holds files, a
+done report also names the files the user now sees as artifacts. Register the
+ones the user asked for, and move the rest to the system temp directory unless
+something still uses them there.
 
 An exact repeat of a report the orchestrator has not received yet is counted
 on that report instead of sent again.

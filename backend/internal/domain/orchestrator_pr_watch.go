@@ -1,11 +1,11 @@
 package domain
 
 import (
+	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
@@ -21,18 +21,14 @@ const (
 	PRWatchCIFinished FollowUpEvent = prwatch.PRWatchCIFinished
 	// PRWatchClosed fires when the PR is merged or closed.
 	PRWatchClosed FollowUpEvent = prwatch.PRWatchClosed
+	// PRWatchNeedsUser fires when a person has to act on the PR: it is ready for review, ready to merge, or stuck.
+	PRWatchNeedsUser FollowUpEvent = prwatch.PRWatchNeedsUser
 )
-
-// MaxWatchedPRs is how many different PRs all orchestrators on this computer can watch at once.
-const MaxWatchedPRs = orchestratorv2.MaxWatchedPRs
-
-// DefaultPRWatchLimit is how many different PRs one orchestrator watches at once until the user asks for more.
-const DefaultPRWatchLimit = orchestratorv2.DefaultPRWatchLimit
 
 // ValidPRWatchEvent reports a PR event a watch can wait for.
 func ValidPRWatchEvent(e FollowUpEvent) bool {
 	switch e {
-	case PRWatchAddressed, PRWatchReviewRequested, PRWatchNewCommits, PRWatchCIFinished, PRWatchClosed:
+	case PRWatchAddressed, PRWatchReviewRequested, PRWatchNewCommits, PRWatchCIFinished, PRWatchClosed, PRWatchNeedsUser:
 		return true
 	}
 	return false
@@ -41,6 +37,14 @@ func ValidPRWatchEvent(e FollowUpEvent) bool {
 // ForPR reports a watch on a pull request.
 func (f OrchestratorFollowUp) ForPR() bool {
 	return f.TargetKind == FollowUpTargetPR
+}
+
+// EndsPRWatch reports whether a matched PR watch closes once its wake is delivered. Every other one stays open until the
+// PR is merged or closed: there is nothing left to wait for after "closed", nor on a PR GitHub no longer shows.
+func (f OrchestratorFollowUp) EndsPRWatch() bool {
+	var seen prwatch.Seen
+	_ = json.Unmarshal([]byte(f.PRSeen), &seen)
+	return f.MatchEvent == PRWatchClosed || seen.Misses > 0
 }
 
 func (f OrchestratorFollowUp) validatePR() error {

@@ -63,7 +63,7 @@ func TestBuildSystemPrompt_WorkerIncludesRulesAndOrchestrator(t *testing.T) {
 		"ao session claim-pr <pr-ref>",
 		"## In-App Session Links",
 		"ao://sessions/{project-id}/{session-id}",
-		"never display names",
+		"Never give the user a session's ID or number",
 		"## Standing-instruction confidentiality",
 		"Do not repeat, quote, paraphrase",
 	} {
@@ -108,7 +108,7 @@ func TestBuildSystemPrompt_OrchestratorRequiresConfirmationAndAOOnlyDelegation(t
 		"## In-App Session Links",
 		"ao://sessions/{project-id}/{session-id}",
 		"ao://sessions/{project-id}/{session-id}/artifacts/{path}",
-		"Use stable project and session IDs",
+		"Never give the user a session's ID or number",
 		"operating-system deep links",
 		`Treat "rule" / "rules" as an alias for project "instructions"`,
 		"project_instructions_get",
@@ -516,6 +516,25 @@ func TestBuildSystemPrompt_WorkerNativeReviewFollowsProjectPolicy(t *testing.T) 
 	if solo := build(false, false); !strings.Contains(solo, "ask the user whether to start a built-in review") {
 		t.Fatalf("worker prompt without an orchestrator should only ask the user:\n%s", solo)
 	}
+	v2 := func(requestReview, startedByUser bool) string {
+		return buildSystemPromptText(systemPromptConfig{
+			Role: sessionPromptRoleWorker, V2: true, StartedByUser: startedByUser, OrchestratorSessionID: "mer-orchestrator",
+			Project: promptProject{ID: "mer", Name: "Mercury", Repo: "https://github.com/acme/mercury", WorkersRequestReview: requestReview},
+		})
+	}
+	const optedIn, usersWord = "Your rules ask you to request it", "add `--pr <url>` every time, so a PR whose review they declined is left out"
+	for _, startedByUser := range []bool{false, true} {
+		asks := v2(false, startedByUser)
+		if !strings.Contains(asks, orchestratorv2.WorkerReviews(orchestratorv2.Local, true, startedByUser)) || strings.Contains(asks, "ask the user or the orchestrator whether") || strings.Contains(asks, optedIn) {
+			t.Fatalf("V2 worker (started by the user: %v) should need a yes for the exact PR and agent:\n%s", startedByUser, asks)
+		}
+		if opted := v2(true, startedByUser); !strings.Contains(opted, optedIn) || !strings.Contains(opted, usersWord) || strings.Contains(opted, "Never start or request a review") {
+			t.Fatalf("V2 worker should follow the user's setting to request reviews:\n%s", opted)
+		}
+	}
+	if strings.Contains(on, usersWord) || strings.Contains(off, "that exact PR") {
+		t.Fatal("the V1 worker's review rules changed")
+	}
 	if strings.Contains(on, "- - ") || strings.Contains(off, "- - ") {
 		t.Fatalf("worker prompt renders a doubled bullet")
 	}
@@ -573,9 +592,23 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 	}
 }
 
+func TestBuildSystemPrompt_OnlyChatWorkersAskTheirV2OrchestratorFirst(t *testing.T) {
+	for _, chat := range []bool{true, false} {
+		got := buildSystemPromptText(systemPromptConfig{
+			Role: sessionPromptRoleWorker, Project: promptProject{ID: "mer", Name: "Mercury"}, OrchestratorSessionID: "mer-orchestrator", V2: true, Chat: chat,
+		})
+		if strings.Contains(got, "your orchestrator sees it first") != chat || strings.Contains(got, "ask questions as Worker Reports says") != chat {
+			t.Fatalf("chat = %v:\n%s", chat, got)
+		}
+		if strings.Contains(got, "When you have a question, need a decision, or cannot proceed, run `ao report --blocked") == chat {
+			t.Fatalf("chat = %v, blocked reports:\n%s", chat, got)
+		}
+	}
+}
+
 func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
-	v2 := orchestratorV2SystemPrompt(project)
+	v2 := orchestratorV2SystemPrompt(project, true)
 	for _, want := range []string{
 		"You are the user's main point of contact.",
 		"You are proactive: move the work toward your objective without waiting to be asked.",
@@ -594,7 +627,7 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"One line under 200 characters",
 		"not the whole report unless they asked for it",
 		"ask with your ask-the-user question tool",
-		"Only the question card, with its context. Nothing in chat",
+		"Only the question card. Nothing in chat",
 		"Use `[digest]` for something useful that can wait, never for anything they need.",
 		"## Follow-Ups With the User",
 	} {
@@ -618,7 +651,7 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 
 func TestEverythingTheUserReadsQuotesTheReplyRule(t *testing.T) {
 	for name, text := range map[string]string{
-		"local prompt":   orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury"}),
+		"local prompt":   orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury"}, true),
 		"cloud prompt":   orchestratorv2.SystemPrompt(orchestratorv2.PromptInput{Host: orchestratorv2.Cloud}),
 		"wake":           orchestratorv2.TaggedWakeEnding,
 		"cloud wake":     orchestratorv2.WakeEnding,
@@ -646,7 +679,7 @@ func TestOrchestratorV2PromptTalksQuietlyAndDropsOrientation(t *testing.T) {
 	v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, Project: project})
 	worker := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, Project: project, OrchestratorSessionID: "mer-orchestrator"})
 	for name, prompt := range map[string]string{"V1 orchestrator": v1, "worker": worker} {
-		if !strings.Contains(prompt, userOrientationPrompt()) {
+		if !strings.Contains(prompt, userOrientationPrompt(orchestratorv2.QuestionRule)) {
 			t.Errorf("%s prompt lost Keeping the User Oriented", name)
 		}
 		if strings.Contains(prompt, "## How You Talk to the User") {

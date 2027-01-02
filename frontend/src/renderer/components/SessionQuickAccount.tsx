@@ -11,6 +11,7 @@ import { ProviderMark } from "./chat/ProviderMark";
 import { LimitMeters } from "./settings/AgentAccountsSection";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { useCloudSessionAccountSwitch, useSessionAccountSwitch } from "./SessionAccountSummary";
+import { QuickRowSkeleton } from "./SessionQuickRowSkeleton";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -62,7 +63,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	const current = choice?.options.find((option) => option.id === choice.value);
 	// Holds the row's height while the binding and a Cloud session's limits load, so nothing under it moves
 	// and the menu opens on its final contents.
-	if (accountSwitch.shown && (accountSwitch.loading || (session.cloud && cloudLimits.isLoading))) return <div aria-hidden="true" className="h-7" />;
+	if (cloud.ownerLoading || (accountSwitch.shown && (accountSwitch.loading || (session.cloud && cloudLimits.isLoading)))) return <QuickRowSkeleton />;
 	// A bound account missing from the list keeps its row, so the menu can still move the session off it.
 	if (!accountSwitch.shown || !choice || (!current && !choice.value)) return null;
 
@@ -115,11 +116,13 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 					</Pressable>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="end" className="min-w-80 max-h-(--radix-dropdown-menu-content-available-height)! overflow-y-auto!" collisionPadding={8}>
+					{choice.progress ? <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{choice.progress}</p> : null}
 					<DropdownMenuRadioGroup onValueChange={(id) => choice.onPick(id)} value={choice.value ?? ""}>
 						{choice.options.map((option) => (
 							<DropdownMenuRadioItem
 								data-testid="quick-details-account-option"
 								disabled={option.disabled || (choice.disabled && option.id !== choice.value)}
+								aria-description={option.id !== choice.value && !option.disabled ? choice.progress : undefined}
 								key={option.id}
 								selection="fill"
 								textValue={option.name || option.label}
@@ -129,6 +132,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 									<span className="flex min-w-0 items-center gap-2">
 										{badge(option)}
 										<span className="min-w-0 truncate">{option.name || option.label}</span>
+										{option.disabledReason ? <span className="shrink-0 text-xs text-muted-foreground">{option.disabledReason}</span> : null}
 									</span>
 									<LimitMeters className="mt-1.5" windows={windowsFor(option.id)} />
 								</span>

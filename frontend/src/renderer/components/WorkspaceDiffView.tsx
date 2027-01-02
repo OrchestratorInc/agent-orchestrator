@@ -40,6 +40,10 @@ export type ActiveFileAnnotationTarget = FileAnnotationTarget & {
 	copyText?: string;
 	/** Keeps one shared annotation model from rendering the composer in two panes. */
 	surface?: "focused" | "review";
+	/** The artifact's version when its box was opened: the file may be rewritten meanwhile. */
+	writtenOn?: string;
+	/** Its box came back with its file, and leaves the focus where it is. */
+	restored?: boolean;
 };
 export type FileAnnotationStatus = "idle" | "sending" | "sent" | "error";
 export type FileAnnotationModel = {
@@ -745,6 +749,7 @@ function ArtifactNoteComposer({ add, annotation, target }: { add: NonNullable<Fi
 	return (
 		<div className="p-2 font-sans">
 			<ArtifactNoteBox
+				autoFocus={!target.restored}
 				// A line's box sits in the code column, which a narrow panel makes narrower than chat's box.
 				className={isPickedTarget(target) ? "w-80 max-w-full" : "w-full max-w-80"}
 				initialText={annotation.draftFor(target)}
@@ -894,7 +899,7 @@ function FileFeedbackComposer({ annotation, autoFocus, returnFocus, target }: Fe
 						if (event.key === "Escape") {
 							event.preventDefault();
 							cancel();
-						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+						} else if (event.key === "Enter" && event.metaKey !== event.ctrlKey && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
 							event.preventDefault();
 							submitAll();
 						} else if (event.key.toLowerCase() === "c" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {

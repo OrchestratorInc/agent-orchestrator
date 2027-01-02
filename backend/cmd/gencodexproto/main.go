@@ -10,7 +10,7 @@
 //
 // Usage:
 //
-//	go run ./cmd/gencodexproto -out internal/adapters/chatdriver/codexappserver/codexproto/protocol.gen.go
+//	go run ./cmd/gencodexproto -out pkg/chatdriver/codexappserver/codexproto/protocol.gen.go
 //
 // With no -schema, the generator asks the installed provider for its schema, so
 // what lands in the tree always describes a real build rather than a snapshot
@@ -545,7 +545,7 @@ func (g *generator) render() []byte {
 	b.WriteString(`//
 // Regenerate with:
 //
-//	go generate ./internal/adapters/chatdriver/codexappserver/...
+//	go generate ./pkg/chatdriver/codexappserver/...
 //
 // The provider marks app-server [experimental], so this file describes one build
 // rather than a stable contract. ProtocolDigest below is what the driver's

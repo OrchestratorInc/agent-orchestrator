@@ -18,6 +18,16 @@ import (
 
 type fakeStore struct{ watches []domain.OrchestratorFollowUp }
 
+func (s *fakeStore) ListTrackedPRs(context.Context) (map[string]ports.TrackedPR, error) {
+	return nil, nil
+}
+
+func (s *fakeStore) SetWorkerPRWatches(context.Context, time.Time) error { return nil }
+
+func (s *fakeStore) AttachNeedsUserWatch(_ context.Context, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error) {
+	return f, nil
+}
+
 func (s *fakeStore) find(id string) *domain.OrchestratorFollowUp {
 	for i := range s.watches {
 		if s.watches[i].ID == id {
@@ -66,6 +76,8 @@ type fakeProvider struct {
 	// reread, when set, answers every first-page thread read after the first, as if threads changed in between.
 	reread     ports.WatchedPRThreads
 	firstReads int
+	// rereadEarlier, when set, answers the earlier pages of those later reads.
+	rereadEarlier ports.WatchedPRThreads
 }
 
 func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchRef, spend func(ports.WatchAllowance) bool) (ports.WatchedPRs, error) {
@@ -81,6 +93,9 @@ func (p *fakeProvider) FetchWatchedThreads(_ context.Context, _ []domain.PRWatch
 	p.threadReads++
 	// Like GitHub, every read answers with a new map.
 	if before != "" {
+		if p.rereadEarlier != nil && p.firstReads > 1 {
+			return maps.Clone(p.rereadEarlier), p.allowance, nil
+		}
 		return maps.Clone(p.earlier), p.allowance, nil
 	}
 	p.firstReads++
@@ -263,6 +278,38 @@ func TestWatchingGivesWayToWorkers(t *testing.T) {
 	})
 }
 
+func TestManyWatchedPRsAreLookedAtLessOften(t *testing.T) {
+	for prs, every := range map[int]time.Duration{50: 5 * time.Minute, 200: 10 * time.Minute, 500: 25 * time.Minute} {
+		t.Run(fmt.Sprint(prs), func(t *testing.T) {
+			f := newFixture(t)
+			for i := 1; i <= prs; i++ {
+				pr := fmt.Sprintf("acme/web#%d", i)
+				f.watch(fmt.Sprintf("w%d", i), pr, domain.PRWatchNewCommits)
+				f.provider.prs[pr] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1"}
+			}
+			const hours = 3
+			for range hours * 120 {
+				f.pass(30 * time.Second)
+			}
+			looks := map[string]int{}
+			for _, batch := range f.provider.batches {
+				for _, ref := range batch {
+					looks[ref.Key()]++
+				}
+			}
+			want := int(hours * time.Hour / every)
+			for pr, n := range looks {
+				if n < want-1 || n > want+1 {
+					t.Fatalf("%s was looked at %d times in %d hours, want about %d", pr, n, hours, want)
+				}
+			}
+			if len(looks) != prs || f.watcher.spent > f.watcher.limit/budgetShare {
+				t.Fatalf("looked at %d of %d PRs for %d points this hour", len(looks), prs, f.watcher.spent)
+			}
+		})
+	}
+}
+
 func TestPRWatchCreationBaseline(t *testing.T) {
 	ref, _ := domain.ParsePRWatchRef("acme/web#1")
 	// Each change lands between creating the watch and its first look.
@@ -281,6 +328,13 @@ func TestPRWatchCreationBaseline(t *testing.T) {
 			t.Fatalf("%s missed change before first poll", event)
 		}
 	}
+	// Reading the PR may show that little of the allowance is left.
+	f := newFixture(t)
+	f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "old"}
+	f.provider.allowance.Remaining = 2000
+	if _, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchAddressed); err == nil || f.provider.threadReads != 0 {
+		t.Fatalf("on a low allowance: %d thread reads, %v; want none and an error", f.provider.threadReads, err)
+	}
 }
 
 func TestPRWatchBudgetAndPagination(t *testing.T) {
@@ -296,10 +350,15 @@ func TestPRWatchBudgetAndPagination(t *testing.T) {
 	f.pass(0)
 	f.pass(Interval)
 	ref, _ := domain.ParsePRWatchRef(key)
-	if _, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits); err == nil {
-		t.Fatal("accepted baseline beyond budget")
+	if baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits); err != nil || !strings.Contains(baseline, `"head":"a"`) {
+		t.Fatalf("baseline beyond budget = %q, %v; want the PR read all the same", baseline, err)
 	}
-	if len(f.provider.batches) != 1 || f.provider.threadReads != 1 || f.matched != 0 {
+	f.provider.threads[key] = ports.WatchedThreads{Read: 1, Total: 1, Mine: 1}
+	if baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchAddressed); err != nil || !strings.Contains(baseline, `"sawOpen":true`) {
+		t.Fatalf("baseline of an open comment beyond budget = %q, %v", baseline, err)
+	}
+	f.provider.threads[key] = ports.WatchedThreads{Read: 100, Total: 101, Partial: true, Before: "cursor", Mine: 1, Resolved: 1}
+	if len(f.provider.batches) != 3 || f.provider.threadReads != 2 || f.matched != 0 {
 		t.Fatal("budget exceeded or partial result matched")
 	}
 	f.provider.allowance.Limit = 5000
@@ -443,7 +502,7 @@ func TestAddressedFiresOnlyForThreadsOpenSinceTheWatch(t *testing.T) {
 }
 
 func TestSharedPRWatchCases(t *testing.T) {
-	for _, c := range prwatchtest.Cases() {
+	for _, c := range append(prwatchtest.Cases(), prwatchtest.NeedsUserCases()...) {
 		t.Run(c.Name, func(t *testing.T) {
 			f := newFixture(t)
 			f.watch("watch", "owner/repo#1", domain.FollowUpEvent(c.Event))
@@ -463,6 +522,39 @@ func TestSharedPRWatchCases(t *testing.T) {
 				if again := rules.Judge(c.Event, seen, c.PR, c.Threads, c.ThreadsRead, c.Now); again.Outcome != "" {
 					t.Fatalf("same CI reported again: %q", again.Outcome)
 				}
+			}
+		})
+	}
+}
+
+func TestACommentFoundOnlyByTheConfirmingReadHoldsBackReadiness(t *testing.T) {
+	ref := domain.PRWatchRef{Owner: "acme", Name: "app", Number: 1}
+	for name, tc := range map[string]struct {
+		reopened int
+		// rejected is a page of the confirming read that no longer fits, with an open comment on it.
+		rejected bool
+		want     string
+	}{
+		"reopened in between": {reopened: 1},
+		"on a rejected page":  {rejected: true},
+		"both reads agree":    {want: "It is ready to merge: its checks passed and nothing blocks it."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.watch("w", "acme/app#1", domain.PRWatchNeedsUser)
+			f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "head", UpdatedAt: "1", CI: ports.WatchedCIPassed,
+				Needs: rules.Facts{Merge: rules.MergeMergeable, CommentsUnread: true}}
+			first := ports.WatchedThreads{Total: 101, Read: 100, Mine: 1, Resolved: 1, Partial: true, Before: "cursor"}
+			f.provider.threads[ref.Key()] = first
+			f.provider.earlier = ports.WatchedPRThreads{ref.Key(): {Total: 101, Read: 1}}
+			first.Actionable = tc.reopened
+			f.provider.reread = ports.WatchedPRThreads{ref.Key(): first}
+			if tc.rejected {
+				f.provider.rereadEarlier = ports.WatchedPRThreads{ref.Key(): {Total: 102, Read: 2, Actionable: 1}}
+			}
+			f.pass(0)
+			if got := f.store.find("w").Outcome; got != tc.want || f.provider.firstReads != 2 {
+				t.Fatalf("outcome = %q after %d full reads, want %q after 2", got, f.provider.firstReads, tc.want)
 			}
 		})
 	}
