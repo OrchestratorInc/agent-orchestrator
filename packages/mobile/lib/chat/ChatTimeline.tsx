@@ -1716,7 +1716,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 				{workers.length ? <StartedWorkers workers={workers} {...joins?.get(workersId ?? "")} /> : null}
 				{ended && group.turn?.state === "failed" && !group.turn.errorMessage && !group.turn.usageLimit ? <View style={styles.assistantRow}><ReplyBubble><Text style={styles.bubbleText}>I ran into a problem and could not finish.</Text></ReplyBubble></View> : null}
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
-				{ended && group.turn && !joinBelow ? reply ? <BubbleActions turnId={group.turn.id} at={reply.createdAt} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
+				{ended && group.turn && !joinBelow ? reply ? <BubbleActions turnId={group.turn.id} text={!reply.streaming && reply.text.trim() ? reply.text : undefined} at={reply.createdAt} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
 				{waiting}
 				{roomEnd(roomStyle)}
@@ -2038,7 +2038,7 @@ function TurnAgainRow({ turnId }: { turnId: string }) {
 	return useTurnAgain(turnId) ? <View style={styles.turnActions}><TurnAgainButton turnId={turnId} /></View> : null;
 }
 
-/** The same row in an orchestrator's chat, where a press and hold on the bubble copies it. Without its face, `text` is drawn plain and has no such menu. */
+/** The same row in an orchestrator's chat, where a press and hold on the bubble copies it. With no face, V2 is off and the copy button stays. */
 function BubbleActions({ turnId, text, at }: { turnId?: string; text?: string; at: string }) {
 	const styles = useThemedStyles(makeStyles);
 	const { face } = useOrchestratorChat();
