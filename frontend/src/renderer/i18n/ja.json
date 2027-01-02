@@ -2181,6 +2181,7 @@
 	"pr.state.action.reopen": "PR を再オープン",
 	"pr.actions.menu": "PR #{{number}} のその他の操作",
 	"pr.actions.branch": "ブランチ",
+	"pr.actions.copyNumber": "番号をコピー",
 	"pr.actions.close": "プルリクエストをクローズ",
 	"pr.actions.blockedDraft": "マージするにはレビュー準備完了にしてください。",
 	"pr.actions.blockedConflict": "ベースブランチとの競合が解決するとマージできます。",

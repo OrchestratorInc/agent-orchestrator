@@ -52,6 +52,7 @@ import { useCommentPlaceLabel } from "../artifact-comments/comment-place-label";
 import type { MessageKey } from "../../i18n/messages";
 import { GITHUB_HTML_REHYPE_NO_IMAGES } from "../../lib/github-html";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { readPullRequestLink } from "../../lib/pull-request-link";
 import { cn } from "../../lib/utils";
 import type { SessionGitActionKind } from "../../stores/session-git-action-store";
 import { AgentAvatar } from "../AgentAvatar";
@@ -1008,6 +1009,11 @@ const PULL_REQUEST_STATE_STYLE = {
 	superseded: { icon: RefreshCw, tone: "text-muted-foreground", label: "chat.automation.commitSuperseded" },
 } satisfies Record<PullRequestState, { icon: AppIcon; tone: string; label: MessageKey }>;
 
+// Trans gives its component the sentence's words as children, which would take the chip's place.
+function FeedbackPullRequest({ number, url }: { number: number; url: string }) {
+	return <span className="relative"><SessionLabelLink href={url} labelText={`#${number}`}>#{number}</SessionLabelLink></span>;
+}
+
 /**
  * A PR's feedback (review comments, failing CI, changes requested, merge
  * conflicts, a watch's result) as one right-aligned line: "3 comments from coderabbitai on #9120".
@@ -1060,7 +1066,9 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	};
 	// Hover lightens the line's text, never a fill behind it.
 	const hoverText = hasDetails ? "group-hover/pr-feedback:text-foreground" : undefined;
-	const prLink = <ForgeLink url={prUrl} className="relative z-[1] font-medium text-foreground" />;
+	const prLink = prUrl && readPullRequestLink(prUrl)?.number === pr.number
+		? <FeedbackPullRequest number={pr.number} url={prUrl} />
+		: <ForgeLink url={prUrl} className="relative z-[1] font-medium text-foreground" />;
 	const iconClass = "mr-1 inline size-icon-sm align-[calc(0.35em-7px)]";
 	const failIcon = <CircleX aria-hidden="true" className={cn(iconClass, "text-status-exited")} />;
 	const headingParts = { strong: <span className="font-medium text-foreground" />, pr: prLink };
