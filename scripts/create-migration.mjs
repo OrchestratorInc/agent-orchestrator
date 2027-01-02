@@ -21,6 +21,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
 		try {
 			console.log(`Created ${createMigration(process.argv[2])}`);
 			console.log("Append its ID and filename to shippedMigrations in migrate_burned_versions_test.go.");
+			console.log("When its SQL is written, run npm run sqlite:snapshot and commit schema_snapshot.sql.");
 		} catch (error) {
 			console.error(error.message);
 			process.exitCode = 1;

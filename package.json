@@ -10,6 +10,7 @@
 		"shared:check": "npm run cloud:check && npm run product-ui:check",
 		"migration:create": "node scripts/create-migration.mjs",
 		"sqlc": "cd backend && go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate",
+		"sqlite:snapshot": "cd backend && go generate ./internal/storage/sqlite/",
 		"api:spec": "cd backend && go generate ./internal/httpd/apispec/...",
 		"api:ts": "openapi-typescript backend/internal/httpd/apispec/openapi.yaml -o frontend/src/api/schema.ts",
 		"api": "npm run api:spec && npm run api:ts"

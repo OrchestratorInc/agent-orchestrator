@@ -102,7 +102,7 @@ func templateDatabase() ([]byte, error) {
 	databaseTemplate.Do(func() {
 		if cacheDir := os.Getenv("AO_TEST_SQLITE_CACHE_DIR"); cacheDir != "" {
 			if hash, ok := migrationsContentHash(); ok {
-				// Key template.db by the SHA-256 of sqlite/migrations/*.sql so a
+				// Key template.db by the SHA-256 of schema_snapshot.sql and migrations/*.sql so a
 				// reused local AO_TEST_SQLITE_CACHE_DIR never serves a stale schema.
 				cachePath := filepath.Join(filepath.Clean(cacheDir), "template-"+hash+".db")
 				if data, err := os.ReadFile(cachePath); err == nil {
@@ -132,7 +132,12 @@ func migrationsContentHash() (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	snapshot, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "schema_snapshot.sql"))
+	if err != nil {
+		return "", false
+	}
 	h := sha256.New()
+	_, _ = h.Write(snapshot)
 	count := 0
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
