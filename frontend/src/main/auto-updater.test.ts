@@ -536,6 +536,20 @@ describe("startAutoUpdates", () => {
     vi.resetModules();
   });
 
+  it("preserves a failed refresh when an older staged build's escalation completes", async () => {
+    const h = await importAutoUpdater({ enabled: false, channel: "latest", nightlyAck: false, feature: null });
+    await h.module.checkForUpdatesNow(stateDir);
+    const escalation = deferred<UpdateSettings>();
+    h.readUpdateSettings.mockReturnValueOnce(escalation.promise);
+    h.updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+    h.updaterEvents.get("update-available")?.({ version: "3.0.0" });
+    h.autoUpdater.checkForUpdates.mockRejectedValueOnce(new Error("net::ERR_CONNECTION_RESET"));
+    await h.module.downloadUpdateNow("failed-refresh");
+    escalation.resolve({ enabled: false, channel: "latest", nightlyAck: false, feature: null });
+    await flushMicrotasks();
+    expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", requestId: "failed-refresh", errorInfo: { phase: "download" } });
+  });
+
   it("keeps a queued manual download alive when escalation completes", async () => {
     const h = await importAutoUpdater({ enabled: false, channel: "latest", nightlyAck: false, feature: null });
     await h.module.checkForUpdatesNow(stateDir);

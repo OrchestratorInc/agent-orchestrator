@@ -1784,7 +1784,7 @@ async function runEscalationCheck(): Promise<void> {
       runningVersion: app.getVersion(),
       latestStableVersion,
     });
-    broadcast(stagedDownloadedStatus());
+    broadcast(lastStatus.state === "error" ? lastStatus : stagedDownloadedStatus());
   } catch (err) {
     console.debug("escalation check skipped:", err);
   }
@@ -3238,6 +3238,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
     return;
   }
   let transferCompleted = false;
+  let operationSucceeded = false;
   manualDownloadPending = true;
   const failed: { phase: UpdatePhase } = { phase: "check" };
   broadcast({ state: "downloading", version: lastStatus.version, requestId });
@@ -3282,6 +3283,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
       },
       requestId,
     );
+    operationSucceeded = true;
   } catch (err) {
     if (lastStatus.state === "error" && lastStatus.message === "Download stopped responding. Try again.") return;
     if (isNativeStagingBusyError(err)) {
@@ -3299,7 +3301,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
   } finally {
     manualDownloadPending = false;
     clearDownloadStallWatchdog();
-    if (transferCompleted) void runEscalationCheck();
+    if (transferCompleted && operationSucceeded && lastStatus.state !== "error") void runEscalationCheck();
   }
 }
 
