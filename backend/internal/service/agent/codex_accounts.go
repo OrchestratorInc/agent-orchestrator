@@ -493,13 +493,13 @@ func (m *codexAccountManager) runAuthentication(record codexAccountRecord, call 
 	case m.processes <- struct{}{}:
 		defer func() { <-m.processes }()
 	case <-ctx.Done():
-		m.finishAuthentication(ctx, record.Snapshot.ID, failedAuthentication(attempted, domain.AgentReadinessReasonAuthCheckFailed, "Authentication check stopped."), domain.CodexAuthMethodUnknown, nil, true, call)
+		m.finishAuthentication(ctx, record.Snapshot.ID, authenticationCheckError(ctx, attempted, ctx.Err(), "Authentication check stopped."), domain.CodexAuthMethodUnknown, nil, true, call)
 		return
 	}
 	account := m.accountContext(record)
 	releaseGlobal, err := m.acquireGlobalRead(ctx, account)
 	if err != nil {
-		m.finishAuthentication(ctx, record.Snapshot.ID, failedAuthentication(attempted, domain.AgentReadinessReasonAuthCheckFailed, "Authentication check stopped."), domain.CodexAuthMethodUnknown, nil, true, call)
+		m.finishAuthentication(ctx, record.Snapshot.ID, authenticationCheckError(ctx, attempted, err, "Authentication check stopped."), domain.CodexAuthMethodUnknown, nil, true, call)
 		return
 	}
 	releasedGlobal := false
@@ -524,7 +524,7 @@ func (m *codexAccountManager) runAuthentication(record codexAccountRecord, call 
 			m.retryAuthenticationAfterDeviceChange(record.Snapshot.ID, call)
 			return
 		}
-		m.finishAuthentication(ctx, record.Snapshot.ID, failedAuthentication(attempted, domain.AgentReadinessReasonAuthCheckFailed, "Authentication check failed."), domain.CodexAuthMethodUnknown, nil, true, call)
+		m.finishAuthentication(ctx, record.Snapshot.ID, authenticationCheckError(ctx, attempted, err, "Authentication check failed."), domain.CodexAuthMethodUnknown, nil, true, call)
 		return
 	}
 	clientClosed := false
@@ -546,15 +546,18 @@ func (m *codexAccountManager) runAuthentication(record codexAccountRecord, call 
 		return
 	}
 	if err != nil {
-		code, reason := domain.AgentReadinessReasonAuthCheckFailed, "Authentication check failed."
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code, reason = domain.AgentReadinessReasonAuthCheckTimeout, "Authentication check timed out."
-		}
-		m.finishAuthentication(ctx, record.Snapshot.ID, failedAuthentication(attempted, code, reason), domain.CodexAuthMethodUnknown, nil, true, call)
+		m.finishAuthentication(ctx, record.Snapshot.ID, authenticationCheckError(ctx, attempted, err, "Authentication check failed."), domain.CodexAuthMethodUnknown, nil, true, call)
 		return
 	}
 	result := accountAuthenticationObservation(m.now(), observation.Authentication)
 	m.finishAuthentication(ctx, record.Snapshot.ID, result, observation.Method, observation.Email, observation.Authentication == domain.AgentAuthenticationUnknown, call)
+}
+
+func authenticationCheckError(ctx context.Context, attempted time.Time, err error, failedReason string) domain.AgentAuthenticationObservation {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return failedAuthentication(attempted, domain.AgentReadinessReasonAuthCheckTimeout, "Authentication check timed out.")
+	}
+	return failedAuthentication(attempted, domain.AgentReadinessReasonAuthCheckFailed, failedReason)
 }
 
 func (m *codexAccountManager) globalCredentialMissingFor(account ports.CodexAccountContext) bool {
