@@ -227,17 +227,18 @@ function hasUnexplainedExit(job: InstallJob | undefined): boolean {
 export function isRetryableFailure(job: InstallJob | undefined): boolean {
 	if (job?.status !== "failed") return false;
 	return operationTimedOut(job) || isFailedUpdate(job) || /^Installer download failed after /.test(job.error ?? "")
-		|| (hasUnexplainedExit(job) && (job.failureCause === "disk_full" || (job.method === "npm" && (job.failureCause === "network" || job.failureCause === "permission_denied"))));
+		|| job.failureCause === "disk_full"
+		|| (hasUnexplainedExit(job) && job.method === "npm" && (job.failureCause === "network" || job.failureCause === "permission_denied"));
 }
 
 function installFailureSummary(agentId: AgentId, job: InstallJob | undefined, t: TFunction): string | undefined {
 	if (!job) return undefined;
 	if (operationTimedOut(job)) return t("settings.harness.installFailure.timeout");
 	if (startCheckTimedOut(job)) return t("settings.harness.installFailure.slowStart", { agent: agentLabel(agentId) });
+	if (job.failureCause === "disk_full" && !hasUpdateOutcome(job)) return t("settings.harness.installFailure.diskFull");
 	if (!hasUnexplainedExit(job)) return undefined;
 	switch (job.failureCause) {
 		case "network": return t(job.method === "npm" ? "settings.harness.installFailure.network" : "settings.harness.installFailure.download");
-		case "disk_full": return t("settings.harness.installFailure.diskFull");
 		case "permission_denied": return job.method === "npm" ? t("settings.harness.installFailure.permissionDenied") : undefined;
 		default: return undefined;
 	}

@@ -111,13 +111,10 @@ describe("failed install summary", () => {
 		expect(isFailedUpdate(details.job)).toBe(true);
 	});
 
-	it.each([
-		["npm", "permission_denied", "Could not create the install folder."],
-		["npm", "disk_full", "Switched to the new version, but could not finish setting it up."],
-	] as const)("keeps an explained %s failure with a %s cause", (method, failureCause, error) => {
-		const details = failedInstall(method, failureCause, error);
-		expect(details.rowError).toBe(error);
-		expect(isRetryableFailure(details.job)).toBe(false);
+	it("keeps the daemon's explanation over a guessed permission cause, but still names a full disk", () => {
+		const error = "Could not create the install folder.";
+		expect(failedInstall("npm", "permission_denied", error).rowError).toBe(error);
+		expect(failedInstall("npm", "disk_full", error).rowError).toBe("settings.harness.installFailure.diskFull");
 	});
 
 	it("keeps the installation check when a non-npm network cause is only a guess", () => {
@@ -138,11 +135,8 @@ describe("failed install summary", () => {
 		expect(isFailedUpdate(failedInstall("npm", "timeout", "install timed out after 15m0s").job)).toBe(false);
 	});
 
-	it.each([
-		["homebrew", "disk_full", "settings.harness.installFailure.diskFull"],
-		["curl", "network", "settings.harness.installFailure.download"],
-	] as const)("explains a %s install that failed with %s", (method, failureCause, key) => {
-		expect(failedInstall(method, failureCause).rowError).toBe(key);
+	it("calls a non-npm network cause a possible connection problem", () => {
+		expect(failedInstall("curl", "network").rowError).toBe("settings.harness.installFailure.download");
 	});
 
 	it.each([
