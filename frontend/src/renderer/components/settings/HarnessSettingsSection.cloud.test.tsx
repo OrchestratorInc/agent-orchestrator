@@ -2,6 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Loaded first, so that it gets the mocked useCloudCp.
+import "../../hooks/useCloudOffering";
+import { useUiStore } from "../../stores/ui-store";
 import { appI18n } from "../../i18n";
 import type { CloudHarnessVersions } from "../../hooks/useCloudHarnessVersions";
 import { apiClient } from "../../lib/api-client";
@@ -385,6 +388,33 @@ describe("Cloud harness tab", () => {
 		const opencode = await openHarness("opencode");
 		expect(within(opencode).getByText("Not connected")).toBeInTheDocument();
 		expect(within(opencode).queryByRole("heading", { name: "Installation" })).toBeNull();
+	});
+
+	it("in Developer Mode gives Cloud local's Auto-update switch, read-only to a member and hidden for an older control plane", async () => {
+		const open = (editable: boolean, autoUpdate: Partial<Record<"claude-code" | "codex", boolean>>) => {
+			cleanup();
+			cloud.value = cloudHarnessVersions({ editable, agents: (["claude-code", "codex"] as const).map((agentId) => ({
+				...cloudHarnessEntry(agentId, { current: "0.172.0", editable }), ...(autoUpdate[agentId] === undefined ? {} : { autoUpdate: autoUpdate[agentId] }),
+			})) });
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(<QueryClientProvider client={client}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
+		};
+		const toggle = () => screen.queryByRole("switch", { name: "Update agents automatically" });
+		try {
+			useUiStore.setState({ developerMode: false });
+			open(true, { "claude-code": true, codex: true });
+			expect(toggle()).toBeNull();
+			useUiStore.setState({ developerMode: true });
+
+			open(false, { "claude-code": true, codex: true });
+			expect(toggle()).toBeChecked();
+			expect(toggle()).toBeDisabled();
+
+			open(true, {});
+			expect(toggle()).toBeNull();
+		} finally {
+			useUiStore.setState({ developerMode: false });
+		}
 	});
 
 	it("says Cloud's version is being checked, not unavailable, while the versions load", async () => {
