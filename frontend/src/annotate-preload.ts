@@ -747,11 +747,13 @@ function renderMarkers(): void {
 }
 
 function positionMarkers(markers: HTMLElement): void {
+	unpinch(markers);
 	const origin = hostOrigin();
 	const stacks = new Map<string, number>();
 	session.annotations.forEach((annotation, index) => {
 		const marker = markers.children[index] as HTMLElement | undefined;
-		const rect = targetRect(annotation.target);
+		const box = targetRect(annotation.target);
+		const rect = box && visibleRect(box);
 		if (!marker) return;
 		marker.style.visibility = rect ? "" : "hidden";
 		if (!rect) return;
@@ -1711,6 +1713,7 @@ function uniqueQuery(selector: string): Element | null {
 function refreshPositions(): void {
 	renderSelected();
 	positionMarkers(ensureOverlay().querySelector<HTMLElement>(".markers")!);
+	unpinch(ensureOverlay().querySelector<HTMLElement>(".notice-mount")!);
 	if (!session.draft) return;
 	const form = shadow?.querySelector<HTMLFormElement>(".composer");
 	const textarea = form?.querySelector<HTMLTextAreaElement>(".composer-note");
@@ -1727,13 +1730,13 @@ function hostOrigin(): { left: number; top: number } {
 	return { left: rect?.left ?? 0, top: rect?.top ?? 0 };
 }
 
-/** In screen pixels from the visible corner, because the comment box keeps its size while the page is pinched. */
+/** In screen pixels from the visible corner, because the comment box and markers keep their size while the page is pinched. */
 function visibleRect(rect: DOMRect): DOMRect {
 	const { left, top, scale } = pinchViewport();
 	return new DOMRect((rect.left - left) * scale, (rect.top - top) * scale, rect.width * scale, rect.height * scale);
 }
 
-function unpinchComposer(mount: HTMLElement): void {
+function unpinch(mount: HTMLElement): void {
 	const { left, top, scale } = pinchViewport();
 	const origin = hostOrigin();
 	const shrink = 1 / scale;
@@ -1757,7 +1760,7 @@ function resizeAndPositionComposer(
 	rect: AnnotationRectLike,
 	follow = false,
 ): void {
-	unpinchComposer(form.parentElement!);
+	unpinch(form.parentElement!);
 	const viewport = viewportSize();
 	const adjusting = form.classList.contains("composer--adjustment");
 	const width = composerWidth(adjusting);
@@ -1829,7 +1832,7 @@ function ensureOverlay(): ShadowRoot {
 	shadow = host.attachShadow({ mode: "closed" });
 	shadow.addEventListener(pickEvent, handleOverlayPick, true);
 	registerFonts(shadow);
-	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="frame-covers"></div><div class="hovered" hidden></div><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div><div class="cursor-corner" hidden></div>`;
+	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="frame-covers"></div><div class="hovered" hidden></div><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice-mount"><div class="notice chrome" role="status" hidden></div></div><div class="cursor-corner" hidden></div>`;
 	return shadow;
 }
 
