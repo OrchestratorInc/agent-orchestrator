@@ -324,6 +324,10 @@ func TestSessionProcessEnvPreservesRealDeveloperTooling(t *testing.T) {
 	t.Setenv("USERPROFILE", userHome)
 	t.Setenv("APPDATA", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("GH_CONFIG_DIR", "")
+	if err := os.Unsetenv("GH_CONFIG_DIR"); err != nil {
+		t.Fatal(err)
+	}
 
 	env := SessionProcessEnv(dataDir, domain.SessionID("mer-1"), nil)
 	if value, ok := env["GIT_CONFIG_GLOBAL"]; ok {

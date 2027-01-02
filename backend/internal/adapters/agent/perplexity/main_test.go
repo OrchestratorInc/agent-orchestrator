@@ -9,9 +9,16 @@ import (
 	"time"
 )
 
-const fakeDirEnv = "AO_FAKE_PERPLEXITY_DIR"
+const (
+	fakeDirEnv     = "AO_FAKE_PERPLEXITY_DIR"
+	fakeCommandEnv = "AO_FAKE_PERPLEXITY_COMMAND"
+)
 
 func TestMain(m *testing.M) {
+	if os.Getenv(fakeCommandEnv) != "" {
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
 	if dir := os.Getenv(fakeDirEnv); dir != "" {
 		os.Exit(runFakePerplexity(dir, os.Args[1:]))
 	}

@@ -16,10 +16,15 @@ import (
 
 func startCommand(t *testing.T, folder string) (stopped func(time.Duration) bool) {
 	t.Helper()
-	cmd := exec.Command("sleep", "30")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Not `sleep`: macOS hides the environment of its own programs from the lookup.
+	cmd := exec.Command(executable)
 	cmd.Dir = folder
 	// Perplexity gives a command an id that is not its session's.
-	cmd.Env = append(os.Environ(), "PWD="+folder, "PERPLEXITY_TASK_ID=77e36692-1ad0-4976-b81f-a157649ffc18")
+	cmd.Env = append(os.Environ(), fakeCommandEnv+"=1", "PWD="+folder, "PERPLEXITY_TASK_ID=77e36692-1ad0-4976-b81f-a157649ffc18")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
