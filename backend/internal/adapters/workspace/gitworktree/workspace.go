@@ -1208,40 +1208,12 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 		}
 		return "", errors.Errorf("gitworktree: copy index: %w", err)
 	}
-	list := aoprocess.CommandContext(ctx, w.binary, "-C", path, "ls-files", "-v", "-z")
-	list.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIdxPath)
-	entries, err := list.Output()
+	hidden, err := w.hiddenFiles(ctx, path)
 	if err != nil {
-		return "", errors.Errorf("gitworktree: list index flags: %w", err)
+		return "", err
 	}
-	var assumed, skipped bytes.Buffer
-	for entry := range bytes.SplitSeq(entries, []byte{0}) {
-		if len(entry) <= 2 {
-			continue
-		}
-		if entry[0] >= 'a' && entry[0] <= 'z' {
-			assumed.Write(entry[2:])
-			assumed.WriteByte(0)
-		}
-		if entry[0] == 'S' || entry[0] == 's' {
-			if _, err := os.Lstat(filepath.Join(path, string(entry[2:]))); errors.Is(err, os.ErrNotExist) {
-				continue
-			} else if err != nil {
-				return "", errors.Errorf("gitworktree: check skipped path: %w", err)
-			}
-			skipped.Write(entry[2:])
-			skipped.WriteByte(0)
-		}
-	}
-	for flag, paths := range map[string]*bytes.Buffer{"--no-assume-unchanged": &assumed, "--no-skip-worktree": &skipped} {
-		if paths.Len() == 0 {
-			continue
-		}
-		clearFlags := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", flag, "-z", "--stdin")
-		clearFlags.Env, clearFlags.Stdin = list.Env, paths
-		if err := clearFlags.Run(); err != nil {
-			return "", errors.Errorf("gitworktree: clear index flags: %w", err)
-		}
+	if err := w.unhideFiles(ctx, path, tmpIdxPath, hidden); err != nil {
+		return "", err
 	}
 	// Stage all tracked and non-ignored untracked files into the temp index.
 	// GIT_INDEX_FILE overrides the index so the real index is never touched.
@@ -1312,6 +1284,66 @@ func (w *Workspace) copyIndex(ctx context.Context, path, dst string) error {
 		return err
 	}
 	return os.WriteFile(dst, data, 0o600)
+}
+
+func (w *Workspace) hiddenFiles(ctx context.Context, path string) ([]byte, error) {
+	entries, err := w.run(ctx, w.binary, "-C", path, "ls-files", "-v", "--stage", "-z")
+	if err != nil {
+		return nil, errors.Errorf("gitworktree: list index flags: %w", err)
+	}
+	var hidden bytes.Buffer
+	for entry := range bytes.SplitSeq(entries, []byte{0}) {
+		if len(entry) <= 2 || (entry[0] != 'S' && (entry[0] < 'a' || entry[0] > 'z')) {
+			continue
+		}
+		if entry[0] == 'S' || entry[0] == 's' {
+			_, name, _ := bytes.Cut(entry, []byte{'\t'})
+			if _, err := os.Lstat(filepath.Join(path, string(name))); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return nil, errors.Errorf("gitworktree: check skipped path: %w", err)
+			}
+		}
+		hidden.Write(entry[2:])
+		hidden.WriteByte(0)
+	}
+	return hidden.Bytes(), nil
+}
+
+func (w *Workspace) unhideFiles(ctx context.Context, path, index string, hidden []byte) error {
+	if len(hidden) == 0 {
+		return nil
+	}
+	// Entries added this way have no flags and no file times, so git compares the contents.
+	update := aoprocess.CommandContext(ctx, w.binary, "-C", path, "-c", "core.ignoreStat=false", "update-index", "-z", "--index-info")
+	update.Env, update.Stdin = append(os.Environ(), "GIT_INDEX_FILE="+index), bytes.NewReader(hidden)
+	if err := update.Run(); err != nil {
+		return errors.Errorf("gitworktree: clear index flags: %w", err)
+	}
+	return nil
+}
+
+func (w *Workspace) hasHiddenEdits(ctx context.Context, path string) (bool, error) {
+	hidden, err := w.hiddenFiles(ctx, path)
+	if err != nil || len(hidden) == 0 {
+		return false, err
+	}
+	dir, err := os.MkdirTemp("", "ao-hidden-idx-*")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	index := filepath.Join(dir, "index")
+	if err := w.copyIndex(ctx, path, index); err != nil {
+		return false, err
+	}
+	if err := w.unhideFiles(ctx, path, index, hidden); err != nil {
+		return false, err
+	}
+	status := aoprocess.CommandContext(ctx, w.binary, "-C", path, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all")
+	status.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
+	out, err := status.Output()
+	return len(out) > 0, err
 }
 
 func isNotGitRepositoryError(err error) bool {

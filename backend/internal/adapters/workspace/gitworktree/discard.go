@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/box"
@@ -173,6 +174,26 @@ func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conc
 // first, because a refused teardown must leave the worktree exactly as it was.
 func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (bool, error) {
 	registered, locked, conclusive := w.worktreeRegistration(ctx, repo, path)
+	if registered && !locked {
+		if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+			hidden, err := w.hasHiddenEdits(ctx, path)
+			if err != nil {
+				return true, errors.Errorf("gitworktree: refusing to remove %q: check for edits hidden from git status: %w", path, err)
+			}
+			if hidden {
+				return true, errors.Errorf("gitworktree: refusing to remove %q: %w (hidden from git status)", path, ports.ErrWorkspaceDirty)
+			}
+		}
+		// The move breaks a submodule's links to its git directory, so these are checked first.
+		gitDir, err := w.run(ctx, w.binary, "-C", path, "rev-parse", "--absolute-git-dir")
+		if err == nil {
+			err = w.checkSubmodules(ctx, path, strings.TrimSpace(string(gitDir)))
+		}
+		if errors.Is(err, ports.ErrTransferSubmodule) {
+			return true, errors.Errorf("gitworktree: refusing to remove %q: %w (%w)", path, ports.ErrWorkspaceDirty, err)
+		}
+		conclusive = err == nil
+	}
 	if !conclusive || locked {
 		return false, nil
 	}

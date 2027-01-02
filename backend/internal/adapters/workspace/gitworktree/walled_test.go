@@ -68,6 +68,7 @@ func TestDaemonGitRunsNothingFromARemovedCloudSandboxWorktree(t *testing.T) {
 	writeFile(t, nested, "file.txt", "one\n")
 	runGit(t, git, nested, "add", ".")
 	runGit(t, git, nested, commit...)
+	runGit(t, git, nested, "update-ref", "refs/remotes/origin/main", "HEAD")
 	runGit(t, git, path, "add", "nested")
 	runGit(t, git, path, commit...)
 	head := gitOutput(t, git, path, "rev-parse", "HEAD")
