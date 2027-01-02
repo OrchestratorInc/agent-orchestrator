@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
@@ -88,12 +87,12 @@ const (
 )
 
 var (
-	remoteHostIDPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 	unsafeScopeChars         = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-	errRemoteSettingsCorrupt = apierr.Conflict("COMPUTER_USE_REMOTE_SETTINGS_DAMAGED", "This computer's settings for computer use on other computers are damaged. Choose \"This computer\" under \"Run computer use on\" in Settings > Computer use agents to reset them, then choose the other computer again if you want it.", nil)
+	errRemoteSettingsCorrupt = apierr.Conflict("COMPUTER_USE_REMOTE_SETTINGS_DAMAGED", "This computer's settings for computer use on other computers are damaged. Remove "+remoteFileName+" from Orchestrator's data folder and restart Orchestrator to reset them.", nil)
 	errRemoteBusy            = apierr.TooManyRequests("COMPUTER_USE_REMOTE_BUSY", fmt.Sprintf("This computer is already running %d computer-use calls from other computers. Try again when one finishes.", maxRemoteCalls))
 	errRemoteHostMismatch    = errors.New("computeruse: another host answered at the remote host's address")
-	errRemoteOff             = apierr.Forbidden("COMPUTER_USE_REMOTE_OFF", "This computer does not let agents on other computers use it. Turn on \"Let agents on your other computers use this computer\" in Settings > Computer use agents on it.")
+	errRemoteOff             = apierr.Forbidden("COMPUTER_USE_REMOTE_OFF", "This computer does not let the calling computer's agents use it. Turn on that computer's row in Settings > Computer use agents > Other computers on it.")
+	errRemoteDeviceNotFound  = apierr.NotFound("COMPUTER_USE_REMOTE_DEVICE_NOT_FOUND", "No computer with that ID has used this computer.")
 )
 
 // RemoteTarget is the other computer an agent's computer-use calls run on.
@@ -106,10 +105,18 @@ type RemoteTarget struct {
 // RemoteSettings is what Settings shows about remote computer use on this
 // computer. It never carries the credential.
 type RemoteSettings struct {
-	AllowRemote bool          `json:"allowRemote" description:"Agents on the user's other computers may use this computer's Cua Driver."`
-	Target      *RemoteTarget `json:"target,omitempty" description:"The other computer this computer's agents run computer use on; absent runs it here."`
+	Devices []RemoteDevice `json:"devices" description:"Paired computers that used this computer through an earlier version's setting, each with its own switch."`
+	Target  *RemoteTarget  `json:"target,omitempty" description:"The other computer this computer's agents run computer use on; absent runs it here."`
 	// Activity lists the other computers whose agents used this one recently.
 	Activity []RemoteActivity `json:"activity" description:"Other computers whose agents used this computer in the last two minutes, most recent first."`
+}
+
+// RemoteDevice is a paired computer's row on this computer.
+type RemoteDevice struct {
+	DeviceID string `json:"deviceId"`
+	Name     string `json:"name"`
+	HostID   string `json:"hostId,omitempty" description:"The paired computer's Orchestrator host ID, when it sent one."`
+	On       bool   `json:"on"`
 }
 
 // RemoteActivity is another computer whose agents are using this one.
@@ -118,19 +125,6 @@ type RemoteActivity struct {
 	Name    string    `json:"name,omitempty" description:"The other computer's name, when it sent one."`
 	Started time.Time `json:"started" description:"When this run of calls began."`
 	LastAt  time.Time `json:"lastAt" description:"When its latest call arrived."`
-}
-
-// SetRemoteTargetRequest names the other computer to run computer use on. The
-// desktop app sends it with the credential it holds for that computer.
-type SetRemoteTargetRequest struct {
-	HostID     string `json:"hostId"`
-	Label      string `json:"label"`
-	URL        string `json:"url"`
-	Credential string `json:"credential" description:"The bearer credential this computer uses for the remote host. Stored with mode 0600 and never returned."`
-	CallerName string `json:"callerName,omitempty" description:"This computer's name, shown on the other computer while this computer's agents use it."`
-	// SessionID is the chat the user chose the computer from, which moves to
-	// it rather than being refused for having started elsewhere.
-	SessionID string `json:"sessionId,omitempty" description:"The AO session the computer was chosen from. That session's calls run on it from now on, though the session started with computer use elsewhere; other sessions that started elsewhere are refused."`
 }
 
 // RemoteOffer is whether this computer currently lets agents on the user's
@@ -143,11 +137,12 @@ type RemoteOffer struct {
 // RemoteCallRequest is one computer-use call from an agent on another
 // computer.
 type RemoteCallRequest struct {
-	Tool       string         `json:"tool"`
-	Arguments  map[string]any `json:"arguments,omitempty"`
-	SessionID  string         `json:"sessionId,omitempty" description:"The calling computer's AO session; with caller it names this computer's screenshot folder and Cua Driver session for the calls."`
-	Caller     string         `json:"caller,omitempty" description:"Ignored: the paired device whose token authenticated the call is its caller, so sessions with the same ID on two computers stay apart."`
-	CallerName string         `json:"callerName,omitempty" description:"The calling computer's name, shown here while its agents use this computer when its paired device has no registered name."`
+	Tool         string         `json:"tool"`
+	Arguments    map[string]any `json:"arguments,omitempty"`
+	SessionID    string         `json:"sessionId,omitempty" description:"The calling computer's AO session; with caller it names this computer's screenshot folder and Cua Driver session for the calls."`
+	Caller       string         `json:"caller,omitempty" description:"Ignored: the paired device whose token authenticated the call is its caller, so sessions with the same ID on two computers stay apart."`
+	CallerName   string         `json:"callerName,omitempty" description:"The calling computer's name, shown here while its agents use this computer when its paired device has no registered name."`
+	CallerHostID string         `json:"callerHostId,omitempty" description:"The calling computer's Orchestrator host ID, so its row here matches its saved host."`
 }
 
 // RemoteImage is a screenshot sent back to the calling computer.
@@ -170,9 +165,11 @@ type RemoteCallResult struct {
 
 // remoteState is the file's content.
 type remoteState struct {
-	AllowRemote bool          `json:"allowRemote,omitempty"`
-	Target      *RemoteTarget `json:"target,omitempty"`
-	Credential  string        `json:"credential,omitempty"`
+	AllowRemote bool                    `json:"allowRemote,omitempty"`
+	Devices     map[string]remoteDevice `json:"devices,omitempty"`
+	CarryOver   bool                    `json:"carryOver,omitempty"`
+	Target      *RemoteTarget           `json:"target,omitempty"`
+	Credential  string                  `json:"credential,omitempty"`
 	// CallerID tells the other computer which computer's sessions a call is
 	// for. Kept across targets.
 	CallerID string `json:"callerId,omitempty"`
@@ -187,6 +184,12 @@ type remoteState struct {
 	// across daemon restarts so a restored chat keeps the computer its
 	// history names.
 	Bound map[string]boundTarget `json:"bound,omitempty"`
+}
+
+type remoteDevice struct {
+	Name   string `json:"name"`
+	On     bool   `json:"on"`
+	HostID string `json:"hostId,omitempty"`
 }
 
 // boundTarget is where one session's computer use was set up to run:
@@ -227,6 +230,13 @@ func (r *remoteStore) load() (remoteState, error) {
 			return remoteState{}, errors.Errorf("%w: %w", errRemoteSettingsCorrupt, err)
 		}
 		r.state = state
+		if state.AllowRemote {
+			state.CarryOver = state.CarryOver || len(state.Devices) == 0
+			state.AllowRemote = false
+			if err := r.save(state); err != nil {
+				return remoteState{}, err
+			}
+		}
 	}
 	r.loaded = true
 	return r.state.clone(), nil
@@ -240,6 +250,7 @@ func (s remoteState) clone() remoteState {
 		s.Target = &target
 	}
 	s.Adopted = maps.Clone(s.Adopted)
+	s.Devices = maps.Clone(s.Devices)
 	s.Bound = maps.Clone(s.Bound)
 	return s
 }
@@ -277,7 +288,16 @@ func (r *remoteStore) save(state remoteState) error {
 }
 
 func (s remoteState) view() RemoteSettings {
-	settings := RemoteSettings{AllowRemote: s.AllowRemote, Activity: []RemoteActivity{}}
+	settings := RemoteSettings{Devices: []RemoteDevice{}, Activity: []RemoteActivity{}}
+	for id, device := range s.Devices {
+		settings.Devices = append(settings.Devices, RemoteDevice{DeviceID: id, Name: device.Name, HostID: device.HostID, On: device.On})
+	}
+	sort.Slice(settings.Devices, func(i, j int) bool {
+		if settings.Devices[i].Name != settings.Devices[j].Name {
+			return settings.Devices[i].Name < settings.Devices[j].Name
+		}
+		return settings.Devices[i].DeviceID < settings.Devices[j].DeviceID
+	})
 	if s.Target != nil {
 		target := *s.Target
 		settings.Target = &target
@@ -285,17 +305,11 @@ func (s remoteState) view() RemoteSettings {
 	return settings
 }
 
-// updateRemote applies change to the saved state under the lock. With
-// recoverDamaged, a settings file that cannot be parsed is replaced by the
-// change applied to empty settings: turning things off must work even then,
-// while every other read keeps reporting the damage.
-func (s *Service) updateRemote(recoverDamaged bool, change func(*remoteState) error) (RemoteSettings, error) {
+// updateRemote applies change to the saved state under the lock.
+func (s *Service) updateRemote(change func(*remoteState) error) (RemoteSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, err := s.remote.load()
-	if err != nil && recoverDamaged && errors.Is(err, errRemoteSettingsCorrupt) {
-		state, err = remoteState{}, nil
-	}
 	if err != nil {
 		return RemoteSettings{}, err
 	}
@@ -379,41 +393,35 @@ func (s *Service) recentActivityLocked(now time.Time) []RemoteActivity {
 	return recent
 }
 
-// SetAllowRemote changes whether agents on the user's other computers may use
-// this computer. Turning it on needs Cua Driver installed.
-func (s *Service) SetAllowRemote(ctx context.Context, allow bool) (RemoteSettings, error) {
-	if allow {
-		installed, err := s.Installed(ctx)
-		if err != nil {
-			return RemoteSettings{}, err
+// SetRemoteDevice turns a paired computer's row on or off. Turning it off
+// stops that computer's calls that are running now.
+func (s *Service) SetRemoteDevice(_ context.Context, deviceID string, on bool) (RemoteSettings, error) {
+	settings, err := s.updateRemote(func(state *remoteState) error {
+		device, ok := state.Devices[deviceID]
+		if !ok {
+			return errRemoteDeviceNotFound
 		}
-		if !installed {
-			return RemoteSettings{}, errNotInstalled
-		}
-	}
-	settings, err := s.updateRemote(!allow, func(state *remoteState) error {
-		state.AllowRemote = allow
+		device.On = on
+		state.Devices[deviceID] = device
 		return nil
 	})
-	if err == nil && !allow {
-		// Stop means stop: calls already running stop acting on the screen.
-		s.cancelRemoteCalls()
+	if err == nil && !on {
+		s.cancelRemoteCalls(deviceID)
 	}
-	s.sweepRemoteScopes(time.Now())
 	return settings, err
 }
 
 // trackRemoteCall registers a call from another computer, so turning sharing
 // off cancels it. done unregisters it.
-func (s *Service) trackRemoteCall(ctx context.Context) (context.Context, func()) {
+func (s *Service) trackRemoteCall(ctx context.Context, deviceID string) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	s.mu.Lock()
 	if s.remoteCalls == nil {
-		s.remoteCalls = map[uint64]context.CancelCauseFunc{}
+		s.remoteCalls = map[uint64]trackedCall{}
 	}
 	s.remoteCallSeq++
 	id := s.remoteCallSeq
-	s.remoteCalls[id] = cancel
+	s.remoteCalls[id] = trackedCall{device: deviceID, cancel: cancel}
 	s.mu.Unlock()
 	return ctx, func() {
 		s.mu.Lock()
@@ -423,12 +431,19 @@ func (s *Service) trackRemoteCall(ctx context.Context) (context.Context, func())
 	}
 }
 
-// cancelRemoteCalls cancels every call from another computer running now.
-func (s *Service) cancelRemoteCalls() {
+type trackedCall struct {
+	device string
+	cancel context.CancelCauseFunc
+}
+
+// cancelRemoteCalls cancels deviceID's calls running now.
+func (s *Service) cancelRemoteCalls(deviceID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, cancel := range s.remoteCalls {
-		cancel(errRemoteOff)
+	for _, call := range s.remoteCalls {
+		if call.device == deviceID {
+			call.cancel(errRemoteOff)
+		}
 	}
 }
 
@@ -445,84 +460,6 @@ func (s *Service) sweepRemoteScopes(now time.Time) {
 	if due {
 		s.images.expireRemoteScopes(now.Add(-remoteScopeMaxAge))
 	}
-}
-
-// SetRemoteTarget makes this computer's agents run computer use on another
-// computer.
-func (s *Service) SetRemoteTarget(_ context.Context, request SetRemoteTargetRequest) (RemoteSettings, error) {
-	target, err := validRemoteTarget(request)
-	if err != nil {
-		return RemoteSettings{}, err
-	}
-	credential := strings.TrimSpace(request.Credential)
-	sessionID, err := adoptingSession(request.SessionID)
-	if err != nil {
-		return RemoteSettings{}, err
-	}
-	return s.updateRemote(false, func(state *remoteState) error {
-		state.Target = &target
-		state.Credential = credential
-		if name := strings.TrimSpace(request.CallerName); name != "" {
-			state.CallerName = name
-		}
-		if state.CallerID == "" {
-			state.CallerID = randomID()
-		}
-		state.adopt(target.HostID, sessionID)
-		return nil
-	})
-}
-
-// ClearRemoteTarget runs this computer's agents' computer use here again. It
-// also replaces a damaged settings file. A sessionID names the chat it was
-// chosen from, which moves here with it.
-func (s *Service) ClearRemoteTarget(_ context.Context, sessionID string) (RemoteSettings, error) {
-	sessionID, err := adoptingSession(sessionID)
-	if err != nil {
-		return RemoteSettings{}, err
-	}
-	return s.updateRemote(true, func(state *remoteState) error {
-		state.Target = nil
-		state.Credential = ""
-		state.adopt(LocalTarget, sessionID)
-		return nil
-	})
-}
-
-// maxAdoptedSessions bounds the sessions remembered as moved to the current
-// target.
-const maxAdoptedSessions = 256
-
-// adoptingSession checks the session a target was chosen from; "" is none.
-func adoptingSession(sessionID string) (string, error) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID != "" && !scopePattern.MatchString(sessionID) {
-		return "", apierr.Invalid("COMPUTER_USE_INVALID_SESSION", "sessionId may contain only letters, digits, '.', '_' and '-'.", nil)
-	}
-	return sessionID, nil
-}
-
-// adopt records that computer use now runs on current: sessions moved to an
-// earlier target no longer match it, and sessionID, when set, moves to it.
-func (s *remoteState) adopt(current, sessionID string) {
-	for session, target := range s.Adopted {
-		if target != current {
-			delete(s.Adopted, session)
-		}
-	}
-	if sessionID == "" {
-		return
-	}
-	if s.Adopted == nil {
-		s.Adopted = map[string]string{}
-	}
-	if _, ok := s.Adopted[sessionID]; !ok && len(s.Adopted) >= maxAdoptedSessions {
-		for session := range s.Adopted {
-			delete(s.Adopted, session)
-			break
-		}
-	}
-	s.Adopted[sessionID] = current
 }
 
 // maxBoundSessions bounds the sessions whose computer-use target is kept.
@@ -578,6 +515,9 @@ func (s *Service) BindSession(sessionID, target string) {
 // one it was set up on. ok is false for a session never bound, which starts on
 // the current target like a new one.
 func (s *Service) SessionBinding(_ context.Context, sessionID string) (hostID, label string, ok bool) {
+	if hostID, mac, on := s.lentTarget(); on {
+		return hostID, mac, true
+	}
 	state, err := s.remoteState()
 	if err != nil {
 		return "", "", false
@@ -636,6 +576,9 @@ func (s *Service) SessionTarget(_ context.Context, sessionID string) (string, er
 // CurrentTarget names the other computer this computer's agents run computer
 // use on, by host ID and name, or "" for both when they run it here.
 func (s *Service) CurrentTarget(context.Context) (hostID, label string) {
+	if hostID, mac, on := s.lentTarget(); on {
+		return hostID, mac
+	}
 	state, err := s.remoteState()
 	if err != nil || state.Target == nil {
 		return "", ""
@@ -650,7 +593,11 @@ func (s *Service) RemoteOffer(ctx context.Context) (RemoteOffer, error) {
 	if err != nil {
 		return offer, err
 	}
-	if !state.AllowRemote || !s.computerUseEnabled(ctx) {
+	offered := state.CarryOver
+	for _, device := range state.Devices {
+		offered = offered || device.On
+	}
+	if !offered || !s.computerUseEnabled(ctx) {
 		return offer, nil
 	}
 	installed, err := s.Installed(ctx)
@@ -661,20 +608,40 @@ func (s *Service) RemoteOffer(ctx context.Context) (RemoteOffer, error) {
 	return offer, nil
 }
 
-func (s *Service) requireRemoteAllowed() error {
-	state, err := s.remoteState()
+func (s *Service) requireRemoteAllowed(deviceID, name, hostID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.remote.load()
 	if err != nil {
 		return err
 	}
-	if !state.AllowRemote {
+	if device, ok := state.Devices[deviceID]; ok {
+		if !device.On {
+			return errRemoteOff
+		}
+		if hostID = strings.TrimSpace(hostID); device.HostID == "" && hostID != "" {
+			device.HostID = hostID
+			state.Devices[deviceID] = device
+			return s.remote.save(state)
+		}
+		return nil
+	}
+	if !state.CarryOver || deviceID == "" {
 		return errRemoteOff
 	}
-	return nil
+	if runes := []rune(strings.TrimSpace(name)); len(runes) > maxRemoteLabelRunes {
+		name = string(runes[:maxRemoteLabelRunes])
+	}
+	if state.Devices == nil {
+		state.Devices = map[string]remoteDevice{}
+	}
+	state.Devices[deviceID] = remoteDevice{Name: strings.TrimSpace(name), On: true, HostID: strings.TrimSpace(hostID)}
+	return s.remote.save(state)
 }
 
-// RemoteAgentTools lists the tools agents on other computers get here.
-func (s *Service) RemoteAgentTools(ctx context.Context) ([]AgentTool, error) {
-	if err := s.requireRemoteAllowed(); err != nil {
+// RemoteAgentTools lists the tools agents on the paired computer deviceID get here.
+func (s *Service) RemoteAgentTools(ctx context.Context, deviceID, name, hostID string) ([]AgentTool, error) {
+	if err := s.requireRemoteAllowed(deviceID, name, hostID); err != nil {
 		return nil, err
 	}
 	if !s.computerUseEnabled(ctx) {
@@ -690,11 +657,30 @@ func (s *Service) ServeRemoteCall(ctx context.Context, request RemoteCallRequest
 		return RemoteCallResult{}, apierr.Invalid("COMPUTER_USE_INVALID_CALLER", fmt.Sprintf("caller may be at most %d bytes.", maxRemoteCallerBytes), nil)
 	}
 	// Registered before the check, so a Stop between the two still cancels it.
-	ctx, done := s.trackRemoteCall(ctx)
+	ctx, done := s.trackRemoteCall(ctx, request.Caller)
 	defer done()
-	if err := s.requireRemoteAllowed(); err != nil {
+	if err := s.requireRemoteAllowed(request.Caller, request.CallerName, request.CallerHostID); err != nil {
 		return RemoteCallResult{}, err
 	}
+	return s.serveCallFrom(ctx, request.Caller, request)
+}
+
+// LentAgentTools lists the tools for the computers this Mac's desktop lends
+// its screen to.
+func (s *Service) LentAgentTools(ctx context.Context) ([]AgentTool, error) {
+	if !s.computerUseEnabled(ctx) {
+		return nil, errDisabled
+	}
+	return s.localAgentTools(ctx)
+}
+
+// ServeLentCall runs one call from an agent on hostID, a computer this Mac's
+// desktop lends its screen to. The row on the desktop is its approval.
+func (s *Service) ServeLentCall(ctx context.Context, hostID string, request RemoteCallRequest) (RemoteCallResult, error) {
+	return s.serveCallFrom(ctx, "lend:"+hostID, request)
+}
+
+func (s *Service) serveCallFrom(ctx context.Context, caller string, request RemoteCallRequest) (RemoteCallResult, error) {
 	release, err := s.takeRemoteSlot()
 	if err != nil {
 		return RemoteCallResult{}, err
@@ -712,8 +698,8 @@ func (s *Service) ServeRemoteCall(ctx context.Context, request RemoteCallRequest
 	result, stepErr, err := s.callHereAdmitted(ctx, CallRequest{
 		Tool:      request.Tool,
 		Arguments: arguments,
-		SessionID: remoteScope(request.Caller, request.SessionID),
-	}, true, func() { s.noteRemoteCall(request.Caller, request.CallerName, time.Now()) })
+		SessionID: remoteScope(caller, request.SessionID),
+	}, true, func() { s.noteRemoteCall(caller, request.CallerName, time.Now()) })
 	if errors.Is(context.Cause(ctx), errRemoteOff) {
 		return RemoteCallResult{}, errRemoteOff
 	}
@@ -800,35 +786,6 @@ func remoteScope(caller, sessionID string) string {
 	return strings.Join(append(parts, hex.EncodeToString(sum[:5])), "-")
 }
 
-func validRemoteTarget(request SetRemoteTargetRequest) (RemoteTarget, error) {
-	hostID := strings.TrimSpace(request.HostID)
-	if !remoteHostIDPattern.MatchString(hostID) {
-		return RemoteTarget{}, apierr.Invalid("COMPUTER_USE_REMOTE_INVALID", "hostId is not an Orchestrator host ID.", nil)
-	}
-	address, err := url.Parse(strings.TrimSpace(request.URL))
-	if err != nil || (address.Scheme != "http" && address.Scheme != "https") || address.Host == "" || address.User != nil ||
-		address.RawQuery != "" || address.Fragment != "" || strings.Trim(address.Path, "/") != "" {
-		return RemoteTarget{}, apierr.Invalid("COMPUTER_USE_REMOTE_INVALID", "url must be the remote host's http or https address.", nil)
-	}
-	if strings.TrimSpace(request.Credential) == "" {
-		return RemoteTarget{}, apierr.Invalid("COMPUTER_USE_REMOTE_INVALID", "credential is required.", nil)
-	}
-	label := strings.TrimSpace(request.Label)
-	if label == "" {
-		label = address.Hostname()
-	}
-	if runes := []rune(label); len(runes) > maxRemoteLabelRunes {
-		label = string(runes[:maxRemoteLabelRunes])
-	}
-	return RemoteTarget{HostID: hostID, Label: label, URL: address.Scheme + "://" + address.Host}, nil
-}
-
-func randomID() string {
-	raw := make([]byte, 8)
-	_, _ = rand.Read(raw)
-	return hex.EncodeToString(raw)
-}
-
 // forwarding is where this computer's calls go: the other computer, its
 // credential, and how this computer names itself there. A nil target runs
 // them here.
@@ -861,8 +818,12 @@ func (s *Service) remoteAgentTools(ctx context.Context, target RemoteTarget, cre
 	var response struct {
 		Tools []AgentTool `json:"tools"`
 	}
-	if err := s.remoteRequest(ctx, target, credential, http.MethodGet, "agent-tools", nil, remoteReadTimeout, &response); err != nil {
-		return nil, err
+	route := "agent-tools"
+	if hostID := s.ownHostID(); hostID != "" {
+		route += "?callerHostId=" + url.QueryEscape(hostID)
+	}
+	if err := s.remoteRequest(ctx, target, credential, http.MethodGet, route, nil, remoteReadTimeout, &response); err != nil {
+		return nil, s.screenStopped(target, err)
 	}
 	if response.Tools == nil {
 		response.Tools = []AgentTool{}
@@ -877,15 +838,20 @@ func (s *Service) callRemote(ctx context.Context, target RemoteTarget, credentia
 	if err != nil {
 		return CallResult{}, err
 	}
-	body := RemoteCallRequest{Tool: strings.TrimSpace(request.Tool), Arguments: request.Arguments, SessionID: request.SessionID, Caller: caller, CallerName: callerName}
+	body := RemoteCallRequest{Tool: strings.TrimSpace(request.Tool), Arguments: request.Arguments, SessionID: request.SessionID, Caller: caller, CallerName: callerName, CallerHostID: s.ownHostID()}
 	var response RemoteCallResult
 	if err := s.remoteRequest(ctx, target, credential, http.MethodPost, "call", body, remoteCallTimeout, &response); err != nil {
+		err = s.screenStopped(target, err)
 		// The step shows in this session's timeline, with why the other
 		// computer refused it or could not be reached.
 		s.recordCallOn(scope, target.Label, body.Tool, request.Arguments, nil, err)
 		return CallResult{}, err
 	}
-	saved := &savedImages{store: s.images, scope: scope, tool: body.Tool, images: []Image{}}
+	return s.saveRemoteResult(scope, target.Label, body.Tool, request.Arguments, response), nil
+}
+
+func (s *Service) saveRemoteResult(scope, label, tool string, arguments map[string]any, response RemoteCallResult) CallResult {
+	saved := &savedImages{store: s.images, scope: scope, tool: tool, images: []Image{}}
 	local := make(map[string]string, len(response.Images))
 	for _, image := range response.Images {
 		path, err := saved.write(image.Data)
@@ -903,8 +869,8 @@ func (s *Service) callRemote(ctx context.Context, target RemoteTarget, credentia
 	if response.StepError != "" {
 		stepErr = errors.New(response.StepError)
 	}
-	s.recordCallOn(scope, target.Label, body.Tool, request.Arguments, saved.images, stepErr)
-	return CallResult{Tool: body.Tool, Result: replacePaths(response.Result, local), Images: saved.images}, nil
+	s.recordCallOn(scope, label, tool, arguments, saved.images, stepErr)
+	return CallResult{Tool: tool, Result: replacePaths(response.Result, local), Images: saved.images}
 }
 
 // replacePaths points every string in a result that names one of the other
@@ -962,7 +928,7 @@ func (s *Service) remoteRequest(ctx context.Context, target RemoteTarget, creden
 	response, err := s.remoteClientFor(target).Do(request)
 	if err != nil {
 		if errors.Is(err, errRemoteHostMismatch) {
-			return apierr.Conflict("COMPUTER_USE_REMOTE_HOST_CHANGED", fmt.Sprintf("Another computer now answers at %s's address, so this computer did not send it anything. Choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label), nil)
+			return apierr.Conflict("COMPUTER_USE_REMOTE_HOST_CHANGED", fmt.Sprintf("Another computer now answers at %s's address, so this computer did not send it anything. On %s, turn on this computer's row in Settings > Computer use agents > Other computers.", target.Label, target.Label), nil)
 		}
 		if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return apierr.Unavailable("COMPUTER_USE_REMOTE_TIMEOUT", fmt.Sprintf("%s did not answer the computer-use call in time.", target.Label))
@@ -997,15 +963,15 @@ func remoteFailure(target RemoteTarget, status int, data []byte) error {
 	_ = json.Unmarshal(data, &envelope)
 	switch {
 	case status == http.StatusUnauthorized:
-		return apierr.Conflict("COMPUTER_USE_REMOTE_UNAUTHORIZED", fmt.Sprintf("%s refused this computer's credential. Choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label), nil)
+		return apierr.Conflict("COMPUTER_USE_REMOTE_UNAUTHORIZED", fmt.Sprintf("%s refused this computer's credential. On %s, turn on this computer's row in Settings > Computer use agents > Other computers.", target.Label, target.Label), nil)
 	case status == http.StatusNotFound && envelope.Code != "" && strings.HasPrefix(envelope.Code, "COMPUTER_USE_"):
 		// A real computer-use answer, not a missing route.
 	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
 		return apierr.Conflict("COMPUTER_USE_REMOTE_UNSUPPORTED", fmt.Sprintf("%s does not offer computer use to other computers. Update Orchestrator there.", target.Label), nil)
 	case envelope.Code == "COMPUTER_USE_REMOTE_DEVICE_REQUIRED":
-		return apierr.Forbidden(envelope.Code, fmt.Sprintf("%s accepts computer use only from computers paired with it as a device, and this computer reaches it with its pairing password or through your account. Run ao remote-host pair on %s for a one-time pairing code, connect to it again under Remote hosts with that code, then choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label, target.Label))
+		return apierr.Forbidden(envelope.Code, fmt.Sprintf("%s accepts computer use only from computers paired with it as a device, and this computer reaches it with its pairing password or through your account. On %s, turn on this computer's row in Settings > Computer use agents > Other computers.", target.Label, target.Label))
 	case status == http.StatusMisdirectedRequest || envelope.Code == "HOST_ID_MISMATCH":
-		return apierr.Conflict("COMPUTER_USE_REMOTE_HOST_CHANGED", fmt.Sprintf("Another computer now answers at %s's address. Choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label), nil)
+		return apierr.Conflict("COMPUTER_USE_REMOTE_HOST_CHANGED", fmt.Sprintf("Another computer now answers at %s's address. On %s, turn on this computer's row in Settings > Computer use agents > Other computers.", target.Label, target.Label), nil)
 	}
 	code := envelope.Code
 	if code == "" {

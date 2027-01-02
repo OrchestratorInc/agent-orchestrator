@@ -28,11 +28,8 @@ const (
 	renderArtifactPath = "/api/v1/sessions/{sessionId}/renders/{renderId}/artifact"
 	// Scripts run, but the opaque origin keeps the page out of the app's
 	// session and storage, and corsMiddleware refuses Origin: null, so even a
-	// render opened top-level cannot call the daemon. No popups, no modals,
-	// no top navigation.
-	// No workers: a worker's requests carry no frame, so the desktop app's
-	// guard that keeps agent pages off the local network could not see them.
-	renderContentSecurityPolicy = "sandbox allow-scripts allow-forms; worker-src 'none'"
+	// render opened top-level cannot call the daemon (renderpage.ContentSecurityPolicy).
+	renderContentSecurityPolicy = renderpage.ContentSecurityPolicy
 	// An HTML artifact framed inline keeps a real origin of its own, the
 	// ao-inline-artifact.<session>.localhost host, so its module scripts, fetch
 	// of sibling files and fonts load same-origin. That origin is not the app's,
@@ -107,6 +104,9 @@ func (c *ConversationsController) saveRenderArtifact(w http.ResponseWriter, r *h
 		return
 	}
 	result, err := svc.SaveRenderAsArtifact(r.Context(), sessionID(r), chi.URLParam(r, "renderId"), req.Title)
+	if err == nil {
+		err = c.keepSavedArtifact(r.Context(), sessionID(r), result.Path)
+	}
 	switch {
 	case err == nil:
 		envelope.WriteJSON(w, http.StatusCreated, SaveRenderArtifactResponse{Path: result.Path, Name: result.Name})
@@ -119,6 +119,13 @@ func (c *ConversationsController) saveRenderArtifact(w http.ResponseWriter, r *h
 	default:
 		writeConversationError(w, r, err)
 	}
+}
+
+func (c *ConversationsController) keepSavedArtifact(ctx context.Context, id domain.SessionID, path string) error {
+	if c.Sessions == nil || c.Sessions.Svc == nil {
+		return nil
+	}
+	return c.Sessions.Svc.KeepSavedArtifact(ctx, id, path)
 }
 
 type renderChecker interface {

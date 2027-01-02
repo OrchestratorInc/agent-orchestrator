@@ -33,12 +33,10 @@ export interface ActiveTrigger {
 	query: string;
 }
 
-/**
- * Characters that end a trigger. A query cannot contain whitespace: once the user
- * types a space they have moved on to prose, and holding the menu open would make
- * the next Enter select a skill instead of sending the message.
- */
 const TRIGGER_BOUNDARY = /\s/;
+
+/** The longest `@` query with a space in it, so an unmatched `@` early in a long line is not searched for on every keystroke. */
+const MAX_MENTION_QUERY = 75;
 
 /**
  * Find the trigger the caret is inside, if any.
@@ -47,11 +45,20 @@ const TRIGGER_BOUNDARY = /\s/;
  * rule an email address or a path like `src/app` would open a menu mid-word, and
  * `and/or` would hijack Enter. Both commands and file mentions can be added after
  * existing prose.
+ *
+ * A space ends a `/` query. An `@` query keeps single spaces, since names have
+ * them; the menu closes by itself once nothing matches what was typed, so Enter
+ * still sends prose.
  */
 export function findActiveTrigger(text: string, caret: number): ActiveTrigger | undefined {
-	for (let i = caret - 1; i >= 0; i -= 1) {
+	let spaced = false;
+	for (let i = caret - 1; i >= 0 && !(spaced && caret - i > MAX_MENTION_QUERY + 1); i -= 1) {
 		const char = text[i]!;
-		if (TRIGGER_BOUNDARY.test(char)) return undefined;
+		if (TRIGGER_BOUNDARY.test(char)) {
+			if (char === "\n" || TRIGGER_BOUNDARY.test(text[i - 1] ?? " ") || text[i - 1] === "@") return undefined;
+			spaced = true;
+			continue;
+		}
 		if (char !== "/" && char !== "@") continue;
 
 		const preceding = i > 0 ? text[i - 1]! : undefined;
@@ -60,7 +67,7 @@ export function findActiveTrigger(text: string, caret: number): ActiveTrigger | 
 		// (`@src/auth/`), so keep looking for the `@` that started it; with none,
 		// `and/or` and `src/app` stay ordinary words.
 		if (!atBoundary && char === "/") continue;
-		if (!atBoundary) return undefined;
+		if (!atBoundary || (spaced && char === "/")) return undefined;
 
 		return {
 			kind: char === "/" ? "skill" : "file",
@@ -131,6 +138,29 @@ function looseScore(value: string, query: string, base: number): number | null {
 	return null;
 }
 
+const NAME_BREAKS = /[\s\-_/:.,;()[\]{}"'`#]+/;
+
+/**
+ * {@link looseScore} for a name, where a query with a space is matched word by
+ * word: each typed word starts a word of the name, in order. A finished word
+ * needs another after it, so `@chat ` stays open for "Chat scroll fix" and
+ * closes on a name that ends there.
+ */
+export function nameScore(name: string, query: string, base: number): number | null {
+	if (!/\s/.test(query)) return looseScore(name, query, base);
+	const words = name.toLowerCase().split(NAME_BREAKS).filter(Boolean);
+	const typed = query.toLowerCase().split(NAME_BREAKS).filter((word, index, all) => word !== "" || index === all.length - 1);
+	let first = -1;
+	let next = 0;
+	for (const part of typed) {
+		const at = words.findIndex((word, index) => index >= next && word.startsWith(part));
+		if (at < 0) return null;
+		if (first < 0) first = at;
+		next = at + 1;
+	}
+	return base + (first === 0 ? 1 : 2) + (next - first === typed.length ? 0 : 1);
+}
+
 /** One row in the suggestion menu. */
 export interface Suggestion {
 	/** Stable key, and the value a selection inserts. */
@@ -167,7 +197,7 @@ export type MenuLevel = readonly string[];
 
 export type SuggestionIcon =
 	| { kind: "feature"; id: ComposerFeatureId }
-	| { kind: "group"; group: "skills" | "plugin" | "files" | "sessions" | "pullRequests" | "artifacts" | "people" }
+	| { kind: "group"; group: "skills" | "plugin" | "files" | "sessions" | "pullRequests" | "artifacts" | "people" | "orchestrators" }
 	| { kind: "skill" }
 	| { kind: "compact" }
 	| { kind: "agent"; provider: string }
@@ -176,7 +206,7 @@ export type SuggestionIcon =
 /** What a picked session or pull request puts in the message. */
 export type ComposerReference =
 	| { kind: "link"; href: string }
-	| { kind: "session"; href: string; title: string; provider: string };
+	| { kind: "session"; href: string; title: string; provider: string; look?: string };
 
 export interface ComposerSessionCandidate {
 	/** The session's `ao://sessions/...` link. */
@@ -185,6 +215,10 @@ export interface ComposerSessionCandidate {
 	/** The agent running it, for its logo. */
 	provider: string;
 	detail?: string;
+	/** Set on an orchestrator: the {@link botKey} of the bot it is where the menu lists bots. */
+	bot?: string;
+	/** Set on a V2 bot's orchestrator: the bot's look, drawn as its mascot. */
+	look?: string;
 }
 
 export interface ComposerPullRequestCandidate {
@@ -194,12 +228,11 @@ export interface ComposerPullRequestCandidate {
 	badge?: string;
 }
 
-/** Sessions, pull requests and changed files for the `@` menu, beside files. */
+/** Pull requests and changed files for the `@` menu, beside files and sessions. */
 export interface ComposerReferenceSource {
 	/** Told when `@` is typed, so the changed files are read only once it is used. */
 	onQuery?: () => void;
 	changedPaths?: ReadonlySet<string>;
-	sessions: readonly ComposerSessionCandidate[];
 	pullRequests: readonly ComposerPullRequestCandidate[];
 	/** This session's own agent, for the `/model` row's logo. */
 	provider?: string;
@@ -343,6 +376,10 @@ export function skillDetail(skill: ChatSkill): string | undefined {
 	return description || hint;
 }
 
+function fileScore(path: string, needle: string): number | null {
+	return best(score(path.slice(path.lastIndexOf("/") + 1), needle, 0), score(path, needle, 10));
+}
+
 const FOLDERS = new WeakMap<readonly string[], string[]>();
 
 /** Every folder above the listed paths, each with its trailing slash. */
@@ -372,7 +409,7 @@ export function rankFiles(
 	query: string,
 	changed?: { paths: ReadonlySet<string>; badge: string },
 ): Suggestion[] {
-	const needle = query.trim().toLowerCase();
+	const needle = query.trimStart().toLowerCase();
 	const scored: { suggestion: Suggestion; score: number; path: string; changed: boolean }[] = [];
 
 	for (const path of paths) {
@@ -384,14 +421,12 @@ export function rankFiles(
 		const base = slash < 0 ? path : path.slice(slash + 1);
 		const parent = slash < 0 ? "" : path.slice(0, slash);
 
-		const candidates = [score(base, needle, 0), score(path, needle, 10)].filter(
-			(value): value is number => value !== null,
-		);
-		if (candidates.length === 0) continue;
+		const rating = fileScore(path, needle);
+		if (rating === null) continue;
 
 		const isChanged = Boolean(changed?.paths.has(path));
 		scored.push({
-			score: Math.min(...candidates),
+			score: rating,
 			path,
 			changed: isChanged,
 			// The row reads as "name, then where it lives", but the value inserted is
@@ -456,23 +491,27 @@ function best(...ratings: Array<number | null>): number | null {
 }
 
 /** Rank sessions for an `@` query by title, keeping the given order among equals. */
-function rankSessions(sessions: readonly ComposerSessionCandidate[], query: string): Suggestion[] {
-	const needle = query.trim().toLowerCase();
+export function rankSessions(sessions: readonly ComposerSessionCandidate[], query: string): Suggestion[] {
+	const needle = query.trimStart().toLowerCase();
 	return rankCandidates(
 		sessions,
-		(session) => looseScore(session.title, needle, 0),
+		(session) => nameScore(session.title, needle, 0),
 		(session) => ({
 			value: session.href,
 			label: session.title,
 			detail: session.detail,
-			reference: { kind: "session", href: session.href, title: session.title, provider: session.provider },
+			reference: sessionReference(session),
 		}),
 	);
 }
 
+export function sessionReference(session: ComposerSessionCandidate): ComposerReference {
+	return { kind: "session", href: session.href, title: session.title, provider: session.provider, look: session.look };
+}
+
 /** Rank pull requests for an `@` query by number, by `pr`, then by what the row says of them. */
 function rankPullRequests(pullRequests: readonly ComposerPullRequestCandidate[], query: string): Suggestion[] {
-	const needle = query.trim().toLowerCase();
+	const needle = query.trimStart().toLowerCase();
 	return rankCandidates(
 		pullRequests,
 		(pullRequest) =>
@@ -480,7 +519,7 @@ function rankPullRequests(pullRequests: readonly ComposerPullRequestCandidate[],
 				score(`#${pullRequest.number}`, needle, 0),
 				score(String(pullRequest.number), needle, 0),
 				"pr".startsWith(needle) ? 5 : null,
-				needle === "" ? null : looseScore(pullRequest.detail ?? "", needle, 20),
+				needle === "" ? null : nameScore(pullRequest.detail ?? "", needle, 20),
 			),
 		(pullRequest) => ({
 			value: pullRequest.url,
@@ -492,31 +531,33 @@ function rankPullRequests(pullRequests: readonly ComposerPullRequestCandidate[],
 	);
 }
 
-/** Rows of each kind shown for a bare `@`, then for a typed query. */
-const REFERENCE_ROWS = {
-	bare: { files: 2, sessions: 2, pullRequests: 1 },
-	typed: { files: 5, sessions: 3, pullRequests: 3 },
-} as const;
+const FILE_ROWS = 5;
+const PULL_REQUEST_ROWS = 3;
 
 /**
- * The `@` menu with sessions and pull requests beside files: the top few of each
- * kind under its own heading, files first so the row Enter takes stays a file.
+ * The `@` menu for a typed query, with sessions and pull requests beside files,
+ * each under its own heading. Every matching session is listed. Files come
+ * first, unless a session matches the query better than any file does.
  * With no session or pull request to offer the files are returned as they came.
  */
 export function withReferences(
 	files: Suggestion[],
-	source: ComposerReferenceSource,
+	source: { sessions: readonly ComposerSessionCandidate[]; pullRequests: readonly ComposerPullRequestCandidate[] },
 	query: string,
 	sections: { files: string; sessions: string; pullRequests: string },
 ): Suggestion[] {
 	const sessions = rankSessions(source.sessions, query);
 	const pullRequests = rankPullRequests(source.pullRequests, query);
 	if (sessions.length === 0 && pullRequests.length === 0) return files;
-	const rows = query.trim() === "" ? REFERENCE_ROWS.bare : REFERENCE_ROWS.typed;
+	const needle = query.trimStart().toLowerCase();
+	const fileRows = files.slice(0, FILE_ROWS).map((row) => ({ ...row, section: sections.files }));
+	const sessionRows = sessions.slice(0, MAX_SUGGESTIONS).map((row) => ({ ...row, section: sections.sessions }));
+	const topFile = files[0] ? fileScore(files[0].value, needle) : null;
+	const topSession = sessions[0] ? nameScore(sessions[0].label, needle, 0) : null;
+	const sessionsLead = topSession !== null && files.length > 0 && topSession < (topFile ?? topSession);
 	return [
-		...files.slice(0, rows.files).map((row) => ({ ...row, section: sections.files })),
-		...sessions.slice(0, rows.sessions).map((row) => ({ ...row, section: sections.sessions })),
-		...pullRequests.slice(0, rows.pullRequests).map((row) => ({ ...row, section: sections.pullRequests })),
+		...(sessionsLead ? [...sessionRows, ...fileRows] : [...fileRows, ...sessionRows]),
+		...pullRequests.slice(0, PULL_REQUEST_ROWS).map((row) => ({ ...row, section: sections.pullRequests })),
 	];
 }
 

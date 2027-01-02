@@ -5,10 +5,8 @@
  * - What the user did through AO (file feedback, a diff selection, a git button,
  *   browser annotations) is the user's own bubble: their words under a chip
  *   naming what they pointed at.
- * - What GitHub reported on the session's PR is a row in the PR glyph, tinted by
- *   what it means, with the detail beneath. Review comments and failing CI are
- *   instead one right-aligned line per PR, however many messages they came in,
- *   that opens onto the detail.
+ * - What GitHub reported on a PR is one right-aligned line per PR, however many
+ *   messages it came in, that opens onto the detail when there is any.
  * - AO's own notices are one quiet line.
  * - A worker's report is a quiet row (agent, task, state, headline, time) that
  *   opens to the full text.
@@ -17,30 +15,34 @@
  */
 
 import { router } from "expo-router";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type TextStyle } from "react-native";
 import { scmUserAvatarUrl } from "../../../product-ui/src/scm-avatar";
 import { AccountAvatar } from "../AccountAvatar";
 import { AgentLogo } from "../AgentLogo";
 import { AppSymbol } from "../AppSymbol";
 import type { DashboardSession } from "../api";
+import { CLOUD_HOST_ID } from "../cloud/mapping";
 import type { ServerConfig } from "../config";
 import { haptics } from "../haptics";
 import { sessionHostId } from "../hostedRows";
 import { Feather, type FeatherIconName } from "../icons";
 import { openGitHub } from "../openGitHub";
-import { useApp } from "../store";
+import { useOrchestratorSessions, useWorkerOwners } from "../orchestrator/useWorkerOwners";
+import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, iconSize, prose, radius, space, type } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userMessageSurfaceStyle } from "./chatChrome";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { useCloudChat } from "./cloudRenderSource";
 import { githubSegments, type GitHubSegment } from "./githubHtml";
 import { formatReplyTime } from "./replyTime";
 import { readSession, sessionReadKey } from "./sessionLookup";
 import {
 	artifactEntry,
+	artifactLink,
 	automationOf,
 	forgeURL,
 	GIT_ACTION_LABELS,
@@ -48,10 +50,12 @@ import {
 	isBotLogin,
 	loginName,
 	NOTICE_LABELS,
+	pullRequestEventSummary,
 	pullRequestFeedbackSummary,
 	reportBlocks,
 	safeLink,
 	safeMarkdown,
+	sessionLink,
 	splitArtifacts,
 	splitHeadline,
 	workerUpdatesOf,
@@ -60,11 +64,13 @@ import {
 	type FailedCheck,
 	type FileFeedback,
 	type GitAction,
-	type PullRequestRef,
+	type PullRequestFeedbackSummary,
+	type PullRequestState,
 	type ReviewComment,
 	type WorkerUpdate,
 } from "./automationMessages";
-import type { ConversationItem } from "./types";
+import { OrchestratorBubble } from "./OrchestratorBubble";
+import type { ConversationItem, ConversationMessage, SenderHost } from "./types";
 
 /** `HH:MM` in the device's zone, written by hand: Hermes' Intl is partial. */
 export function clockTime(iso: string): string {
@@ -93,8 +99,13 @@ export function OriginMessageView({ message, fallback }: { message: Conversation
 	}
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
+	return <AutomationView automation={automation} createdAt={message.createdAt} />;
+}
+
+/** An automation drawn as what it is: a notice line, a PR's event, or the user's own action. */
+export function AutomationView({ automation, createdAt }: { automation: Automation; createdAt: string }) {
 	if (automation.kind === "notice") return <NoticeLine label={NOTICE_LABELS[automation.notice]} />;
-	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={message.createdAt} />;
+	if ("pr" in automation) return <PullRequestLine summary={pullRequestEventSummary(automation, createdAt)} />;
 	return <YourAction action={automation} />;
 }
 
@@ -108,7 +119,9 @@ const STATES: Record<string, { label: string; attention?: boolean }> = {
 	done: { label: "done" },
 };
 
-type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null };
+const BARE_SESSION_LINK = /<?(ao:\/\/sessions\/[^\s<>()*`|'"「」『』（）。，、！？；：…]*[^\s<>()*`|'"「」『』（）。，、！？；：…_~.,;:!?])>?/g;
+
+type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null; hostId?: string };
 const WorkerSessions = createContext<WorkerDirectory | null>(null);
 
 // What a row reads from a session; a poll that changes nothing here changes no row.
@@ -122,11 +135,15 @@ const directoryEntry = (session: DashboardSession) =>
  * when something they show changes, keeps settled rows from redrawing.
  */
 export function WorkerSessionsProvider({ children }: { children: ReactNode }) {
-	const { sessions, config } = useApp();
+	const sessions = useAppSelector((state) => state.sessions);
+	const machine = useAppSelector((state) => state.config);
+	const cloud = useCloudChat();
+	const config = cloud ? null : machine;
+	const hostId = cloud ? CLOUD_HOST_ID : machine?.hostId;
 	const signature = sessions.map(directoryEntry).join("\n");
 	// Keyed on the signature, not the array: a poll returns a new array with the same sessions.
 	const directory = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [signature]);
-	const value = useMemo(() => ({ sessions: directory, config }), [directory, config]);
+	const value = useMemo(() => ({ sessions: directory, config, hostId }), [directory, config, hostId]);
 	return <WorkerSessions.Provider value={value}>{children}</WorkerSessions.Provider>;
 }
 
@@ -145,7 +162,7 @@ export const ConversationHarness = createContext<string | undefined>(undefined);
  * board leaves it out (a daemon that pages its archive omits finished workers,
  * and those are most of the workers that report).
  */
-function useSession(sessionId: string | undefined): DashboardSession | undefined {
+export function useSession(sessionId: string | undefined): DashboardSession | undefined {
 	const { sessions, config } = useWorkerDirectory();
 	const live = sessionId ? sessions.get(sessionId) : undefined;
 	const key = config && sessionId && !live ? sessionReadKey(config, sessionId) : undefined;
@@ -160,20 +177,20 @@ function useSession(sessionId: string | undefined): DashboardSession | undefined
 }
 
 /** The worker's harness mark; until its session is read, or if it cannot be, the chat's own agent. */
-function WorkerLogo({ session }: { session: DashboardSession | undefined }) {
+export function WorkerLogo({ session, harness }: { session: DashboardSession | undefined; harness?: string }) {
 	const fallback = useContext(ConversationHarness);
-	return <AgentLogo harness={session?.harness || fallback} size={16} />;
+	return <AgentLogo harness={session?.harness || harness || fallback} size={16} />;
 }
 
-function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
-	const { config } = useWorkerDirectory();
+export function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
+	const { hostId } = useWorkerDirectory();
 	const session = useSession(update.sessionId);
 	const projectId = update.projectId ?? session?.projectId;
 	if (!update.sessionId || !projectId) return undefined;
 	const id = update.sessionId;
 	return () => {
 		haptics.tap();
-		router.push({ pathname: "/session/[id]", params: { id, projectId, hostId: (session && sessionHostId(session)) ?? config?.hostId } });
+		router.push({ pathname: "/session/[id]", params: { id, projectId, hostId: (session && sessionHostId(session)) ?? hostId } });
 	};
 }
 
@@ -182,7 +199,7 @@ function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
  * session's chat for `ao://sessions/…`, the in-app browser for a forge page.
  */
 function useOpenSafeLink() {
-	const { config, sessions } = useWorkerDirectory();
+	const { hostId, sessions } = useWorkerDirectory();
 	return (href: string) => {
 		const target = safeLink(href);
 		if (!target) return;
@@ -192,7 +209,7 @@ function useOpenSafeLink() {
 			return;
 		}
 		const session = sessions.get(target.sessionId);
-		router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: (session && sessionHostId(session)) ?? config?.hostId } });
+		router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: (session && sessionHostId(session)) ?? hostId } });
 	};
 }
 
@@ -200,6 +217,7 @@ function useOpenSafeLink() {
 function ReportInline({ text, style }: { text: string; style: StyleProp<TextStyle> }) {
 	const styles = useThemedStyles(makeStyles);
 	const openSafeLink = useOpenSafeLink();
+	const { sessions } = useWorkerDirectory();
 	return (
 		<Text style={style}>
 			{inlineRuns(text).map((run, index) => {
@@ -207,10 +225,12 @@ function ReportInline({ text, style }: { text: string; style: StyleProp<TextStyl
 				if (target) {
 					// A label that is not its own URL could name any page; the host says where it goes.
 					const host = target.kind === "web" && run.text !== run.href ? <Text style={styles.linkHost}>{` (${target.host})`}</Text> : null;
-					return <Text key={index}><Text accessibilityRole="link" onPress={() => openSafeLink(run.href!)} suppressHighlighting style={styles.link}>{run.text}</Text>{host}</Text>;
+					// A bare session link reads as the session it names, never as its address.
+					const label = target.kind === "session" && run.text === run.href ? sessions.get(target.sessionId)?.displayName || "a session" : run.text;
+					return <Text key={index}><Text accessibilityRole="link" onPress={() => openSafeLink(run.href!)} suppressHighlighting style={styles.link}>{label}</Text>{host}</Text>;
 				}
 				if (run.code) return <Text key={index} style={styles.inlineCode}>{run.text}</Text>;
-				if (run.strong) return <Text key={index} style={styles.strong}>{run.text}</Text>;
+				if (run.strong) return <ReportInline key={index} text={run.text} style={styles.strong} />;
 				return run.text;
 			})}
 		</Text>
@@ -265,7 +285,13 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 	const openSession = useOpenSession(update);
 	const latest = useContext(LatestWorkerUpdates);
 	const { text, artifacts } = splitArtifacts(update.body);
-	const { headline, detail } = splitHeadline(text);
+	const { sessions } = useWorkerDirectory();
+	const split = splitHeadline(text);
+	const headline = split.headline.replace(BARE_SESSION_LINK, (_match, href: string) => {
+		const target = sessionLink(href);
+		return (target ? sessions.get(target.sessionId)?.displayName : artifactLink(href)?.path.split("/").pop()) || "a session";
+	});
+	const detail = split.detail;
 	const state = update.state ? STATES[update.state] : undefined;
 	const attention = state?.attention && (!latest || latest.has(update.key));
 	// An older report names its sender only by session id; the session supplies its title.
@@ -315,7 +341,7 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUpdate; hostId?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const { config } = useWorkerDirectory();
+	const directory = useWorkerDirectory();
 	const entry = artifactEntry(path, update.sessionId);
 	const name = path.split("/").at(-1);
 	const content = (
@@ -330,11 +356,31 @@ function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUp
 		<Pressable
 			accessibilityRole="link"
 			accessibilityLabel={`Open ${name}`}
-			onPress={() => { haptics.tap(); router.push({ pathname: "/artifact/[sessionId]", params: { sessionId, path: entry, hostId: hostId ?? config?.hostId } }); }}
+			onPress={() => { haptics.tap(); router.push({ pathname: "/artifact/[sessionId]", params: { sessionId, path: entry, hostId: hostId ?? directory.hostId } }); }}
 			style={({ pressed }) => [styles.artifact, pressed && styles.pressed]}
 		>
 			{content}
 		</Pressable>
+	);
+}
+
+/** The name and look of the V2 orchestrator that sent something, when the app shows it as one. */
+function useOrchestratorSender(session: DashboardSession | undefined, sessionId: string | undefined) {
+	const { hostId } = useWorkerDirectory();
+	const orchestratorOf = useOrchestratorSessions();
+	return orchestratorOf((session && sessionHostId(session)) ?? hostId ?? "", sessionId);
+}
+
+/** The task an orchestrator opened this worker's chat with, as its message. `children`, the user's bubble, stays for any other sender. */
+export function OpeningBrief({ message, text, note, children }: { message: ConversationMessage; text: string; note?: string; children: ReactNode }) {
+	const session = useSession(message.senderSessionId);
+	const open = useOpenSession({ sessionId: message.senderSessionId, projectId: message.senderProjectId });
+	const orchestrator = useOrchestratorSender(session, message.senderSessionId);
+	if (!orchestrator) return <>{children}</>;
+	return (
+		<OrchestratorBubble testID="opening-brief" {...orchestrator} note={note ?? formatReplyTime(message.createdAt)} onOpen={open}>
+			<Folded><ChatMarkdown text={safeMarkdown(text)} fitsText /></Folded>
+		</OrchestratorBubble>
 	);
 }
 
@@ -343,6 +389,14 @@ function FromAgent({ update }: { update: WorkerUpdate }) {
 	const styles = useThemedStyles(makeStyles);
 	const session = useSession(update.sessionId);
 	const openSession = useOpenSession(update);
+	const orchestrator = useOrchestratorSender(session, update.sessionId);
+	if (orchestrator) {
+		return (
+			<OrchestratorBubble testID="agent-message" {...orchestrator} note={formatReplyTime(update.createdAt)} onOpen={openSession}>
+				<Folded><ChatMarkdown text={safeMarkdown(update.body)} fitsText /></Folded>
+			</OrchestratorBubble>
+		);
+	}
 	const name = session?.kind === "orchestrator" ? "Orchestrator" : session?.displayName || update.name;
 	return (
 		<View style={styles.event} testID="agent-message">
@@ -358,11 +412,52 @@ function FromAgent({ update }: { update: WorkerUpdate }) {
 	);
 }
 
+/**
+ * What a session on another of the user's machines sent here, named by that
+ * machine's host id: its orchestrator's face and name (a worker's is its
+ * orchestrator's face), with the machine's current name, opening it there.
+ * A machine this phone is not paired with keeps `fallback`.
+ */
+export function HostSenderMessage({ sender, body, createdAt, fallback }: { sender: SenderHost; body: string; createdAt: string; fallback: ReactNode }) {
+	const styles = useThemedStyles(makeStyles);
+	const hostName = useAppSelector((state) => state.hostStates.find((host) => host.hostId === sender.hostId)?.name);
+	const session = useAppSelector((state) => state.allSessions.find((entry) => entry.hostId === sender.hostId && entry.id === sender.sessionId));
+	const orchestratorOf = useOrchestratorSessions();
+	const ownerOf = useWorkerOwners(sender.hostId);
+	if (hostName === undefined) return <>{fallback}</>;
+	const projectId = sender.projectId || session?.projectId;
+	const open = () => {
+		haptics.tap();
+		router.push({ pathname: "/session/[id]", params: { id: sender.sessionId, hostId: sender.hostId, ...(projectId ? { projectId } : {}) } });
+	};
+	const orchestrator = orchestratorOf(sender.hostId, sender.sessionId);
+	const face = orchestrator ?? (session ? ownerOf(session) : undefined);
+	const name = orchestrator?.name || session?.displayName || sender.sessionId;
+	const place = [hostName, formatReplyTime(createdAt)].filter(Boolean).join(" · ");
+	if (face) {
+		return (
+			<OrchestratorBubble testID="agent-message" look={face.look} name={name} note={place} onOpen={open}>
+				<Folded><ChatMarkdown text={safeMarkdown(body)} fitsText /></Folded>
+			</OrchestratorBubble>
+		);
+	}
+	return (
+		<View style={styles.event} testID="agent-message">
+			<View style={styles.lead}><WorkerLogo session={session} /></View>
+			<View style={styles.eventBody}>
+				<View style={styles.eventHeading}>
+					<Text numberOfLines={1} onPress={open} suppressHighlighting style={[styles.headingText, styles.strong]}>{name}</Text>
+					<Text numberOfLines={1} style={styles.time}>{[hostName, clockTime(createdAt)].filter(Boolean).join(" · ")}</Text>
+				</View>
+				<Folded><ChatMarkdown text={safeMarkdown(body)} /></Folded>
+			</View>
+		</View>
+	);
+}
+
 /* -------------------------------------------------------------------------- */
 /* pull request events                                                         */
 /* -------------------------------------------------------------------------- */
-
-type PullRequestAutomation = Extract<Automation, { pr: PullRequestRef }>;
 
 function openForge(url: string | undefined) {
 	const href = forgeURL(url);
@@ -370,65 +465,26 @@ function openForge(url: string | undefined) {
 	return () => { haptics.tap(); void openGitHub(href); };
 }
 
-/** What GitHub reported on the session's PR, in the PR glyph tinted by what it means. */
-export function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAutomation; createdAt: string }) {
-	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
-	const { pr } = automation;
-	// When it happened on the forge, not when AO delivered it: AO holds PR
-	// nudges while the session waits on the user, so delivery can lag by a lot.
-	const at = ("at" in automation && automation.at) || createdAt;
-	const prLink = <Text accessibilityRole={forgeURL(pr.url) ? "link" : undefined} onPress={openForge(pr.url)} suppressHighlighting style={styles.strong}>#{pr.number}</Text>;
-	let tone = t.amber;
-	let heading: ReactNode;
-	let detail: ReactNode = null;
-	switch (automation.kind) {
-		case "ciFailing":
-			tone = t.red;
-			heading = <><Text style={styles.strong}>CI failing</Text> on {prLink}</>;
-			detail = automation.checks.map((check, index) => <FailedCheckLine key={index} check={check} />);
-			break;
-		case "reviewComments": {
-			const authors = [...new Set(automation.comments.map((comment) => `@${comment.author}`))];
-			heading = <><Text style={styles.strong}>{authors.join(", ")}</Text> commented on {prLink}</>;
-			detail = automation.comments.map((comment, index) => (
-				<View key={index} style={styles.detailBlock}>
-					{comment.path || authors.length > 1 ? (
-						<View style={styles.chipRow}>
-							{authors.length > 1 ? <Text style={[styles.headingText, styles.strong]}>@{comment.author}</Text> : null}
-							{comment.path ? <FileChip path={comment.path} line={comment.line} /> : null}
-						</View>
-					) : null}
-					<Folded><GitHubComment body={comment.body} /></Folded>
-				</View>
-			));
-			break;
-		}
-		case "changesRequested":
-			heading = <><Text style={styles.strong}>{automation.author ? `@${automation.author}` : "Built-in reviewer"}</Text> requested changes on {prLink}</>;
-			detail = automation.body ? <Folded><GitHubComment body={automation.body} /></Folded> : null;
-			break;
-		case "mergeConflict":
-			// The PR cannot merge until the agent rebases: a failure, like failing CI.
-			tone = t.red;
-			heading = <><Text style={styles.strong}>Merge conflicts</Text> on {prLink}</>;
-			break;
-	}
-	return (
-		<View style={styles.event} testID="pull-request-event">
-			<View style={styles.lead}><Feather name="git-pull-request" size={15} color={tone} /></View>
-			<View style={styles.eventBody}>
-				<View style={styles.eventHeading}>
-					<Text numberOfLines={2} style={styles.headingText}>
-						{heading}
-						{pr.title ? <Text style={styles.prTitle}>{"  "}{pr.title}</Text> : null}
-					</Text>
-					<Text style={styles.time}>{clockTime(at)}</Text>
-				</View>
-				{detail ? <View style={styles.detail}>{detail}</View> : null}
-			</View>
-		</View>
-	);
+type LineLabel = { icon: FeatherIconName; tone: "green" | "purple" | "red" | "amber" | "textSecondary"; strong: string; join: string };
+
+// `<strong> <join> #12`.
+const STATE_LABELS: Record<PullRequestState, LineLabel> = {
+	ciPassed: { icon: "check-circle", tone: "green", strong: "CI passed", join: "on" },
+	noChecks: { icon: "minus-circle", tone: "textSecondary", strong: "No CI checks ran", join: "on" },
+	approved: { icon: "check-circle", tone: "green", strong: "Review approved", join: "on" },
+	readyToMerge: { icon: "git-pull-request", tone: "green", strong: "Ready to merge", join: "" },
+	newCommits: { icon: "git-commit", tone: "textSecondary", strong: "New commits", join: "on" },
+	merged: { icon: "git-merge", tone: "purple", strong: "Merged", join: "" },
+	closed: { icon: "git-pull-request-closed", tone: "red", strong: "Closed without merging", join: "" },
+	superseded: { icon: "refresh-cw", tone: "textSecondary", strong: "Watched commit replaced", join: "on" },
+};
+const CI_FAILING: LineLabel = { icon: "x-circle", tone: "red", strong: "CI failing", join: "on" };
+const MERGE_CONFLICTS: LineLabel = { icon: "x-circle", tone: "red", strong: "Merge conflicts", join: "on" };
+const CHANGES_REQUESTED: LineLabel = { icon: "git-pull-request", tone: "amber", strong: "Changes requested", join: "on" };
+
+function lineLabel({ last }: PullRequestFeedbackSummary): LineLabel {
+	if (last.kind === "pullRequestUpdate") return STATE_LABELS[last.state];
+	return last.kind === "mergeConflict" ? MERGE_CONFLICTS : last.kind === "changesRequested" ? CHANGES_REQUESTED : CI_FAILING;
 }
 
 /**
@@ -455,14 +511,20 @@ const SHOWN_AVATARS = 3;
 const AVATAR = 16;
 
 /**
- * A PR's review comments and failing CI as one right-aligned line, as the
- * desktop draws them: "3 comments from [avatars] coderabbitai on #9120". While
- * the agent is busy, AO holds them until its turn ends, and the line says so;
- * once sent, it shows when the feedback came in. Tapping it opens every comment,
- * file by file, then the failing checks. `messages` are the PR's nudges that
- * came in back to back; `queued` means the agent has not been sent them yet.
+ * What AO reported of a PR as one right-aligned line, as the desktop draws it:
+ * "3 comments from [avatars] coderabbitai on #9120". While the agent is busy,
+ * AO holds it until its turn ends, and the line says so; once sent, it shows
+ * when the feedback came in. Tapping it opens every review and comment, file by
+ * file, then the failing checks and the agent's notes. `messages` are the PR's
+ * nudges that came in back to back; `queued` means the agent has not been sent
+ * them yet.
  */
 export function PullRequestFeedbackLine({ messages, queued }: { messages: readonly ConversationItem[]; queued?: boolean }) {
+	const summary = pullRequestFeedbackSummary(messages);
+	return summary ? <PullRequestLine summary={summary} queued={queued} /> : null;
+}
+
+function PullRequestLine({ summary, queued }: { summary: PullRequestFeedbackSummary; queued?: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [open, setOpen] = useState(false);
@@ -474,52 +536,67 @@ export function PullRequestFeedbackLine({ messages, queued }: { messages: readon
 		setRows((current) => current[part] === y ? current : { ...current, [part]: y });
 	};
 	const wrapped = rows.pr !== undefined && rows.state !== undefined && rows.state > rows.pr;
-	const summary = pullRequestFeedbackSummary(messages);
-	if (!summary) return null;
-	const { pr, at, comments, checks, authors } = summary;
-	const commentCount = `${comments.length} ${comments.length === 1 ? "comment" : "comments"}`;
-	const checkCount = `${checks.length} failing ${checks.length === 1 ? "check" : "checks"}`;
-	const names = authors.length > 2 ? `${authors.length} reviewers` : authors.map(loginName).join(" and ");
-	const more = authors.length - SHOWN_AVATARS;
+	const { pr, at, comments, checks, reviews, notes } = summary;
+	const hasDetails = comments.length + checks.length + reviews.length + notes.length > 0;
+	const commentCount = `${summary.commentCount} ${summary.commentCount === 1 ? "comment" : "comments"}`;
+	const checkCount = `${summary.checkCount} failing ${summary.checkCount === 1 ? "check" : "checks"}`;
+	const counted = summary.commentCount > 0;
+	const people = counted ? summary.authors : summary.approvers.length > 0 ? summary.approvers : summary.reviewers;
+	const pictured = people.filter(Boolean);
+	const names = people.length > 2 ? `${people.length} reviewers` : people.map((login) => login ? loginName(login) : "Built-in reviewer").join(" and ");
+	const more = pictured.length - SHOWN_AVATARS;
+	const verb = counted ? "" : summary.approvers.length > 0 ? "approved" : "requested changes";
+	const plain = !counted && summary.checkCount === 0 && people.length === 0 ? lineLabel(summary) : undefined;
+	// A review's verb already leads to the number, except where the checks come between.
+	const join = plain ? plain.join : verb === "approved" ? "" : "on";
 	// Written as the chat writes a reply's time, so the line reads with the rows around it.
 	const state = queued ? "after this turn" : formatReplyTime(at);
 	const openPR = openForge(pr.url);
 	const label = [
-		comments.length > 0 ? `${commentCount} from ${names}` : "",
-		checks.length > 0 ? checkCount : "",
-	].filter(Boolean).join(" and ") + ` on #${pr.number}, ${state}`;
+		plain ? plain.strong : counted ? [commentCount, names && `from ${names}`].filter(Boolean).join(" ") : names && `${names} ${verb}`,
+		summary.checkCount > 0 ? checkCount : "",
+	].filter(Boolean).join(" and ") + ` ${join ? `${join} ` : ""}#${pr.number}, ${state}`;
 	return (
 		<View testID="pull-request-feedback">
 			<Pressable
-				accessibilityRole="button"
-				accessibilityState={{ expanded: open }}
+				accessibilityRole={hasDetails ? "button" : "text"}
+				accessibilityState={hasDetails ? { expanded: open } : undefined}
 				accessibilityLabel={label}
 				// The row reads as one control, so the PR link inside it is an action.
 				accessibilityActions={openPR ? [{ name: "openPullRequest", label: "Open pull request" }] : undefined}
 				onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "openPullRequest") openPR?.(); }}
-				onPress={() => { haptics.tap(); setOpen((value) => !value); }}
-				style={({ pressed }) => [styles.feedbackLine, pressed && styles.pressed]}
+				onPress={hasDetails ? () => { haptics.tap(); setOpen((value) => !value); } : undefined}
+				style={({ pressed }) => [styles.feedbackLine, pressed && hasDetails && styles.pressed]}
 			>
 				{/* Parts wrap whole, right-aligned, when the line is wider than the phone. */}
-				{comments.length > 0 ? (
+				{plain ? (
 					<View style={styles.feedbackPart}>
-						<Text style={styles.feedbackText}><Text style={styles.strong}>{commentCount}</Text> from</Text>
-						<View style={styles.avatars}>
-							{authors.slice(0, SHOWN_AVATARS).map((author) => <ReviewerAvatar key={author} author={author} prUrl={pr.url} size={AVATAR} />)}
-							{more > 0 ? <View style={styles.moreAvatars}><Text allowFontScaling={false} style={styles.moreAvatarsText}>+{more}</Text></View> : null}
-						</View>
-						<Text numberOfLines={1} style={[styles.feedbackText, styles.strong, styles.shrink]}>{names}</Text>
+						<Feather name={plain.icon} size={13} color={t[plain.tone]} />
+						<Text style={[styles.feedbackText, styles.strong]}>{plain.strong}</Text>
 					</View>
 				) : null}
-				{checks.length > 0 ? (
+				{counted || people.length > 0 ? (
 					<View style={styles.feedbackPart}>
-						{comments.length > 0 ? <Text style={styles.feedbackText}>and</Text> : null}
+						{counted ? <Text style={styles.feedbackText}><Text style={styles.strong}>{commentCount}</Text>{people.length > 0 ? " from" : ""}</Text> : null}
+						{pictured.length > 0 ? (
+							<View style={styles.avatars}>
+								{pictured.slice(0, SHOWN_AVATARS).map((author) => <ReviewerAvatar key={author} author={author} prUrl={pr.url} size={AVATAR} />)}
+								{more > 0 ? <View style={styles.moreAvatars}><Text allowFontScaling={false} style={styles.moreAvatarsText}>+{more}</Text></View> : null}
+							</View>
+						) : null}
+						{names ? <Text numberOfLines={1} style={[styles.feedbackText, styles.strong, styles.shrink]}>{names}</Text> : null}
+						{verb ? <Text style={styles.feedbackText}>{verb}</Text> : null}
+					</View>
+				) : null}
+				{summary.checkCount > 0 ? (
+					<View style={styles.feedbackPart}>
+						{counted || people.length > 0 ? <Text style={styles.feedbackText}>and</Text> : null}
 						<Feather name="x-circle" size={13} color={t.red} />
 						<Text style={[styles.feedbackText, styles.strong]}>{checkCount}</Text>
 					</View>
 				) : null}
 				<View style={styles.feedbackPart} onLayout={placeRow("pr")}>
-					<Text style={styles.feedbackText}>on</Text>
+					{join ? <Text style={styles.feedbackText}>{join}</Text> : null}
 					<Feather name="git-pull-request" size={13} color={t.textSecondary} />
 					<Text onPress={openPR} suppressHighlighting style={[styles.feedbackText, styles.strong]}>#{pr.number}</Text>
 				</View>
@@ -527,16 +604,22 @@ export function PullRequestFeedbackLine({ messages, queued }: { messages: readon
 					{/* Faded, not removed, when wrapped: the part keeps its width, so the line cannot flip back and forth. */}
 					<Text style={[styles.feedbackFaint, wrapped && styles.hidden]}>·</Text>
 					<Text style={[styles.feedbackText, !queued && styles.tabular]}>{state}</Text>
-					<AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.xs} color={t.textFaint} weight="semibold" />
+					{hasDetails ? <AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.xs} color={t.textFaint} weight="semibold" /> : null}
 				</View>
 			</Pressable>
-			{open ? (
-				// One surface under the line: a comment per row, the failing checks last.
+			{open && hasDetails ? (
+				// One surface under the line: a review or comment per row, then the failing checks, then the notes.
 				<View style={styles.feedbackSurface}>
-					{comments.map((comment, index) => <FeedbackComment key={comment.key} comment={comment} prUrl={pr.url} first={index === 0} />)}
+					{[...reviews, ...comments].map((comment, index) => <FeedbackComment key={comment.key} comment={comment} prUrl={pr.url} first={index === 0} />)}
 					{checks.length > 0 ? (
-						<View style={[styles.feedbackChecks, comments.length > 0 && styles.feedbackDivider]}>
+						<View style={[styles.feedbackChecks, reviews.length + comments.length > 0 && styles.feedbackDivider]}>
 							{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
+						</View>
+					) : null}
+					{notes.length > 0 ? (
+						<View style={[styles.feedbackChecks, reviews.length + comments.length + checks.length > 0 && styles.feedbackDivider]}>
+							<Text style={styles.feedbackText}>Agent's note</Text>
+							{notes.map((note) => <Text key={note} selectable style={styles.feedbackNote}>{note}</Text>)}
 						</View>
 					) : null}
 				</View>
@@ -564,8 +647,8 @@ function FeedbackComment({ comment, prUrl, first }: { comment: ReviewComment; pr
 	return (
 		<View testID="pull-request-feedback-comment" style={[styles.feedbackComment, !first && styles.feedbackDivider]}>
 			<View style={styles.chipRow}>
-				<ReviewerAvatar author={comment.author} prUrl={prUrl} size={AVATAR} />
-				<Text numberOfLines={1} style={[styles.feedbackText, styles.strong]}>{loginName(comment.author)}</Text>
+				{comment.author ? <ReviewerAvatar author={comment.author} prUrl={prUrl} size={AVATAR} /> : null}
+				<Text numberOfLines={1} style={[styles.feedbackText, styles.strong]}>{comment.author ? loginName(comment.author) : "Built-in reviewer"}</Text>
 				{isBotLogin(comment.author) ? <Text style={styles.feedbackFaint}>bot</Text> : null}
 				{where ? (
 					<>
@@ -597,18 +680,21 @@ export function GitHubComment({ body }: { body: string }) {
 	return <GitHubSegments segments={segments} />;
 }
 
-function GitHubSegments({ segments }: { segments: readonly GitHubSegment[] }) {
+const drawMarkdown = (text: string): ReactNode => <ChatMarkdown text={safeMarkdown(text)} />;
+
+/** `draw` draws each Markdown run, which the author wrote: it must make the text safe itself. */
+export function GitHubSegments({ segments, draw = drawMarkdown }: { segments: readonly GitHubSegment[]; draw?: (text: string) => ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={styles.github}>
 			{segments.map((segment, index) => segment.kind === "markdown"
-				? <ChatMarkdown key={index} text={safeMarkdown(segment.text)} />
-				: <GitHubSection key={index} section={segment} />)}
+				? <Fragment key={index}>{draw(segment.text)}</Fragment>
+				: <GitHubSection key={index} section={segment} draw={draw} />)}
 		</View>
 	);
 }
 
-function GitHubSection({ section }: { section: Extract<GitHubSegment, { kind: "details" }> }) {
+function GitHubSection({ section, draw }: { section: Extract<GitHubSegment, { kind: "details" }>; draw: (text: string) => ReactNode }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const unfold = useContext(Unfold);
@@ -631,7 +717,7 @@ function GitHubSection({ section }: { section: Extract<GitHubSegment, { kind: "d
 				<AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.xs} color={t.textTertiary} weight="semibold" />
 				<ReportInline text={section.summary} style={styles.sectionSummary} />
 			</Pressable>
-			{open && section.body.length > 0 ? <View style={styles.sectionBody}><GitHubSegments segments={section.body} /></View> : null}
+			{open && section.body.length > 0 ? <View style={styles.sectionBody}><GitHubSegments segments={section.body} draw={draw} /></View> : null}
 		</View>
 	);
 }
@@ -886,9 +972,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	eventBody: { flex: 1, minWidth: 0, gap: space.sm },
 	eventHeading: { flexDirection: "row", alignItems: "flex-start", gap: space.sm },
 	headingText: { flex: 1, fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	prTitle: { color: t.textTertiary },
-	detail: { gap: space.md },
-	detailBlock: { gap: space.xs },
 	github: { gap: space.sm },
 	section: { alignSelf: "flex-start", maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: space.xxs },
 	sectionSummary: { flexShrink: 1, fontFamily: font.medium, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
@@ -911,6 +994,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	feedbackLine: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", columnGap: space.xxs, rowGap: space.hair, minHeight: 28, paddingVertical: space.xs },
 	feedbackPart: { flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space.xxs },
 	feedbackText: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	feedbackNote: { fontFamily: font.regular, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	feedbackFaint: { fontFamily: font.regular, color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	feedbackWhere: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	tabular: { fontVariant: ["tabular-nums"] },

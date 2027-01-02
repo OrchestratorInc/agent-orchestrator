@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudSession } from "../lib/cloud-session";
+import { cloudProjectWebLink, cloudSessionWebLink } from "../lib/session-links";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import {
@@ -144,7 +145,7 @@ function pendingEntry(recipient: Recipient, request: ShareRequest, projectId: st
 		grantId: `${PENDING}${recipientKey(recipient)}`,
 		subject: recipient.kind === "team"
 			? { kind: "team", teamId: recipient.teamId, teamName: recipient.name, memberCount: recipient.memberCount }
-			: { kind: recipient.name ? "user" : "email", email: recipient.email, ...(recipient.name ? { name: recipient.name } : {}) },
+			: { kind: recipient.name ? "user" : "email", email: recipient.email, ...(recipient.name ? { name: recipient.name, avatarUrl: recipient.avatarUrl } : {}) },
 		scope: request.scope,
 		...(request.sessionId ? { sessionId: request.sessionId } : {}),
 		projectId,
@@ -543,6 +544,16 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 	// General access. Turning link access on makes a Can watch link; anything
 	// that widens it, turns it off, or replaces a link asks first.
 	const restricted = restrictedSentence(t, { scope, workspaceKnown: Boolean(workspace), solo, people: peopleAvailable });
+	// No link, no grant and nobody else in the workspace: the plain link would open only for you.
+	const onlyYou = solo && links.copy.mode === "off" && !links.error && !memberCount.isError && links.projectLinks.length === 0
+		&& (!peopleAvailable || (Boolean(access.data) && !access.isError && entries.length === 0));
+	// Copy link leaving while it has focus would drop focus out of the dialog.
+	const wasOnlyYou = useRef(onlyYou);
+	useLayoutEffect(() => {
+		const hid = onlyYou && !wasOnlyYou.current;
+		wasOnlyYou.current = onlyYou;
+		if (hid && document.activeElement === document.body) contentRef.current?.querySelector<HTMLElement>("[data-general-access-menu]")?.focus();
+	}, [onlyYou]);
 	const turnOnLinks = () => {
 		undoNotice.clearFailure();
 		links.turnOn.mutate({ role: "viewer", modeCap: "read-only", expiry });
@@ -641,7 +652,7 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 	};
 	const announceCopy = () => {
 		const link = links.broadest;
-		const sentence = link ? anyoneSentence(t, scope, link.role) : "";
+		const sentence = link ? anyoneSentence(t, scope, link.role) : restricted;
 		// Changing the text each time makes the region speak again for a second copy.
 		setAnnouncement((before) => `${t("share.linkCopiedSentence", { sentence })}${before.endsWith("​") ? "" : "​"}`);
 	};
@@ -681,7 +692,7 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 		orgId, projectId, projectOnly, standaloneAgent, viewerOnly, scope, scopeSession, switchScope, view, openSettings, closeSettings, staging, canStepBack, stepBack, initialFocus,
 		contentRef, fieldInputRef, copyButtonRef, backButtonRef, ready, peopleAvailable, error, locale: i18n.language,
 		staged, setStaged, stagedRole, setStagedRole, stagedCap, setStagedCap, share, unavailable, submitShare, cancelStaging, ownEntries, myEmail,
-		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, turnOnLinks, askTurnOff, askChange,
+		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, onlyYou, turnOnLinks, askTurnOff, askChange,
 		expiry, setExpiry, askRevoke, checkingRevoke, announcement, announceCopy, askCopy, newTeamFor, setNewTeamFor,
 		confirm, removeJoined, setRemoveJoined, runConfirm, cancelConfirm,
 	};
@@ -874,7 +885,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 		orgId, projectId, scope, scopeSession, switchScope, view, openSettings, closeSettings, staging, canStepBack, stepBack,
 		contentRef, fieldInputRef, copyButtonRef, backButtonRef, ready, peopleAvailable, error, locale,
 		staged, setStaged, stagedRole, setStagedRole, stagedCap, setStagedCap, share, unavailable, submitShare, cancelStaging, ownEntries, myEmail,
-		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, turnOnLinks, askTurnOff, askChange,
+		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, onlyYou, turnOnLinks, askTurnOff, askChange,
 		expiry, setExpiry, askRevoke, checkingRevoke, announcement, announceCopy, askCopy, newTeamFor, setNewTeamFor,
 		confirm, removeJoined, setRemoveJoined, runConfirm, cancelConfirm,
 	} = controller;
@@ -950,6 +961,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 			loading={access.isLoading || memberCount.isLoading}
 			me={myEmail}
 			myName={me?.displayName}
+			myAvatarUrl={me?.avatarUrl}
 			workspaceName={workspaceName}
 			memberCount={memberCount.data}
 			solo={solo}
@@ -975,6 +987,8 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 	const copyLink = (
 		<CopyLinkButton
 			access={links}
+			scope={scope}
+			plainUrl={scopeSession ? cloudSessionWebLink(projectId, scopeSession, orgId) : cloudProjectWebLink(projectId, orgId)}
 			people={peopleAvailable}
 			onCopied={announceCopy}
 			onAsk={askCopy}
@@ -999,7 +1013,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 			title={t("share.generalAccess")}
 			sectionId="share-general-access"
 			titleAction={<LinkSettingsButton onClick={() => openSettings("gear")} />}
-			action={copyLink}
+			action={onlyYou ? undefined : copyLink}
 		>
 			{generalAccess}
 			<div ref={setCopyFallbackHost} className="contents" />
@@ -1013,8 +1027,8 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 			<Button type="button" variant="secondary" size={inline ? "sm" : "default"} onClick={cancelStaging}>
 				{t("confirm.cancel")}
 			</Button>
-			<Button type="button" variant="primary" size={inline ? "sm" : "default"} onClick={submitShare} disabled={!ready || share.isPending} data-share-submit="">
-				{share.isPending ? t("share.sharing") : t("share.shareAction")}
+			<Button loading={share.isPending} loadingLabel={t("share.sharing")} type="button" variant="primary" size={inline ? "sm" : "default"} onClick={submitShare} disabled={!ready} data-share-submit="">
+				{t("share.shareAction")}
 			</Button>
 		</div>
 	);
@@ -1254,7 +1268,7 @@ function LinkConfirmDialog({ confirm, scope, links, removeJoined, onRemoveJoined
 	);
 }
 
-function AccessList({ orgId, projectId, sessionId, scope, access, entries, loading, me, myName, workspaceName, memberCount, solo, label = true, onChange, onStop, onShowProject }: {
+function AccessList({ orgId, projectId, sessionId, scope, access, entries, loading, me, myName, myAvatarUrl, workspaceName, memberCount, solo, label = true, onChange, onStop, onShowProject }: {
 	orgId: string;
 	projectId: string;
 	sessionId: string | undefined;
@@ -1266,6 +1280,7 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 	me: string | undefined;
 	/** The signed-in person's name, for a project's list with only them on it. */
 	myName?: string;
+	myAvatarUrl?: string;
 	/** The name of the workspace that owns the project, when it reads as one (never an email); its people have full access. */
 	workspaceName?: string;
 	/** How many people are in the workspace, you included; undefined while it loads or when it couldn't be read. */
@@ -1309,7 +1324,7 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 			<ul className="settings-grouped-rows flex flex-col" data-share-access-list="">
 				{owner ? (
 					<li className="settings-row-bar" data-share-owner-row="">
-						<PersonAvatar name={owner.name} email={owner.email} />
+						<PersonAvatar avatarUrl={owner.avatarUrl} name={owner.name} email={owner.email} />
 						<div className="min-w-0 flex-1">
 							<p className="truncate text-sm leading-5 text-settings-label">
 								{owner.name || owner.email}
@@ -1322,7 +1337,7 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 				) : null}
 				{youRow ? (
 					<li className="settings-row-bar" data-share-you-row="">
-						<PersonAvatar name={myShownName} email={me} />
+						<PersonAvatar avatarUrl={myAvatarUrl} name={myShownName} email={me} />
 						<div className="min-w-0 flex-1">
 							<p className="truncate text-sm leading-5 text-settings-label">
 								{myShownName || me}
@@ -1398,7 +1413,7 @@ function AccessRow({ orgId, projectId, sessionId, scope, entry, onChange, onStop
 			data-share-row={entryRowKey(entry)}
 		>
 			<div className="settings-row-bar">
-				{team ? <TeamTile name={name} /> : <PersonAvatar name={entry.subject.name} email={entry.subject.email} invited={!entry.subject.name} />}
+				{team ? <TeamTile name={name} /> : <PersonAvatar avatarUrl={entry.subject.avatarUrl} name={entry.subject.name} email={entry.subject.email} invited={!entry.subject.name} />}
 				<div className="min-w-0 flex-1">
 					<p className="truncate text-sm leading-5 text-settings-label">{name}</p>
 					{/* Only the email shortens: "from the whole project" stays whole, so it can be clicked. */}
@@ -1493,7 +1508,7 @@ function TeamMemberLine({ member, teamId, scope }: { member: CloudCpTeamMemberAc
 		: effectiveAccessText(t, member.access, teamId, scope);
 	return (
 		<div className="flex min-h-8.5 items-center gap-2.5 py-1" data-share-member="">
-			<PersonAvatar name={member.member.name} email={member.member.email} invited={member.member.invited} size="sm" />
+			<PersonAvatar avatarUrl={member.member.avatarUrl} name={member.member.name} email={member.member.email} invited={member.member.invited} size="sm" />
 			<span className="min-w-0 flex-1 truncate text-control text-foreground">{name}</span>
 			<span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
 				{text.source ? <><span className="text-foreground">{text.level}</span> · {text.source}</> : text.level}

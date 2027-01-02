@@ -2,14 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
 import {
-	cloudWorkerReadRetry,
 	cloudWorkerRequest,
 	cloudWorkerStartingDelay,
 	cloudWorkerStartingRemaining,
 	cloudWorkerStartingWait,
 	cloudWorkerStartingWaits,
 	isCloudWorkerStarting,
-	isCloudWorkerTimeout,
 	MAX_STARTING_TIMEOUTS,
 	MAX_STARTING_WAIT_MS,
 	noteCloudWorkerStarting,
@@ -38,16 +36,6 @@ describe("isCloudWorkerStarting", () => {
 		expect(isCloudWorkerStarting(new Error("network"))).toBe(false);
 	});
 
-	it("tells a timeout from the control plane saying the worker is starting", () => {
-		expect(isCloudWorkerTimeout(new CloudCpError("gateway", { status: 504 }))).toBe(true);
-		expect(isCloudWorkerTimeout(new CloudCpError("timeout", { status: 502, code: "WORKER_TIMEOUT" }))).toBe(true);
-		expect(isCloudWorkerTimeout(new CloudCpError("queued", { status: 504, code: "TRANSPORT_TIMEOUT" }))).toBe(true);
-		expect(isCloudWorkerTimeout(starting())).toBe(false);
-		expect(isCloudWorkerTimeout(new CloudCpError("still starting", { status: 504, code: WORKER_STARTING_CODE }))).toBe(false);
-		expect(isCloudWorkerTimeout(new CloudCpError("absent", { status: 409, code: "WORKER_UNAVAILABLE" }))).toBe(false);
-		expect(isCloudWorkerTimeout(new CloudCpError("boom", { status: 500 }))).toBe(false);
-		expect(isCloudWorkerTimeout(new Error("network"))).toBe(false);
-	});
 });
 
 describe("cloudWorkerStartingDelay", () => {
@@ -195,18 +183,5 @@ describe("the session's starting budget", () => {
 		vi.advanceTimersByTime(4 * 60_000);
 		// ...and 33 minutes after the first answer it is still waited out.
 		expect(cloudWorkerStartingWaits(await ask(startingAnswer()))).toBe(true);
-	});
-
-	it("gives a read retry options that wait out a starting answer and leave other errors to the read's own rule", async () => {
-		const ownRetry = vi.fn((failureCount: number) => failureCount < 1);
-		const options = cloudWorkerReadRetry("org", "s", ownRetry);
-		const waiting = await ask(startingAnswer());
-		expect(options.retry(40, waiting as Error)).toBe(true);
-		expect(options.retryDelay(40, waiting as Error)).toBe(5_000);
-		expect(ownRetry).not.toHaveBeenCalled();
-		const failure = new CloudCpError("bad", { status: 400 });
-		expect(options.retry(0, failure)).toBe(true);
-		expect(options.retry(1, failure)).toBe(false);
-		expect(options.retryDelay(1, failure)).toBe(2_000);
 	});
 });

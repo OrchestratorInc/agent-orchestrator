@@ -9,14 +9,16 @@ import { prDetailsLoadQueryKey, usePRDetailsLoad } from "../../hooks/usePRDetail
 import { agentLabel } from "../../lib/agent-options";
 import { sessionUiKey } from "../../lib/hosts";
 import { formatTimeCompact } from "../../lib/format-time";
+import { prDetailsStatus, prDetailsStatusMessage } from "../../lib/pr-display";
 import { reviewCommentIsOpen, reviewerRowKey, type ReviewComment, type ReviewPRBlock, type ReviewReviewer, type ReviewReviewerStatus } from "../../lib/review-comments";
 import { replyQuote } from "../../../../../packages/shared/review/review-messages";
 import { cn } from "../../lib/utils";
 import { useReviewSentKeys, useReviewSentStore } from "../../stores/review-sent-store";
 import { AgentAvatar } from "../AgentAvatar";
+import { RutoIllustration } from "../illustrations/RutoIllustration";
 import { PRAvatar } from "../PRComments";
 import { PRCommentComposer } from "../PRCommentComposer";
-import { PRMarkdown } from "../PRMarkdown";
+import { PRMarkdown, PRUrlContext } from "../PRMarkdown";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
@@ -98,9 +100,12 @@ export function ReviewCommentsSection({
 		0,
 	);
 	return (
-		<InspectorSection meta={total > 0 ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
+		<InspectorSection fill={noPR} meta={total > 0 ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
 			{noPR ? (
-				<p className={cn(inspectorEmptyClass, "m-0")}>{t("inspector.review.commentsEmptyNoPR")}</p>
+				<div className="flex flex-1 flex-col items-center justify-center px-5 py-6 text-center">
+					<RutoIllustration className="mb-3" scene="reviewComments" size="panel" />
+					<p className={cn(inspectorEmptyClass, "m-0 max-w-xs text-balance")}>{t("inspector.review.commentsEmptyNoPR")}</p>
+				</div>
 			) : loading && blocks.length === 0 ? (
 				<p className={cn(inspectorEmptyClass, "m-0")}>{t("inspector.loadingReviews")}</p>
 			) : (
@@ -178,6 +183,8 @@ function ReviewPRBlockView({
 	const queryClient = useQueryClient();
 	// The SCM observer reads a PR's threads only for PRs it follows; ask for the rest.
 	const detailsFailed = usePRDetailsLoad(block.provider, sessionId, hostId, open);
+	const detailsStatus = block.provider ? prDetailsStatus(block.provider, { failed: detailsFailed }) : undefined;
+	const detailsMissing = detailsStatus === "unavailable" || detailsStatus === "unsupported";
 	// Resetting the read runs it again, with its retries.
 	const retryDetails = () => {
 		if (block.provider) void queryClient.resetQueries({ queryKey: prDetailsLoadQueryKey(block.provider.url, hostId) });
@@ -249,15 +256,16 @@ function ReviewPRBlockView({
 	);
 	// The PR's threads could not be read: say so above whatever the summary already gave,
 	// which stays while Retry runs.
-	const detailsFailedRow = detailsFailed ? (
+	const detailsFailedRow = detailsMissing ? (
 		<div className={cn("flex min-w-0 items-center justify-between gap-2 px-3 py-2", comments.length > 0 ? "border-b border-border/60" : "border-t border-border/60")}>
-			<p className={cn(inspectorEmptyClass, "m-0")} role="status">{t("pr.description.unavailable")}</p>
-			<Button onClick={retryDetails} size="xs" variant="quiet">{t("inspector.review.retry")}</Button>
+			<p className={cn(inspectorEmptyClass, "m-0")} role="status">{t(prDetailsStatusMessage[detailsStatus])}</p>
+			{detailsStatus === "unavailable" ? <Button onClick={retryDetails} size="xs" variant="quiet">{t("inspector.review.retry")}</Button> : null}
 		</div>
 	) : null;
 
 	// Nothing to read: one row, the PR and its menus, with no list to open.
 	if (comments.length === 0) {
+		const label = detailsStatus === "pending" ? t("inspector.loadingReviews") : t("inspector.review.noComments");
 		return (
 			<article className="min-w-0 rounded-lg border border-border/60" data-testid="review-pr-block">
 				<div className="flex w-full min-w-0 select-none items-center gap-2 py-2.5 pr-2 pl-3" data-testid="review-pr-row">
@@ -267,7 +275,7 @@ function ReviewPRBlockView({
 						<span className="break-words text-label font-semibold leading-snug text-foreground">{block.title}</span>
 						<span className="text-caption tabular-nums text-passive">
 							{meta}
-							{detailsFailed ? null : ` · ${t("inspector.review.noComments")}`}
+							{detailsMissing ? null : ` · ${label}`}
 						</span>
 					</span>
 					<span className="flex shrink-0 items-center gap-1">{toolbar}</span>
@@ -656,7 +664,7 @@ function ReviewCommentRow({
 				<div className="flex min-w-0 flex-col gap-1.5 pt-1 pl-5.5" id={bodyId}>
 					{where ? <div className="flex min-w-0">{where}</div> : null}
 					<div className="min-w-0 cursor-text select-text text-muted-foreground">
-						<PRMarkdown body={comment.body} />
+						<PRUrlContext value={block.webUrl}><PRMarkdown body={comment.body} /></PRUrlContext>
 					</div>
 					{comment.replies.map((replyItem) => (
 						<div className="flex min-w-0 flex-col gap-1 border-l-2 border-border-strong pl-2.5" data-testid="review-comment-reply" key={replyItem.id}>
@@ -665,7 +673,7 @@ function ReviewCommentRow({
 								<span className="truncate font-medium text-foreground">{replyItem.author}</span>
 								{replyItem.createdAt ? <span className="text-caption tabular-nums text-passive">{formatTimeCompact(replyItem.createdAt)}</span> : null}
 							</span>
-							<div className="min-w-0 cursor-text select-text"><PRMarkdown body={replyItem.body} /></div>
+							<div className="min-w-0 cursor-text select-text"><PRUrlContext value={block.webUrl}><PRMarkdown body={replyItem.body} /></PRUrlContext></div>
 						</div>
 					))}
 					<div className="-ml-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">

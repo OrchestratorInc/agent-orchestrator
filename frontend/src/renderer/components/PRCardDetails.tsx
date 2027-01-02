@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { prChecksUrl, prCheckState } from "../lib/pr-display";
+import { checkKeys, listedChecks, sortedChecks } from "../../../../packages/shared/pr/pr-readiness";
 import { cn } from "../lib/utils";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Pressable } from "./ui/pressable";
@@ -12,17 +13,6 @@ type Check = SessionPRSummary["ci"]["checks"][number];
 
 /** Checks listed in one group; the rest are a link to the provider's checks page. */
 export const PR_CHECKS_SHOWN = 8;
-
-// Failures first, then what is still running, then the settled rest.
-const checkOrder: Record<Check["status"], number> = {
-	failed: 0,
-	cancelled: 1,
-	in_progress: 2,
-	queued: 3,
-	unknown: 4,
-	passed: 5,
-	skipped: 6,
-};
 
 export const checkTone: Record<Check["status"], { className: string; key: "failed" | "running" | "passed" | "skipped"; breathe?: boolean }> = {
 	failed: { className: "text-error", key: "failed" },
@@ -34,40 +24,7 @@ export const checkTone: Record<Check["status"], { className: string; key: "faile
 	skipped: { className: "text-passive", key: "skipped" },
 };
 
-export function sortedChecks(checks: Check[]): Check[] {
-	return [...checks].sort((a, b) =>
-		checkOrder[a.status] - checkOrder[b.status] || a.name.localeCompare(b.name) || (a.url ?? "").localeCompare(b.url ?? ""));
-}
-
-/**
- * The checks a PR can name: every check when the daemon lists them, otherwise
- * the failures the summary carries. A cloud PR's summary lists only its
- * failures, so `complete` is false there and the list says so. The failures
- * count whatever CI's state: a cancelled run with no replacement leaves CI
- * "unknown" and is listed there.
- */
-export function listedChecks(pr: SessionPRSummary): { checks: Check[]; complete: boolean } {
-	const all = pr.ci.checks ?? [];
-	if (all.length > 0) return { checks: all, complete: true };
-	const failing = pr.ci.failingChecks;
-	return { checks: failing.map((check) => ({ name: check.name, status: check.status, url: check.url })), complete: failing.length === 0 };
-}
-
-/**
- * Row keys for a list of checks, in order. Two workflows can run a job with the
- * same name, so a key is the name and run URL; only an exact repeat of both gets
- * a count. Keys don't hold a row's position, so a reorder moves rows rather than
- * remounting them, and a focused link keeps its focus.
- */
-export function checkKeys(checks: Check[]): string[] {
-	const seen = new Map<string, number>();
-	return checks.map((check) => {
-		const identity = `${check.name}\u0000${check.url ?? ""}`;
-		const repeat = seen.get(identity) ?? 0;
-		seen.set(identity, repeat + 1);
-		return repeat === 0 ? identity : `${identity}\u0000${repeat}`;
-	});
-}
+export { checkKeys, listedChecks, sortedChecks };
 
 /**
  * Labels, as text under the PR's author and diff stats. A label keeps its

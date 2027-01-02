@@ -305,7 +305,7 @@ it("keeps notes and session risks visible, blocks duplicate submits and dismissa
 	expect(updInstall).toHaveBeenCalledTimes(1);
 	// Minimal working state: the button relabels and disables; no progress bar.
 	expect(confirm).toBeDisabled();
-	expect(confirm).toHaveTextContent("Preparing…");
+	expect(confirm).toHaveTextContent(/^Preparing$/);
 	expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 	expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
 	expect(screen.queryByRole("progressbar")).toBeNull();

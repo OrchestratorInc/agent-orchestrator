@@ -14,7 +14,7 @@ import (
 
 // Run explicitly with AO_LIVE_AUGGIE_ACP=1. It uses the user's existing Auggie
 // executable, login, models, and rules; CI never depends on them. Auggie does
-// not authenticate over ACP, so `auggie login` must already have succeeded.
+// not authenticate over ACP, so `auggie auth login` must already have succeeded.
 func TestLiveAuggieACP(t *testing.T) {
 	if os.Getenv("AO_LIVE_AUGGIE_ACP") != "1" {
 		t.Skip("set AO_LIVE_AUGGIE_ACP=1 to run against the local Auggie account")

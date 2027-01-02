@@ -60,6 +60,7 @@ func cursorDataDir(dataDir string) string {
 // workspace trust seeded during hook installation is read by the launched
 // process without modifying the user's normal Cursor state.
 func (p *Plugin) AugmentRuntimeEnv(env map[string]string, dataDir string) {
+	KeepCursorRunning(env)
 	if strings.TrimSpace(dataDir) == "" {
 		return
 	}
@@ -157,75 +158,99 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 	return info, ok, nil
 }
 
-// ResolveCursorBinary returns the path to the cursor-agent binary on this
-// machine, searching PATH then a handful of well-known install locations.
-// Returns "cursor-agent" as a last-ditch fallback so callers see a clear
-// "command not found" rather than an empty argv.
+// ResolveCursorBinary returns the path to the Cursor CLI on this machine,
+// searching PATH, then a handful of well-known install locations. The Cursor
+// CLI can switch its own commands to Grok's build; those are skipped, and the
+// newest Cursor release still in its install folder is used instead.
 func ResolveCursorBinary(ctx context.Context) (string, error) {
+	path, _, err := resolveCursorBinary(ctx)
+	return path, err
+}
+
+func resolveCursorBinary(ctx context.Context) (path string, switched bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", false, err
 	}
 
+	names := []string{"cursor-agent"}
+	var candidates []string
 	if runtime.GOOS == "windows" {
-		for _, name := range []string{"cursor-agent.exe", "cursor-agent.cmd", "cursor-agent"} {
-			path, err := exec.LookPath(name)
-			if err == nil && path != "" {
-				return path, nil
-			}
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
+		names = []string{"cursor-agent.exe", "cursor-agent.cmd", "cursor-agent"}
+		candidates = binaryutil.WindowsPackageManagerBinCandidates("cursor-agent")
+	} else {
+		if home, err := os.UserHomeDir(); err == nil {
+			candidates = append(candidates, filepath.Join(home, ".local", "bin", "cursor-agent"))
+			candidates = append(candidates, binaryutil.UnixPackageManagerBinCandidates(home, "cursor-agent")...)
 		}
-		for _, candidate := range binaryutil.WindowsPackageManagerBinCandidates("cursor-agent") {
-			if hookutil.IsExecutableFile(candidate) {
-				return candidate, nil
+		candidates = append(candidates,
+			"/usr/local/bin/cursor-agent",
+			"/opt/homebrew/bin/cursor-agent",
+		)
+	}
+
+	otherCopy := ""
+	for _, name := range names {
+		if found, err := exec.LookPath(name); err == nil && found != "" {
+			switch {
+			case RunsGrok(found):
+				switched = true
+			case !switched:
+				return found, false, nil
+			case otherCopy == "":
+				otherCopy = found
 			}
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-		}
-		return "", errors.Errorf("cursor: %w", ports.ErrAgentBinaryNotFound)
-	}
-
-	if path, err := exec.LookPath("cursor-agent"); err == nil && path != "" {
-		return path, nil
-	}
-
-	candidates := []string{}
-	if home, err := os.UserHomeDir(); err == nil {
-		candidates = append(candidates, filepath.Join(home, ".local", "bin", "cursor-agent"))
-		candidates = append(candidates, binaryutil.UnixPackageManagerBinCandidates(home, "cursor-agent")...)
-	}
-	candidates = append(candidates,
-		"/usr/local/bin/cursor-agent",
-		"/opt/homebrew/bin/cursor-agent",
-	)
-
-	for _, candidate := range candidates {
-		if hookutil.IsExecutableFile(candidate) {
-			return candidate, nil
 		}
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return "", false, err
+		}
+	}
+	for _, candidate := range candidates {
+		// A switched link still counts after Grok is removed and it leads nowhere.
+		if RunsGrok(candidate) {
+			switched = true
+		} else if hookutil.IsExecutableFile(candidate) {
+			if !switched {
+				return candidate, false, nil
+			}
+			if otherCopy == "" {
+				otherCopy = candidate
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return "", false, err
 		}
 	}
 
-	return "", errors.Errorf("cursor: %w", ports.ErrAgentBinaryNotFound)
+	if switched {
+		if installed, ok := newestInstalledCursor(); ok {
+			return installed, true, nil
+		}
+		if otherCopy != "" {
+			return otherCopy, true, nil
+		}
+		return "", true, errors.Errorf("cursor: cursor-agent runs the Grok CLI and no Cursor CLI is installed: %w", ports.ErrAgentBinaryNotFound)
+	}
+	return "", false, errors.Errorf("cursor: %w", ports.ErrAgentBinaryNotFound)
 }
 
 func (p *Plugin) cursorBinary(ctx context.Context) (string, error) {
 	p.binaryMu.Lock()
 	defer p.binaryMu.Unlock()
 
-	if p.resolvedBinary != "" {
+	if p.resolvedBinary != "" && !RunsGrok(p.resolvedBinary) {
 		return p.resolvedBinary, nil
 	}
 
-	binary, err := ResolveCursorBinary(ctx)
+	binary, switched, err := resolveCursorBinary(ctx)
 	if err != nil {
 		return "", err
 	}
-	p.resolvedBinary = binary
+	// A release folder is replaced by the next update, so only a launcher is kept.
+	if switched {
+		p.resolvedBinary = ""
+	} else {
+		p.resolvedBinary = binary
+	}
 	return binary, nil
 }
 
