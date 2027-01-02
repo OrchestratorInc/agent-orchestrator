@@ -330,12 +330,12 @@ let newTaskRequestNonce = 0;
 
 const newTaskLinkStorageKey = "ao.newTask.link.v1";
 
-function readStoredNewTaskLink(): NewTaskLink | null {
+function readStoredNewTaskLinks(): Record<string, NewTaskLink> {
 	try {
-		const link = JSON.parse(window.localStorage.getItem(newTaskLinkStorageKey) ?? "null") as NewTaskLink | null;
-		return typeof link?.prompt === "string" ? link : null;
+		const links = JSON.parse(window.localStorage.getItem(newTaskLinkStorageKey) ?? "{}") as Record<string, NewTaskLink | null>;
+		return Object.fromEntries(Object.entries(links).filter((entry): entry is [string, NewTaskLink] => typeof entry[1]?.prompt === "string"));
 	} catch {
-		return null;
+		return {};
 	}
 }
 
@@ -454,8 +454,8 @@ export type UiState = {
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
-	/** The ao-app://new-task link whose text this computer's New task draft holds. */
-	newTaskLink: NewTaskLink | null;
+	/** The ao-app://new-task link whose text each computer's New task draft holds, by host id or "local". */
+	newTaskLinks: Record<string, NewTaskLink>;
 	// Bumped per New Task request so an open new chat page resets even when its URL does not change.
 	newChatResetNonce: number;
 	// Bumped to give the new chat page a fresh mount once a starting send has let it go.
@@ -635,8 +635,8 @@ export type UiState = {
 	clearGlobalToast: () => void;
 	requestNewTask: (projectId: string, hostId?: string, options?: { cloudProject?: boolean; report?: boolean }) => void;
 	clearNewTaskRequest: () => void;
-	/** Kept across restarts, as the draft is, so the link's text never loses its warning. */
-	setNewTaskLink: (link: NewTaskLink | null) => void;
+	/** Kept across restarts, as the draft is. False when it could not be saved: then do not save the link's text either. */
+	setNewTaskLink: (link: NewTaskLink | null, hostId?: string) => boolean;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
 	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number) => void;
@@ -1001,7 +1001,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newTaskRequest: null,
 	archiveModal: null,
 	newChatDraftRevision: 0,
-	newTaskLink: readStoredNewTaskLink(),
+	newTaskLinks: readStoredNewTaskLinks(),
 	newChatResetNonce: 0,
 	newChatPageKey: 0,
 	newChatBackgroundStarts: [],
@@ -1826,15 +1826,17 @@ export const useUiStore = create<UiState>((set, get) => ({
 		});
 	},
 	clearNewTaskRequest: () => set((state) => (state.newTaskRequest ? { newTaskRequest: null } : state)),
-	setNewTaskLink: (link) => {
-		if (get().newTaskLink === link) return;
+	setNewTaskLink: (link, hostId = "local") => {
+		const { [hostId]: current, ...others } = get().newTaskLinks;
+		if ((current ?? null) === link) return true;
+		const newTaskLinks = link ? { ...others, [hostId]: link } : others;
 		try {
-			if (link) window.localStorage.setItem(newTaskLinkStorageKey, JSON.stringify(link));
-			else window.localStorage.removeItem(newTaskLinkStorageKey);
+			window.localStorage.setItem(newTaskLinkStorageKey, JSON.stringify(newTaskLinks));
 		} catch {
-			// The warning then lasts until the app closes.
+			if (link) return false;
 		}
-		set({ newTaskLink: link });
+		set({ newTaskLinks });
+		return true;
 	},
 	openArchive: (request) =>
 		set(() => {

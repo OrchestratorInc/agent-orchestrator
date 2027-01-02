@@ -29,7 +29,7 @@ const openLink = (link: NewTaskLink) => act(async () => {
 beforeEach(() => {
 	window.localStorage.clear();
 	queued = null;
-	useUiStore.setState({ newTaskLink: null, newTaskRequest: null, settingsModal: null, newChatSending: false });
+	useUiStore.setState({ newTaskLinks: {}, newTaskRequest: null, settingsModal: null, newChatSending: false });
 	vi.spyOn(aoBridge.app, "takePendingNewTaskLink").mockImplementation(async () => {
 		const link = queued;
 		queued = null;
@@ -70,6 +70,22 @@ it("keeps a draft unless the person replaces it, and then drops its files too", 
 	expect(await screen.findByText("A third one")).toBeVisible();
 	await userEvent.click(screen.getByRole("button", { name: "Replace draft" }));
 	expect(draft()).toMatchObject({ text: "A third one", attachments: [] });
+});
+
+it("leaves the draft alone when the link's warning cannot be saved", async () => {
+	writeChatComposerText(scope, "Mine");
+	renderHost();
+	await openLink({ prompt: "Theirs" });
+	const setItem = window.localStorage.setItem.bind(window.localStorage);
+	const full = vi.spyOn(window.localStorage, "setItem").mockImplementation((key, value) => {
+		if (key === "ao.newTask.link.v1") throw new DOMException("full", "QuotaExceededError");
+		setItem(key, value);
+	});
+	await userEvent.click(screen.getByRole("button", { name: "Replace draft" }));
+	expect(full).toHaveBeenCalledWith("ao.newTask.link.v1", expect.anything());
+	full.mockRestore();
+	expect(draft().text).toBe("Mine");
+	expect(useUiStore.getState()).toMatchObject({ newTaskLinks: {}, newTaskRequest: null });
 });
 
 it("asks before it closes Settings", async () => {

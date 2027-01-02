@@ -90,7 +90,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const pagePath = home ? "/" : "/new";
 	// A Cloud task's session starts spinning up as the page opens (not Coder's).
 	// A website can open a new-task link, so until its text is sent or cleared nothing is prepared for it.
-	const newTaskLink = useUiStore((state) => hostId ? null : state.newTaskLink);
+	const newTaskLink = useUiStore((state) => state.newTaskLinks[hostId ?? "local"] ?? null);
 	const task = useTaskLaunch({ projectId, hostId, holdPreparation: newTaskLink !== null });
 	const folder = useNewChatFolder(projectId, hostId, !report);
 	const folderRef = useRef(folder.request);
@@ -145,11 +145,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const liveSend = useRef<LiveSend | null>(null);
 	const noteComposerInput = useCallback((text: string) => {
 		if (text && text !== restoredDraft.text) noteBriefTyped();
-		if (!text && !hostId && !liveSend.current) useUiStore.getState().setNewTaskLink(null);
+		if (!text && !liveSend.current) useUiStore.getState().setNewTaskLink(null, hostId);
 	}, [hostId, noteBriefTyped, restoredDraft.text]);
 	useEffect(() => {
 		const { composer } = readChatSessionDraft(draftScope);
-		if (!hostId && !composer.text && !composer.delivery) useUiStore.getState().setNewTaskLink(null);
+		if (!composer.text && !composer.delivery) useUiStore.getState().setNewTaskLink(null, hostId);
 	}, [draftScope, hostId]);
 	const appliedLink = useRef<typeof newTaskLink>(null);
 	const linkAgentReady = Boolean(newTaskLink?.agent && task.agent.agents && task.agentChoices.some((choice) => choice.id === newTaskLink.agent && !choice.unavailable));
@@ -171,7 +171,12 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			const { text, attachments } = readChatSessionDraft(draftScope).composer;
 			const nextScope = newChatDraftScope(nextHost);
 			const waiting = readChatSessionDraft(nextScope).composer.text;
-			if (text && waiting !== text && !writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text).ok) {
+			const { newTaskLinks, setNewTaskLink } = useUiStore.getState();
+			const nextLink = newTaskLinks[nextHost ?? "local"] ?? null;
+			// The link named an agent for this computer only.
+			const marked = !text || !newTaskLink || setNewTaskLink({ prompt: newTaskLink.prompt }, nextHost);
+			if (!marked || (text && waiting !== text && !writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text).ok)) {
+				setNewTaskLink(nextLink, nextHost);
 				showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
 				return;
 			}

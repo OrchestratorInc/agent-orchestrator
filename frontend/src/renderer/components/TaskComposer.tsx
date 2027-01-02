@@ -1333,7 +1333,7 @@ export function useTaskLaunch({ projectId, hostId, holdPreparation = false }: {
 		(!requiresTuiFallback && settings?.defaultSessionMode === "chat");
 	const effortBlockedForLaunch = effortNeedsChatLaunch && !launchWillBeChat;
 	const selectedCatalogModel = catalogModels.find((item) => item.id === selectedModel);
-	const effortProbeModel = !isCloudProject && !effortBlockedForLaunch && modelScope === "" &&
+	const effortProbeModel = !holdPreparation && !isCloudProject && !effortBlockedForLaunch && modelScope === "" &&
 		(selectedAgent === "opencode" || selectedAgent === "opencode-v2") &&
 		selectedCatalogModel !== undefined && !selectedCatalogModel.isDefault &&
 		selectedCatalogModel.efforts === undefined

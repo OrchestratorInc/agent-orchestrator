@@ -5669,7 +5669,9 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// fresh shell mounts. Windows and Linux with the tray stay alive the same way.
 	// Before startup's own window, leave it to startup so only one shell opens.
 	if (!getShellWebContents() && windowRequestedAt > 0) void createWindow();
-	focusCloudWindow();
+	if (!newTask) focusCloudWindow();
+	// By name, as for a shared artifact above: the first window may not be the shell.
+	else if (mainWindow && !windowsAwaitingFirstShow.has(mainWindow)) focusMainWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
 	if (isShareDeepLink(url)) {
 		const contents = getShellWebContents();

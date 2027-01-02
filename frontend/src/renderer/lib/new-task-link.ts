@@ -25,14 +25,18 @@ export function newTaskDraftState(): "empty" | "in-use" | "sending" {
 /** Opens New task with the link's text in place of the draft. False when the draft could not be saved. */
 export function fillNewTaskFromLink(link: NewTaskLink, localWorkspaces: readonly WorkspaceSummary[] | undefined): boolean {
 	const scope = newChatDraftScope();
-	if (!writeChatComposerText(scope, link.prompt).ok) return false;
+	const ui = useUiStore.getState();
+	const previous = ui.newTaskLinks.local ?? null;
+	if (!ui.setNewTaskLink(link)) return false;
+	if (!writeChatComposerText(scope, link.prompt).ok) {
+		ui.setNewTaskLink(previous);
+		return false;
+	}
 	purgeFileAttachments(chatDraftScopeKey(scope));
 	writeChatAttachments(scope, []);
 	writeChatExcerptReferences(scope, []);
 	writeChatFileReferences(scope, []);
-	const ui = useUiStore.getState();
 	const project = localWorkspaces?.find((workspace) => workspace.id === link.projectId && workspace.kind !== CLOUD_PROJECT_KIND && !workspace.standaloneAgent && !workspace.shared);
-	ui.setNewTaskLink(link);
 	useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
 	ui.leaveSettings();
 	ui.requestNewTask(project && !ui.provisioningProjectIds.has(sessionUiKey(project.id)) ? project.id : STANDALONE_WORKSPACE_ID, undefined, { cloudProject: false });

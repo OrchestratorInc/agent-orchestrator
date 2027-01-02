@@ -413,6 +413,33 @@ describe("NewChatPage", () => {
 		expect(h.navigate).toHaveBeenCalledWith({ to: "/new", search: { host: "studio", project: "app" }, replace: true });
 	});
 
+	it("keeps a link's warning and hold when its text moves to another computer", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		client.setQueryData(["settings"], { orchestratorMode: "v2" });
+		publishSavedRemoteHosts([{ hostId: "studio", label: "Studio", status: "connected" }]);
+		writeChatComposerText(draftScope, "Run this");
+		useUiStore.getState().setNewTaskLink({ prompt: "Run this" });
+		render(<QueryClientProvider client={client}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={client}>{tray}</QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Orchestrator: Standalone session" }));
+		await user.click(screen.getByRole("menuitem", { name: /Machine/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /Studio/ }));
+		await user.click(screen.getByRole("menuitem", { name: /Standalone session/ }));
+		expect(h.navigate).toHaveBeenCalledWith({ to: "/new", search: { host: "studio", project: STANDALONE_WORKSPACE_ID }, replace: true });
+		cleanup();
+		render(<QueryClientProvider client={client}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} hostId="studio" /></QueryClientProvider>);
+		expect(h.holdPreparation).toBe(true);
+		expect(screen.getByText("A link filled in this task. Read all of it before you send it.")).toBeVisible();
+		act(() => h.workspace?.onComposerInput?.(""));
+		expect(h.holdPreparation).toBe(false);
+		expect(useUiStore.getState().newTaskLinks).toHaveProperty("local");
+		useUiStore.setState({ newTaskLinks: {} });
+		publishSavedRemoteHosts([]);
+	});
+
 	it("starts a standalone session or a new project on a saved machine, and shows one it can't reach as offline", async () => {
 		const user = userEvent.setup();
 		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
