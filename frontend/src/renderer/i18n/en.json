@@ -1224,6 +1224,8 @@
 	"quitConfirm.title": "Quit Orchestrator?",
 	"quitConfirm.body": "Are you sure you want to quit Orchestrator?",
 	"quitConfirm.bodyKeepsRunning": "Orchestrator will keep running in the background. You can reopen it from the menu bar.",
+	"quitConfirm.stopsWork": "Quitting stops all agents on this computer, including their terminals and background tasks. These sessions have work in progress.",
+	"quitConfirm.unknown": "Orchestrator couldn’t check all running work. If you quit, local agents may keep running and side chats may be interrupted.",
 	"quitConfirm.quit": "Quit",
 	"exitFeedback.question.no_project": "What stopped you from getting started today?",
 	"exitFeedback.question.project_no_work": "You added a project but didn't start any work. What held you back?",

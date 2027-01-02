@@ -431,16 +431,18 @@ const api = {
 				ipcRenderer.off(KEYBOARD_SHORTCUTS_HELP_CHANNEL, wrapped);
 			};
 		},
-		// ⌘Q on macOS: show the quit confirm, then answer with resolveQuitConfirm.
 		onQuitConfirmRequest: (listener: (request: QuitConfirmRequest) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, request?: Partial<QuitConfirmRequest>) =>
-				listener({ keepsRunning: request?.keepsRunning === true });
+			const wrapped = async (_event: Electron.IpcRendererEvent, request?: Partial<QuitConfirmRequest>) => {
+				if (request?.work && !await ipcRenderer.invoke(QUIT_CONFIRM_REQUEST_CHANNEL, request.work.requestId)) return;
+				listener({ keepsRunning: request?.keepsRunning === true, work: request?.work, dismissedRequestId: request?.dismissedRequestId });
+			};
 			ipcRenderer.on(QUIT_CONFIRM_REQUEST_CHANNEL, wrapped);
+			ipcRenderer.send(QUIT_CONFIRM_REQUEST_CHANNEL);
 			return () => {
 				ipcRenderer.off(QUIT_CONFIRM_REQUEST_CHANNEL, wrapped);
 			};
 		},
-		resolveQuitConfirm: (confirmed: boolean) => ipcRenderer.send(QUIT_CONFIRM_RESULT_CHANNEL, confirmed),
+		resolveQuitConfirm: (confirmed: boolean, requestId?: number) => ipcRenderer.send(QUIT_CONFIRM_RESULT_CHANNEL, confirmed, requestId),
 		// First-day exit feedback: main holds the quit until reportExitFeedback("done").
 		onExitFeedbackRequest: (listener: (request: ExitFeedbackRequest) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, request?: Partial<ExitFeedbackRequest>) => {

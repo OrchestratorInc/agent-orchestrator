@@ -1191,6 +1191,8 @@
 	"quitConfirm.title": "退出 Orchestrator？",
 	"quitConfirm.body": "确定要退出 Orchestrator 吗？",
 	"quitConfirm.bodyKeepsRunning": "Orchestrator 会在后台继续运行。你可以从菜单栏重新打开它。",
+	"quitConfirm.stopsWork": "退出将停止此计算机上的所有智能体及其终端和后台任务。以下会话仍有工作在进行。",
+	"quitConfirm.unknown": "Orchestrator 无法检查所有正在进行的工作。退出后，本地智能体可能会继续运行，侧边聊天可能会中断。",
 	"quitConfirm.quit": "退出",
 	"exitFeedback.question.no_project": "今天是什么让你没有开始使用？",
 	"exitFeedback.question.project_no_work": "你添加了项目，但没有开始任何工作。是什么让你没有继续？",

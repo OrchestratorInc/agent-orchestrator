@@ -41,6 +41,7 @@ import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { SlackConnectHost } from "../components/SlackConnectHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
+import type { QuitConfirmRequest } from "../../shared/shortcuts";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
 import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks, getWindowChatDraftRisks, hasWindowChatDraftHolds, windowChatDraftHoldsSettled } from "../lib/chat-draft-boundary";
 import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
@@ -1628,27 +1629,29 @@ function ShellLayout() {
 	// The command palette runs the help shortcut through the app shortcut bus.
 	useAppShortcut("keyboard-shortcuts", () => setIsKeyboardShortcutsOpen((open) => !open));
 
-	// macOS ⌘Q asks before quitting; the main process quits once confirmed.
-	const [isQuitConfirmOpen, setIsQuitConfirmOpen] = useState(false);
-	const [quitKeepsRunning, setQuitKeepsRunning] = useState(false);
+	const [quitRequest, setQuitRequest] = useState<QuitConfirmRequest>();
 	useEffect(
 		() =>
-			aoBridge.app.onQuitConfirmRequest(({ keepsRunning }) => {
+			aoBridge.app.onQuitConfirmRequest((request) => {
+				if (request.dismissedRequestId !== undefined) {
+					setQuitRequest((current) => current?.work?.requestId === request.dismissedRequestId ? undefined : current);
+					return;
+				}
 				// Edited Cloud files ask Save, Discard or Cancel in place of "Quit AO?".
 				const unsavedFiles = unsavedFileQuitGuard();
-				if (unsavedFiles) {
+				if (!request.work && unsavedFiles) {
 					void unsavedFiles().then((proceed) => aoBridge.app.resolveQuitConfirm(proceed), () => aoBridge.app.resolveQuitConfirm(false));
 					return;
 				}
-				setQuitKeepsRunning(keepsRunning);
-				setIsQuitConfirmOpen(true);
+				setQuitRequest(request);
 			}),
 		[],
 	);
 	const resolveQuitConfirm = useCallback((confirmed: boolean) => {
-		setIsQuitConfirmOpen(false);
-		aoBridge.app.resolveQuitConfirm(confirmed);
-	}, []);
+		setQuitRequest(undefined);
+		if (quitRequest?.work) aoBridge.app.resolveQuitConfirm(confirmed, quitRequest.work.requestId);
+		else aoBridge.app.resolveQuitConfirm(confirmed);
+	}, [quitRequest]);
 	useEffect(
 		() =>
 			aoBridge.app.onChatDraftFlushRequest?.((requestId) => {
@@ -2126,7 +2129,7 @@ function ShellLayout() {
 	// ⌘Q can arrive at any time, including during startup or a daemon
 	// reconnect, so the quit confirm renders outside the readiness gate.
 	const quitConfirmDialog = (
-		<QuitConfirmDialog open={isQuitConfirmOpen} keepsRunning={quitKeepsRunning} onResolve={resolveQuitConfirm} />
+		<QuitConfirmDialog open={!!quitRequest} {...quitRequest} onResolve={resolveQuitConfirm} />
 	);
 	// A first run opens straight onto the onboarding instead of the startup
 	// screen. The onboarding covers the window, so nothing renders behind it

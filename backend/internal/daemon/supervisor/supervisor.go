@@ -7,9 +7,13 @@ package supervisor
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"io"
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -35,7 +39,7 @@ const acceptRetryBackoff = 200 * time.Millisecond
 //     process lifetime, even if the timer fires concurrently with a reconnect.
 type Supervisor struct {
 	grace            time.Duration
-	onLastClientGone func()
+	onLastClientGone func(preserveAgents bool)
 	log              *slog.Logger
 
 	mu           sync.Mutex
@@ -43,15 +47,30 @@ type Supervisor struct {
 	armed        bool        // true once any connection has been accepted
 	pendingTimer *time.Timer // non-nil while grace countdown is running
 
-	fireOnce sync.Once
+	fireOnce    sync.Once
+	quitSignal  atomic.Uint32
+	preserveTag []byte
+	shutdownTag []byte
+}
+
+// QuitTag authenticates one desktop quit action for this launch.
+func QuitTag(appRunID, ownerKey, action string) []byte {
+	if ownerKey == "" || appRunID == "" {
+		return nil
+	}
+	mac := hmac.New(sha256.New, []byte(ownerKey))
+	_, _ = mac.Write([]byte("ao-desktop-quit/" + action + "/" + appRunID))
+	return mac.Sum(nil)
 }
 
 // New creates a Supervisor. grace is the delay before the callback fires after
 // the last connection closes. onLastClientGone is called at most once for the
 // process lifetime, so it is safe to use it to trigger os.Exit or context
 // cancellation.
-func New(grace time.Duration, onLastClientGone func(), log *slog.Logger) *Supervisor {
+func New(grace time.Duration, onLastClientGone func(preserveAgents bool), log *slog.Logger, appRunID, ownerKey string) *Supervisor {
 	return &Supervisor{
+		preserveTag:      QuitTag(appRunID, ownerKey, "P"),
+		shutdownTag:      QuitTag(appRunID, ownerKey, "S"),
 		grace:            grace,
 		onLastClientGone: onLastClientGone,
 		log:              log,
@@ -118,15 +137,22 @@ func (s *Supervisor) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-// watchConn drains conn (reads into a scratch buffer) purely to detect close.
-// When read returns io.EOF or any error, the connection is gone.
+// SystemShutdown reports whether the desktop signaled OS shutdown over its supervisor link.
+func (s *Supervisor) SystemShutdown() bool {
+	return s.quitSignal.Load() == 'S'
+}
+
 func (s *Supervisor) watchConn(conn net.Conn) {
-	// ponytail: 32-byte scratch buffer; we never process the payload.
-	scratch := make([]byte, 32)
+	var tag [sha256.Size]byte
 	for {
-		_, err := conn.Read(scratch)
-		if err != nil {
+		if _, err := io.ReadFull(conn, tag[:]); err != nil {
 			break
+		}
+		switch {
+		case hmac.Equal(tag[:], s.preserveTag):
+			s.quitSignal.Store('P')
+		case hmac.Equal(tag[:], s.shutdownTag):
+			s.quitSignal.Store('S')
 		}
 	}
 	_ = conn.Close()
@@ -157,7 +183,7 @@ func (s *Supervisor) armGrace() {
 
 		if live == 0 {
 			s.log.Info("supervisor: last client gone; grace elapsed, firing callback")
-			s.fireOnce.Do(s.onLastClientGone)
+			s.fireOnce.Do(func() { s.onLastClientGone(s.quitSignal.Load() == 'P') })
 		}
 	})
 	s.mu.Unlock()

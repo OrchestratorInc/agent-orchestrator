@@ -159,9 +159,10 @@ import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { APP_DISPLAY_NAME, appDisplayName, appIconPath } from "./main/app-identity";
-import { requestDesktopShutdown } from "./main/desktop-shutdown";
+import { readQuitRisk, requestDesktopShutdown, type QuitCheck } from "./main/desktop-shutdown";
 import { createDesktopAttention, type DesktopAttention } from "./main/desktop-attention";
 import { createQuitConfirmController } from "./main/quit-confirm";
+import { trayCatalogs } from "./main/tray-catalog.generated";
 import { notificationHeldOut, type NotificationShowResult } from "./shared/notification-holdout";
 import { buildQuitEvent, createQuitTelemetry, DAEMON_FLUSH_WAIT_MS, QUIT_EVENT_HOLD_MS, type QuitMethod, type QuitProperties } from "./main/quit-telemetry";
 import {
@@ -178,6 +179,7 @@ import {
 	type ChatDraftBoundaryKind,
 } from "./shared/chat-draft-risk";
 import {
+	chatDraftUnloadDialog,
 	confirmUnsafeChatDraftLeave,
 	createChatDraftFlushGate,
 	isChatDraftQuitTeardownActive,
@@ -617,29 +619,87 @@ const desktopQuit = createDesktopQuitController({
 	hidden: () => void quitTelemetry.finish("hidden_to_tray"),
 	hideCanceled: () => void quitTelemetry.finish("cancelled"),
 });
-// macOS app menu Quit. ⌘Q asks the shell to confirm; with no visible window
-// there is nowhere to show the dialog, so the shortcut quits directly.
+let quitConfirmReady = false;
+let queuedQuitConfirm: QuitConfirmRequest | undefined;
+let claimedQuitWork: QuitConfirmRequest["work"];
+let quitFallback: AbortController | undefined;
 const quitConfirm = createQuitConfirmController({
 	canConfirm: () => {
-		// The exit feedback dialog replaces "Quit AO?" for this quit, including a
-		// second ⌘Q while it is open.
 		if (exitFeedbackWouldShow()) return false;
+		const hidesToTray = process.platform === "darwin" && trayController !== null;
+		if (!hidesToTray && !chatDraftRisks.includes("unsaved-files")) return false;
 		const shell = getShellWebContents();
-		return Boolean(mainWindow?.isVisible() && !mainWindow.isMinimized() && shell && !shell.isDestroyed());
+		return Boolean(mainWindow?.isVisible() && !mainWindow.isMinimized() && shell && !shell.isDestroyed() && !shell.isCrashed());
 	},
-	requestConfirm: () => {
+	hasUnsavedFiles: () => chatDraftRisks.includes("unsaved-files"),
+	requestConfirm: (work) => {
+		if (systemSessionEnding || shouldPreserveAgentsOnQuit() || browserQuitRequested) return;
 		quitTelemetry.confirmShown();
+		const request = { keepsRunning: !work && process.platform === "darwin" && trayController !== null, work };
+		if (work) focusMainWindow();
 		const shell = getShellWebContents();
+		if (work || !quitConfirmReady) queuedQuitConfirm = request;
+		if (work) {
+			if (shell?.isCrashed()) shell.reload();
+			setTimeout(() => {
+				if (queuedQuitConfirm !== request) return;
+				queuedQuitConfirm = undefined;
+				void confirmWithoutShell(work);
+			}, 10_000).unref();
+		}
+		if (!quitConfirmReady) return;
 		shell?.focus();
-		// Mirrors desktopQuit.handleBeforeQuit: with the tray up, quitting only
-		// closes the window, and the dialog says so.
-		const request: QuitConfirmRequest = {
-			keepsRunning: process.platform === "darwin" && trayController !== null && !browserQuitRequested && !isUpdateRestartRequested(),
-		};
 		shell?.send(QUIT_CONFIRM_REQUEST_CHANNEL, request);
 	},
-	quit: () => app.quit(),
+	quit: (filesAccepted) => {
+		if (!queuedQuitConfirm?.work) queuedQuitConfirm = undefined;
+		if (filesAccepted && chatDraftRisks.length === 1 && chatDraftRisks[0] === "unsaved-files") chatDraftQuitConfirmed = true;
+		app.quit();
+	},
+	cancelStop: () => {
+		dismissQuitFallback();
+		chatDraftFlushGate.reset();
+		chatDraftQuitConfirmed = false;
+		chatDraftWindowCloseConfirmed = false;
+		desktopQuit.cancelQuit();
+		exitFeedbackGate.reset();
+		void quitTelemetry.finish("cancelled");
+	},
 });
+
+function dismissQuitFallback() {
+	claimedQuitWork = undefined;
+	queuedQuitConfirm = undefined;
+	quitFallback?.abort();
+}
+
+async function confirmWithoutShell(work: NonNullable<QuitConfirmRequest["work"]>) {
+	if (systemSessionEnding || browserQuitRequested || agentQuitCleanupPromise || agentQuitCleanupComplete) return;
+	if (!mainWindow || mainWindow.isDestroyed()) return quitConfirm.reset();
+	const messages = trayCatalogs[cachedUiLocale] ?? trayCatalogs.en;
+	const summary = messages[work.incomplete ? "quitConfirm.unknown" : "quitConfirm.stopsWork"];
+	const names = work.sessions.map(({ title, tasks }) => tasks.length
+		? `${title} — ${messages["backgroundTasks.title"]} · ${tasks.join(", ")}` : title);
+	const options = chatDraftUnloadDialog({
+		title: messages["quitConfirm.title"],
+		message: messages["quitConfirm.title"],
+		detail: [summary, ...names].join("\n"),
+		stay: messages["confirm.cancel"],
+		leave: messages["quitConfirm.quit"],
+	});
+	const controller = new AbortController();
+	quitFallback = controller;
+	try {
+		showWindow(mainWindow);
+		const result = await dialog.showMessageBox(mainWindow, { ...options, signal: controller.signal });
+		if (!controller.signal.aborted) resolveQuitConfirm(result.response === 1, work.requestId);
+	} catch {
+		quitConfirm.resolve(false, work.requestId);
+	} finally {
+		if (quitFallback === controller) quitFallback = undefined;
+	}
+}
+
 // First-day exit feedback (docs/telemetry.md, "Exit feedback prompt"). The
 // facts are kept ready while the app runs; a quit only reads memory.
 const exitFeedbackLaunchedAtMs = Date.now();
@@ -745,6 +805,14 @@ let chatDraftDialog: ChatDraftDialogCopy | undefined;
 let chatDraftQuitConfirmed = false;
 let chatDraftWindowCloseConfirmed = false;
 const chatDraftFlushGate = createChatDraftFlushGate({
+	onTimeout: () => {
+		const work = claimedQuitWork;
+		if (!work) return;
+		claimedQuitWork = undefined;
+		const shell = getShellWebContents();
+		if (shell && !shell.isDestroyed()) shell.send(QUIT_CONFIRM_REQUEST_CHANNEL, { dismissedRequestId: work.requestId });
+		void confirmWithoutShell(work);
+	},
 	requestFlush: (requestId) => {
 		const shell = getShellWebContents();
 		if (!shell || shell.isDestroyed()) return false;
@@ -1519,11 +1587,12 @@ async function createWindowInternal(): Promise<void> {
 	shellWebContents.once("destroyed", () => {
 		trustedShellWebContents.delete(shellWebContents.id);
 		shellLaunchStarts.delete(shellWebContents.id);
-		quitConfirm.reset();
 		applyAppMenuAvailability({});
 	});
 	// A reload drops any open quit dialog, so the next ⌘Q should ask again.
-	shellWebContents.on("did-start-loading", () => quitConfirm.reset());
+	shellWebContents.on("did-navigate", () => {
+		if (quitConfirmReady) resetQuitConfirm();
+	});
 	// did-navigate is main-frame only, so an artifact iframe loading cannot clear this.
 	// The reloaded renderer reports availability again.
 	shellWebContents.on("did-navigate", () => applyAppMenuAvailability({}));
@@ -1646,9 +1715,9 @@ async function createWindowInternal(): Promise<void> {
 			browserQuitRequested,
 		});
 		if (
-			quitTeardownActive ||
+			systemSessionEnding || quitTeardownActive ||
 			(chatDraftRisks.length > 0 &&
-				(chatDraftQuitConfirmed ||
+				((chatDraftQuitConfirmed && !quitConfirm.awaitingStop()) ||
 					chatDraftWindowCloseConfirmed ||
 					confirmUnsafeChatDraftLeave(chatDraftRisks, (options) => dialog.showMessageBoxSync(options), chatDraftDialog)))
 		) {
@@ -1674,10 +1743,18 @@ async function createWindowInternal(): Promise<void> {
 		// leaves the app on Windows and Linux.
 		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
 		if (
+			!quitTeardownActive && !systemSessionEnding && process.platform !== "darwin" && !trayController &&
+			BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible())
+		) {
+			event.preventDefault();
+			app.quit();
+			return;
+		}
+		if (
 			!shouldBypassChatDraftWindowCloseGate({
 				...quitTeardownState,
 				systemSessionEnding,
-				chatDraftQuitConfirmed,
+				chatDraftQuitConfirmed: chatDraftQuitConfirmed && !quitConfirm.awaitingStop(),
 				chatDraftWindowCloseConfirmed,
 			}) &&
 			chatDraftFlushGate.intercept(() => {
@@ -1689,7 +1766,7 @@ async function createWindowInternal(): Promise<void> {
 		}
 		const preventClose = shouldPreventUnsafeChatDraftClose(
 			chatDraftRisks,
-			quitTeardownActive || chatDraftQuitConfirmed || chatDraftWindowCloseConfirmed,
+			systemSessionEnding || quitTeardownActive || (chatDraftQuitConfirmed && !quitConfirm.awaitingStop()) || chatDraftWindowCloseConfirmed,
 			(options) => dialog.showMessageBoxSync(options),
 			chatDraftDialog,
 		);
@@ -1700,19 +1777,15 @@ async function createWindowInternal(): Promise<void> {
 			return;
 		}
 		if (chatDraftRisks.length > 0 && !quitTeardownActive) chatDraftWindowCloseConfirmed = true;
-		// Without the tray, closing the last visible window quits, so it can ask
-		// for exit feedback first; hidden helper windows do not count. With the tray only a real quit asks (before-quit).
-		if (!quitTeardownActive && process.platform !== "darwin" && !trayController && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
-			event.preventDefault();
-			return;
-		}
 		if (mainWindow && !mainWindow.isDestroyed()) {
 			writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
 		}
 	});
 	// Windows shutdown or log off: never hold it.
-	mainWindow.on("query-session-end", () => {
+	mainWindow.on("session-end", () => {
 		systemSessionEnding = true;
+		supervisorLink?.noteSystemShutdown();
+		dismissQuitFallback();
 		quitTelemetry.begin("os_shutdown");
 		chatDraftFlushGate.abort();
 		exitFeedbackGate.bypass();
@@ -1946,7 +2019,13 @@ async function createWindowInternal(): Promise<void> {
 		artifactEscapeArmed = false;
 		chatDraftFlushGate.abort();
 	});
+	function resetQuitConfirm() {
+		quitConfirmReady = false;
+		dismissQuitFallback();
+		quitConfirm.reset();
+	}
 	shellWebContents.on("render-process-gone", () => {
+		resetQuitConfirm();
 		trayLifecycle.clear();
 		chatDraftFlushGate.abort();
 		exitFeedbackGate.abort();
@@ -1956,6 +2035,7 @@ async function createWindowInternal(): Promise<void> {
 
 	mainWindow.on("closed", () => {
 		lifecycleLog("main_window_closed");
+		resetQuitConfirm();
 		// The snapshot window is a BaseWindow too: left open it would count as the app's last window,
 		// and the requests still queued must not open another one.
 		artifactSnapshotStore.cancel();
@@ -2643,6 +2723,8 @@ function establishBrowserStreamLink(): void {
 }
 
 function establishSupervisorLink(): void {
+	const canConnect = () => !agentQuitCleanupComplete && !browserQuitRequested;
+	if (agentQuitCleanupPromise || !canConnect()) return;
 	const rfp = runFilePath();
 	const addr =
 		process.platform === "win32"
@@ -2653,6 +2735,7 @@ function establishSupervisorLink(): void {
 	if (addr) {
 		supervisorLink?.dispose();
 		supervisorLink = connectSupervisor(addr, {
+			appRunId, ownerKey: browserRuntimeToken, canConnect,
 			log: (msg) => console.log(`AO: ${msg}`),
 		});
 	} else {
@@ -2830,7 +2913,7 @@ async function repairDevAcpRuntime(): Promise<void> {
 
 async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAutoRestartIntent | undefined, trigger: DaemonStartTrigger, keepAliveOverride?: boolean): Promise<DaemonStatus> {
 	// Once quit is past its point of no return, no start of any kind may spawn.
-	const startCancelled = () => startEpoch !== daemonStartEpoch || browserQuitRequested ||
+	const startCancelled = () => startEpoch !== daemonStartEpoch || browserQuitRequested || agentQuitCleanupPromise !== null || agentQuitCleanupComplete ||
 		(autoRestartIntent !== undefined && autoRestartIntent.generation !== daemonAutoRestartGeneration);
 	if (daemonProcess) {
 		return daemonStatus;
@@ -3615,21 +3698,28 @@ function shouldPreserveAgentsOnQuit(): boolean {
 	return preserveAgentsOnQuit || isUpdateRestartRequested();
 }
 
-async function shutdownDaemonForDesktopQuit(): Promise<void> {
-	const accepted = await requestDesktopShutdown({
+function desktopDaemonForQuit() {
+	return {
+		ownerKey: browserRuntimeToken,
 		keepAlive: keepDaemonAlive(process.env),
 		appRunId,
 		status: daemonStatus,
-		preserveAgents: shouldPreserveAgentsOnQuit,
 		readRunInfo: async () => {
 			const handshakePath = runFilePath();
 			if (!handshakePath) throw new Error("Daemon ownership record is unavailable");
 			return parseRunFile(await readFile(handshakePath, "utf8"));
 		},
+	};
+}
+
+async function shutdownDaemonForDesktopQuit(checkedGeneration: number, approved?: QuitCheck): Promise<void> {
+	const accepted = await requestDesktopShutdown({
+		...desktopDaemonForQuit(),
+		preserveAgents: () => shouldPreserveAgentsOnQuit() || (!systemSessionEnding && (!approved?.workIds || checkedGeneration !== daemonAttachmentGeneration)),
 		requestShutdown: (port, body) => fetch(`http://127.0.0.1:${port}/shutdown`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify(body),
+			body: JSON.stringify({ ...body, approvedWork: body.stopAgents && !systemSessionEnding ? approved?.workIds : undefined }),
 			signal: AbortSignal.timeout(3000),
 		}),
 	});
@@ -4145,12 +4235,34 @@ ipcMain.on(SET_APP_MENU_AVAILABILITY_CHANNEL, (event, availability: unknown) => 
 	applyAppMenuAvailability(coerceAppMenuAvailability(availability));
 });
 
-ipcMain.on(QUIT_CONFIRM_RESULT_CHANNEL, (event, confirmed: unknown) => {
-	if (event.sender !== getShellWebContents() || typeof confirmed !== "boolean") return;
+ipcMain.on(QUIT_CONFIRM_REQUEST_CHANNEL, (event) => {
+	if (event.sender !== getShellWebContents()) return;
+	quitConfirmReady = true;
+	if (!queuedQuitConfirm) return;
+	const request = queuedQuitConfirm;
+	if (!request.work) queuedQuitConfirm = undefined;
+	event.sender.send(QUIT_CONFIRM_REQUEST_CHANNEL, request);
+});
+
+ipcMain.handle(QUIT_CONFIRM_REQUEST_CHANNEL, (event, requestId: unknown) => {
+	if (event.sender !== getShellWebContents() || typeof requestId !== "number" || requestId !== queuedQuitConfirm?.work?.requestId) return false;
+	claimedQuitWork = queuedQuitConfirm.work;
+	queuedQuitConfirm = undefined;
+	return true;
+});
+
+ipcMain.on(QUIT_CONFIRM_RESULT_CHANNEL, (event, confirmed: unknown, requestId?: number) => {
+	if (event.sender !== getShellWebContents() || typeof confirmed !== "boolean" || queuedQuitConfirm || quitFallback) return;
+	if (requestId !== claimedQuitWork?.requestId) return;
+	claimedQuitWork = undefined;
+	resolveQuitConfirm(confirmed, requestId);
+});
+
+function resolveQuitConfirm(confirmed: boolean, requestId?: number) {
 	quitTelemetry.confirmAnswer(confirmed ? "quit" : "cancel");
 	if (!confirmed) void quitTelemetry.finish("cancelled");
-	quitConfirm.resolve(confirmed);
-});
+	quitConfirm.resolve(confirmed, requestId);
+}
 
 ipcMain.on(SET_TERMINAL_FOCUSED_CHANNEL, (event, focused: unknown, handlesFontSize: unknown) => {
 	if (event.sender !== getShellWebContents() || typeof focused !== "boolean") return;
@@ -4367,9 +4479,9 @@ async function flushDaemonUsage(): Promise<void> {
 	} catch (error) { console.warn("AO: usage telemetry flush failed", error); }
 }
 
-async function retireSideChatsOnQuit(): Promise<void> {
+async function retireSideChatsOnQuit(checked?: QuitCheck): Promise<void> {
 	// Retirement stops side-chat hosts, so match the daemon's preserve policy.
-	if (shouldPreserveAgentsOnQuit()) return;
+	if (shouldPreserveAgentsOnQuit() || checked?.incomplete || checked?.workIds) return;
 	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
 	try {
 		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
@@ -6126,6 +6238,8 @@ void app.whenReady().then(async () => {
 	// macOS and Linux shutdown, reboot or log out: never hold that quit.
 	powerMonitor.on("shutdown", () => {
 		systemSessionEnding = true;
+		supervisorLink?.noteSystemShutdown();
+		dismissQuitFallback();
 		quitTelemetry.begin("os_shutdown");
 		exitFeedbackGate.bypass();
 	});
@@ -6250,7 +6364,7 @@ app.on("before-quit", (event) => {
 	const quitTeardownActive = agentQuitCleanupComplete || agentQuitCleanupPromise !== null || browserQuitRequested;
 	if (
 		!systemSessionEnding &&
-		!chatDraftQuitConfirmed &&
+		(!chatDraftQuitConfirmed || quitConfirm.awaitingStop()) &&
 		!quitTeardownActive &&
 		chatDraftFlushGate.intercept(() => app.quit())
 	) {
@@ -6261,17 +6375,18 @@ app.on("before-quit", (event) => {
 	// update restart, a shutdown or a forced quit was bypassed before this. An
 	// unsafe chat draft asks first, so a cancelled quit never spends the prompt;
 	// once confirmed, the re-entered quit reaches the gate.
-	const chatDraftConfirmPending = !quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
+	const chatDraftConfirmPending = !systemSessionEnding && !quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
 	if (!chatDraftConfirmPending && exitFeedbackGate.intercept(() => app.quit())) {
 		event.preventDefault();
 		return;
 	}
+	if (quitConfirm.takeFilePrompt()) dismissQuitFallback();
 	if (desktopQuit.handleBeforeQuit(event)) {
 		// Hidden to the tray, not quit: a later quit may still ask.
 		exitFeedbackGate.reset();
 		return;
 	}
-	if (!quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed) {
+	if (chatDraftConfirmPending) {
 		event.preventDefault();
 		if (confirmUnsafeChatDraftLeave(
 			chatDraftRisks,
@@ -6285,8 +6400,20 @@ app.on("before-quit", (event) => {
 			preserveAgentsOnQuit = false;
 			clearUpdateRestartRequest();
 			desktopQuit.cancelQuit();
+			quitConfirm.reset();
 			exitFeedbackGate.reset();
 		}
+		return;
+	}
+	if (
+		!quitTeardownActive &&
+		!systemSessionEnding &&
+		!shouldPreserveAgentsOnQuit() &&
+		quitConfirm.interceptStop(daemonAttachmentGeneration, daemonStatus.state === "ready"
+			? () => readQuitRisk(desktopDaemonForQuit(), fetch)
+			: undefined)
+	) {
+		event.preventDefault();
 		return;
 	}
 	if (mainWindow && !mainWindow.isDestroyed()) {
@@ -6295,6 +6422,7 @@ app.on("before-quit", (event) => {
 	// Every cancellable prompt (exit feedback, tray hide, unsafe chat draft) has
 	// passed; hide visible windows now so quitting feels immediate while async
 	// daemon, browser, and side-chat teardown runs in the background.
+	dismissQuitFallback();
 	hideWindowsForQuit(BaseWindow.getAllWindows());
 	if (!agentQuitCleanupComplete) {
 		event.preventDefault();
@@ -6311,8 +6439,11 @@ app.on("before-quit", (event) => {
 			// wait for it (up to 2 s) alongside the two daemon requests (up to
 			// 3 s each), while the daemon is still available and windows are hidden.
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
-			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
-				.then(() => shutdownDaemonForDesktopQuit())
+			const checkedGeneration = daemonAttachmentGeneration;
+			const approved = quitConfirm.takeCheckedWork();
+			if (!systemSessionEnding) supervisorLink?.preserveOnDisconnect();
+			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(approved), flushDaemonUsage()])
+				.then(() => shutdownDaemonForDesktopQuit(checkedGeneration, approved))
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);
 				})

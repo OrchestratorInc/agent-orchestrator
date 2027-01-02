@@ -1149,6 +1149,8 @@
 	"quitConfirm.title": "Orchestrator'dan çıkılsın mı?",
 	"quitConfirm.body": "Orchestrator'dan çıkmak istediğinizden emin misiniz?",
 	"quitConfirm.bodyKeepsRunning": "Orchestrator arka planda çalışmaya devam edecek. Menü çubuğundan yeniden açabilirsiniz.",
+	"quitConfirm.stopsWork": "Çıkış yaptığınızda bu bilgisayardaki tüm ajanlar, terminalleri ve arka plan görevleri durur. Bu oturumlarda çalışmalar devam ediyor.",
+	"quitConfirm.unknown": "Orchestrator devam eden çalışmaların tümünü kontrol edemedi. Çıkarsanız yerel ajanlar çalışmaya devam edebilir ve yan sohbetler kesintiye uğrayabilir.",
 	"quitConfirm.quit": "Çıkın",
 	"exitFeedback.question.no_project": "Bugün başlamanızı ne engelledi?",
 	"exitFeedback.question.project_no_work": "Bir proje eklediniz ama hiçbir çalışma başlatmadınız. Sizi ne alıkoydu?",

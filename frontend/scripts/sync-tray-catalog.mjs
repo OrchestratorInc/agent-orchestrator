@@ -12,6 +12,12 @@ import { fileURLToPath } from "node:url";
 const frontend = join(dirname(fileURLToPath(import.meta.url)), "..");
 const LOCALES = ["en", "zh-CN", "ja", "ko", "es", "fr", "de", "pt-BR", "ru", "tr"];
 const KEYS = [
+	"quitConfirm.title",
+	"quitConfirm.stopsWork",
+	"quitConfirm.unknown",
+	"quitConfirm.quit",
+	"confirm.cancel",
+	"backgroundTasks.title",
 	"tray.awakeActive",
 	"tray.awakeUnknown",
 	"tray.attentionTooltip_one",

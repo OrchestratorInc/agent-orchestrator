@@ -1218,6 +1218,8 @@
 	"quitConfirm.title": "Quitter Orchestrator ?",
 	"quitConfirm.body": "Voulez-vous vraiment quitter Orchestrator ?",
 	"quitConfirm.bodyKeepsRunning": "Orchestrator continuera de fonctionner en arrière-plan. Vous pourrez le rouvrir depuis la barre des menus.",
+	"quitConfirm.stopsWork": "Quitter arrête tous les agents sur cet ordinateur, y compris leurs terminaux et tâches en arrière-plan. Ces sessions ont du travail en cours.",
+	"quitConfirm.unknown": "Orchestrator n’a pas pu vérifier toutes les activités en cours. Si vous quittez, les agents locaux peuvent continuer à fonctionner et les chats latéraux risquent d’être interrompues.",
 	"quitConfirm.quit": "Quitter",
 	"exitFeedback.question.no_project": "Qu'est-ce qui vous a empêché de commencer aujourd'hui ?",
 	"exitFeedback.question.project_no_work": "Vous avez ajouté un projet mais n'avez lancé aucun travail. Qu'est-ce qui vous a retenu ?",

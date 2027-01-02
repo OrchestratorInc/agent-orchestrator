@@ -1218,6 +1218,8 @@
 	"quitConfirm.title": "¿Salir de Orchestrator?",
 	"quitConfirm.body": "¿Seguro que quieres salir de Orchestrator?",
 	"quitConfirm.bodyKeepsRunning": "Orchestrator seguirá ejecutándose en segundo plano. Puedes volver a abrirlo desde la barra de menús.",
+	"quitConfirm.stopsWork": "Al salir se detendrán todos los agentes de este equipo, incluidos sus terminales y tareas en segundo plano. Estas sesiones tienen trabajo en curso.",
+	"quitConfirm.unknown": "Orchestrator no pudo comprobar todo el trabajo en curso. Si sales, los agentes locales podrían seguir ejecutándose y los chats laterales podrían interrumpirse.",
 	"quitConfirm.quit": "Salir",
 	"exitFeedback.question.no_project": "¿Qué te impidió empezar hoy?",
 	"exitFeedback.question.project_no_work": "Añadiste un proyecto, pero no empezaste ningún trabajo. ¿Qué te frenó?",

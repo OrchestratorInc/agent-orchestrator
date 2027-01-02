@@ -330,7 +330,7 @@ type sessionLifecycle interface {
 	RestoreAll(ctx context.Context) error
 	WaitBackgroundWorkers(ctx context.Context) error
 	WaitAgentSwitchWorkers(ctx context.Context) error
-	StopAgentsForQuit(ctx context.Context) error
+	StopAgentsForQuit(ctx context.Context, record func(domain.SessionID)) error
 	StopOrchestratorsForQuit(ctx context.Context) error
 	ActiveWorkerIDs(ctx context.Context) ([]domain.SessionID, error)
 	ForceStopWorkersForShutdown(ctx context.Context, dataDir string, hostRoot func(domain.SessionID) (ports.ProcessRoot, bool)) ([]sessionmanager.TerminationReceipt, error)

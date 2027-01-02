@@ -43,7 +43,7 @@ func TestStopAgentsForQuitMarksOnlyMidTurnSessionsForResume(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := manager.StopAgentsForQuit(context.Background()); err != nil {
+			if err := manager.StopAgentsForQuit(context.Background(), nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := resumeMarked(t, manager, "mer-1"); got != want {
@@ -431,7 +431,7 @@ func TestStopAgentsForQuitMarksRunningOrchestratorsToStart(t *testing.T) {
 			}
 			runtime.aliveByHandle = map[string]bool{"pane-mer-orch": true}
 			manager.SetShellTerminalCloser(&fakeShellTerminalCloser{})
-			if err := manager.StopAgentsForQuit(context.Background()); err != nil {
+			if err := manager.StopAgentsForQuit(context.Background(), nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := startMarked(t, manager, "mer-orch"); got != want {
@@ -573,7 +573,7 @@ func TestStopAgentsForQuitRecordsMarkersBeforeStopping(t *testing.T) {
 			t.Error("the agent was stopped before the quit recorded its markers")
 		}
 	}
-	if err := manager.StopAgentsForQuit(context.Background()); err != nil {
+	if err := manager.StopAgentsForQuit(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if !stopped || !resumeMarked(t, manager, "mer-orch") || !startMarked(t, manager, "mer-orch") {

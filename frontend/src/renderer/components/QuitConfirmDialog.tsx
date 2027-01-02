@@ -3,6 +3,8 @@ import { CornerDownLeft } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
+import type { QuitRisk } from "../../shared/quit-risk";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Button } from "./ui/button";
 import {
 	Dialog,
@@ -15,23 +17,50 @@ import {
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 
-// Shown on ⌘Q (macOS). ConfirmDialog's confirm layout, but each action names
-// its key (Esc cancels, Return quits), since the dialog is always opened from
-// the keyboard. Quit starts focused so Return confirms. With the menu bar icon
-// up, Quit only closes the window, so the body says AO keeps running instead
-// of asking again.
 export function QuitConfirmDialog({
 	open,
 	keepsRunning = false,
+	work,
 	onResolve,
 }: {
 	open: boolean;
 	keepsRunning?: boolean;
+	work?: QuitRisk;
 	onResolve: (confirmed: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const quitRef = useRef<HTMLButtonElement>(null);
+
+	if (work) {
+		return (
+			<ConfirmDialog
+				open={open}
+				title={t("quitConfirm.title")}
+				description={t(work.incomplete ? "quitConfirm.unknown" : "quitConfirm.stopsWork")}
+				confirmLabel={t("quitConfirm.quit")}
+				destructive
+				initialFocus="cancel"
+				onOpenChange={(next) => { if (!next) onResolve(false); }}
+				onConfirm={() => onResolve(true)}
+			>
+				{work.sessions.length > 0 && (
+					<ul className="space-y-2 text-control">
+						{work.sessions.map((session) => (
+							<li key={session.id} className="break-words">
+								<span className="font-medium">{session.title}</span>
+								{session.tasks.length > 0 && (
+									<div className="text-label text-muted-foreground">
+										{t("backgroundTasks.title")} · {session.tasks.join(", ")}
+									</div>
+								)}
+							</li>
+						))}
+					</ul>
+				)}
+			</ConfirmDialog>
+		);
+	}
 
 	return (
 		<Dialog open={open} onOpenChange={(next) => { if (!next) onResolve(false); }}>

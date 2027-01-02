@@ -2,6 +2,12 @@
 import type { AppLocale } from "../shared/ui-locale";
 
 export const TRAY_MESSAGE_KEYS = [
+	"quitConfirm.title",
+	"quitConfirm.stopsWork",
+	"quitConfirm.unknown",
+	"quitConfirm.quit",
+	"confirm.cancel",
+	"backgroundTasks.title",
 	"tray.awakeActive",
 	"tray.awakeUnknown",
 	"tray.attentionTooltip_one",
@@ -17,6 +23,12 @@ export type TrayMessageKey = (typeof TRAY_MESSAGE_KEYS)[number];
 
 export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Partial<Record<string, string>>> = {
 	"en": {
+		"quitConfirm.title": "Quit Orchestrator?",
+		"quitConfirm.stopsWork": "Quitting stops all agents on this computer, including their terminals and background tasks. These sessions have work in progress.",
+		"quitConfirm.unknown": "Orchestrator couldn’t check all running work. If you quit, local agents may keep running and side chats may be interrupted.",
+		"quitConfirm.quit": "Quit",
+		"confirm.cancel": "Cancel",
+		"backgroundTasks.title": "Background tasks",
 		"tray.awakeActive": "Stay Awake: keeping this Mac awake",
 		"tray.awakeUnknown": "Stay Awake: status unavailable",
 		"tray.attentionTooltip_one": "{{count}} session needs attention",
@@ -28,6 +40,12 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "Personal"
 	},
 	"zh-CN": {
+		"quitConfirm.title": "退出 Orchestrator？",
+		"quitConfirm.stopsWork": "退出将停止此计算机上的所有智能体及其终端和后台任务。以下会话仍有工作在进行。",
+		"quitConfirm.unknown": "Orchestrator 无法检查所有正在进行的工作。退出后，本地智能体可能会继续运行，侧边聊天可能会中断。",
+		"quitConfirm.quit": "退出",
+		"confirm.cancel": "取消",
+		"backgroundTasks.title": "后台任务",
 		"tray.awakeActive": "保持唤醒：正在使此 Mac 保持唤醒",
 		"tray.awakeUnknown": "保持唤醒：状态不可用",
 		"tray.attentionTooltip_one": "{{count}} 个会话需要关注",
@@ -39,6 +57,12 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "个人"
 	},
 	"ja": {
+		"quitConfirm.title": "Orchestrator を終了しますか？",
+		"quitConfirm.stopsWork": "終了すると、このコンピューターのすべてのエージェントとそのターミナル、バックグラウンドタスクが停止します。次のセッションで作業が進行中です。",
+		"quitConfirm.unknown": "Orchestrator は実行中の作業をすべて確認できませんでした。終了してもローカルのエージェントは動作を続け、サイドチャットは中断される場合があります。",
+		"quitConfirm.quit": "終了",
+		"confirm.cancel": "キャンセル",
+		"backgroundTasks.title": "バックグラウンドタスク",
 		"tray.awakeActive": "スリープ防止：この Mac を起動状態に維持しています",
 		"tray.awakeUnknown": "スリープ防止：状態を取得できません",
 		"tray.attentionTooltip_one": "{{count}} 件のセッションに対応が必要です",
@@ -50,6 +74,12 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "個人"
 	},
 	"ko": {
+		"quitConfirm.title": "Orchestrator를 종료할까요?",
+		"quitConfirm.stopsWork": "종료하면 이 컴퓨터의 모든 에이전트와 해당 터미널 및 백그라운드 작업이 중지됩니다. 다음 세션에서 작업이 진행 중입니다.",
+		"quitConfirm.unknown": "Orchestrator가 실행 중인 작업을 모두 확인하지 못했습니다. 종료해도 로컬 에이전트가 계속 실행되고 사이드 채팅은 중단될 수 있습니다.",
+		"quitConfirm.quit": "종료",
+		"confirm.cancel": "취소",
+		"backgroundTasks.title": "백그라운드 작업",
 		"tray.awakeActive": "잠자기 방지: 이 Mac을 깨어 있게 유지하는 중",
 		"tray.awakeUnknown": "잠자기 방지: 상태를 확인할 수 없음",
 		"tray.attentionTooltip_one": "{{count}}개 세션에 확인이 필요합니다",
@@ -61,6 +91,12 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "개인"
 	},
 	"es": {
+		"quitConfirm.title": "¿Salir de Orchestrator?",
+		"quitConfirm.stopsWork": "Al salir se detendrán todos los agentes de este equipo, incluidos sus terminales y tareas en segundo plano. Estas sesiones tienen trabajo en curso.",
+		"quitConfirm.unknown": "Orchestrator no pudo comprobar todo el trabajo en curso. Si sales, los agentes locales podrían seguir ejecutándose y los chats laterales podrían interrumpirse.",
+		"quitConfirm.quit": "Salir",
+		"confirm.cancel": "Cancelar",
+		"backgroundTasks.title": "Tareas en segundo plano",
 		"tray.awakeActive": "Mantener despierto: este Mac se mantiene activo",
 		"tray.awakeUnknown": "Mantener despierto: estado no disponible",
 		"tray.attentionTooltip_one": "{{count}} sesión requiere atención",
@@ -73,6 +109,12 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_many": "{{count}} sesiones requieren atención"
 	},
 	"fr": {
+		"quitConfirm.title": "Quitter Orchestrator ?",
+		"quitConfirm.stopsWork": "Quitter arrête tous les agents sur cet ordinateur, y compris leurs terminaux et tâches en arrière-plan. Ces sessions ont du travail en cours.",
+		"quitConfirm.unknown": "Orchestrator n’a pas pu vérifier toutes les activités en cours. Si vous quittez, les agents locaux peuvent continuer à fonctionner et les chats latéraux risquent d’être interrompues.",
+		"quitConfirm.quit": "Quitter",
+		"confirm.cancel": "Annuler",
+		"backgroundTasks.title": "Tâches en arrière-plan",
 		"tray.awakeActive": "Maintien en éveil : ce Mac reste éveillé",
 		"tray.awakeUnknown": "Maintien en éveil : état indisponible",
 		"tray.attentionTooltip_one": "{{count}} session nécessite votre attention",
@@ -85,6 +127,12 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_many": "{{count}} sessions nécessitent votre attention"
 	},
 	"de": {
+		"quitConfirm.title": "Orchestrator beenden?",
+		"quitConfirm.stopsWork": "Beim Beenden werden alle Agenten auf diesem Computer samt Terminals und Hintergrundaufgaben gestoppt. In diesen Sitzungen läuft noch Arbeit.",
+		"quitConfirm.unknown": "Orchestrator konnte nicht alle laufenden Aufgaben prüfen. Beim Beenden können lokale Agenten weiterlaufen und Side-Chats unterbrochen werden.",
+		"quitConfirm.quit": "Beenden",
+		"confirm.cancel": "Abbrechen",
+		"backgroundTasks.title": "Hintergrundaufgaben",
 		"tray.awakeActive": "Wach bleiben: Dieser Mac wird wach gehalten",
 		"tray.awakeUnknown": "Wach bleiben: Status nicht verfügbar",
 		"tray.attentionTooltip_one": "{{count}} Sitzung benötigt Aufmerksamkeit",
@@ -96,6 +144,12 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "Persönlich"
 	},
 	"pt-BR": {
+		"quitConfirm.title": "Sair do Orchestrator?",
+		"quitConfirm.stopsWork": "Ao sair, todos os agentes deste computador serão interrompidos, incluindo seus terminais e tarefas em segundo plano. Estas sessões têm trabalho em andamento.",
+		"quitConfirm.unknown": "O Orchestrator não conseguiu verificar todo o trabalho em andamento. Se você sair, os agentes locais poderão continuar em execução e as conversas laterais poderão ser interrompidas.",
+		"quitConfirm.quit": "Sair",
+		"confirm.cancel": "Cancelar",
+		"backgroundTasks.title": "Tarefas em segundo plano",
 		"tray.awakeActive": "Manter acordado: este Mac está sendo mantido acordado",
 		"tray.awakeUnknown": "Manter acordado: status indisponível",
 		"tray.attentionTooltip_one": "{{count}} sessão precisa de atenção",
@@ -108,6 +162,12 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_many": "{{count}} sessões precisam de atenção"
 	},
 	"ru": {
+		"quitConfirm.title": "Выйти из Orchestrator?",
+		"quitConfirm.stopsWork": "При выходе остановятся все агенты на этом компьютере, их терминалы и фоновые задачи. В этих сеансах ещё идёт работа.",
+		"quitConfirm.unknown": "Orchestrator не удалось проверить все выполняемые задачи. При выходе локальные агенты могут продолжить работу, а боковые чаты могут прерваться.",
+		"quitConfirm.quit": "Выйти",
+		"confirm.cancel": "Отмена",
+		"backgroundTasks.title": "Фоновые задачи",
 		"tray.awakeActive": "Предотвращение сна: Mac остаётся включённым",
 		"tray.awakeUnknown": "Предотвращение сна: состояние недоступно",
 		"tray.attentionTooltip_one": "{{count}} сессия требует внимания",
@@ -121,6 +181,12 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_many": "{{count}} сессий требуют внимания"
 	},
 	"tr": {
+		"quitConfirm.title": "Orchestrator'dan çıkılsın mı?",
+		"quitConfirm.stopsWork": "Çıkış yaptığınızda bu bilgisayardaki tüm ajanlar, terminalleri ve arka plan görevleri durur. Bu oturumlarda çalışmalar devam ediyor.",
+		"quitConfirm.unknown": "Orchestrator devam eden çalışmaların tümünü kontrol edemedi. Çıkarsanız yerel ajanlar çalışmaya devam edebilir ve yan sohbetler kesintiye uğrayabilir.",
+		"quitConfirm.quit": "Çıkın",
+		"confirm.cancel": "İptal",
+		"backgroundTasks.title": "Arka plan görevleri",
 		"tray.awakeActive": "Uyanık Tut: bu Mac uyanık tutuluyor",
 		"tray.awakeUnknown": "Uyanık Tut: durum alınamıyor",
 		"tray.attentionTooltip_one": "{{count}} oturum ilgi bekliyor",

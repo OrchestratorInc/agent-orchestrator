@@ -7445,13 +7445,9 @@ describe("SessionView", () => {
 		publishRisk.mockClear();
 		fireEvent.click(screen.getByRole("button", { name: action }));
 		await expect(quit).resolves.toBe(quits);
-		// A discarded file must not make the main process ask a second time.
-		if (quits) {
-			expect(publishRisk).toHaveBeenCalledWith([], expect.anything());
-			expect(routeBlockerState.files!.enableBeforeUnload()).toBe(false);
-		} else {
-			expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
-		}
+		expect(publishRisk).not.toHaveBeenCalledWith([], expect.anything());
+		expect(routeBlockerState.files!.enableBeforeUnload()).toBe(true);
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
 		publishRisk.mockRestore();
 	});
 

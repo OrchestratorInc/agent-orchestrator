@@ -84,6 +84,7 @@ type ListFilter struct {
 	ProjectID        domain.ProjectID
 	Active           *bool
 	OrchestratorOnly bool
+	IncludeRoutines  bool
 	Fresh            bool
 	// Kind keeps one kind of session. KindWorker matches every session that is
 	// not an orchestrator, so rows written before kinds existed still list.
@@ -2490,7 +2491,8 @@ func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]
 }
 
 func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
-	if rec.IsTaskPreparation || rec.RequestedOutput == domain.RequestedOutputRoutine || (rec.Kind == domain.KindSubagent) != (filter.Kind == domain.KindSubagent) {
+	if rec.IsTaskPreparation || (rec.RequestedOutput == domain.RequestedOutputRoutine && !filter.IncludeRoutines) ||
+		(rec.Kind == domain.KindSubagent) != (filter.Kind == domain.KindSubagent) {
 		return false
 	}
 	if filter.Active != nil && rec.IsTerminated == *filter.Active {

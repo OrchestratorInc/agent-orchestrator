@@ -1,7 +1,9 @@
 package chat
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -676,6 +678,87 @@ func (c *Controller) laterRunSharesLog(task ports.ChatBackgroundTask) bool {
 // ListBackgroundTasks inspects only already attached controllers. Sessions
 // omitted from this batch have no reading; clients must not invent a zero.
 func (s *Service) ListBackgroundTasks(ctx context.Context, projectID domain.ProjectID) ([]BackgroundTaskSnapshot, error) {
+	return s.listBackgroundTasks(ctx, projectID, false)
+}
+
+// ListBackgroundTasksForQuit checks live work without reusing the panel's cached readings.
+func (s *Service) ListBackgroundTasksForQuit(ctx context.Context) ([]BackgroundTaskSnapshot, error) {
+	readings, err := s.listBackgroundTasks(ctx, "", true)
+	if err != nil {
+		return readings, err
+	}
+	readingFor := func(id domain.SessionID) *BackgroundTaskSnapshot {
+		index := slices.IndexFunc(readings, func(r BackgroundTaskSnapshot) bool { return r.SessionID == id })
+		if index < 0 {
+			index = len(readings)
+			readings = append(readings, BackgroundTaskSnapshot{SessionID: id, Availability: "unavailable"})
+		}
+		return &readings[index]
+	}
+	s.mu.RLock()
+	var reviewers []*Controller
+	for owner, controller := range s.ownerControllers {
+		if owner.Kind == domain.ConversationOwnerReview {
+			reviewers = append(reviewers, controller)
+		}
+	}
+	s.mu.RUnlock()
+	for _, reviewer := range reviewers {
+		reviewer.mu.Lock()
+		turn, pending, sending := reviewer.dispatchingTurnID, reviewer.pendingTurnID, reviewer.sendingTurnID
+		providerActive := reviewer.providerCycle || reviewer.compactionPending
+		reviewer.mu.Unlock()
+		if turn == "" && pending != "" {
+			if record, err := reviewer.store.TurnByProviderID(ctx, reviewer.conversation.ID, pending); err == nil {
+				turn = record.ID
+			}
+		} else if turn == "" && sending != "" {
+			record, err := reviewer.store.TurnByID(ctx, sending)
+			if err != nil {
+				providerActive = true
+			} else if !record.State.Terminal() {
+				turn = sending
+			}
+		}
+		if turn == "" && pending == "" && !providerActive {
+			continue
+		}
+		reading := readingFor(reviewer.sessionID)
+		if turn == "" {
+			reading.Availability = "partial"
+		}
+		reading.Tasks = append(reading.Tasks, ports.ChatBackgroundTask{
+			Kind: "review", ID: reviewer.reviewID, RunID: reviewer.generation + ":" + turn,
+			State: "running", Description: "Review (" + string(reviewer.harness) + ")",
+		})
+	}
+	if s.sides == nil {
+		return readings, nil
+	}
+	sides, err := s.sides.store.ListOpenSidesForRun(ctx, s.sides.launchID())
+	if err != nil {
+		return readings, err
+	}
+	for _, side := range sides {
+		turns, _, err := s.sides.store.SideTurns(ctx, side.ID, time.Time{}, 0)
+		if err != nil {
+			return readings, err
+		}
+		for _, turn := range turns {
+			if turn.State != "running" && turn.State != "queued" {
+				continue
+			}
+			reading := readingFor(side.SessionID)
+			reading.Tasks = append(reading.Tasks, ports.ChatBackgroundTask{
+				Kind: "side_chat", ID: side.ID, RunID: turn.ID, State: "running",
+				Description: cmp.Or(side.Label, "/btw"),
+			})
+		}
+	}
+	return readings, nil
+}
+
+func (s *Service) listBackgroundTasks(ctx context.Context, projectID domain.ProjectID, fresh bool) ([]BackgroundTaskSnapshot, error) {
 	s.mu.RLock()
 	ids := make([]domain.SessionID, 0, len(s.controllers))
 	for id := range s.controllers {
@@ -696,6 +779,11 @@ func (s *Service) ListBackgroundTasks(ctx context.Context, projectID domain.Proj
 				}
 				if !found || rec.ProjectID != projectID {
 					return nil
+				}
+			}
+			if fresh {
+				if c, err := s.Controller(id); err == nil {
+					c.invalidateBackgroundTasks()
 				}
 			}
 			reading, err := s.BackgroundTasks(readCtx, id)

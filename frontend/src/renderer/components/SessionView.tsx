@@ -5128,13 +5128,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 						finishCloseCenterFile(request.path);
 						return;
 					}
-					for (const path of request.paths) setCenterFileDirty(path, false);
-					// The main process must not ask again about files the person chose to drop.
-					cloudDirtyPathsRef.current = [];
-					setWindowChatDraftRisk("unsaved-files", false);
-					if (request.kind === "quit") {
-						const remaining = getWindowChatDraftRisks();
-						aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+					if (request.kind === "leave") {
+						for (const path of request.paths) setCenterFileDirty(path, false);
+						cloudDirtyPathsRef.current = [];
+						setWindowChatDraftRisk("unsaved-files", false);
 					}
 					request.resolve(true);
 				}}

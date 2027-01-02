@@ -25,7 +25,7 @@ func TestStopAgentsForQuitPreservesResumableSession(t *testing.T) {
 			runtime.aliveByHandle = map[string]bool{"pane-mer-1": true}
 			shells := &fakeShellTerminalCloser{}
 			manager.SetShellTerminalCloser(shells)
-			if err := manager.StopAgentsForQuit(context.Background()); err != nil {
+			if err := manager.StopAgentsForQuit(context.Background(), nil); err != nil {
 				t.Fatal(err)
 			}
 			if len(shells.began) != 0 || len(shells.suspended) != 1 || len(shells.ended) != 1 {
@@ -93,7 +93,7 @@ func TestStopAgentsForQuitPreservesUpdatedAt(t *testing.T) {
 				Messenger: &fakeMessenger{}, Lifecycle: lcm, Chat: chat,
 				LookPath: func(string) (string, error) { return "/bin/true", nil },
 			})
-			if err := manager.StopAgentsForQuit(context.Background()); err != nil {
+			if err := manager.StopAgentsForQuit(context.Background(), nil); err != nil {
 				t.Fatal(err)
 			}
 			if !recorded {

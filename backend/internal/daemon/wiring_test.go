@@ -1182,9 +1182,11 @@ func (f *fakeSessionLifecycle) RestoreAll(_ context.Context) error {
 	return f.restoreErr
 }
 
-func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error   { return nil }
-func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error    { return nil }
-func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error { return nil }
+func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error  { return nil }
+func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context, func(domain.SessionID)) error {
+	return nil
+}
 func (*fakeSessionLifecycle) StopOrchestratorsForQuit(context.Context) error { return nil }
 func (*fakeSessionLifecycle) ActiveWorkerIDs(context.Context) ([]domain.SessionID, error) {
 	return nil, nil

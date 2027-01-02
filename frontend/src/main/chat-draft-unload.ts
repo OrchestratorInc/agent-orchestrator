@@ -66,6 +66,7 @@ export const CHAT_DRAFT_FLUSH_TIMEOUT_MS = 1_000;
 
 export function createChatDraftFlushGate(deps: {
 	requestFlush: (requestId: number) => boolean;
+	onTimeout?(): void;
 	setTimeout?: (callback: () => void, ms: number) => unknown;
 	clearTimeout?: (handle: unknown) => void;
 	timeoutMs?: number;
@@ -126,7 +127,9 @@ export function createChatDraftFlushGate(deps: {
 			}
 			if (pending === entry) {
 				entry.timer = setTimer(() => {
-					if (pending === entry) finishPending();
+					if (pending !== entry) return;
+					deps.onTimeout?.();
+					finishPending();
 				}, timeoutMs);
 			}
 			return true;

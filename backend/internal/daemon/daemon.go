@@ -6,6 +6,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net"
@@ -1799,6 +1800,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		linkPreviews = linkpreviewsvc.New(nil)
 	}
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
+		QuitCheckToken:       hex.EncodeToString(supervisor.QuitTag(cfg.AppRunID, browserRuntimeToken, "inventory")),
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
 		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
 		ActiveWorkers: func(ctx context.Context) ([]string, error) {
@@ -2040,16 +2042,20 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// ponytail: 5s tolerates a brief frontend restart; tune if dev hot-reload trips it.
 	const supervisorGrace = 5 * time.Second
 
+	sup := supervisor.New(supervisorGrace, func(preserveAgents bool) {
+		lifecycle.Record("supervisor_link_lost", map[string]any{"graceMs": supervisorGrace.Milliseconds()})
+		if preserveAgents {
+			srv.RequestShutdown()
+			return
+		}
+		srv.RequestShutdownAfterDesktopExit()
+	}, log, cfg.AppRunID, browserRuntimeToken)
 	if ln, addr, err := supervisor.Listen(cfg.RunFilePath); err != nil {
 		// Non-fatal: without the link the daemon still works (e.g. headless "ao start"),
 		// it just will not auto-stop when a frontend dies. Do not block startup on it.
 		log.Warn("supervisor: listener unavailable; frontend-death auto-stop disabled", "err", err)
 	} else {
 		log.Info("supervisor: listening", "addr", addr)
-		sup := supervisor.New(supervisorGrace, func() {
-			lifecycle.Record("supervisor_link_lost", map[string]any{"graceMs": supervisorGrace.Milliseconds()})
-			srv.RequestShutdownAfterDesktopExit()
-		}, log)
 		go func() {
 			defer sentryobs.RecoverBackground()
 			if err := sup.Serve(ctx, ln); err != nil {
@@ -2319,18 +2325,42 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}
 		prStopCancel()
 	}
+	// Tear the tailnet proxy down before the listener it fronts. `tailscale
+	// serve --bg` state lives in tailscaled and outlives this process, so
+	// leaving it would keep publishing a local port that no longer has the
+	// authenticated LAN listener behind it. Best-effort and never blocking:
+	// boot restore re-applies it against the next bound port.
+	bs.ShutdownServe()
+	// And the connector before that again, for the same reason: cloudflared is
+	// a separate process that outlives this one, so leaving it would keep a
+	// public hostname resolving to a port that is about to close. Stopping it
+	// does not disable the bridge — boot restore starts a new one.
+	bs.ShutdownTunnel()
+	lanStopCtx, lanCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	lanErr := lan.Stop(lanStopCtx)
+	if lanErr == nil {
+		lanErr = lan.WaitTunnelRequests(lanStopCtx)
+	}
+	lanCancel()
+	if lanErr != nil {
+		log.Error("mobile LAN listener shutdown", "err", lanErr)
+	}
+	drained := runErr == nil && lanErr == nil
 	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	if err := sessMgr.WaitBackgroundWorkers(backgroundStopCtx); err != nil {
+		drained = false
 		log.Error("session background worker shutdown", "err", err)
 	}
 	backgroundStopCancel()
 	switchStopCtx, switchCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	if err := sessMgr.WaitAgentSwitchWorkers(switchStopCtx); err != nil {
+		drained = false
 		log.Error("interface recovery worker shutdown", "err", err)
 	}
 	switchCancel()
 	codexSwitchStopCtx, codexSwitchCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	if err := agentSvc.WaitCodexAccountSwitchWorkers(codexSwitchStopCtx); err != nil {
+		drained = false
 		log.Error("Codex account switch worker shutdown", "err", err)
 	}
 	codexSwitchCancel()
@@ -2346,6 +2376,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		chatStopTimeout = max(chatStopTimeout, 30*time.Second)
 	}
 	chatStopCtx, chatCancel := context.WithTimeout(context.Background(), chatStopTimeout)
+	stopAgents, retireSides := srv.ConfirmAgentShutdown(chatStopCtx, drained)
 	switch {
 	case srv.ForceStopWorkersRequested():
 		if _, err := sessMgr.ForceStopWorkersForShutdown(chatStopCtx, cfg.DataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
@@ -2363,21 +2394,38 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("force stop chat shutdown", "err", err)
 		}
-	case srv.StopAgentsRequested():
-		if err := sessMgr.StopAgentsForQuit(chatStopCtx); err != nil {
+	case stopAgents:
+		reason := "desktop_exit"
+		if sup.SystemShutdown() {
+			reason = "os_shutdown"
+		}
+		recordStop := func(id domain.SessionID) {
+			lifecycle.Record("session_stop_requested", map[string]any{"sessionId": id, "reason": reason})
+		}
+		if err := sessMgr.StopAgentsForQuit(chatStopCtx, recordStop); err != nil {
 			log.Error("desktop quit agent shutdown", "err", err)
+		}
+		if retireSides {
+			sideCtx, sideCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if err := chatSvc.RetireSideChatLaunch(sideCtx, cfg.AppRunID); err != nil && !errors.Is(err, chatsvc.ErrSideLaunchUnclaimed) {
+				log.Error("desktop quit side chat cleanup", "err", err)
+			}
+			sideCancel()
 		}
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("desktop quit chat shutdown", "err", err)
 		}
 	case srv.ExplicitStopRequested():
-		if err := sessMgr.StopAgentsForQuit(chatStopCtx); err != nil {
+		if err := sessMgr.StopAgentsForQuit(chatStopCtx, nil); err != nil {
 			log.Error("daemon stop agent shutdown", "err", err)
 		}
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("daemon stop chat shutdown", "err", err)
 		}
 	default:
+		if srv.StopAgentsRequested() {
+			lifecycle.Record("shutdown_work_changed", nil)
+		}
 		chatSvc.StopAll(chatStopCtx)
 	}
 	chatCancel()
@@ -2388,23 +2436,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		usagePricing.Wait()
 	}
 	lcStack.Stop()
-	// Tear the tailnet proxy down before the listener it fronts. `tailscale
-	// serve --bg` state lives in tailscaled and outlives this process, so
-	// leaving it would keep publishing a local port that no longer has the
-	// authenticated LAN listener behind it. Best-effort and never blocking:
-	// boot restore re-applies it against the next bound port.
-	bs.ShutdownServe()
-	// And the connector before that again, for the same reason: cloudflared is
-	// a separate process that outlives this one, so leaving it would keep a
-	// public hostname resolving to a port that is about to close. Stopping it
-	// does not disable the bridge — boot restore starts a new one.
-	bs.ShutdownTunnel()
 	bs.ShutdownKeepAwake()
-	lanStopCtx, lanCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer lanCancel()
-	if err := lan.Stop(lanStopCtx); err != nil {
-		log.Error("mobile LAN listener shutdown", "err", err)
-	}
 	if err := cdcPipe.Stop(); err != nil {
 		log.Error("cdc pipeline shutdown", "err", err)
 	}

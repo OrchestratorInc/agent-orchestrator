@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"math"
 	"net"
 	"net/http"
 	"sync"
@@ -18,6 +19,17 @@ import (
 // WebSocket. The upgrade is authorized by the LAN chain, and so is every
 // request inside it, exactly as if it had arrived directly.
 const lanTunnelPath = "/api/v1/tunnel"
+
+const tunnelCapacity = math.MaxInt64
+
+// WaitTunnelRequests drains handlers on hijacked connections that http.Server.Shutdown cannot see.
+func (m *LANManager) WaitTunnelRequests(ctx context.Context) error {
+	if err := m.tunnelRequests.Acquire(ctx, tunnelCapacity); err != nil {
+		return err
+	}
+	m.tunnelRequests.Release(tunnelCapacity)
+	return nil
+}
 
 func (m *LANManager) serveTunnel(w http.ResponseWriter, r *http.Request) {
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
@@ -40,11 +52,17 @@ func (m *LANManager) serveTunnel(w http.ResponseWriter, r *http.Request) {
 	// rotation closes. They inherit nothing else from the upgrade request.
 	base, cancel := context.WithCancel(context.WithValue(context.Background(), lanConnContextKey{}, r.Context().Value(lanConnContextKey{})))
 	defer cancel()
-	defer context.AfterFunc(r.Context(), cancel)()
+	tunnelCtx := r.Context()
+	defer context.AfterFunc(tunnelCtx, cancel)()
 	srv := &http.Server{
 		// Cloudflare wrote the upgrade's CF-Connecting-IP; the client writes any
 		// on a request inside, so auth must not see it there.
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := m.tunnelRequests.Acquire(tunnelCtx, 1); err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			defer m.tunnelRequests.Release(1)
 			r.Header.Del("CF-Connecting-IP")
 			m.handler.ServeHTTP(w, r)
 		}),

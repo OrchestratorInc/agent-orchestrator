@@ -1235,6 +1235,8 @@
 	"quitConfirm.title": "Выйти из Orchestrator?",
 	"quitConfirm.body": "Вы уверены, что хотите выйти из Orchestrator?",
 	"quitConfirm.bodyKeepsRunning": "Orchestrator продолжит работать в фоновом режиме. Его можно снова открыть из строки меню.",
+	"quitConfirm.stopsWork": "При выходе остановятся все агенты на этом компьютере, их терминалы и фоновые задачи. В этих сеансах ещё идёт работа.",
+	"quitConfirm.unknown": "Orchestrator не удалось проверить все выполняемые задачи. При выходе локальные агенты могут продолжить работу, а боковые чаты могут прерваться.",
 	"quitConfirm.quit": "Выйти",
 	"exitFeedback.question.no_project": "Что помешало вам начать сегодня?",
 	"exitFeedback.question.project_no_work": "Вы добавили проект, но не начали работу. Что вас остановило?",

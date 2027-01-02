@@ -1191,6 +1191,8 @@
 	"quitConfirm.title": "Orchestrator beenden?",
 	"quitConfirm.body": "Möchtest du Orchestrator wirklich beenden?",
 	"quitConfirm.bodyKeepsRunning": "Orchestrator läuft im Hintergrund weiter. Du kannst es über die Menüleiste wieder öffnen.",
+	"quitConfirm.stopsWork": "Beim Beenden werden alle Agenten auf diesem Computer samt Terminals und Hintergrundaufgaben gestoppt. In diesen Sitzungen läuft noch Arbeit.",
+	"quitConfirm.unknown": "Orchestrator konnte nicht alle laufenden Aufgaben prüfen. Beim Beenden können lokale Agenten weiterlaufen und Side-Chats unterbrochen werden.",
 	"quitConfirm.quit": "Beenden",
 	"exitFeedback.question.no_project": "Was hat dich heute davon abgehalten, loszulegen?",
 	"exitFeedback.question.project_no_work": "Du hast ein Projekt hinzugefügt, aber noch keine Arbeit gestartet. Was hat dich davon abgehalten?",
