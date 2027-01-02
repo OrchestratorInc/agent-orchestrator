@@ -317,6 +317,11 @@ func (s *Store) ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecor
 // config for an active project. It returns ok=false when the project is missing
 // or archived.
 func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName string, config domain.ProjectConfig) (bool, error) {
+	return s.UpdateProjectSettingsAt(ctx, id, "", displayName, config)
+}
+
+// UpdateProjectSettingsAt updates the settings only while the config is still at baseRevision; "" skips the check.
+func (s *Store) UpdateProjectSettingsAt(ctx context.Context, id, baseRevision, displayName string, config domain.ProjectConfig) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var updated bool
@@ -327,6 +332,9 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 		}
 		if err != nil {
 			return err
+		}
+		if baseRevision != "" && projectConfigRevision(stored.Config) != baseRevision {
+			return domain.ErrProjectConfigChanged
 		}
 		if err := preserveChatOrchestratorSelection(ctx, q, domain.ProjectID(id), &config); err != nil {
 			return err

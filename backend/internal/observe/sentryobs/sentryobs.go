@@ -333,6 +333,7 @@ var safeErrorCodes = map[string]struct{}{
 	"SESSION_FOLDERS_FAILED":              {},
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
+	"SESSION_LOAD_FAILED":                 {},
 	"SSE_UNSUPPORTED":                     {},
 	"TASK_STATUS_UNREADABLE":              {},
 	"TASK_STATUS_UNSUPPORTED":             {},

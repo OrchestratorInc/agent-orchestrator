@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -21,6 +22,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
@@ -38,6 +40,10 @@ type Manager interface {
 
 	// Get returns one project, discriminating ok vs degraded via GetResult.
 	Get(ctx context.Context, id domain.ProjectID) (GetResult, error)
+
+	// DefaultAgents returns what the project's next worker, orchestrator and
+	// review run on, with inherited values filled in.
+	DefaultAgents(ctx context.Context, id domain.ProjectID) (domain.DefaultAgents, error)
 
 	// Add registers a new project from a git repository path.
 	Add(ctx context.Context, in AddInput) (Project, error)
@@ -114,6 +120,8 @@ type Service struct {
 	objectiveChanged atomic.Pointer[func()]
 	supportsChat     func(domain.AgentHarness) bool
 	mode             func(context.Context) (domain.OrchestratorMode, error)
+	defaultAgents    DefaultAgentsResolver
+	session          func(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -170,6 +178,12 @@ type Deps struct {
 	SupportsChat func(domain.AgentHarness) bool
 	// OrchestratorMode is the V1/V2 setting; left nil, it is V1.
 	OrchestratorMode func(context.Context) (domain.OrchestratorMode, error)
+	// DefaultAgents resolves and checks what a project's roles run on. Left
+	// nil, nothing is checked and DefaultAgents is unavailable.
+	DefaultAgents DefaultAgentsResolver
+	// Session reads a calling session, so only a project's own orchestrator
+	// changes its default agents. Left nil, any session may.
+	Session func(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 }
 
 // New returns a project service backed by the given durable store.
@@ -198,6 +212,8 @@ func NewWithDeps(d Deps) *Service {
 		projectFiles:   d.ProjectFiles,
 		greeter:        d.Greeter,
 		mode:           d.OrchestratorMode,
+		defaultAgents:  d.DefaultAgents,
+		session:        d.Session,
 	}
 	if s.clock == nil {
 		s.clock = time.Now
@@ -948,6 +964,9 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.Validate(); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// The same locked checks as SetConfig.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
 	row, ok, err := m.store.GetProject(ctx, string(id))
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
@@ -966,16 +985,26 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	// Routine runs are kept by routine id, so the same locked check as SetConfig.
-	m.addMu.Lock()
-	defer m.addMu.Unlock()
 	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
 		return Project{}, err
 	}
 	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
 		return Project{}, err
 	}
-	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
+	// The save keeps an active Chat's agent and model, so only the pair it leaves is judged.
+	judged, next := row, in.Config
+	for _, config := range []*domain.ProjectConfig{&judged.Config, &next} {
+		if *config, err = m.store.WithChatOrchestratorSelection(ctx, row.ID, *config); err != nil {
+			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+		}
+	}
+	if err := m.checkDefaultAgents(ctx, judged, next); err != nil {
+		return Project{}, err
+	}
+	updated, err := m.store.UpdateProjectSettingsAt(ctx, string(id), checkedRevision(ctx, row), inDisplayName, in.Config)
+	if errors.Is(err, domain.ErrProjectConfigChanged) {
+		return Project{}, errConfigChanged()
+	}
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
 	}
@@ -995,6 +1024,19 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	return m.projectFromRow(ctx, row), nil
 }
 
+// checkedRevision holds an agent's write to the config its access was checked
+// against. A user's save has no such check and always lands.
+func checkedRevision(ctx context.Context, row domain.ProjectRecord) string {
+	if caller.From(ctx) == "" {
+		return ""
+	}
+	return row.ConfigRevision
+}
+
+func errConfigChanged() error {
+	return apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
+}
+
 // SetConfig replaces the project's stored config. The typed config is validated
 // here so a bad value is rejected when set rather than surfacing at spawn.
 func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConfigInput) (Project, error) {
@@ -1004,12 +1046,19 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.Validate(); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// addMu keeps another save from landing between a check and the write: a routine id may
+	// belong to one project only, and a change is judged against the config it replaces.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
 	row, ok, err := m.store.GetProject(ctx, string(id))
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
 	if !ok || !row.ArchivedAt.IsZero() {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	if in.BaseRevision != "" && in.BaseRevision != row.ConfigRevision {
+		return Project{}, errConfigChanged()
 	}
 	if row.Kind.WithDefault() == domain.ProjectKindScratch {
 		if err := validateScratchProjectConfig(in.Config); err != nil {
@@ -1019,18 +1068,18 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	// Routine runs are kept by routine id, so an id may belong to one project only; addMu keeps two saves from both passing.
-	m.addMu.Lock()
-	defer m.addMu.Unlock()
 	if err := m.routineIDsFree(ctx, row.ID, in.Config.Routines); err != nil {
 		return Project{}, err
 	}
 	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config); err != nil {
 		return Project{}, err
 	}
-	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
+	if err := m.checkDefaultAgents(ctx, row, in.Config); err != nil {
+		return Project{}, err
+	}
+	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, cmp.Or(in.BaseRevision, checkedRevision(ctx, row)), in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {
-		return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
+		return Project{}, errConfigChanged()
 	}
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")

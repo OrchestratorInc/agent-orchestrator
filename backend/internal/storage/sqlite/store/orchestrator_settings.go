@@ -61,6 +61,12 @@ func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.Ses
 	return err
 }
 
+// WithChatOrchestratorSelection returns config as UpdateProjectSettings would save its orchestrator.
+func (s *Store) WithChatOrchestratorSelection(ctx context.Context, id string, config domain.ProjectConfig) (domain.ProjectConfig, error) {
+	err := preserveChatOrchestratorSelection(ctx, s.qr, domain.ProjectID(id), &config)
+	return config, err
+}
+
 // Project Settings cannot replace the agent/model owned by an active Chat
 // conversation. Read it in the project's write transaction so a delayed form
 // save cannot overwrite a newer Chat commit. Other project defaults still save.
