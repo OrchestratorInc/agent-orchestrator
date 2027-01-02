@@ -22,7 +22,7 @@ On macOS and Linux:
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
 
-On Windows, in PowerShell:
+On Windows, the CLI package is **not published yet**, so the command below fails for now. Install the desktop app instead, from the downloads at the top of this page or with [winget](#install-with-a-package-manager); it includes `ao` but does not put it on your `PATH`, so run it by its full path: `& "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"` in PowerShell, for a default install. Once the CLI package is published, run this in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex
@@ -39,9 +39,9 @@ The installer downloads the headless host package for your machine (about 110 MB
 
 On Windows the same options are PowerShell parameters: `-Nightly`, `-Version X.Y.Z`, `-Bundle FILE`, `-Sha256 HEX`, and `-NoPath` to leave your user `PATH` alone. `install.ps1 -Help` lists them.
 
-Pass options after `sh -s --`, for example `curl -fsSL https://orchestrator.inc/cli/install.sh | sh -s -- --nightly`. Set `AO_INSTALL_BIN_DIR` to write the launcher somewhere other than `~/.local/bin`. If that folder is not on your `PATH`, the installer prints the line to add to your shell startup file. On Windows, pass parameters in a saved copy of the script (`\.\install.ps1 -Nightly`), or set `AO_INSTALL_BIN_DIR` to write `ao.cmd` somewhere other than `%USERPROFILE%\.local\bin`. The Windows installer adds that folder to your user `PATH` itself and says to open a new terminal. If `ao` already exists there and the installer did not write it, for example a link from **Settings → General**, the installer leaves it unchanged and prints the full path to use instead.
+Pass options after `sh -s --`, for example `curl -fsSL https://orchestrator.inc/cli/install.sh | sh -s -- --nightly`. Set `AO_INSTALL_BIN_DIR` to write the launcher somewhere other than `~/.local/bin`. If that folder is not on your `PATH`, the installer prints the line to add to your shell startup file. On Windows, pass parameters in a saved copy of the script (`.\install.ps1 -Nightly`), or set `AO_INSTALL_BIN_DIR` to write `ao.cmd` somewhere other than `%USERPROFILE%\.local\bin`. The Windows installer adds that folder to your user `PATH` itself and says to open a new terminal. If `ao` already exists there and the installer did not write it, for example a link from **Settings → General**, the installer leaves it unchanged and prints the full path to use instead.
 
-To install without network access, download the installer and the package first, then run `sh install.sh --bundle ao-host-linux-x64.tar.gz --sha256 <hex>`, or on Windows `\.\install.ps1 -Bundle .\ao-host-windows-x64.zip -Sha256 <hex>`.
+To install without network access, download the installer and the package first, then run `sh install.sh --bundle ao-host-linux-x64.tar.gz --sha256 <hex>`, or on Windows, once the package is published, `.\install.ps1 -Bundle .\ao-host-windows-x64.zip -Sha256 <hex>`.
 
 Then run `ao setup` in your repository. Without the desktop app, `ao serve` runs the daemon in the background (`ao setup` starts it when needed), `ao stop` stops it, and `ao service install` keeps it running across logins and reboots on macOS and Linux, and on Windows as a Task Scheduler task that starts at logon. On Linux a user service stops when you log out unless lingering is on: on a headless server, run `loginctl enable-linger $USER` once (`ao service install` and `ao service status` print this command when it is needed). To update later, run `ao update` or the installer again, then restart a running daemon: `ao stop`, then `ao serve`, or `ao service install` if you installed the service. See [Run the CLI](/cli#run-the-cli) and the [command reference](/cli/commands).
 

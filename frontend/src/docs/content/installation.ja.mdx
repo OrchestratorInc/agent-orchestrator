@@ -23,7 +23,7 @@ macOS と Linux では:
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
 
-Windows では、PowerShell で:
+Windows 用の CLI パッケージは**まだ公開されていない**ため、下のコマンドは現在失敗します。代わりに、このページ上部のダウンロードか [winget](#install-with-a-package-manager) でデスクトップアプリをインストールしてください。`ao` も含まれていますが、`PATH` には追加されないため、フルパスで実行します。既定のインストール先なら、PowerShell で `& "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"` です。CLI パッケージの公開後は、PowerShell で次を実行します:
 
 ```powershell
 irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex

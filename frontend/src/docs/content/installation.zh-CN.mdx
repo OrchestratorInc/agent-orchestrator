@@ -23,7 +23,7 @@ translatedFrom: 282b3a04bf68
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
 
-在 Windows 上，请使用 PowerShell：
+Windows 的 CLI 包**尚未发布**，因此下面的命令目前会失败。请改为安装桌面应用（使用本页顶部的下载，或使用 [winget](#install-with-a-package-manager)），其中已包含 `ao`，但不会把它加入 `PATH`，因此请用完整路径运行：默认安装时，在 PowerShell 中为 `& "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"`。CLI 包发布后，请在 PowerShell 中运行：
 
 ```powershell
 irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex

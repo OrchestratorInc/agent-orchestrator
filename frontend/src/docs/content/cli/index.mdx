@@ -17,6 +17,8 @@ There are two ways to get `ao`:
   curl -fsSL https://orchestrator.inc/cli/install.sh | sh
   ```
 
+  On Windows, the CLI package is **not published yet**, so the command below fails for now. Install the [desktop app](/installation) instead; it includes `ao` but does not put it on your `PATH`, so run it by its full path: `& "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"` in PowerShell, for a default install. Once the CLI package is published, run this in PowerShell:
+
   ```powershell
   irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex
   ```
