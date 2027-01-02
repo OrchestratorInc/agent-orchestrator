@@ -1,10 +1,11 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ArtifactPoster } from "../../lib/ArtifactPoster";
 import { useArtifactActions } from "../../lib/artifact-menu";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
-import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
+import { artifactTitle, artifactTypeWord, formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
@@ -16,7 +17,7 @@ import { HostScope, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { ToastHost } from "../../lib/Toast";
-import { fontScaleCap, press, radius, space, type } from "../../lib/tokens";
+import { font, fontScaleCap, press, radius, space, type } from "../../lib/tokens";
 import { Button, EmptyState } from "../../lib/ui";
 import { useSessionArtifacts } from "../../lib/useSessionArtifacts";
 import { MINUTE_MS, useNow } from "../../lib/useNow";
@@ -123,14 +124,14 @@ function SessionArtifactsContent() {
 		}
 	}, [reload]);
 
-	if (!hostMatches) return <View style={styles.center}><EmptyState icon={{ ios: "doc.text", android: "description" }} title="These artifacts belong to another machine" message="Open them from that machine's session." action={<Button title="Open board" icon={{ ios: "square.grid.2x2", android: "dashboard" }} onPress={() => router.navigate("/")} />} /></View>;
+	if (!hostMatches) return <View style={styles.center}><EmptyState icon="fileText" title="These artifacts belong to another machine" message="Open them from that machine's session." action={<Button title="Open board" icon={{ ios: "square.grid.2x2", android: "dashboard" }} onPress={() => router.navigate("/")} />} /></View>;
 	if (unavailable) return <View style={styles.center}><EmptyState icon="cloud" title="Artifacts unavailable" message={unavailable} /></View>;
 	// Not for a connection an app switch closed: that one reconnects. A machine
 	// that refused this phone says so rather than spinning (see machineState).
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
 	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="Artifacts load once the app reconnects." /></View>;
-	if (!artifacts && (loading || !backend)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
-	if (!artifacts) return <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't load artifacts" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void onRefresh()} />} /></View>;
+	if (!artifacts && (loading || !backend)) return <View style={styles.center}><LoadingState label="Loading artifacts" /></View>;
+	if (!artifacts) return <View style={styles.center}><EmptyState icon="fileText" title="Couldn't load artifacts" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void onRefresh()} />} /></View>;
 
 	return (
 		<>
@@ -147,7 +148,7 @@ function SessionArtifactsContent() {
 				viewabilityConfig={viewabilityConfig}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={t.accent} />}
 				ListHeaderComponent={title ? <Text numberOfLines={1} style={styles.caption}>{title}</Text> : undefined}
-				ListEmptyComponent={<EmptyState icon={{ ios: "doc.text", android: "description" }} title="No artifacts yet" message="Pages and documents the agent writes for this session show up here." />}
+				ListEmptyComponent={<EmptyState icon="fileText" title="No artifacts yet" message="Pages and documents the agent writes for this session show up here." />}
 				renderItem={renderArtifactCard}
 			/>
 			{menu}
@@ -172,13 +173,13 @@ const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, 
 	const styles = useThemedStyles(makeStyles);
 	const age = relativeTime(artifact.updatedAt, now);
 	const visibility = artifact.shareUrl ? (artifact.shareAccess === "restricted" ? "Private" : "Public") : "";
-	const meta = [visibility, age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
+	const meta = [artifactTypeWord(artifact), visibility, age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
 	const handlePress = useCallback(() => onOpen(artifact), [artifact, onOpen]);
 	const handleMenu = useCallback(() => onMenu?.(artifact), [artifact, onMenu]);
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${artifact.name}, ${meta}`}
+			accessibilityLabel={`${artifactTitle(artifact.name)}, ${meta}`}
 			accessibilityHint="Opens the artifact. Long-press for more actions."
 			accessibilityActions={[{ name: "longpress", label: "More actions" }]}
 			onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "longpress") onMenu?.(artifact); }}
@@ -190,7 +191,7 @@ const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, 
 			{({ pressed }) => (<>
 				<ArtifactPoster artifact={artifact} backend={backend} sessionId={sessionId} visible={visible} versionOf={versionOf} retries={refreshes} style={styles.poster} />
 				<View style={styles.label}>
-					<Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.name}>{artifact.name}</Text>
+					<Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.name}>{artifactTitle(artifact.name)}</Text>
 					{meta ? <Text maxFontSizeMultiplier={fontScaleCap.body} numberOfLines={1} style={styles.meta}>{meta}</Text> : null}
 				</View>
 				{/* Pressed, the card dims under a veil: an Android WebView does not fade
@@ -206,14 +207,14 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	content: { paddingHorizontal: space.lg - space.xs, paddingTop: space.md, paddingBottom: space.xxxl },
 	emptyContent: { flexGrow: 1, justifyContent: "center" },
 	row: { marginBottom: space.md },
-	caption: { fontFamily: "Geist_500Medium", color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight, paddingHorizontal: space.xs, marginBottom: space.md },
+	caption: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight, paddingHorizontal: space.xs, marginBottom: space.md },
 	center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xxxl, backgroundColor: t.bgBase },
 	card: { overflow: "hidden", borderRadius: radius.lg, borderCurve: "continuous", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderSubtle },
 	poster: { aspectRatio: 4 / 3 },
 	pressed: { ...StyleSheet.absoluteFill, backgroundColor: t.bgBase, opacity: 1 - press.opacity },
 	label: { paddingHorizontal: space.md, paddingVertical: space.sm, gap: space.hair },
-	name: { fontFamily: "Geist_500Medium", color: t.textPrimary, fontSize: type.subheadline.fontSize, fontWeight: "500" },
-	meta: { fontFamily: "Geist_400Regular", color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	name: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.subheadline.fontSize, fontWeight: "500" },
+	meta: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 });
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";

@@ -62,7 +62,7 @@ func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Com
 	}
 	if response.Total == 0 {
 		// Only turns that have ended are listed, so a session in its first turn has none.
-		_, err := fmt.Fprintf(out, "no completed turns yet; `ao session get %s` shows whether the session is still working\n", id)
+		_, err := fmt.Fprintln(out, c.onHost(fmt.Sprintf("no completed turns yet; `ao session get %s` shows whether the session is still working", id)))
 		return err
 	}
 	if len(response.Turns) == 0 {

@@ -14,9 +14,8 @@ import (
 // program that is the one-time alternate-screen / mouse-tracking / bracketed-
 // paste handshake it printed at startup. A client that attaches after that
 // point renders the replay in its normal buffer with mouse reporting off, and
-// its wheel or touch scrolling never reaches the program (#5039). tmux never
-// had this problem because it re-sends the modes on every attach; the host
-// must do the same by construction (see Restore).
+// its wheel or touch scrolling never reaches the program (#5039). The
+// host re-sends the modes on every attach (see Restore).
 //
 // The tracker deliberately mirrors how xterm.js 5.5 (the desktop pane and the
 // phone's WebView terminal) keeps this state, because the goal is for a late

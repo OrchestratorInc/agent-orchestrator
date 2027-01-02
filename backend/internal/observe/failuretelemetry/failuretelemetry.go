@@ -2,9 +2,9 @@
 // on: ao.chat.turn_failed, ao.acp.failed, ao.agents.login_failed,
 // ao.agents.check_failed and ao.models.failed. Every value comes from a closed
 // vocabulary, error text never leaves the daemon, and the same failure is sent
-// at most once per dedupeWindow while the daemon runs, so a retry loop cannot
-// inflate a count. Alerts count unique users, so a repeat after a restart does
-// not change them.
+// at most once per dedupeWindow (checkDedupeWindow for a check) while the
+// daemon runs, so a retry loop cannot inflate a count. Alerts count unique
+// users, so a repeat after a restart does not change them.
 package failuretelemetry
 
 import (
@@ -45,8 +45,9 @@ var Keys = map[string][]string{
 }
 
 const (
-	dedupeWindow = 5 * time.Minute
-	emitTimeout  = 2 * time.Second
+	dedupeWindow      = 5 * time.Minute
+	checkDedupeWindow = 24 * time.Hour
+	emitTimeout       = 2 * time.Second
 )
 
 const other = "other"
@@ -60,8 +61,7 @@ var (
 	loginOutcomes      = set("failed", "timed_out")
 	checks             = set("install", "auth")
 	checkCodes         = set(domain.AgentReadinessReasonInstallCheckTimeout, domain.AgentReadinessReasonInstallCheckFailed,
-		domain.AgentReadinessReasonAuthCheckInconclusive, domain.AgentReadinessReasonAuthCheckTimeout,
-		domain.AgentReadinessReasonAuthCheckFailed, "native_login_rejected")
+		domain.AgentReadinessReasonAuthCheckTimeout, domain.AgentReadinessReasonAuthCheckFailed, "native_login_rejected")
 	modelCodes     = set(ports.ModelCatalogWarningAuthExpired, ports.ModelCatalogWarningAuthRequired)
 	accountReasons = set("signed_out", "another_login")
 )
@@ -158,7 +158,7 @@ func Login(harness, method, outcome string, account bool) {
 
 // Check records an installation or authentication check that could not
 // finish, or a signed-in CLI whose provider rejected the login. A normal
-// signed-out or not-installed result is not a failure.
+// signed-out, not-installed or inconclusive result is not a failure.
 func Check(harness domain.AgentHarness, check, code string) {
 	if _, ok := checks[check]; !ok {
 		return
@@ -223,6 +223,8 @@ func ErrorCode(err error) string {
 		return "history_load_failed"
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		return "resume_failed"
+	case errors.Is(err, ports.ErrAgentModelConfigurationMissing):
+		return "config_missing"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	}
@@ -258,15 +260,19 @@ func (r *recorder) duplicate(name string, payload map[string]any) bool {
 	if r.suppressed() {
 		seen = r.seenSuppressed
 	}
-	for k, at := range seen {
-		if now.Sub(at) >= dedupeWindow {
+	for k, until := range seen {
+		if !now.Before(until) {
 			delete(seen, k)
 		}
 	}
-	if at, ok := seen[key]; ok && now.Sub(at) < dedupeWindow {
+	if _, ok := seen[key]; ok {
 		return true
 	}
-	seen[key] = now
+	window := dedupeWindow
+	if name == CheckFailed {
+		window = checkDedupeWindow
+	}
+	seen[key] = now.Add(window)
 	return false
 }
 

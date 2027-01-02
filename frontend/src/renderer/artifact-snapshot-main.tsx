@@ -18,6 +18,7 @@ import { refreshDaemonStatus } from "./lib/daemon-status";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "./lib/theme";
 import { isThemeStyle, DEFAULT_THEME_STYLE } from "./lib/theme-palettes";
 import type { ArtifactRow } from "./lib/artifacts";
+import type { ArtifactView } from "./lib/artifact-view";
 import { isInlineArtifactUrl } from "../shared/agent-page-url";
 import { type ArtifactSnapshotJob, artifactSnapshotDimensions } from "../shared/artifact-snapshot";
 
@@ -26,13 +27,15 @@ type State = "loading" | "ready" | "unavailable" | "error";
 /** How long the preview must stay still before it counts as drawn; a PDF paints its canvas later than the DOM. */
 const QUIET_MS = 500;
 const QUIET_PDF_MS = 1_200;
+/** How long a loaded deck has to say it has painted: other previews wait behind it, so it is then given up on, uncached. */
+const DECK_DRAW_MS = 5_000;
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { networkMode: "always", retry: false, refetchOnWindowFocus: false } } });
 let activity = Date.now();
 let quietMs = QUIET_MS;
 let started = false;
 let mounted: { root: Root; observer: MutationObserver } | undefined;
-const loadedFrames = new WeakSet<Element>();
+const loadedFrames = new WeakMap<Element, number>();
 
 function bump() {
 	activity = Date.now();
@@ -44,6 +47,11 @@ function state(): State {
 	const reported = marker?.dataset.previewState;
 	if (reported === "unavailable") return "unavailable";
 	if (reported === "error") return "error";
+	// A deck says which load of its page it has painted, which can be long after the load itself.
+	const deck = root?.querySelector<HTMLIFrameElement>("iframe[data-drawn]");
+	if (deck && deck.dataset.drawn !== new URL(deck.src).search) {
+		return Date.now() - (loadedFrames.get(deck) ?? Infinity) > DECK_DRAW_MS ? "error" : "loading";
+	}
 	if (!started || reported !== "content" || !root) return "loading";
 	if (Date.now() - activity < quietMs || document.fonts.status !== "loaded") return "loading";
 	for (const image of root.querySelectorAll("img")) if (!image.complete) return "loading";
@@ -99,7 +107,7 @@ async function start(job: ArtifactSnapshotJob): Promise<void> {
 					{/* The window's size, not the snapshot's in CSS pixels: the app's zoom reaches this window too,
 					    and a fixed box would then cover only part of the frame, or run past it. */}
 					<div className="relative h-screen w-screen overflow-hidden bg-[var(--solid-muted,var(--muted))]">
-						<ArtifactThumbnail pageHeight={pageHeight} row={row} />
+						<ArtifactThumbnail pageHeight={pageHeight} row={row} view={job.view as ArtifactView | undefined} />
 					</div>
 				</TooltipProvider>
 			</QueryClientProvider>
@@ -137,10 +145,14 @@ document.getElementById("root")?.addEventListener("load", (event) => {
 		bump();
 		// The size reaches the frame with a painted frame of this page; two later, it has it.
 		requestAnimationFrame(() => requestAnimationFrame(() => {
-			if (frame.isConnected) frame.src = frame.src;
+			if (!frame.isConnected) return;
+			// An address with a fragment, as a deck's, loads again only when the rest of it changes.
+			const url = new URL(frame.src);
+			if (url.hash) url.searchParams.set("sized", "1");
+			frame.src = url.href;
 		}));
 		return;
 	}
-	loadedFrames.add(frame);
+	loadedFrames.set(frame, Date.now());
 }, true);
 (window as unknown as { __aoSnapshot: unknown }).__aoSnapshot = { start, state, encode, reset };

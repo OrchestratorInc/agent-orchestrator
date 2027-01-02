@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 // aggregatedEventNames are the event names prone to bursts (crash loops,
@@ -53,6 +54,8 @@ func newRateLimitedRemote(remote ports.EventSink) *telemetryadapter.RateLimitedS
 	// all at once: the minute cap would drop the same kinds every time a
 	// batch has more than five. The day cap stays.
 	rateLimited.SkipMinuteWindow("ao.artifacts.registered")
+	// Agents run scripts in bursts, which the minute cap would cut short.
+	rateLimited.SkipMinuteWindow(telemetrymeta.BrowserRunEvent)
 	return rateLimited
 }
 

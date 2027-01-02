@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,9 +10,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -56,8 +59,17 @@ func TestBuildServiceSpec(t *testing.T) {
 		t.Fatalf("XDG_CONFIG_HOME ignored: %s", spec.File)
 	}
 
-	if _, err := buildServiceSpec("windows", "/h", "/opt/ao", nil, 0, ""); !errors.Is(err, errServiceUnsupported) {
-		t.Fatalf("windows err = %v, want errServiceUnsupported", err)
+	localAppData := t.TempDir()
+	spec, err = buildServiceSpec("windows", "/h", "/opt/ao", map[string]string{"LOCALAPPDATA": localAppData, "HOME": "/h"}, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Manager != "scheduler" || spec.Name != "agent-orchestrator-serve" || spec.File != filepath.Join(localAppData, "ao", "service", "agent-orchestrator-serve.xml") {
+		t.Fatalf("windows spec = %#v", spec)
+	}
+
+	if _, err := buildServiceSpec("freebsd", "/h", "/opt/ao", nil, 0, ""); !errors.Is(err, errServiceUnsupported) {
+		t.Fatalf("freebsd err = %v, want errServiceUnsupported", err)
 	}
 }
 
@@ -275,7 +287,7 @@ func TestServiceLeavesForeignFileAlone(t *testing.T) {
 func TestServiceUnsupportedPlatform(t *testing.T) {
 	setConfigEnv(t)
 	old := serviceGOOS
-	serviceGOOS = "windows"
+	serviceGOOS = "freebsd"
 	t.Cleanup(func() { serviceGOOS = old })
 	for _, sub := range []string{"install", "status", "uninstall"} {
 		_, _, err := executeCLI(t, Deps{}, "service", sub)
@@ -2179,6 +2191,378 @@ func TestServiceSystemdReinstallRestoreReportsFailedReload(t *testing.T) {
 	for _, verb := range systemctlVerbs(calls) {
 		if verb == "disable" || verb == "enable" || verb == "restart" || verb == "stop" {
 			t.Fatalf("systemctl %s ran during a name-free restore (calls %v)", verb, systemctlVerbs(calls))
+		}
+	}
+}
+
+func TestScheduledTaskDefinitionAndWrapper(t *testing.T) {
+	spec := serviceSpec{
+		Manager: serviceManagerScheduler,
+		Name:    "agent-orchestrator-serve",
+		File:    filepath.Join("l", "ao", "service", "agent-orchestrator-serve.xml"),
+		Args:    []string{`C:\Program Files\ao\ao.exe`, "serve", "--foreground", "--port", "3001"},
+		Env:     map[string]string{"PATH": `C:\a%20b`, "AO_DATA_DIR": `C:\data & more`},
+	}
+	definition := scheduledTaskDefinition(spec)
+	for _, want := range []string{
+		serviceMarker,
+		"<LogonTrigger>",
+		"<Command>cmd.exe</Command>",
+		`<Arguments>/c ""` + scheduledTaskWrapper(spec) + `""</Arguments>`,
+		"<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+		"<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+		"<RestartOnFailure>",
+		"<RunLevel>LeastPrivilege</RunLevel>",
+	} {
+		if !strings.Contains(definition, want) {
+			t.Fatalf("definition missing %q:\n%s", want, definition)
+		}
+	}
+	script := scheduledTaskWrapperScript(spec)
+	for _, want := range []string{
+		serviceMarker,
+		"chcp 65001",
+		`set "AO_DATA_DIR=C:\data & more"`,
+		`set "PATH=C:\a%%20b"`,
+		`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`,
+		`-FilePath 'C:\Program Files\ao\ao.exe'`,
+		`-ArgumentList 'serve','--foreground','--port','3001'`,
+		`-LiteralPath '` + scheduledTaskPIDFile(spec) + `'`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("wrapper missing %q:\n%s", want, script)
+		}
+	}
+
+	encoded := utf16LE(definition)
+	if len(encoded) < 2 || encoded[0] != 0xFF || encoded[1] != 0xFE {
+		t.Fatalf("definition is not UTF-16LE with a byte-order mark: % x", encoded)
+	}
+	units := make([]uint16, 0, (len(encoded)-2)/2)
+	for i := 2; i+1 < len(encoded); i += 2 {
+		units = append(units, binary.LittleEndian.Uint16(encoded[i:]))
+	}
+	if got := string(utf16.Decode(units)); got != definition {
+		t.Fatalf("UTF-16 round trip changed the definition")
+	}
+}
+
+func serviceSchedulerDeps(calls *[]serviceCall, registered map[string]bool, fail map[string]bool) Deps {
+	deps := serviceTestDeps(calls, nil)
+	inner := deps.CommandOutput
+	created := map[string]bool{}
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name != "schtasks" {
+			return inner(ctx, name, args...)
+		}
+		*calls = append(*calls, serviceCall{name, args})
+		task := ""
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "/tn" {
+				task = args[i+1]
+			}
+		}
+		if fail[name+" "+args[0]] {
+			return []byte("refused"), errors.New("exit status 1")
+		}
+		switch args[0] {
+		case "/create":
+			registered[task] = true
+			created[task] = true
+		case "/delete":
+			delete(registered, task)
+			delete(created, task)
+		case "/query":
+			if !registered[task] {
+				return []byte("ERROR: The system cannot find the file specified."), errors.New("exit status 1")
+			}
+			if slices.Contains(args, "/xml") {
+				definition := "<Task><RegistrationInfo><Description>someone else</Description></RegistrationInfo></Task>"
+				if created[task] {
+					definition = "<Task><!-- " + serviceMarker + " --></Task>"
+				}
+				return []byte(definition), nil
+			}
+			return []byte("FolderName: \\\r\nHostName: HOST\r\nTaskName: \\" + task + "\r\nNext Run Time: N/A\r\nStatus: Ready\r\n"), nil
+		}
+		return nil, nil
+	}
+	return deps
+}
+
+func TestServiceSchedulerInstallStatusUninstall(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "windows"
+	t.Cleanup(func() { serviceGOOS = old })
+
+	var calls []serviceCall
+	registered := map[string]bool{}
+	deps := serviceSchedulerDeps(&calls, registered, nil)
+	out, _, err := executeCLI(t, deps, "service", "install", "--no-wait", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("decode: %v\n%s", err, out)
+	}
+	if !st.Installed || !st.Loaded || st.Manager != "scheduler" || !strings.HasPrefix(st.Name, "agent-orchestrator-serve") {
+		t.Fatalf("install status = %#v", st)
+	}
+	definition, err := os.ReadFile(st.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(definition), serviceMarker) || !strings.Contains(string(definition), "<Command>cmd.exe</Command>") {
+		t.Fatalf("definition on disk:\n%s", definition)
+	}
+	spec := serviceSpec{File: st.File}
+	wrapper, err := os.ReadFile(scheduledTaskWrapper(spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(wrapper), "serve") || !strings.Contains(string(wrapper), serviceMarker) {
+		t.Fatalf("wrapper on disk:\n%s", wrapper)
+	}
+	if _, err := os.Stat(strings.TrimSuffix(st.File, ".xml") + ".task.xml"); !os.IsNotExist(err) {
+		t.Fatalf("the UTF-16 copy schtasks reads was left behind: %v", err)
+	}
+	if !registered[st.Name] {
+		t.Fatalf("task was not registered: %v", registered)
+	}
+	var verbs []string
+	for _, c := range calls {
+		if c.name == "schtasks" {
+			verbs = append(verbs, c.args[0])
+		}
+	}
+	if strings.Join(verbs, " ") != "/query /create /run" {
+		t.Fatalf("schtasks calls = %v, want a query, a create and a run", verbs)
+	}
+
+	out, _, err = executeCLI(t, deps, "service", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "installed: true") || !strings.Contains(out, "loaded: true") || !strings.Contains(out, "daemon: stopped") {
+		t.Fatalf("status output:\n%s", out)
+	}
+
+	calls = nil
+	if _, _, err := executeCLI(t, deps, "service", "uninstall"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{st.File, scheduledTaskWrapper(spec), scheduledTaskPIDFile(spec)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("uninstall left %s (err %v)", path, err)
+		}
+	}
+	if registered[st.Name] {
+		t.Fatalf("uninstall left the task registered: %v", registered)
+	}
+	var removed bool
+	for _, c := range calls {
+		if c.name == "schtasks" && c.args[0] == "/delete" {
+			removed = true
+		}
+	}
+	if !removed {
+		t.Fatalf("uninstall did not delete the task: %#v", calls)
+	}
+}
+
+func TestServiceSchedulerUnknownLocalizedStatusDoesNotTrustPID(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "windows"
+	t.Cleanup(func() { serviceGOOS = old })
+
+	var calls []serviceCall
+	registered := map[string]bool{}
+	deps := serviceSchedulerDeps(&calls, registered, nil)
+	ctx := &commandContext{deps: deps.withDefaults()}
+	spec, err := ctx.currentServiceSpec(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered[spec.Name] = true
+	if err := os.MkdirAll(filepath.Dir(scheduledTaskPIDFile(spec)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A live process holds the saved PID, the way a recycled PID would. The old
+	// PID fallback reported that as a running service.
+	pid := os.Getpid()
+	if err := os.WriteFile(scheduledTaskPIDFile(spec), []byte(strconv.Itoa(pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deps.ProcessAlive = func(p int) bool { return p == pid }
+	inner := deps.CommandOutput
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "powershell" {
+			return nil, errors.New("exit status 1")
+		}
+		if name == "schtasks" && args[0] == "/query" && !slices.Contains(args, "/xml") {
+			return []byte("Estado: En ejecución\r\n"), nil
+		}
+		return inner(ctx, name, args...)
+	}
+	ctx.deps = deps.withDefaults()
+	if got := ctx.servicePID(context.Background(), spec); got != pid {
+		t.Fatalf("servicePID = %d, want the saved live PID %d; the test needs a live PID to cover a recycled one", got, pid)
+	}
+	if running, _, err := ctx.serviceState(context.Background(), spec); err == nil || running {
+		t.Fatalf("serviceState = (%v, %v), want unknown status error", running, err)
+	}
+}
+
+func TestServiceSchedulerLocalizedStatusStillWorks(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "windows"
+	t.Cleanup(func() { serviceGOOS = old })
+
+	var calls []serviceCall
+	registered := map[string]bool{}
+	deps := serviceSchedulerDeps(&calls, registered, nil)
+	if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &commandContext{deps: deps.withDefaults()}
+	spec, err := ctx.currentServiceSpec(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A German or Spanish Windows localizes schtasks' field names, so the state
+	// comes from the Task Scheduler module, which answers in English.
+	inner := deps.CommandOutput
+	askedPowerShell := false
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "powershell":
+			askedPowerShell = true
+			return []byte("Running\r\n"), nil
+		case name == "schtasks" && args[0] == "/query" && !slices.Contains(args, "/xml"):
+			return []byte("Estado: En ejecución\r\n"), nil
+		}
+		return inner(ctx, name, args...)
+	}
+	ctx.deps = deps.withDefaults()
+	running, enabled, err := ctx.serviceState(context.Background(), spec)
+	if err != nil || !running || !enabled {
+		t.Fatalf("serviceState = (%v, %v, %v), want a running, enabled task on a localized Windows", running, enabled, err)
+	}
+	if !askedPowerShell {
+		t.Fatal("serviceState did not ask the Task Scheduler module, so a localized schtasks decides the state")
+	}
+	if _, _, err := executeCLI(t, deps, "service", "status"); err != nil {
+		t.Fatalf("service status on a localized Windows: %v", err)
+	}
+	if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait", "--json"); err != nil {
+		t.Fatalf("reinstall on a localized Windows: %v", err)
+	}
+}
+
+func TestServiceSchedulerQueuedTaskCountsAsRunning(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "windows"
+	t.Cleanup(func() { serviceGOOS = old })
+
+	var calls []serviceCall
+	registered := map[string]bool{}
+	deps := serviceSchedulerDeps(&calls, registered, nil)
+	if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &commandContext{deps: deps.withDefaults()}
+	spec, err := ctx.currentServiceSpec(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Between logon and the first start Get-ScheduledTask answers Queued, not
+	// Running. The task is enabled and about to run, so a reinstall at that
+	// moment must treat it as the service's own task.
+	inner := deps.CommandOutput
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "powershell":
+			return []byte("Queued\r\n"), nil
+		case name == "schtasks" && args[0] == "/query" && !slices.Contains(args, "/xml"):
+			return []byte("Estado: En cola\r\n"), nil
+		}
+		return inner(ctx, name, args...)
+	}
+	ctx.deps = deps.withDefaults()
+	running, enabled, err := ctx.serviceState(context.Background(), spec)
+	if err != nil || !running || !enabled {
+		t.Fatalf("serviceState = (%v, %v, %v), want a queued task reported as running and enabled", running, enabled, err)
+	}
+	if _, _, err := executeCLI(t, deps, "service", "status"); err != nil {
+		t.Fatalf("service status with a queued task: %v", err)
+	}
+	if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait", "--json"); err != nil {
+		t.Fatalf("reinstall with a queued task: %v", err)
+	}
+}
+
+func TestServiceSchedulerLeavesForeignTaskAlone(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "windows"
+	t.Cleanup(func() { serviceGOOS = old })
+
+	var calls []serviceCall
+	registered := map[string]bool{}
+	deps := serviceSchedulerDeps(&calls, registered, nil)
+	spec, err := (&commandContext{deps: deps.withDefaults()}).currentServiceSpec(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered[spec.Name] = true
+	_, _, err = executeCLI(t, deps, "service", "install", "--no-wait")
+	if err == nil || !strings.Contains(err.Error(), "already registered") {
+		t.Fatalf("err = %v, want a refusal naming the existing task", err)
+	}
+	for _, c := range calls {
+		if c.name == "schtasks" && (c.args[0] == "/create" || c.args[0] == "/delete") {
+			t.Fatalf("install changed a task it does not own: %#v", c)
+		}
+	}
+	if !registered[spec.Name] {
+		t.Fatalf("the foreign task was removed: %v", registered)
+	}
+}
+
+func TestServiceSchedulerRollbackDeletesTask(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "windows"
+	t.Cleanup(func() { serviceGOOS = old })
+
+	var calls []serviceCall
+	registered := map[string]bool{}
+	deps := serviceSchedulerDeps(&calls, registered, map[string]bool{"schtasks /run": true})
+	spec, err := (&commandContext{deps: deps.withDefaults()}).currentServiceSpec(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = executeCLI(t, deps, "service", "install", "--no-wait")
+	if err == nil {
+		t.Fatal("install succeeded although the task would not start")
+	}
+	if registered[spec.Name] {
+		t.Fatalf("a failed install left the task registered: %v", registered)
+	}
+	for _, path := range []string{spec.File, scheduledTaskWrapper(spec), scheduledTaskPIDFile(spec)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("a failed install left %s (err %v)", path, err)
 		}
 	}
 }

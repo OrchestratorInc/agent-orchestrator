@@ -530,7 +530,7 @@ func pullRequestFacts(pr domain.PullRequest, comments []domain.PullRequestCommen
 			break
 		}
 	}
-	return domain.PRFacts{URL: pr.URL, Number: pr.Number, Draft: pr.Draft, Merged: pr.Merged, Closed: pr.Closed, CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: unresolved, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, HeadSHA: pr.HeadSHA, UpdatedAt: pr.UpdatedAt}
+	return domain.PRFacts{URL: pr.URL, Number: pr.Number, Draft: pr.Draft, Merged: pr.Merged, Closed: pr.Closed, CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: unresolved, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, HeadSHA: pr.HeadSHA, UpdatedAt: pr.UpdatedAt, Title: pr.Title, Additions: pr.Additions, Deletions: pr.Deletions, ChangedFiles: pr.ChangedFiles}
 }
 
 func sortPRFacts(prs []domain.PRFacts) {
@@ -626,8 +626,8 @@ func parsePRURL(raw string) (host, owner, name string, number int, err error) {
 	host = u.Host
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 
-	// GitHub: /owner/repo/pull/N → 4 parts, parts[2] == "pull"
-	if providerKey(host) == "github" && len(parts) == 4 && parts[2] == "pull" {
+	// GitHub PR pages share the /owner/repo/pull/N prefix.
+	if providerKey(host) == "github" && len(parts) >= 4 && parts[2] == "pull" {
 		n, parseErr := strconv.Atoi(parts[3])
 		if parseErr != nil || n <= 0 {
 			return "", "", "", 0, ErrInvalidPRRef

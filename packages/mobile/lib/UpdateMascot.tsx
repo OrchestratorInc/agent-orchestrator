@@ -12,7 +12,7 @@ import Animated, {
 import Svg, { ClipPath, Defs, G, LinearGradient, Path, Rect, Stop, SvgXml } from "react-native-svg";
 
 import { haptics } from "./haptics";
-import { RUTO_BATON, RUTO_BODY, RUTO_DEFS, RUTO_OUTLINE } from "./rutoArt";
+import { RUTO_BATON, RUTO_BATON_ON_DARK, RUTO_BODY, RUTO_OUTLINE } from "./rutoArt";
 import {
 	batonAt,
 	blinkAt,
@@ -40,22 +40,21 @@ import { useReducedMotion } from "./useReducedMotion";
 const VB = { x: 150, y: 140, w: 800, h: 680 };
 const VIEWBOX = `${VB.x} ${VB.y} ${VB.w} ${VB.h}`;
 const svg = (inner: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${inner}</svg>`;
-const BODY_XML = svg(RUTO_DEFS + RUTO_BODY);
+const BODY_XML = svg(RUTO_BODY);
 const BATON_XML = svg(RUTO_BATON);
+const BATON_ON_DARK_XML = svg(RUTO_BATON_ON_DARK);
 
 const FEET = { x: 493, y: 763 };
-// Eye holes with their sunken walls. A blink drops a face-coloured lid over each
-// from the top; its bottom edge, pupil-dark, is the closed eye. Colours sampled
-// from the face gradient just around each eye.
-const EYES = [
-	{ x: 371, color: "#56C0FB" },
-	{ x: 558, color: "#46B9F9" },
-] as const;
-const EYE_Y = 427;
-const EYE_W = 63;
-const EYE_H = 68;
+// The eyes, three units wider on each side and above so no dark edge shows
+// round a closed lid. A blink drops a body-coloured lid over each from the
+// top; its bottom edge, eye-dark, is the closed eye.
+const EYES = [373, 559] as const;
+const EYE_Y = 431;
+const EYE_W = 54;
+const EYE_H = 57;
 const LID_EDGE = 7;
-const PUPIL = "#111213";
+const LID = "#43B8F9";
+const PUPIL = "#121111";
 const GLOW = "#FFE58A";
 const BREATH = 0.015;
 const SHEEN_W = 150;
@@ -65,11 +64,13 @@ const AnimatedRect = Animated.createAnimatedComponent(Rect);
 export type UpdateMascotProps = {
 	size?: number;
 	shadowColor: string;
+	/** On a dark background, where the baton is white. */
+	onDark: boolean;
 	/** Play the finale (the restart has begun). */
 	finale: boolean;
 };
 
-export function UpdateMascot({ size = 260, shadowColor, finale }: UpdateMascotProps) {
+export function UpdateMascot({ size = 260, shadowColor, onDark, finale }: UpdateMascotProps) {
 	const reduceMotion = useReducedMotion();
 	const clock = useSharedValue(0);
 	const poke = useSharedValue(0);
@@ -158,7 +159,7 @@ export function UpdateMascot({ size = 260, shadowColor, finale }: UpdateMascotPr
 					<Animated.View
 						style={[StyleSheet.absoluteFill, { transformOrigin: [px(RUTO_PIVOT.x), py(RUTO_PIVOT.y), 0] }, batonStyle]}
 					>
-						<SvgXml xml={BATON_XML} width={size} height={height} />
+						<SvgXml xml={onDark ? BATON_ON_DARK_XML : BATON_XML} width={size} height={height} />
 						<Animated.View
 							style={[
 								styles.abs,
@@ -198,13 +199,13 @@ export function UpdateMascot({ size = 260, shadowColor, finale }: UpdateMascotPr
 							/>
 						</G>
 					</Svg>
-					{EYES.map((eye) => (
+					{EYES.map((x) => (
 						<Animated.View
-							key={eye.x}
+							key={x}
 							style={[
 								styles.abs,
 								styles.lid,
-								{ left: px(eye.x), top: py(EYE_Y), width: EYE_W * k, height: EYE_H * k, backgroundColor: eye.color },
+								{ left: px(x), top: py(EYE_Y), width: EYE_W * k, height: EYE_H * k, backgroundColor: LID },
 								lidStyle,
 							]}
 						>

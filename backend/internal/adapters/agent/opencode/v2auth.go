@@ -68,6 +68,15 @@ func LockV2Credentials(ctx context.Context, home string) (unlock func(), err err
 	return func() { _ = lock.Release() }, nil
 }
 
+// V2LaunchAuthHome validates the terminal's database before locking its account store.
+func V2LaunchAuthHome() (string, error) {
+	home, err := V2DataHome()
+	if err != nil || os.Getenv("OPENCODE_DB") != V2DatabasePath(home) {
+		return "", errors.New("invalid OpenCode 2 account setup")
+	}
+	return home, nil
+}
+
 // WithV2NativeAuth holds the credential lock in the terminal process for the entire native flow.
 func WithV2NativeAuth(ctx context.Context, binary, home, action string, run func() error) error {
 	unlock, err := LockV2Credentials(ctx, home)
@@ -350,13 +359,18 @@ func exportV2Source(ctx context.Context, binary, dataHome string) ([]v2Credentia
 			return nil, errors.Errorf("inspect OpenCode credential snapshot: %w", err)
 		}
 	}
-	// Older stores may still hold credentials in auth.json. A migration on the
-	// private snapshot can import those without changing the original file.
-	if err := copyV2AuthFile(ctx, authPath, filepath.Join(snapshotStore, "auth.json")); err != nil {
-		return nil, errors.Errorf("snapshot OpenCode legacy credentials: %w", err)
+	cmd := v2AuthCommand(ctx, binary, snapshotHome, "export")
+	// Only a non-default credential source needs a private XDG root to read its legacy auth.json.
+	if sourceHome != filepath.Dir(dataHome) {
+		if err := copyV2AuthFile(ctx, authPath, filepath.Join(snapshotStore, "auth.json")); err != nil {
+			return nil, errors.Errorf("snapshot OpenCode legacy credentials: %w", err)
+		}
+		cmd.Env = append(cmd.Env, "XDG_DATA_HOME="+snapshotHome)
+	} else if filepath.Clean(os.Getenv("XDG_DATA_HOME")) == dataHome {
+		// When AO itself inherited the private home, the source auth.json is still in its parent.
+		cmd.Env = append(cmd.Env, "XDG_DATA_HOME="+sourceHome)
 	}
-
-	source, err := exportV2Credentials(ctx, binary, snapshotHome)
+	source, err := exportV2Credentials(cmd)
 	if err != nil {
 		return nil, errors.Errorf("export OpenCode credentials: %w", err)
 	}
@@ -388,7 +402,7 @@ func isolatedV2Credentials(ctx context.Context, binary, home string) ([]v2Creden
 			return credentials, nil
 		}
 	}
-	return exportV2Credentials(ctx, binary, home)
+	return exportV2Credentials(v2AuthCommand(ctx, binary, home, "export"))
 }
 
 func readV2CredentialRows(ctx context.Context, path string, hasLegacyFile bool) ([]v2Credential, v2SourceFormat, error) {
@@ -658,8 +672,7 @@ func writeV2SyncState(path string, state v2AuthState) error {
 	return hookutil.AtomicWriteFile(path, data, 0o600)
 }
 
-func exportV2Credentials(ctx context.Context, binary, home string) ([]v2Credential, error) {
-	cmd := v2AuthCommand(ctx, binary, home, "export")
+func exportV2Credentials(cmd *exec.Cmd) ([]v2Credential, error) {
 	cmd.Env = append(cmd.Env, "OPENCODE_CONFIG_PROJECT_DISABLE=1")
 	output, err := cmd.Output()
 	if err != nil {

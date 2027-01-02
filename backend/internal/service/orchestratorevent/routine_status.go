@@ -7,14 +7,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/cron"
 )
 
 // RoutineStatus is a routine as the routines panel shows it.
 type RoutineStatus struct {
 	Routine      domain.OrchestratorRoutine
 	ScheduleText string
-	NextRunAt    time.Time
-	Run          domain.OrchestratorRoutineRun
+	// Timezone is the zone it runs in, the machine's when the routine names none; empty when that has no known name.
+	Timezone  string
+	NextRunAt time.Time
+	Run       domain.OrchestratorRoutineRun
 }
 
 // RoutineStatusStore is what routine statuses are read from.
@@ -61,9 +64,15 @@ func (s *RoutineStatuses) List(ctx context.Context, projectID domain.ProjectID) 
 	now := s.now().In(s.loc)
 	out := make([]RoutineStatus, 0, len(project.Config.Routines))
 	for _, r := range project.Config.Routines {
-		status := RoutineStatus{Routine: r, ScheduleText: domain.DescribeCron(r.Schedule), Run: byID[r.ID]}
+		status := RoutineStatus{Routine: r, ScheduleText: cron.Describe(r.Schedule), Run: byID[r.ID]}
+		if r.Timezone != "" {
+			status.ScheduleText += " (" + r.Timezone + ")"
+		}
+		if zone := r.Location(s.loc).String(); zone != "Local" {
+			status.Timezone = zone
+		}
 		if schedule, err := r.Cron(); err == nil && !r.Paused {
-			status.NextRunAt = schedule.Next(now).UTC()
+			status.NextRunAt = schedule.Next(now.In(r.Location(s.loc))).UTC()
 		}
 		out = append(out, status)
 	}

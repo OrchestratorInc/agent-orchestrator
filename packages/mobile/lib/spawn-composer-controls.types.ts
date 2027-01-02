@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { ComposerImageAsset, PasteOverflow } from "./chat/composerImages";
 import type { ChatConfigOption, ChatSkill } from "./chat/types";
 import type { FastToggle } from "./effort-slider";
+import type { WheelAccounts } from "./model-wheel-accounts";
 import type { EffortChoice } from "./modelEffort";
 import type { VoiceState } from "./voice/types";
 
@@ -49,10 +50,6 @@ export type SpawnComposerVoice = {
 };
 
 export type SpawnComposerControlsProps = {
-	/** The send button's name; "Start task" unless set. */
-	sendLabel?: string;
-	/** Leaves out who runs the task and how: the text goes to an orchestrator. */
-	hideRunSettings?: boolean;
 	hosts: readonly SpawnComposerOption[];
 	hostId: string | null;
 	onSelectHost: (hostId: string) => void;
@@ -95,6 +92,8 @@ export type SpawnComposerControlsProps = {
 	 * chat does; none before it has.
 	 */
 	settingsTemplate?: readonly ChatConfigOption[];
+	/** The picked agent's accounts, for the model picker; absent on Cloud. */
+	accounts?: WheelAccounts;
 	focused?: boolean;
 	/**
 	 * Claude Code's Ultracode, the switch at the slider's left: only for a

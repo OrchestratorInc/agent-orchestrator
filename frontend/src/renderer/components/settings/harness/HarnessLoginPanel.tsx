@@ -16,7 +16,8 @@ import { Input } from "../../ui/input";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import type { AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { CatalogProviderPickerSkeleton } from "./CatalogProviderPicker";
-import { CustomEndpointMethod } from "./CustomEndpointMethod";
+import { CustomEndpointMethod, LOGIN_METHOD_FORM_CLASS } from "./CustomEndpointMethod";
+import { closeLoginMethodOnEscape, LoginMethodRow } from "./harness-ui";
 import { DeviceEnvToggle, KEY_FIELD_CLASS, KeyWarning, providerKeyNeedsModel, REMOVE_CONFIRM_MS, savedKeySummary } from "../providerKeyUi";
 import { cn } from "../../../lib/utils";
 import { Pressable } from "../../ui/pressable";
@@ -397,10 +398,12 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// while, say so and make the terminal login the main action.
 	useEffect(() => {
 		setStalled(false);
-		if (operation?.status !== "running" || operation.method !== "native" || operation.nativePrompt !== "waiting") return;
+		if (operation?.status !== "running" || operation.method !== "native" || operation.nativePrompt !== "waiting" || operation.loginUrl) return;
 		const timer = window.setTimeout(() => setStalled(true), NATIVE_STALL_MS);
 		return () => window.clearTimeout(timer);
-	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt]);
+	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt, operation?.loginUrl]);
+	const approvesInBrowser = operation?.method === "native" && Boolean(operation.loginUrl);
+	const connecting = operation?.nativePrompt === "connecting";
 	const needsTerminal = running && (operation?.nativePrompt === "terminal_required" || stalled);
 	const toggleEndpoint = () => {
 		if (locked) return;
@@ -537,6 +540,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		: operation?.status === "failed" ? t("settings.harness.loginUi.failed")
 		: operation?.status === "timed_out" ? t("settings.harness.loginUi.timedOut")
 		: operation?.status === "cancelled" ? t("settings.harness.loginUi.cancelled")
+		: running && connecting ? t("settings.harness.perplexityConnecting")
+		: running && approvesInBrowser ? t(operation?.deviceCode ? "settings.harness.loginUi.matchCode" : "settings.harness.loginUi.waiting")
 		: running ? selectedMethodId === "native" ? t(operation?.nativePrompt === "terminal_required" ? "settings.harness.loginUi.nativeFallback" : operation?.nativePrompt === "menu" ? "settings.harness.loginUi.nativeMenu" : stalled ? "settings.harness.loginUi.nativeStalled" : "settings.harness.loginUi.nativeWaiting") : t(method?.secret ? "settings.harness.loginUi.saving" : operation?.deviceCode ? "settings.harness.loginUi.waitingForCode" : "settings.harness.loginUi.waiting") : "";
 
 	const secretPlaceholder = (id: string) => id === "setup_token" ? t("settings.harness.loginUi.setupTokenPlaceholder")
@@ -613,16 +618,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					const trailing = item.id === CATALOG_METHOD ? (catalog ? t("settings.harness.loginUi.catalogCount", { total: catalog.length }) : "")
 						: item.id.startsWith("env_") && !account ? savedKeySummary(t, providerKeyFor(item.id)) ?? t("settings.apiKeys.notSet")
 						: "";
-					return <div key={item.id}><Pressable type="button" data-login-method="" aria-label={label} aria-expanded={item.secret ? selected : undefined} aria-describedby={titleId + "-" + item.id} onClick={() => choose(item)} className="group/method relative flex min-h-9 w-full items-center gap-2.5 px-3 py-2 text-left outline-none transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60">
-						<MethodIcon className="size-icon-sm shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
-						<span className={`min-w-0 flex-1 truncate text-control leading-5 ${secondaryMethod(item.id) ? "text-settings-muted group-hover/method:text-settings-label" : "text-settings-label"}`}>{label}</span>
-						<span id={titleId + "-" + item.id} className={trailing ? "shrink-0 truncate text-xs leading-4 text-settings-muted" : "sr-only"}>{trailing || methodHint(item, key)}</span>
-						{busy && selected ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
-							: item.secret ? <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />
-							: item.id === "native" ? <ChevronRight className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />
-							: <ExternalLink className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />}
-					</Pressable>
-					{open && <div ref={secretRowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); choose(item); } }}>
+					return <div key={item.id}><LoginMethodRow icon={MethodIcon} label={label} open={item.secret ? selected : undefined} trailing={trailing} hint={methodHint(item, key)} secondary={secondaryMethod(item.id)} busy={busy && selected} endIcon={item.id === "native" ? ChevronRight : undefined} onClick={() => choose(item)} />
+					{open && <div ref={secretRowRef} className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => closeLoginMethodOnEscape(event, () => choose(item))}>
 						{item.id === CATALOG_METHOD && <>
 							<span id={titleId + "-provider"} className={fieldLabelClass}>{t("settings.harness.loginUi.catalogProvider")}</span>
 							{catalog
@@ -742,7 +739,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			{!onTerminal && documentationUrl && !connected && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => act(() => aoBridge.app.openExternal(documentationUrl))}><ExternalLink aria-hidden="true" />{t("settings.harness.viewDocumentation")}</Button>}
 			<div className="flex flex-wrap items-center justify-end gap-2">
 				{operation?.loginUrl && running && (agentId !== "claude-code" || operation.acceptsCode) && !(remote && agentId === "codex" && operation.method === "browser") && <Button size="sm" onClick={() => act(() => aoBridge.app.openExternal(operation.loginUrl!))}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.openBrowser")}</Button>}
-				{running && operation?.method === "native" && operation.nativePrompt !== "terminal_required" && <Button loading={verifying} loadingLabel={t("settings.harness.health.checking")} variant="outline" size="sm" disabled={busy} onClick={() => void checkNativeSignIn()}><Check aria-hidden="true" />{t("settings.harness.loginUi.nativeCheck")}</Button>}
+				{running && operation?.method === "native" && agentId !== "perplexity" && operation.nativePrompt !== "terminal_required" && <Button loading={verifying} loadingLabel={t("settings.harness.health.checking")} variant="outline" size="sm" disabled={busy} onClick={() => void checkNativeSignIn()}><Check aria-hidden="true" />{t("settings.harness.loginUi.nativeCheck")}</Button>}
 				{needsTerminal && onTerminal && <Button size="sm" disabled={busy} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
 				<Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave()}>{t(connected ? "common.close" : "settings.harness.loginUi.cancel")}</Button>
 			</div>

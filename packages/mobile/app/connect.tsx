@@ -1,14 +1,14 @@
+import { LoadingState } from "../lib/LoadingState";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { ManualConnectSheet } from "../lib/ManualConnectSheet";
 import { activeHost, findHost, type Host } from "../lib/hosts";
 import { loadAccount } from "../lib/account";
-import { syncAccountHosts, unignoreAccountHost } from "../lib/accountHosts";
+import { shareHostName, unignoreAccountHost } from "../lib/accountHosts";
 import { releaseSheetResult, takeSheetResult } from "../lib/sheetResult";
 import { backOr } from "../lib/backNavigation";
 import { registerForPush } from "../lib/push";
-import { Spinner } from "../lib/Spinner";
 import { useApp } from "../lib/store";
 import { MOBILE_EVENTS } from "../lib/telemetry/events";
 import { mobileTelemetry } from "../lib/telemetry/runtime";
@@ -45,7 +45,7 @@ export default function ConnectRoute() {
 		return () => { current = false; };
 	}, [hostId]);
 
-	if (editingHost === undefined) return <>{header}<View style={styles.center}><Spinner size="large" accessibilityLabel="Loading machine" /></View></>;
+	if (editingHost === undefined) return <>{header}<View style={styles.center}><LoadingState label="Loading machine" /></View></>;
 	if (hostId !== undefined && !editingHost) return <>{header}<EmptyState icon="disconnected" title="Machine not found" message="This machine is no longer paired." /></>;
 	const activeEndpointIndex = editingHost && editingHost.id === currentHostId
 		? editingHost.endpoints.findIndex((endpoint) => endpoint.host === config?.host && endpoint.port === Number(config.httpPort) && endpoint.secure === !!config.secure)
@@ -79,7 +79,7 @@ export default function ConnectRoute() {
 						if (account) {
 							const pairedId = editingHost?.id ?? (await activeHost())?.id;
 							if (pairedId) await unignoreAccountHost(account.id, pairedId);
-							await syncAccountHosts(account);
+							await shareHostName();
 						}
 					}).catch(() => {});
 					const done = takeSheetResult<void>(resultKey);

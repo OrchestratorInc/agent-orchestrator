@@ -54,7 +54,7 @@ describe("spawn composer", () => {
 	});
 
 	it("puts Standalone agent after projects with a section break", () => {
-		expect(spawn).toContain('...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }');
+		expect(spawn).toContain('...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }');
 		expect(spawn).not.toContain('label: "Standalone worker"');
 	});
 
@@ -92,7 +92,7 @@ describe("spawn composer", () => {
 		expect(finish).toContain('if (current !== "recording") return;');
 		expect(finish).toContain("device.stop();");
 		expect(finish.slice(finish.indexOf('if (current !== "recording") return;'))).not.toContain('setPhase("idle")');
-		expect(spawn).toContain('disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}');
+		expect(spawn).toContain('disabled={pendingFiles.loading || !selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}');
 	});
 
 	// The machine's catalog loads before a project is chosen, so a project is
@@ -328,8 +328,8 @@ describe("spawn draft", () => {
 	it("drops attachments picked under the account that signed out while they loaded", () => {
 		const add = spawn.slice(spawn.indexOf("const addAttachments = async"), spawn.indexOf("const pickFiles = "));
 		expect(add).toContain("const pickedFor = draftAccountRef.current;");
-		expectBefore(add, "const picked = await pick();\n\t\t\tif (draftAccountRef.current !== pickedFor) return 0;", "const next = await readSpawnAttachments(before, picked, fileLimit);\n\t\t\tif (draftAccountRef.current !== pickedFor) return 0;");
-		expectBefore(add, "if (draftAccountRef.current !== pickedFor) return 0;\n\t\t\tconst merged", "attachmentsRef.current = merged.attachments;");
+		expectBefore(add, "const picked = await pick(batch.preview, batch.keep);\n\t\t\tif (draftAccountRef.current !== pickedFor || !batch.current()) return 0;", "const next = await readSpawnAttachments(before, files, destination.current.fileLimit, batch.keep);\n\t\t\tif (draftAccountRef.current !== pickedFor || !batch.current()) return 0;");
+		expectBefore(add, "if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;\n\t\t\tif (!anywhere && !destination.current.takesFiles)", "attachmentsRef.current = merged.attachments;");
 	});
 
 	// A save the account change or a forgotten machine dropped is not saved: the
@@ -354,7 +354,7 @@ describe("spawn draft", () => {
 			// The only request a Start sends comes after the dropped check.
 			expect(onSpawn.match(/await spawn\(/g)).toHaveLength(1);
 			expectBefore(onSpawn, "if (saved === \"dropped\") {", "await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });");
-			expect(spawn).toContain("{error ? <Text accessibilityRole=\"alert\" style={styles.error}>{error}</Text> : null}");
+			expect(spawn).toContain("{error ? <InlineBanner inComposer tone=\"danger\" icon=\"error\" accessibilityRole=\"alert\" title={error} /> : null}");
 		});
 
 		it("clears the notice when Start is pressed again, before the next save", () => {

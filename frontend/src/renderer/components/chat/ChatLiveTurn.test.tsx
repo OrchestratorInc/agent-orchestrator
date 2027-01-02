@@ -1,19 +1,15 @@
-import { act, cleanup, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { chatFixture } from "../../lib/chat-fixture";
 import type { ConversationItem, ConversationSnapshot, TurnState } from "../../types/conversation";
-import { TooltipProvider } from "../ui/tooltip";
+import { renderChat as render } from "../../test/render-chat";
 
 // A live turn's work sits in the conversation itself, not in a scroll box of its
 // own: the transcript is the one thing that scrolls, and whatever the agent shows
 // along the way (an image it rendered, say) stays where it is while the next steps
 // arrive under it.
-
-function render(ui: ReactElement) {
-	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
-}
 
 const at = "2026-10-17T10:00:00Z";
 const user: ConversationItem = { kind: "message", id: "u", turnId: "t", sequence: 1, revision: 0, role: "user", origin: "human", text: "Walk the repo", content: [], streaming: false, delivery: "accepted", createdAt: at };
@@ -50,7 +46,7 @@ describe("live turn", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Open image: Frame one" }));
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 
-		rerender(<TooltipProvider><ChatWorkspace snapshot={snapshot("running", [user, note, command, shown, next])} /></TooltipProvider>);
+		rerender(<ChatWorkspace snapshot={snapshot("running", [user, note, command, shown, next])} />);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
@@ -60,7 +56,7 @@ describe("live turn", () => {
 		expect(document.querySelector("[data-turn-worked]")).toBeNull();
 
 		const reply: ConversationItem = { kind: "message", id: "reply", turnId: "t", sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "Done.", streaming: false, createdAt: at };
-		rerender(<TooltipProvider><ChatWorkspace snapshot={snapshot("completed", [user, reply])} /></TooltipProvider>);
+		rerender(<ChatWorkspace snapshot={snapshot("completed", [user, reply])} />);
 		expect(document.querySelector("[data-turn-worked-gap]")).toBeNull();
 		expect(document.querySelector("[data-turn-worked]")).toBeInTheDocument();
 	});
@@ -129,7 +125,7 @@ describe("settling under a reader who scrolled up", () => {
 	}
 
 	function settle(rerender: (ui: ReactElement) => void, turnItems = items) {
-		rerender(<TooltipProvider><ChatWorkspace snapshot={snapshot("completed", turnItems)} /></TooltipProvider>);
+		rerender(<ChatWorkspace snapshot={snapshot("completed", turnItems)} />);
 	}
 
 	it("lands Worked for at the top of the view when the reader was among the steps", () => {

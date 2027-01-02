@@ -8,6 +8,7 @@ package gen
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -191,6 +192,28 @@ func (q *Queries) CountStaleBinarySessions(ctx context.Context) ([]CountStaleBin
 	return items, nil
 }
 
+const enableProjectAutoReview = `-- name: EnableProjectAutoReview :exec
+UPDATE sessions SET auto_review_enabled = 1, reviewer_harness = '', reviewer_agent_config = '', updated_at = ?1
+WHERE project_id = ?2 AND kind = 'worker' AND is_terminated = 0
+  AND (auto_review_enabled = 0 OR reviewer_harness <> '' OR reviewer_agent_config <> '') AND (auto_inject_ci = 1 OR auto_inject_review = 1 OR auto_inject_conflicts = 1)
+  AND NOT EXISTS (
+      SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+        AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(?3 AS TEXT)) WHERE value IS NOT NULL)
+  )
+`
+
+type EnableProjectAutoReviewParams struct {
+	UpdatedAt time.Time
+	ProjectID *domain.ProjectID
+	PRUrls    string
+}
+
+// Workers with every automatic fixing switch off review someone else's PR, which Orchestrator never reviews itself.
+func (q *Queries) EnableProjectAutoReview(ctx context.Context, arg EnableProjectAutoReviewParams) error {
+	_, err := q.db.ExecContext(ctx, enableProjectAutoReview, arg.UpdatedAt, arg.ProjectID, arg.PRUrls)
+	return err
+}
+
 const endSessionMoveStarted = `-- name: EndSessionMoveStarted :execrows
 UPDATE sessions SET move_started = '', updated_at = ? WHERE id = ? AND moved_to = ''
 `
@@ -260,14 +283,14 @@ SELECT id, project_id, num, issue_id, kind, harness,
     latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
     conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
-    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_inject_conflicts, auto_review_enabled, model, effort, session_permissions,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE id = ?
 `
 
@@ -326,6 +349,7 @@ type GetSessionRow struct {
 	NativeTranscriptPath             string
 	AutoInjectReview                 bool
 	AutoInjectCI                     bool
+	AutoInjectConflicts              bool
 	AutoReviewEnabled                bool
 	Model                            string
 	Effort                           string
@@ -364,6 +388,7 @@ type GetSessionRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -424,6 +449,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.NativeTranscriptPath,
 		&i.AutoInjectReview,
 		&i.AutoInjectCI,
+		&i.AutoInjectConflicts,
 		&i.AutoReviewEnabled,
 		&i.Model,
 		&i.Effort,
@@ -462,6 +488,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.EngagedAt,
 		&i.StartedByUser,
 		&i.CloudOrigin,
+		&i.BrowserTemporary,
 	)
 	return i, err
 }
@@ -479,14 +506,14 @@ SELECT id, project_id, num, issue_id, kind, harness,
     latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
     conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
-    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_inject_conflicts, auto_review_enabled, model, effort, session_permissions,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -545,6 +572,7 @@ type GetSessionByAutomationRunIDRow struct {
 	NativeTranscriptPath             string
 	AutoInjectReview                 bool
 	AutoInjectCI                     bool
+	AutoInjectConflicts              bool
 	AutoReviewEnabled                bool
 	Model                            string
 	Effort                           string
@@ -583,6 +611,7 @@ type GetSessionByAutomationRunIDRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -643,6 +672,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.NativeTranscriptPath,
 		&i.AutoInjectReview,
 		&i.AutoInjectCI,
+		&i.AutoInjectConflicts,
 		&i.AutoReviewEnabled,
 		&i.Model,
 		&i.Effort,
@@ -681,6 +711,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.EngagedAt,
 		&i.StartedByUser,
 		&i.CloudOrigin,
+		&i.BrowserTemporary,
 	)
 	return i, err
 }
@@ -694,6 +725,31 @@ func (q *Queries) GetSessionNumFloor(ctx context.Context, idPrefix string) (int6
 	var max_num int64
 	err := row.Scan(&max_num)
 	return max_num, err
+}
+
+const hasWorkerReviewerPermissions = `-- name: HasWorkerReviewerPermissions :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions
+    WHERE project_id = ?1 AND kind = 'worker' AND is_terminated = 0
+      AND (auto_inject_ci = 1 OR auto_inject_review = 1 OR auto_inject_conflicts = 1)
+      AND CASE WHEN json_valid(reviewer_agent_config) THEN ifnull(json_extract(reviewer_agent_config, '$.permissions'), '') <> '' ELSE 0 END
+      AND NOT EXISTS (
+          SELECT 1 FROM pr WHERE pr.session_id = sessions.id AND pr.pr_state NOT IN ('merged', 'closed')
+            AND pr.url NOT IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(?2 AS TEXT)) WHERE value IS NOT NULL)
+      )
+)
+`
+
+type HasWorkerReviewerPermissionsParams struct {
+	ProjectID *domain.ProjectID
+	PRUrls    string
+}
+
+func (q *Queries) HasWorkerReviewerPermissions(ctx context.Context, arg HasWorkerReviewerPermissionsParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasWorkerReviewerPermissions, arg.ProjectID, arg.PRUrls)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertSession = `-- name: InsertSession :exec
@@ -710,10 +766,10 @@ INSERT INTO sessions (
     artifact_dir, session_output_type,
     session_mode, provider_conversation_id, controller_generation, model, effort, session_permissions,
     requested_output,
-    created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
+    created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci, auto_inject_conflicts,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
-    parent_session_id, workspace_layout, started_by_user, cloud_origin
+    parent_session_id, workspace_layout, started_by_user, cloud_origin, browser_temporary
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -721,7 +777,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -782,6 +838,7 @@ type InsertSessionParams struct {
 	PinnedAt                         sql.NullTime
 	AutoInjectReview                 bool
 	AutoInjectCI                     bool
+	AutoInjectConflicts              bool
 	ProvisionState                   domain.SessionProvisionState
 	ProvisionError                   string
 	IsTaskPreparation                bool
@@ -796,6 +853,7 @@ type InsertSessionParams struct {
 	WorkspaceLayout                  string
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -856,6 +914,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.PinnedAt,
 		arg.AutoInjectReview,
 		arg.AutoInjectCI,
+		arg.AutoInjectConflicts,
 		arg.ProvisionState,
 		arg.ProvisionError,
 		arg.IsTaskPreparation,
@@ -870,6 +929,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.WorkspaceLayout,
 		arg.StartedByUser,
 		arg.CloudOrigin,
+		arg.BrowserTemporary,
 	)
 	return err
 }
@@ -887,14 +947,14 @@ SELECT id, project_id, num, issue_id, kind, harness,
     latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
     conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
-    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_inject_conflicts, auto_review_enabled, model, effort, session_permissions,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions ORDER BY project_id, num
 `
 
@@ -953,6 +1013,7 @@ type ListAllSessionsRow struct {
 	NativeTranscriptPath             string
 	AutoInjectReview                 bool
 	AutoInjectCI                     bool
+	AutoInjectConflicts              bool
 	AutoReviewEnabled                bool
 	Model                            string
 	Effort                           string
@@ -991,6 +1052,7 @@ type ListAllSessionsRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -1057,6 +1119,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.NativeTranscriptPath,
 			&i.AutoInjectReview,
 			&i.AutoInjectCI,
+			&i.AutoInjectConflicts,
 			&i.AutoReviewEnabled,
 			&i.Model,
 			&i.Effort,
@@ -1095,6 +1158,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.EngagedAt,
 			&i.StartedByUser,
 			&i.CloudOrigin,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1142,6 +1206,52 @@ func (q *Queries) ListChatHibernationCandidates(ctx context.Context) ([]domain.S
 	return items, nil
 }
 
+const listHarnessSessionUsage = `-- name: ListHarnessSessionUsage :many
+SELECT harness, COUNT(*) AS session_count, CAST(MAX(created_at) AS TEXT) AS last_used_at
+FROM sessions
+WHERE harness IN (/*SLICE:harnesses*/?)
+GROUP BY harness
+`
+
+type ListHarnessSessionUsageRow struct {
+	Harness      domain.AgentHarness
+	SessionCount int64
+	LastUsedAt   string
+}
+
+func (q *Queries) ListHarnessSessionUsage(ctx context.Context, harnesses []domain.AgentHarness) ([]ListHarnessSessionUsageRow, error) {
+	query := listHarnessSessionUsage
+	var queryParams []interface{}
+	if len(harnesses) > 0 {
+		for _, v := range harnesses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:harnesses*/?", strings.Repeat(",?", len(harnesses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:harnesses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListHarnessSessionUsageRow{}
+	for rows.Next() {
+		var i ListHarnessSessionUsageRow
+		if err := rows.Scan(&i.Harness, &i.SessionCount, &i.LastUsedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveSessions = `-- name: ListLiveSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
@@ -1155,14 +1265,14 @@ SELECT id, project_id, num, issue_id, kind, harness,
     latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
     conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
-    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_inject_conflicts, auto_review_enabled, model, effort, session_permissions,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE is_terminated = 0 ORDER BY +project_id, num
 `
 
@@ -1221,6 +1331,7 @@ type ListLiveSessionsRow struct {
 	NativeTranscriptPath             string
 	AutoInjectReview                 bool
 	AutoInjectCI                     bool
+	AutoInjectConflicts              bool
 	AutoReviewEnabled                bool
 	Model                            string
 	Effort                           string
@@ -1259,6 +1370,7 @@ type ListLiveSessionsRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 // The unary + keeps SQLite on the live-row index; ordering by the project index reads every archived row.
@@ -1326,6 +1438,7 @@ func (q *Queries) ListLiveSessions(ctx context.Context) ([]ListLiveSessionsRow, 
 			&i.NativeTranscriptPath,
 			&i.AutoInjectReview,
 			&i.AutoInjectCI,
+			&i.AutoInjectConflicts,
 			&i.AutoReviewEnabled,
 			&i.Model,
 			&i.Effort,
@@ -1364,6 +1477,7 @@ func (q *Queries) ListLiveSessions(ctx context.Context) ([]ListLiveSessionsRow, 
 			&i.EngagedAt,
 			&i.StartedByUser,
 			&i.CloudOrigin,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1380,7 +1494,7 @@ func (q *Queries) ListLiveSessions(ctx context.Context) ([]ListLiveSessionsRow, 
 
 const listLiveSubagents = `-- name: ListLiveSubagents :many
 SELECT id, parent_session_id, activity_state, provision_state FROM sessions
-WHERE kind = 'subagent' AND is_terminated = 0
+WHERE kind = 'subagent' AND is_terminated = 0 AND started_by_user = 0
 `
 
 type ListLiveSubagentsRow struct {
@@ -1404,6 +1518,245 @@ func (q *Queries) ListLiveSubagents(ctx context.Context) ([]ListLiveSubagentsRow
 			&i.ParentSessionID,
 			&i.ActivityState,
 			&i.ProvisionState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrchestratorSessions = `-- name: ListOrchestratorSessions :many
+SELECT id, project_id, num, issue_id, kind, harness,
+    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
+    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
+    preview_revision, cleanup_generation, runtime_launch_id,
+    workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
+    reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
+    session_mode, provider_conversation_id, controller_generation, browser_capability_verifier,
+    artifact_dir, session_output_type,
+    latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
+    conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
+    conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_inject_conflicts, auto_review_enabled, model, effort, session_permissions,
+    requested_output,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    claude_activity_facts, codex_activity_facts,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    client_request_id, client_request_hash, client_request_committed,
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
+FROM sessions WHERE kind = 'orchestrator' ORDER BY project_id, num
+`
+
+type ListOrchestratorSessionsRow struct {
+	ID                               domain.SessionID
+	ProjectID                        *domain.ProjectID
+	Num                              int64
+	IssueID                          domain.IssueID
+	Kind                             domain.SessionKind
+	Harness                          domain.AgentHarness
+	ActivityState                    domain.ActivityState
+	ActivityLastAt                   time.Time
+	IsTerminated                     bool
+	Branch                           string
+	WorkspacePath                    string
+	RuntimeHandleID                  string
+	AgentSessionID                   string
+	AgentSessionIDLaunchID           string
+	NativeIdentityObservedAt         sql.NullTime
+	Prompt                           string
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
+	Revision                         int64
+	DisplayName                      string
+	DisplayNameExplicit              bool
+	FirstSignalAt                    sql.NullTime
+	PreviewURL                       string
+	PreviewRevision                  int64
+	CleanupGeneration                int64
+	RuntimeLaunchID                  string
+	WorkspaceRepoPath                string
+	TerminateOnPRMerge               bool
+	DiffBaseSha                      string
+	DiffBaseRef                      string
+	ReviewerHarness                  domain.ReviewerHarness
+	ReviewerAgentConfig              string
+	IsPinned                         bool
+	PinnedAt                         sql.NullTime
+	SessionMode                      domain.SessionMode
+	ProviderConversationID           string
+	ControllerGeneration             string
+	BrowserCapabilityVerifier        string
+	ArtifactDir                      string
+	SessionOutputType                string
+	LatestUserPrompt                 string
+	LatestUserPromptAt               sql.NullTime
+	LatestInteractionAt              sql.NullTime
+	LatestAssistantUpdate            string
+	LatestAssistantUpdateAt          sql.NullTime
+	ConversationCheckpointState      domain.ConversationCheckpointState
+	ConversationCheckpointGeneration string
+	ConversationCheckpointNativeID   string
+	ConversationCheckpointUnsettled  bool
+	ConversationCheckpointTurnID     string
+	NativeCheckpointEvidence         string
+	NativeTranscriptPath             string
+	AutoInjectReview                 bool
+	AutoInjectCI                     bool
+	AutoInjectConflicts              bool
+	AutoReviewEnabled                bool
+	Model                            string
+	Effort                           string
+	SessionPermissions               string
+	RequestedOutput                  string
+	ProvisionState                   domain.SessionProvisionState
+	ProvisionError                   string
+	ProvisionSteps                   string
+	BranchState                      string
+	BranchNaming                     bool
+	TemporaryBranch                  string
+	IsTaskPreparation                bool
+	AutomationRunID                  *domain.AutomationRunID
+	AutomationLaunchCompleted        bool
+	ClaudeActivityFacts              string
+	CodexActivityFacts               string
+	HibernatedAt                     sql.NullTime
+	StaleBinarySince                 sql.NullTime
+	StaleBinaryVersion               string
+	StaleBinaryLaunch                string
+	StaleBinarySwitchFailedAt        sql.NullTime
+	ClientRequestID                  string
+	ClientRequestHash                string
+	ClientRequestCommitted           bool
+	RuntimeReleasedLaunchID          string
+	ImportSource                     string
+	RoleAgent                        string
+	MovedTo                          string
+	MoveConversationPlaced           int64
+	MoveStarted                      string
+	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
+	StartedByUser                    int64
+	CloudOrigin                      string
+	BrowserTemporary                 int64
+}
+
+func (q *Queries) ListOrchestratorSessions(ctx context.Context) ([]ListOrchestratorSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOrchestratorSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrchestratorSessionsRow{}
+	for rows.Next() {
+		var i ListOrchestratorSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Num,
+			&i.IssueID,
+			&i.Kind,
+			&i.Harness,
+			&i.ActivityState,
+			&i.ActivityLastAt,
+			&i.IsTerminated,
+			&i.Branch,
+			&i.WorkspacePath,
+			&i.RuntimeHandleID,
+			&i.AgentSessionID,
+			&i.AgentSessionIDLaunchID,
+			&i.NativeIdentityObservedAt,
+			&i.Prompt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Revision,
+			&i.DisplayName,
+			&i.DisplayNameExplicit,
+			&i.FirstSignalAt,
+			&i.PreviewURL,
+			&i.PreviewRevision,
+			&i.CleanupGeneration,
+			&i.RuntimeLaunchID,
+			&i.WorkspaceRepoPath,
+			&i.TerminateOnPRMerge,
+			&i.DiffBaseSha,
+			&i.DiffBaseRef,
+			&i.ReviewerHarness,
+			&i.ReviewerAgentConfig,
+			&i.IsPinned,
+			&i.PinnedAt,
+			&i.SessionMode,
+			&i.ProviderConversationID,
+			&i.ControllerGeneration,
+			&i.BrowserCapabilityVerifier,
+			&i.ArtifactDir,
+			&i.SessionOutputType,
+			&i.LatestUserPrompt,
+			&i.LatestUserPromptAt,
+			&i.LatestInteractionAt,
+			&i.LatestAssistantUpdate,
+			&i.LatestAssistantUpdateAt,
+			&i.ConversationCheckpointState,
+			&i.ConversationCheckpointGeneration,
+			&i.ConversationCheckpointNativeID,
+			&i.ConversationCheckpointUnsettled,
+			&i.ConversationCheckpointTurnID,
+			&i.NativeCheckpointEvidence,
+			&i.NativeTranscriptPath,
+			&i.AutoInjectReview,
+			&i.AutoInjectCI,
+			&i.AutoInjectConflicts,
+			&i.AutoReviewEnabled,
+			&i.Model,
+			&i.Effort,
+			&i.SessionPermissions,
+			&i.RequestedOutput,
+			&i.ProvisionState,
+			&i.ProvisionError,
+			&i.ProvisionSteps,
+			&i.BranchState,
+			&i.BranchNaming,
+			&i.TemporaryBranch,
+			&i.IsTaskPreparation,
+			&i.AutomationRunID,
+			&i.AutomationLaunchCompleted,
+			&i.ClaudeActivityFacts,
+			&i.CodexActivityFacts,
+			&i.HibernatedAt,
+			&i.StaleBinarySince,
+			&i.StaleBinaryVersion,
+			&i.StaleBinaryLaunch,
+			&i.StaleBinarySwitchFailedAt,
+			&i.ClientRequestID,
+			&i.ClientRequestHash,
+			&i.ClientRequestCommitted,
+			&i.RuntimeReleasedLaunchID,
+			&i.ImportSource,
+			&i.RoleAgent,
+			&i.MovedTo,
+			&i.MoveConversationPlaced,
+			&i.MoveStarted,
+			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
+			&i.WorkspaceLayout,
+			&i.IdentityRevisionTold,
+			&i.EngagedAt,
+			&i.StartedByUser,
+			&i.CloudOrigin,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1561,14 +1914,14 @@ SELECT id, project_id, num, issue_id, kind, harness,
     latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
     conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
-    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_inject_conflicts, auto_review_enabled, model, effort, session_permissions,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1627,6 +1980,7 @@ type ListSessionsByProjectRow struct {
 	NativeTranscriptPath             string
 	AutoInjectReview                 bool
 	AutoInjectCI                     bool
+	AutoInjectConflicts              bool
 	AutoReviewEnabled                bool
 	Model                            string
 	Effort                           string
@@ -1665,6 +2019,7 @@ type ListSessionsByProjectRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1731,6 +2086,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.NativeTranscriptPath,
 			&i.AutoInjectReview,
 			&i.AutoInjectCI,
+			&i.AutoInjectConflicts,
 			&i.AutoReviewEnabled,
 			&i.Model,
 			&i.Effort,
@@ -1769,6 +2125,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.EngagedAt,
 			&i.StartedByUser,
 			&i.CloudOrigin,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1970,6 +2327,40 @@ func (q *Queries) MarkSessionMoved(ctx context.Context, arg MarkSessionMovedPara
 	return result.RowsAffected()
 }
 
+const moveSessionHarness = `-- name: MoveSessionHarness :execrows
+UPDATE sessions SET
+    harness = ?1,
+    provider_conversation_id = ?2
+WHERE id = ?3
+  AND harness = ?4
+  AND agent_session_id = ?5
+  AND provider_conversation_id = ?6
+`
+
+type MoveSessionHarnessParams struct {
+	Harness                        domain.AgentHarness
+	ProviderConversationID         string
+	ID                             domain.SessionID
+	ExpectedHarness                domain.AgentHarness
+	ExpectedAgentSessionID         string
+	ExpectedProviderConversationID string
+}
+
+func (q *Queries) MoveSessionHarness(ctx context.Context, arg MoveSessionHarnessParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, moveSessionHarness,
+		arg.Harness,
+		arg.ProviderConversationID,
+		arg.ID,
+		arg.ExpectedHarness,
+		arg.ExpectedAgentSessionID,
+		arg.ExpectedProviderConversationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const nextSessionNum = `-- name: NextSessionNum :one
 SELECT COALESCE(MAX(num), 0) + 1 AS next FROM sessions WHERE project_id = ?
 `
@@ -2016,14 +2407,15 @@ UPDATE sessions SET
     updated_at = ?19,
     auto_inject_review = ?20,
     auto_inject_ci = ?21,
-    terminate_on_pr_merge = ?22,
-    provision_state = ?23,
+    auto_inject_conflicts = ?22,
+    terminate_on_pr_merge = ?23,
+    provision_state = ?24,
     provision_error = '',
-    client_request_id = ?24,
-    client_request_hash = ?25,
-    started_by_user = ?26,
+    client_request_id = ?25,
+    client_request_hash = ?26,
+    started_by_user = ?27,
     is_task_preparation = 0
-WHERE id = ?27 AND is_task_preparation = 1
+WHERE id = ?28 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
@@ -2048,6 +2440,7 @@ type PromoteTaskPreparationParams struct {
 	UpdatedAt           time.Time
 	AutoInjectReview    bool
 	AutoInjectCI        bool
+	AutoInjectConflicts bool
 	TerminateOnPRMerge  bool
 	ProvisionState      domain.SessionProvisionState
 	ClientRequestID     string
@@ -2081,6 +2474,7 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.UpdatedAt,
 		arg.AutoInjectReview,
 		arg.AutoInjectCI,
+		arg.AutoInjectConflicts,
 		arg.TerminateOnPRMerge,
 		arg.ProvisionState,
 		arg.ClientRequestID,
@@ -2308,18 +2702,31 @@ func (q *Queries) SessionIsSeed(ctx context.Context, id domain.SessionID) (bool,
 	return is_seed, err
 }
 
-const setSessionAutoInjectCI = `-- name: SetSessionAutoInjectCI :execrows
-UPDATE sessions SET auto_inject_ci = ?, updated_at = ? WHERE id = ?
+const setSessionAutoFix = `-- name: SetSessionAutoFix :execrows
+UPDATE sessions SET
+    auto_inject_ci = COALESCE(CAST(?1 AS BOOLEAN), auto_inject_ci),
+    auto_inject_review = COALESCE(CAST(?2 AS BOOLEAN), auto_inject_review),
+    auto_inject_conflicts = COALESCE(CAST(?3 AS BOOLEAN), auto_inject_conflicts),
+    updated_at = ?4
+WHERE id = ?5
 `
 
-type SetSessionAutoInjectCIParams struct {
-	AutoInjectCI bool
-	UpdatedAt    time.Time
-	ID           domain.SessionID
+type SetSessionAutoFixParams struct {
+	AutoInjectCI        sql.NullBool
+	AutoInjectReview    sql.NullBool
+	AutoInjectConflicts sql.NullBool
+	UpdatedAt           time.Time
+	ID                  domain.SessionID
 }
 
-func (q *Queries) SetSessionAutoInjectCI(ctx context.Context, arg SetSessionAutoInjectCIParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setSessionAutoInjectCI, arg.AutoInjectCI, arg.UpdatedAt, arg.ID)
+func (q *Queries) SetSessionAutoFix(ctx context.Context, arg SetSessionAutoFixParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionAutoFix,
+		arg.AutoInjectCI,
+		arg.AutoInjectReview,
+		arg.AutoInjectConflicts,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -2440,7 +2847,9 @@ func (q *Queries) SetSessionMoveConversationPlaced(ctx context.Context, arg SetS
 }
 
 const setSessionMoveStarted = `-- name: SetSessionMoveStarted :execrows
-UPDATE sessions SET move_started = ?, updated_at = ? WHERE id = ?
+UPDATE sessions SET move_started = ?1, updated_at = ?2
+WHERE id = ?3
+    AND NOT EXISTS (SELECT 1 FROM cancelled_moves WHERE move_id = ?1)
 `
 
 type SetSessionMoveStartedParams struct {
@@ -2449,6 +2858,7 @@ type SetSessionMoveStartedParams struct {
 	ID          domain.SessionID
 }
 
+// Never records a move the person cancelled.
 func (q *Queries) SetSessionMoveStarted(ctx context.Context, arg SetSessionMoveStartedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setSessionMoveStarted, arg.MoveStarted, arg.UpdatedAt, arg.ID)
 	if err != nil {
@@ -2853,7 +3263,7 @@ UPDATE sessions SET
     preview_url = ?, preview_revision = ?, terminate_on_pr_merge = ?,
     cleanup_generation = ?, browser_capability_verifier = ?,
     provider_conversation_id = ?, controller_generation = ?, model = ?, effort = ?, updated_at = ?,
-    is_pinned = ?, pinned_at = ?, auto_inject_review = ?, auto_inject_ci = ?,
+    is_pinned = ?, pinned_at = ?, auto_inject_review = ?, auto_inject_ci = ?, auto_inject_conflicts = ?,
     automation_launch_completed = ?
 WHERE id = ?
 `
@@ -2906,6 +3316,7 @@ type UpdateSessionParams struct {
 	PinnedAt                         sql.NullTime
 	AutoInjectReview                 bool
 	AutoInjectCI                     bool
+	AutoInjectConflicts              bool
 	AutomationLaunchCompleted        bool
 	ID                               domain.SessionID
 }
@@ -2961,6 +3372,7 @@ func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) er
 		arg.PinnedAt,
 		arg.AutoInjectReview,
 		arg.AutoInjectCI,
+		arg.AutoInjectConflicts,
 		arg.AutomationLaunchCompleted,
 		arg.ID,
 	)

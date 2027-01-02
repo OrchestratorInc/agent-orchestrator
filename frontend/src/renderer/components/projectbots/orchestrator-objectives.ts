@@ -23,7 +23,7 @@ export const ORCHESTRATOR_OBJECTIVES = [
 	},
 	{
 		id: "security-engineer",
-		color: "orange" as BotColor,
+		color: "lime" as BotColor,
 		character: "drummer" as BotCharacter,
 		title: "projectBots.objectives.securityEngineer.title",
 		subtitle: "projectBots.objectives.securityEngineer.subtitle",

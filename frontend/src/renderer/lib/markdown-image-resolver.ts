@@ -67,7 +67,7 @@ export function resolveMarkdownAssetPath(markdownFilePath: string, rawSrc: strin
  * all. Pass the file detail's load timestamp so an image the agent rewrites
  * actually reloads instead of sitting on the copy the browser already has.
  */
-export function buildWorkspaceBlobUrl(sessionId: string, path: string, version: number, apiBaseUrl = getApiBaseUrl()): string {
+export function buildWorkspaceBlobUrl(sessionId: string, path: string, version: number | string, apiBaseUrl = getApiBaseUrl()): string {
 	const query = new URLSearchParams({ path, side: "after", v: String(version) });
 	return `${apiBaseUrl.replace(/\/+$/, "")}/api/v1/sessions/${encodeURIComponent(sessionId)}/workspace/file/blob?${query}`;
 }

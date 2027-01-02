@@ -1,8 +1,11 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { LoadingState } from "./LoadingState";
 import { AgentLogo } from "./AgentLogo";
+import { artifactTitle } from "./artifacts";
 import { formatVersionTime, restoredNote, versionAuthor, type ArtifactVersionSummary } from "./artifactVersions";
 import { userFacingError } from "./connectionError";
+import { retryDetail } from "./retryDetail";
 import { haptics } from "./haptics";
 import { AppSymbol } from "./AppSymbol";
 import { Feather } from "./icons";
@@ -10,7 +13,7 @@ import { useAppSelector } from "./store";
 import { useArtifactsBackend } from "./useArtifactsBackend";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { iconSize, space, type } from "./tokens";
+import { font, iconSize, space, type } from "./tokens";
 import { Button, SheetHeader } from "./ui";
 
 const AVATAR = 24;
@@ -28,7 +31,7 @@ export function ArtifactHistorySheet({ sessionId, path, name, published, onSelec
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const fallbackHarness = useAppSelector((state) => state.sessions.find((session) => session.id === sessionId)?.harness);
-	const { backend } = useArtifactsBackend(sessionId);
+	const { backend, unavailable } = useArtifactsBackend(sessionId);
 	const [versions, setVersions] = useState<ArtifactVersionSummary[]>();
 	const [error, setError] = useState<string>();
 	const [attempt, setAttempt] = useState(0);
@@ -43,19 +46,26 @@ export function ArtifactHistorySheet({ sessionId, path, name, published, onSelec
 		const failed = (cause: unknown) => { if (!signal.aborted) setError(userFacingError(cause, "Couldn't load the version history.")); };
 		const sync = backend.syncVersions;
 		backend.versions(sessionId, path, signal)
-			.then((listed) => { if (!synced) setVersions(listed); })
+			.then((listed) => { if (!signal.aborted && !synced) setVersions(listed); })
 			.catch(sync ? () => {} : failed);
 		if (sync) {
 			sync(sessionId, path, signal)
-				.then((latest) => { synced = true; setVersions(latest); })
+				.then((latest) => { if (!signal.aborted) { synced = true; setVersions(latest); } })
 				.catch(failed);
 		}
 		return () => controller.abort();
 	}, [attempt, backend, path, sessionId]);
 
-	const retry = useCallback(() => setAttempt((n) => n + 1), []);
+	const retry = useCallback(() => {
+		if (!backend) return;
+		setVersions(undefined);
+		setAttempt((n) => n + 1);
+	}, [backend]);
+	const problem = backend ? error : unavailable || error;
+	const detail = retryDetail("Couldn't load version history", problem, "Try again");
 	const current = versions?.[0]?.version;
-	const subtitle = versions?.length ? `${name} · ${versions.length} ${versions.length === 1 ? "version" : "versions"}` : name;
+	const shownName = name ? artifactTitle(name) : name;
+	const subtitle = versions?.length ? `${shownName} · ${versions.length} ${versions.length === 1 ? "version" : "versions"}` : shownName;
 
 	const renderVersionItem = useCallback(({ item, index }: { item: ArtifactVersionSummary; index: number }) => (
 		<ArtifactVersionRow
@@ -80,16 +90,21 @@ export function ArtifactHistorySheet({ sessionId, path, name, published, onSelec
 			nestedScrollEnabled
 			ListHeaderComponent={<View style={styles.header}><SheetHeader title="Version history" subtitle={subtitle} /></View>}
 			ListEmptyComponent={
-				!versions && !error ? (
-					<View style={styles.state}><ActivityIndicator color={t.accent} /></View>
-				) : error ? (
-					<View style={styles.state}>
-						<Text style={styles.stateText}>{error}</Text>
-						<Button title="Try again" icon="refresh-cw" variant="ghost" onPress={retry} />
-					</View>
-				) : (
-					<View style={styles.state}><Text style={styles.stateText}>No earlier versions yet.</Text></View>
-				)
+				<View style={styles.state}>
+					{!versions && !problem ? (
+						<LoadingState label="Loading version history" />
+					) : (
+						<>
+							<AppSymbol name="history" size={iconSize.xl} color={t.textSecondary} />
+							<Text accessibilityRole={problem ? "alert" : "header"} style={styles.stateTitle}>
+								{problem ? "Couldn't load version history" : "No earlier versions yet."}
+							</Text>
+							{detail ? <Text style={styles.stateText}>{detail}</Text> : null}
+							{problem && backend ? <Button title="Try again" icon="refresh-cw" variant="secondary" onPress={retry} /> : null}
+							{problem && !backend && !unavailable ? <Text style={styles.stateText}>History will reload when you reconnect.</Text> : null}
+						</>
+					)}
+				</View>
 			}
 			renderItem={renderVersionItem}
 		/>
@@ -152,16 +167,17 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	list: { flex: 1, backgroundColor: t.bgSurface },
 	content: { paddingHorizontal: space.xl, paddingTop: space.xl, paddingBottom: space.xxxl },
 	header: { marginBottom: space.md },
-	state: { alignItems: "center", gap: space.md, paddingVertical: space.xxl },
-	stateText: { fontFamily: "Geist_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, textAlign: "center" },
+	state: { alignItems: "center", gap: space.sm, paddingVertical: space.xxxl },
+	stateTitle: { ...type.body, fontFamily: font.semibold, fontWeight: "600", color: t.textPrimary, textAlign: "center" },
+	stateText: { ...type.subheadline, color: t.textSecondary, textAlign: "center" },
 	row: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm },
 	rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.borderSubtle },
 	pressed: { opacity: 0.58 },
 	rowText: { flex: 1, gap: space.hair },
 	titleLine: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
-	time: { fontFamily: "Geist_500Medium", color: t.textPrimary, fontSize: type.subheadline.fontSize, fontWeight: "500", fontVariant: ["tabular-nums"] },
-	current: { fontFamily: "Geist_500Medium", color: t.accent, fontSize: type.caption2.fontSize, fontWeight: "500" },
-	published: { fontFamily: "Geist_500Medium", color: t.green, fontSize: type.caption2.fontSize, fontWeight: "500" },
-	note: { fontFamily: "Geist_400Regular", color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	time: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.subheadline.fontSize, fontWeight: "500", fontVariant: ["tabular-nums"] },
+	current: { fontFamily: font.medium, color: t.accent, fontSize: type.caption2.fontSize, fontWeight: "500" },
+	published: { fontFamily: font.medium, color: t.green, fontSize: type.caption2.fontSize, fontWeight: "500" },
+	note: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 	userAvatar: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSubtle },
 });

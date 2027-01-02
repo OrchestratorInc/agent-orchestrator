@@ -33,6 +33,7 @@ export const BOT_COLOR_LABEL_KEYS: Record<BotColor, MessageKey> = {
 	red: "settings.agentAccounts.color.red",
 	orange: "settings.agentAccounts.color.orange",
 	amber: "settings.agentAccounts.color.amber",
+	lime: "bots.color.lime",
 	green: "settings.agentAccounts.color.green",
 	teal: "settings.agentAccounts.color.teal",
 	blue: "settings.agentAccounts.color.blue",

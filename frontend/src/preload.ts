@@ -1,5 +1,7 @@
+import type { WrappedStats } from "./shared/wrapped";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
+import type { BrowserAgentTurn } from "./main/browser-host/types";
 import type { VaultListResult } from "./main/browser-vault-ipc";
 import type { VaultAuditEntry, VaultItemInput, VaultItemSummary } from "./main/browser-vault-store";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
@@ -28,20 +30,21 @@ import type {
 } from "./main/browser-view-host";
 import type { UserBrowser } from "./main/user-browser";
 import {
-	TRAY_OPEN_SESSION_CHANNEL,
+	TRAY_OPEN_ORCHESTRATOR_CHANNEL,
 	TRAY_RENDERER_READY_CHANNEL,
 	TRAY_SET_ATTENTION_STATE_CHANNEL,
 	type TrayAttentionState,
-	type TrayOpenSessionTarget,
+	type TrayOpenOrchestratorTarget,
 } from "./shared/tray";
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
 import type { DictationAuthorization } from "./shared/dictation";
+import type { SlidePdfRequest } from "./shared/slide-pdf";
 import { dictationIpc } from "./shared/dictation-ipc";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, type SlackReturn } from "./shared/deep-links";
 import type { RemoteHostView } from "./main/remotes-ipc";
 import type { ConnectedHostView } from "./main/remote-registry";
-import type { HostUpdateView, RemoteHealth } from "./main/remote-request";
+import type { HostUpdateView, RemoteHealth, SavedElsewhere } from "./main/remote-request";
 import type {
 	EditorHandoffState,
 	EditorHandoffStateOptions,
@@ -330,7 +333,19 @@ const sideBySide = (() => {
 	}
 })();
 
+const localOnly = (() => {
+	try {
+		return ipcRenderer.sendSync("appState:localOnly") === true;
+	} catch {
+		return false;
+	}
+})();
+
 const api = {
+	wrapped: {
+		stats: () => ipcRenderer.invoke("wrapped:stats") as Promise<WrappedStats | null>,
+		prefetch: () => ipcRenderer.send("wrapped:prefetch"),
+	},
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
 	},
@@ -340,6 +355,8 @@ const api = {
 	},
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
+		/** Writes localStorage to disk now; Chromium does so only seconds later. */
+		flushStorage: () => ipcRenderer.send("app:flushStorage"),
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
 		chooseDirectories: (title: string) => ipcRenderer.invoke("app:chooseDirectories", title) as Promise<string[]>,
 		chooseZipFile: (title: string) => ipcRenderer.invoke("app:chooseZipFile", title) as Promise<string | null>,
@@ -646,9 +663,17 @@ const api = {
 		fetch: (url: string) => ipcRenderer.invoke("chatImage:fetch", url) as Promise<{ bytes: Uint8Array; mimeType: string }>,
 		save: (input: { name: string; bytes: Uint8Array }) => ipcRenderer.invoke("chatImage:save", input) as Promise<boolean>,
 	},
+	artifactMedia: {
+		/** Streams an artifact's file to where the person picks: false when they cancel, null for a URL it does not read. An empty name is chosen from the file's type. */
+		save: (input: { url: string; name: string }) => ipcRenderer.invoke("artifactMedia:save", input) as Promise<boolean | null>,
+	},
+	slides: {
+		/** Prints a deck's slides to a PDF where the person picks: false when they cancel. */
+		exportPdf: (request: SlidePdfRequest) => ipcRenderer.invoke("slides:exportPdf", request) as Promise<boolean>,
+	},
 	// Cached artifact preview images, rendered once in a hidden window (main/artifact-snapshots.ts).
-	// Cards load them from the snapshot scheme; this only asks for a missing one.
 	artifactSnapshot: {
+		paint: (job: unknown, userId: string) => ipcRenderer.invoke("artifactSnapshot:paint", job, userId) as Promise<Uint8Array | null>,
 		/** Renders a missing preview; true once it is cached. */
 		request: (job: unknown) => ipcRenderer.invoke("artifactSnapshot:request", job) as Promise<boolean>,
 	},
@@ -693,6 +718,7 @@ const api = {
 	cloudMove: {
 		uploadArtifacts: (input: MoveArtifactsUpload) => moveArtifacts<MoveArtifactsUploaded>("cloudMove:uploadArtifacts", input),
 		downloadArtifacts: (input: MoveArtifactsDownload) => moveArtifacts<MoveArtifactsDownloaded>("cloudMove:downloadArtifacts", input),
+		cancelArtifacts: (requestId: string) => ipcRenderer.send("cloudMove:cancelArtifacts", requestId),
 		onArtifactsProgress: (listener: (progress: MoveArtifactsProgress) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, progress: MoveArtifactsProgress) => listener(progress);
 			ipcRenderer.on("cloudMove:artifactsProgress", wrapped);
@@ -817,6 +843,9 @@ const api = {
 	},
 	browser: {
 		reconnectRuntime: () => ipcRenderer.invoke("browser:runtime:reconnect") as Promise<void>,
+		giveBack: (input: { viewId: string; holdId?: string }) => ipcRenderer.invoke("browser:giveBack", input) as Promise<void>,
+		setAgentTurns: (turns: BrowserAgentTurn[]) =>
+			ipcRenderer.invoke("browser:agentTurns", turns) as Promise<void>,
 		getRuntimeState: () => ipcRenderer.invoke("browser:runtime:state") as Promise<BrowserRuntimeState>,
 		nativeCompositionEnabled: true,
 		ensure: (sessionId: string, createInitialTab = true) => ipcRenderer.invoke("browser:ensure", sessionId, createInitialTab) as Promise<BrowserNavState>,
@@ -1123,12 +1152,12 @@ const api = {
 	},
 	tray: {
 		setAttentionState: (state: TrayAttentionState) => ipcRenderer.send(TRAY_SET_ATTENTION_STATE_CHANNEL, state),
-			onOpenSession: (listener: (target: TrayOpenSessionTarget) => void) => {
-				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenSessionTarget) => listener(target);
-				ipcRenderer.on(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+			onOpenOrchestrator: (listener: (target: TrayOpenOrchestratorTarget) => void) => {
+				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenOrchestratorTarget) => listener(target);
+				ipcRenderer.on(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 				ipcRenderer.send(TRAY_RENDERER_READY_CHANNEL);
 			return () => {
-				ipcRenderer.off(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+				ipcRenderer.off(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 			};
 		},
 	},
@@ -1137,6 +1166,7 @@ const api = {
 		firstRunLaunch: () => firstRunLaunch,
 		/** Whether this is a dev build or runs on its own AO_DATA_DIR or AO_RUN_FILE, beside the user's real install. */
 		sideBySide: () => sideBySide,
+		localOnly: () => localOnly,
 		getMigration: () => ipcRenderer.invoke("appState:getMigration") as Promise<MigrationState>,
 		setMigration: (migration: MigrationState) =>
 			ipcRenderer.invoke("appState:setMigration", migration) as Promise<void>,
@@ -1231,16 +1261,26 @@ const api = {
 		// Saves the account's machines from AO Cloud and forgets the ones it no longer lists.
 		syncAccountHosts: (accountId: string) => ipcRenderer.invoke("remotes:syncAccountHosts", accountId) as Promise<void>,
 		// Lists a paired host under the signed-in account.
+		/** Renames a machine on the account without contacting it; false when the account does not list it. */
+		rename: (url: string, name: string) => ipcRenderer.invoke("remotes:rename", url, name) as Promise<boolean>,
 		linkAccountHost: (url: string) => ipcRenderer.invoke("remotes:linkAccountHost", url) as Promise<void>,
-		add: (input: { label: string; url: string; password: string }) =>
-			ipcRenderer.invoke("remotes:add", input) as Promise<RemoteHealth>,
+		add: (input: { label: string; url: string; password: string }, replaceUrl?: string) =>
+			ipcRenderer.invoke("remotes:add", input, replaceUrl) as Promise<RemoteHealth | SavedElsewhere>,
 		// An edit carries only what changed: an omitted password keeps the saved
 		// one, so a rotated credential is fixed without the renderer ever holding
 		// the old one.
 		update: (url: string, changes: { label?: string; url?: string; password?: string }) =>
 			ipcRenderer.invoke("remotes:update", url, changes) as Promise<RemoteHealth>,
 		remove: (url: string) => ipcRenderer.invoke("remotes:remove", url) as Promise<void>,
-		connect: (url: string, hostId?: string) => ipcRenderer.invoke("remotes:connect", url, hostId) as Promise<ConnectedHostView>,
+		takePendingAddLink: () => ipcRenderer.invoke("remotes:takePendingAddLink") as Promise<{ label: string; url: string; code: string } | null>,
+		onAddLink: (listener: () => void) => {
+			const wrapped = () => listener();
+			ipcRenderer.on("remotes:addLink", wrapped);
+			return () => {
+				ipcRenderer.off("remotes:addLink", wrapped);
+			};
+		},
+		connect: (url: string, hostId?: string) => ipcRenderer.invoke("remotes:connect", url, hostId, true) as Promise<ConnectedHostView | { failure: string }>,
 		disconnect: (url: string) => ipcRenderer.invoke("remotes:disconnect", url) as Promise<void>,
 		hostUpdate: (url: string) => ipcRenderer.invoke("remotes:hostUpdate", url) as Promise<HostUpdateView | null>,
 		checkHostUpdate: (url: string) => ipcRenderer.invoke("remotes:checkHostUpdate", url) as Promise<string>,
@@ -1249,7 +1289,7 @@ const api = {
 		// The name this machine is listed under on the account's other devices.
 		computerName: () => ipcRenderer.invoke("remotes:computerName") as Promise<string>,
 		setLend: (hostId: string, kind: "browser" | "screen", on: boolean) => ipcRenderer.invoke("remotes:setLend", hostId, kind, on) as Promise<void>,
-		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean }) =>
+		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean; afterTurn?: boolean }) =>
 			ipcRenderer.invoke("remotes:startMove", hostId, sessionId, input) as Promise<{ ok: boolean; status: number; body: unknown }>,
 		onLendChanged: (listener: () => void) => {
 			const handler = () => listener();
@@ -1280,11 +1320,12 @@ const api = {
 		finishPaneSplit: (sessionId: string, requestId: string, opened: boolean) =>
 			ipcRenderer.invoke("cloud:finishPaneSplit", sessionId, requestId, opened) as Promise<void>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
-		signOut: (account?: string) => ipcRenderer.invoke("cloud:signOut", account) as Promise<boolean | undefined>,
+		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
 		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
 			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<
+				| { accountId: string }
 				| string
 				| { secret: string; refreshToken?: string; expiresIn?: number; refreshTokenExpiresIn?: number }
 				| void
@@ -1336,6 +1377,15 @@ const api = {
 		},
 		// One that arrived before the window was ready, taken once.
 		takePendingSharedArtifact: () => ipcRenderer.invoke("cloud:takePendingSharedArtifact") as Promise<string | null>,
+		// Slack answered (ao-app://slack): take it with takePendingSlackReturn.
+		onSlackReturn: (listener: () => void) => {
+			const wrapped = () => listener();
+			ipcRenderer.on("cloud:slackReturn", wrapped);
+			return () => {
+				ipcRenderer.off("cloud:slackReturn", wrapped);
+			};
+		},
+		takePendingSlackReturn: () => ipcRenderer.invoke("cloud:takePendingSlackReturn") as Promise<SlackReturn | null>,
 		// Shows it in its own isolated window when the Artifacts page cannot: signed
 		// out of Cloud, or it does not open for this account.
 		openSharedArtifactWindow: (viewerUrl: string) => ipcRenderer.invoke("cloud:openSharedArtifactWindow", viewerUrl) as Promise<void>,

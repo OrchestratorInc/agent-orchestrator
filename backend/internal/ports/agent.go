@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -36,7 +37,7 @@ var (
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
 // any well-known install location holds the agent's binary. The session
 // manager surfaces this BEFORE creating the runtime so a missing CLI doesn't
-// silently launch into an empty tmux pane that the reaper later mistakes
+// silently launch into an empty pane that the reaper later mistakes
 // for a live session.
 var ErrAgentBinaryNotFound = errors.New("agent: binary not found on PATH")
 
@@ -45,6 +46,18 @@ var ErrAgentBinaryNotFound = errors.New("agent: binary not found on PATH")
 // not confirmed it. It is deliberately distinct from ErrAgentBinaryNotFound:
 // callers must not present an unverified name-only match as installed.
 var ErrAgentBinaryIdentityUnknown = errors.New("agent: binary identity unknown")
+
+// AgentVersionUnsupportedError reports an installed agent CLI older than the
+// first release its adapter supports. It is a completed check, not a failed one.
+type AgentVersionUnsupportedError struct {
+	Harness   domain.AgentHarness
+	Installed string
+	Minimum   string
+}
+
+func (e *AgentVersionUnsupportedError) Error() string {
+	return fmt.Sprintf("%s: CLI %s or newer is required, found %s", e.Harness, e.Minimum, e.Installed)
+}
 
 // ErrAgentModelDiscoverySignInRequired is returned by model discovery when the
 // agent's model-list command would start an interactive sign-in because the
@@ -399,6 +412,18 @@ type AgentReadinessProvider interface {
 	RecheckAgent(agentID string)
 }
 
+// SavedOpenCode is the agent a saved choice starts: OpenCode 2 for a saved OpenCode 1 once OpenCode 2 is known to be installed.
+func SavedOpenCode(ctx context.Context, readiness AgentReadinessProvider, saved domain.AgentHarness) domain.AgentHarness {
+	if readiness == nil || saved != domain.HarnessOpenCode {
+		return saved
+	}
+	v2, err := readiness.EnsureAgentReadiness(ctx, string(domain.HarnessOpenCodeV2), domain.AgentReadinessPurposeLaunch)
+	if err != nil || v2.Installation.State != domain.AgentInstallationInstalled {
+		return saved
+	}
+	return domain.AgentHarness(v2.ID)
+}
+
 // AgentNativeSessionTerminator is an optional adapter capability used before
 // AO destroys a terminal runtime or worktree whose agent may keep running in a
 // detached native process. Implementations must affect only the supplied
@@ -533,8 +558,9 @@ type AgentModelCatalog struct {
 	Models           []AgentModelInfo     `json:"models"`
 	CustomModelEntry CustomModelEntryMode `json:"customModelEntry" enum:"none,direct,configured"`
 	// AllowCustom is retained for compatibility and is true only for direct entry.
-	AllowCustom bool   `json:"allowCustom"`
-	Source      string `json:"source"`
+	AllowCustom    bool   `json:"allowCustom"`
+	Source         string `json:"source"`
+	CustomEndpoint bool   `json:"customEndpoint,omitempty"`
 	// Metadata describes the non-sensitive installed adapter inputs used for
 	// discovery (for example the resolved binary and adapter source kind).
 	Metadata map[string]string `json:"metadata,omitempty"`
@@ -664,6 +690,12 @@ type AgentInterruptInputProvider interface {
 	InterruptInput() string
 }
 
+// AgentQuestionCancelInputProvider selects the key that cancels a waiting question or approval in TUIs where the
+// interrupt key does not. The input is sent without Enter.
+type AgentQuestionCancelInputProvider interface {
+	QuestionCancelInput() string
+}
+
 // AgentExitDetector is an optional adapter capability. Adapters that omit it
 // keep their existing launch behavior.
 type AgentExitDetector interface {
@@ -745,6 +777,18 @@ type TranscriptTurnFailureDetector interface {
 	// has started. ok is false for a successful or still-running turn, and
 	// for a transcript that is missing or not the harness's own.
 	LastTurnFailure(ctx context.Context, transcriptPath string) (failure TurnFailure, ok bool, err error)
+}
+
+// QueuedTerminalMessage is a message sent while a turn ran, which the agent has not taken up yet.
+type QueuedTerminalMessage struct {
+	// ID is the same each time the message is read.
+	ID   string
+	Text string
+}
+
+// TerminalMessageQueueReader is implemented by adapters whose transcript records the messages waiting behind a turn.
+type TerminalMessageQueueReader interface {
+	QueuedTerminalMessages(ctx context.Context, transcriptPath string) ([]QueuedTerminalMessage, error)
 }
 
 // NativeMessage is one message a harness recorded: a user prompt, or an

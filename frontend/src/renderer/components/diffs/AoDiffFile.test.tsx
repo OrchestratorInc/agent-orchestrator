@@ -8,7 +8,11 @@ import type { WorkspaceFileDetail } from "../../hooks/useSessionWorkspaceFiles";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { AoDiffFile } from "./AoDiffFile";
 
-const { revisionMock, loader } = vi.hoisted(()=>({revisionMock:vi.fn(),loader:{current:undefined as undefined | ((metadata:never)=>Promise<unknown>)}}));
+const { revisionMock, loader, hoveredLine } = vi.hoisted(()=>({
+	revisionMock:vi.fn(),
+	loader:{current:undefined as undefined | ((metadata:never)=>Promise<unknown>)},
+	hoveredLine:{current:{ lineNumber: 2, side: "additions" as "additions" | "deletions" }},
+}));
 vi.mock("../../hooks/useSessionWorkspaceFiles",async(importOriginal)=>({...await importOriginal<typeof import("../../hooks/useSessionWorkspaceFiles")>(),fetchWorkspaceFileRevision:revisionMock}));
 
 vi.mock("@pierre/diffs", () => ({
@@ -18,8 +22,8 @@ vi.mock("@pierre/diffs", () => ({
 vi.mock("@pierre/diffs/react", () => ({
 	FileDiff: ({ options, renderGutterUtility }: {
 		options: { enableGutterUtility?: boolean; unsafeCSS?: string; loadDiffFiles?: (metadata:never)=>Promise<unknown> };
-		renderGutterUtility?: (getHoveredLine: () => { lineNumber: number; side: "additions" }) => ReactNode;
-	}) => {loader.current=options.loadDiffFiles;return <div data-gutter-enabled={String(Boolean(options.enableGutterUtility))} data-surface-css={options.unsafeCSS}>{renderGutterUtility?.(() => ({ lineNumber: 2, side: "additions" }))}</div>;},
+		renderGutterUtility?: (getHoveredLine: () => { lineNumber: number; side: "additions" | "deletions" }) => ReactNode;
+	}) => {loader.current=options.loadDiffFiles;return <div data-gutter-enabled={String(Boolean(options.enableGutterUtility))} data-surface-css={options.unsafeCSS}>{renderGutterUtility?.(() => hoveredLine.current)}</div>;},
 }));
 
 function detail(): WorkspaceFileDetail {
@@ -90,6 +94,43 @@ describe("AoDiffFile", () => {
 			side: "new",
 			surface: "focused",
 		}));
+	});
+	it("starts feedback on an expanded context line outside the original patch", () => {
+		const model = annotation();
+		const previous = hoveredLine.current;
+		hoveredLine.current = { lineNumber: 42, side: "deletions" };
+		try {
+			render(
+				<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+					<AoDiffFile
+						annotation={model}
+						detail={detail()}
+						fallback={null}
+						onActiveSelectionChange={vi.fn()}
+						sessionId="sess-1"
+						split={false}
+					/>
+				</QueryClientProvider>,
+			);
+			screen.getByRole("button", { name: "Add feedback" }).click();
+			expect(model.begin).toHaveBeenCalledWith({
+				path: "src/App.tsx",
+				previousPath: undefined,
+				side: "old",
+				line: 42,
+				oldLine: 42,
+				newLine: undefined,
+				lineKind: undefined,
+				lineText: undefined,
+				rowIndex: undefined,
+				scope: "combined",
+				surface: "focused",
+				workspaceVersion: "workspace-1",
+				fileFingerprint: "file-1",
+			});
+		} finally {
+			hoveredLine.current = previous;
+		}
 	});
 });
 

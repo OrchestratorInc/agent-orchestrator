@@ -351,6 +351,10 @@ func (f *fakeProjectManager) SetPermissions(_ context.Context, id domain.Project
 	return projectsvc.Project{ID: id, Config: &domain.ProjectConfig{AgentConfig: domain.AgentConfig{Permissions: in.Permissions}}}, nil
 }
 
+func (f *fakeProjectManager) SetReviews(_ context.Context, id domain.ProjectID, in projectsvc.SetReviewsInput) (projectsvc.Project, error) {
+	return projectsvc.Project{ID: id, Config: &domain.ProjectConfig{ReviewQuestionOff: !in.Ask}}, nil
+}
+
 func (f *fakeProjectManager) ForgetPermissions(_ context.Context, id domain.ProjectID) (projectsvc.Project, error) {
 	return projectsvc.Project{ID: id, Config: &domain.ProjectConfig{}}, nil
 }

@@ -410,7 +410,7 @@ func TestRestoreRoundTripPreservesMetadata(t *testing.T) {
 	}
 }
 
-// TestReconcile_PreservesFailedLiveSessionAndReapsLeakedTmux exercises
+// TestReconcile_PreservesFailedLiveSessionAndReapsLeakedRuntime exercises
 // Manager.Reconcile against a real sqlite.Store:
 //
 //   - Session A: is_terminated=0 but its runtime is GONE and it is a promptless
@@ -419,7 +419,7 @@ func TestRestoreRoundTripPreservesMetadata(t *testing.T) {
 //     is_terminated=false, runtime.Create count stays 0.
 //   - Session B: is_terminated=1 but its runtime is still ALIVE (leaked teardown)
 //     => Reconcile must call Destroy on its handle.
-func TestReconcile_PreservesFailedLiveSessionAndReapsLeakedTmux(t *testing.T) {
+func TestReconcile_PreservesFailedLiveSessionAndReapsLeakedRuntime(t *testing.T) {
 	ctx := context.Background()
 	st := newStack(t)
 

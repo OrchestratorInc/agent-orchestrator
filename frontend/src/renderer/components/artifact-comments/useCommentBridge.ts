@@ -20,7 +20,7 @@ type CommentBridgeHandlers = {
 };
 
 /** A CSS colour resolved to rgb(), since the frame is another origin and can't read our variables. */
-function resolveColor(value: string): string {
+export function resolveColor(value: string): string {
 	const probe = document.createElement("span");
 	probe.style.color = value;
 	probe.style.display = "none";

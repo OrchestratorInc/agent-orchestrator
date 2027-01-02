@@ -173,6 +173,59 @@ func TestLoginShellEnvHandsInteractiveShellsBackTheirZDOTDIR(t *testing.T) {
 	}
 }
 
+func TestLoginShellEnvDropsRepeatedStartupPath(t *testing.T) {
+	root := t.TempDir()
+	pin := filepath.Join(root, "pin")
+	tools := filepath.Join(root, "tools")
+	project := filepath.Join(root, "project bin")
+	home := filepath.Join(root, "home")
+	for _, dir := range []string{pin, tools, project, home} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "export PATH='" + tools + "':\"$PATH\"\n"
+	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := strings.Join([]string{pin, project, tools, "/usr/bin", "/bin"}, ":")
+	env, err := LoginShellEnv(path, func(string) string { return "" }, nil, filepath.Join(root, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env["HOME"], env["PATH"], env["TERM"] = home, path, "dumb"
+	got := runLoginShell(t, env, "printf '%s\\n' \"${path[@]}\"\nexit\n", "/bin/zsh", "--login", "-i")
+	entries := strings.Split(got, "\n")
+	if len(entries) == 0 || entries[0] != pin {
+		t.Fatalf("PATH starts with %q, want the shim %s first\n%s", entries, pin, got)
+	}
+	toolsAt, projectAt := -1, -1
+	toolsN, projectN := 0, 0
+	for i, entry := range entries {
+		if entry == tools {
+			toolsN++
+			if toolsAt < 0 {
+				toolsAt = i
+			}
+		}
+		if entry == project {
+			projectN++
+			if projectAt < 0 {
+				projectAt = i
+			}
+		}
+	}
+	if toolsN != 1 {
+		t.Fatalf("tools directory %s appears %d times, want one\n%s", tools, toolsN, got)
+	}
+	if projectN != 1 {
+		t.Fatalf("project directory %s appears %d times, want one\n%s", project, projectN, got)
+	}
+	if toolsAt < 0 || projectAt < 0 || toolsAt > projectAt {
+		t.Fatalf("tools at %d and project at %d, want the startup file's first copy of tools before the project directory\n%s", toolsAt, projectAt, got)
+	}
+}
+
 func TestLoginShellEnvRejectsARelativePin(t *testing.T) {
 	if _, err := LoginShellEnv("relative:/usr/bin", func(string) string { return "" }, nil, t.TempDir()); err == nil {
 		t.Fatal("relative pin accepted")

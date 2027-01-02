@@ -16,6 +16,7 @@
 import { create } from "zustand";
 import { reportNudgeClicked, reportNudgeDismissed, reportNudgeShown } from "./nudges/telemetry";
 import type { AgentSwitchNudge } from "./nudges/rules";
+import { skipIntroScreens } from "./skip-intro-screens";
 
 const ACTIVE_KEY = "ao.activeTime.v1";
 const SWITCHED_KEY = "ao.agentSwitch.used.v1";
@@ -102,7 +103,7 @@ export function coachmarkMayStart(state: Pick<CoachmarkState, "switched" | "done
 
 /** May this surface show it: it started here this launch and nothing ended it, or it may start. */
 export function coachmarkMayShow(state: Pick<CoachmarkState, "switched" | "done" | "activeMs" | "owner">, owner: string): boolean {
-	if (state.switched || state.done === "dismissed") return false;
+	if (skipIntroScreens || state.switched || state.done === "dismissed") return false;
 	if (state.done === "shown") return state.owner === owner;
 	return coachmarkMayStart(state) && (state.owner === undefined || state.owner === owner);
 }

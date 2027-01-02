@@ -9,8 +9,10 @@
  * as a spawn tree, a row each saying where it is now, until each one answers.
  */
 
-import { Bot, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, GitPullRequest, Layers, Tag, Terminal } from "@/components/app-icons";
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Bot, CalendarClock, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, GitPullRequest, Layers, Tag, Terminal } from "@/components/app-icons";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import type { Options } from "react-markdown";
@@ -18,21 +20,34 @@ import { prQuickStatus } from "../../lib/pr-display";
 import { getSessionRowMarker, sessionNeedsInput } from "../../lib/session-presentation";
 import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
-import { isSteer, type BatchedDelivery, type ConversationItem, type ConversationMessage } from "../../types/conversation";
+import { isSteer, type BatchedDelivery, type ConversationItem, type ConversationMessage, type SenderHost } from "../../types/conversation";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
+import { useChatAttachmentSource } from "./chat-image-source";
+import { stagedAttachmentParts } from "./messageAttachments";
+import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
+import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { ChatFileIcon } from "./ChatFileIcon";
-import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
+import { ArtifactPathCode, ChatLinkHost, ChatMarkdown, ChatSessionLinkOpener, SessionLabelLink, useChatLinkWorkspaces, UserMarkdown } from "./ChatMarkdown";
+import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, USER_BODY_CLASS, withoutBotContext } from "./ChatTimelineItems";
+import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { ConversationContentItems } from "./ConversationContentItems";
+import { CopyButton } from "./CopyButton";
 import { markdownPreviewLines } from "./AsideMarker";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { BotMascot } from "../bots/BotMascot";
-import { useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
+import { projectBotTarget, useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
+import { useClipped } from "../../hooks/useClipped";
+import { prefetchRemoteHostLists, useLocalSession, useRemoteHostSession, type SenderSource } from "../../hooks/useWorkspaceQuery";
+import { useMachineId } from "../../hooks/useHostMove";
+import { LOCAL_HOST } from "../../lib/hosts";
+import { sessionNavigateTarget } from "../../lib/navigate-to-session";
+import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { AgentAvatar } from "../AgentAvatar";
 import { SessionActivityGlyph, SessionMarkerIcon } from "../SessionMarkerGlyph";
-import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
+import { AGENT_LABELS, agentLabel, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
-import { isSubagentSpawn } from "./subagent-team";
+import { isRelayedMention } from "./relayedMention";
+import { isSubagentSpawn, type SubagentSession } from "./subagent-team";
 import { WorkingSweep } from "./WorkingSweep";
 
 export interface WorkerUpdate {
@@ -43,7 +58,38 @@ export interface WorkerUpdate {
 	sessionId?: string;
 	projectId?: string;
 	body: string;
+	paths?: string[];
+	names?: Record<string, string>;
+	cloudAttachments?: ConversationMessage["cloudAttachments"];
 	createdAt: string;
+}
+
+function agentParts(text: string, cloudAttachments?: ConversationMessage["cloudAttachments"]) {
+	const { body, attachments, names } = stagedAttachmentParts(text);
+	return { body, paths: attachments.length ? attachments : undefined, names, cloudAttachments };
+}
+
+function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
+	const { t } = useTranslation();
+	const source = useChatAttachmentSource();
+	if (!files.paths?.length && !files.cloudAttachments?.length) return null;
+	return (
+		<AttachmentStrip className="my-1">
+			{source && files.paths ? (
+				<StagedAttachmentItems paths={files.paths} names={files.names} sessionId={source.sessionId} apiBaseUrl={source.baseUrl ?? null} ariaLabel={t("chat.attachment.list")} className="contents" />
+			) : null}
+			<CloudMessageAttachments attachments={files.cloudAttachments} className="contents" />
+		</AttachmentStrip>
+	);
+}
+
+function AgentBody({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
+	return (
+		<>
+			<AgentFiles files={files} />
+			<Folded watch={files.body}><AgentProse text={files.body} /></Folded>
+		</>
+	);
 }
 
 const REPORTS_HEADER = "Reports since your previous turn:";
@@ -59,6 +105,10 @@ const SENDER_PREFIX = /^\[from (?:worker\s+)?([\w.-]+)(?:\s+"([^"]*)")?\]/;
 // The `[via <tool>]` or `[via <tool> #<tag>]` prefix an outside tool puts on what it sends through AO's API,
 // as integrations/grok-bot does. The tag only lets the tool find its reply.
 const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
+// The name `ao send` gives a session sending from another machine: `<session> on <machine>`.
+const REMOTE_SENDER = /^(\S+) on (.+)$/;
+// The daemon sends an automation run's prompt under the run's own id.
+const AUTOMATION_RUN_PREFIX = "automation-run-";
 // The prompt AO used to send the orchestrator to name a new task, and the command it answered with.
 const TITLE_UPDATE = "AO TASK TITLE UPDATE";
 const RENAME_COMMAND = /\bao'?\s+session\s+rename\s+\S+\s+(["'])(.+?)\1/;
@@ -120,11 +170,11 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			name: item.detail?.senderDisplayName?.trim() || sender,
 			sessionId: sender,
 			projectId: item.detail?.senderProjectId,
-			body: stripSteerSenderPrefix(item.detail?.text ?? item.summary, sender).trim(),
+			...agentParts(stripSteerSenderPrefix(item.detail?.text ?? item.summary, sender).trim(), item.detail?.cloudAttachments),
 			createdAt: item.createdAt,
 		}];
 	}
-	if (item.role !== "user" || item.origin === "human") return [];
+	if (item.role !== "user" || item.origin === "human" || isRelayedMention(item) || item.clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return [];
 	const prefix = SENDER_PREFIX.exec(item.text);
 	const sender = item.senderSessionId?.trim() || prefix?.[1];
 	if (sender) {
@@ -133,7 +183,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			name: item.senderDisplayName?.trim() || prefix?.[2]?.trim() || sender,
 			sessionId: sender,
 			projectId: item.senderProjectId,
-			body: stripSteerSenderPrefix(item.text, sender).trim(),
+			...agentParts(stripSteerSenderPrefix(item.text, sender).trim(), item.cloudAttachments),
 			createdAt: item.createdAt,
 		}];
 	}
@@ -142,7 +192,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 
 /** The outside tool a message or steer came through and what it said, when no AO session sent it. */
 // ponytail: a row with no stored sender name (an older ao, the bot's prefix) still reads the text prefix, so anyone can type one there.
-export const relayedVia = cachedBy((item): { name: string; body: string } | null => {
+export const relayedVia = cachedBy((item): { name: string; body: string; automation?: boolean } | null => {
 	const [raw, stored] = item.kind === "message"
 		? item.role === "user" && !item.senderSessionId ? [item.text, item.senderLabel ? undefined : item.senderDisplayName] : []
 		: isSteer(item) && !item.detail?.senderSessionId?.trim()
@@ -153,11 +203,49 @@ export const relayedVia = cachedBy((item): { name: string; body: string } | null
 	const text = humanVisibleText(raw);
 	const via = VIA_PREFIX.exec(text);
 	const name = stored?.trim() || via?.[1]?.trim();
-	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
+	const clientMessageId = item.kind === "message" ? item.clientMessageId : item.detail?.clientMessageId;
+	const label = item.kind === "message" ? item.senderLabel : item.detail?.senderLabel;
+	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: (stored ?? label)?.trim() ?? "", body: text, automation: true };
+	if (!name) return null;
+	const body = via ? text.slice(via[0].length) : text;
+	// The agent may have typed its own header after the one `ao send` wrote.
+	const sender = senderHostOf(item)?.sessionId ?? REMOTE_SENDER.exec(name)?.[1];
+	return { name, body: sender ? stripSteerSenderPrefix(body, sender) : body };
 });
 
+/** The machine, session and project a relayed message's sender named, when it ran on another machine. */
+export function senderHostOf(item: ConversationItem): SenderHost | undefined {
+	const host = item.kind === "message" ? item.senderHost : item.kind === "activity" ? item.detail?.senderHost : undefined;
+	return host?.hostId && host.sessionId ? host : undefined;
+}
+
+/** The session and machine a relayed message's label names; null for an agent the user ran outside AO (`codex on <machine>`). */
+function remoteSenderIn(name: string): RegExpExecArray | null {
+	return Object.hasOwn(AGENT_LABELS, name.split(" ")[0]!) ? null : REMOTE_SENDER.exec(name);
+}
+
+/** Whether a session on another machine sent this. One from before senders carried their machine shows only in its label, by a session's numbered id. */
+export function sentFromAnotherMachine(item: ConversationItem): boolean {
+	if (senderHostOf(item)) return true;
+	const via = relayedVia(item);
+	return Boolean(via && !via.automation && /-\d+$/.test(remoteSenderIn(via.name)?.[1] ?? ""));
+}
+
+/** Reads the lists of every connected machine a chat's relayed senders ran on, so their cards draw resolved. */
+export function usePreloadSenderHosts(items: readonly ConversationItem[] | undefined): void {
+	const queryClient = useContext(QueryClientContext);
+	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const hostIds = useMemo(() => [...new Set((items ?? []).flatMap((item) => senderHostOf(item)?.hostId ?? []))].join("\n"), [items]);
+	useEffect(() => {
+		if (!hostIds || !queryClient) return;
+		for (const hostId of hostIds.split("\n")) {
+			if (hosts.some((host) => host.hostId === hostId && host.status === "connected")) prefetchRemoteHostLists(queryClient, hostId);
+		}
+	}, [hostIds, hosts, queryClient]);
+}
+
 export function isTaskTitleUpdate(item: ConversationItem): boolean {
-	return item.kind === "message" && item.role === "user" && item.origin !== "human" && item.text.startsWith(TITLE_UPDATE);
+	return item.kind === "message" && item.role === "user" && item.origin !== "human" && !isRelayedMention(item) && item.text.startsWith(TITLE_UPDATE);
 }
 
 /** The title the orchestrator gave a new task, read from its `ao session rename`. */
@@ -271,6 +359,9 @@ export interface WorkerUpdateIndex {
 }
 
 export const WorkerUpdateIndexContext = createContext<WorkerUpdateIndex | null>(null);
+
+/** The subagents this chat started, which the workspace session list leaves out. */
+export const SubagentSessionsContext = createContext<ReadonlyMap<string, SubagentSession> | null>(null);
 
 /** The reports a bot's chat leaves out of its view, indexed before it does, so its worker cards still know them. */
 export const HiddenWorkerReportsContext = createContext<WorkerUpdateIndex | null>(null);
@@ -394,6 +485,8 @@ export function AgentProse({ text, muted, className }: { text: string; muted?: b
 function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, timeOnly = false }: { update: WorkerUpdate; initiallyOpen?: boolean; threaded?: boolean; timeOnly?: boolean }) {
 	const [open, setOpen] = useState(initiallyOpen);
 	const session = useWorkerSession(update.sessionId, update.projectId);
+	const subagent = useContext(SubagentSessionsContext)?.get(update.sessionId ?? "");
+	const provider = session?.provider ?? subagent?.harness;
 	const index = useContext(WorkerUpdateIndexContext);
 	const { text, artifacts } = splitArtifacts(update.body);
 	const { headline, detail } = splitHeadline(text);
@@ -404,12 +497,17 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 	const name = <span className="block truncate">{update.name === update.sessionId ? session?.title || update.name : update.name}</span>;
 	const details = (
 		<>
+			<AgentFiles files={update} />
 			{artifacts.map((path) => (
 				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
-					<ChatFileIcon path={path} className="shrink-0" />
-					{/* A listed artifact links to its preview; one the session no longer lists stays a name. */}
+					{/* A listed artifact is a chip onto its preview; one the session no longer lists stays a name. */}
 					<span className="min-w-0 truncate" title={path}>
-						<ArtifactPathCode text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>
+						<ArtifactPathCode
+							text={artifactReference(path, update.sessionId)}
+							unlisted={<span className="flex min-w-0 items-center gap-1.5"><ChatFileIcon path={path} className="shrink-0" /><span className="min-w-0 truncate">{path.split("/").at(-1)}</span></span>}
+						>
+							{path.split("/").at(-1)}
+						</ArtifactPathCode>
 					</span>
 				</p>
 			))}
@@ -428,8 +526,8 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 			<div className="min-w-0 text-xs" data-testid="worker-update">
 				<div data-thread-anchor="" className="group relative flex min-w-0 items-center gap-2 py-1.5 text-muted-foreground">
 					<span aria-hidden="true" className="flex shrink-0">
-						{session?.provider
-							? <AgentAvatar provider={session.provider} decorative className="size-icon-md" />
+						{provider
+							? <AgentAvatar provider={provider} decorative className="size-icon-md" />
 							: <Bot className="size-icon-sm" />}
 					</span>
 					<span className="flex min-w-0 flex-1 flex-col">
@@ -552,7 +650,7 @@ export function ReportsLine({ updates, open, onOpenChange }: {
 				// As tall as the hover actions that float under a message, so opened rows start below them.
 				className="group/run inline-flex h-7 max-w-full select-none items-center gap-2 self-start focus-visible:rounded-md focus-visible:bg-interactive-hover [--thread-drop:12px] [--thread-x:9px]"
 			>
-				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5">
+				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1">
 					{stacked.map((update, position) => (
 						<ReportLogo key={update.key} update={update} covered={position < stacked.length - 1} />
 					))}
@@ -730,73 +828,144 @@ export function BackgroundTurnRow({ items, open, onOpenChange, children }: {
 }
 
 /**
- * One sender's agent on a reports line: its mark, cut back short of the one over it
- * (as a subagent team's are), so two senders read as two marks.
+ * One sender's agent on a reports line: its bare mark, bitten where the
+ * next sits (as a subagent team's are), so two senders read as two marks.
  */
 function ReportLogo({ update, covered }: { update: WorkerUpdate; covered: boolean }) {
-	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider;
+	const subagent = useContext(SubagentSessionsContext)?.get(update.sessionId ?? "");
+	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider ?? subagent?.harness;
 	return (
 		<span
 			data-report-logo=""
-			// The next mark covers the last 6px (-space-x-1.5); 2px more is the gap.
-			className={cn("flex shrink-0", covered && "[mask-image:linear-gradient(to_right,#000_calc(100%-8px),transparent_calc(100%-8px))]")}
+			// The next mark's centre is 23px in (18px less the 4px overlap, plus 9px); 1px more is the gap.
+			className={cn("grid size-icon-lg shrink-0 place-items-center", covered && "[mask-image:radial-gradient(circle_at_23px_50%,transparent_10px,#000_10.5px)]")}
 		>
-			{provider ? <AgentAvatar provider={provider} decorative /> : <Bot className="size-icon-lg text-muted-foreground" />}
+			{provider ? <AgentAvatar provider={provider} decorative /> : <Bot className="size-icon-md text-muted-foreground" />}
 		</span>
 	);
 }
 
 /**
  * In a worker's chat, a message another agent sent it (its orchestrator, or a
- * sibling worker), drawn the way the orchestrator chat draws a worker: avatar,
- * linked name and time, with what it sent open beneath at the row's indent.
- * What an outside tool relayed through AO's API (`[via Grok Bot] …`) draws the
- * same way under the tool's name, in any chat. Any other message draws as `children`.
+ * sibling worker), drawn as a bubble on the left: a header with the sender's
+ * avatar, linked name, what it is and the time, then what it sent. An automation
+ * run's prompt, and what an outside tool relayed through AO's API (`[via Grok
+ * Bot] …`), draw the same way in any chat. Any other message draws as `children`.
  */
-export function FromAgent({ item, queued, children }: { item: ConversationItem; queued?: boolean; children: ReactNode }) {
+export function FromAgent({ item, queued, status, children }: { item: ConversationItem; queued?: boolean; status?: ReactNode; children: ReactNode }) {
 	const { t } = useTranslation();
 	const updates = workerUpdatesOf(item);
 	const update = updates.length === 1 && !updates[0]!.state ? updates[0] : undefined;
 	const source = useWorkerSource(update?.sessionId, update?.projectId);
+	const projectId = useContext(ChatProject);
 	const via = relayedVia(item);
+	if (via?.automation) {
+		const findable = item.kind === "message" && item.origin === "human" && !queued;
+		return (
+			<div className="group/message min-w-0" data-find-message-id={findable ? item.id : undefined}>
+				<SenderBubble
+					avatar={<CalendarClock aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />}
+					name={via.name || t("composerMenu.automation")}
+					href="ao://automations"
+					kind={via.name ? t("composerMenu.automation") : undefined}
+					createdAt={item.createdAt}
+					queued={queued}
+				>
+					<CollapsibleHumanBody stateKey={via.body}>
+						<div data-chat-message-body="" className={USER_BODY_CLASS}>
+							<UserMarkdown text={via.body} />
+						</div>
+					</CollapsibleHumanBody>
+				</SenderBubble>
+				<div className="mt-1 flex min-h-7 items-center gap-2">
+					{status}
+					<div className={cn("flex", !status && "-ml-1.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
+						<CopyButton text={via.body} label={t("chat.bubbleMenu.copy")} copiedLabel={t("settings.connectors.signInDialog.copied")} compact />
+					</div>
+				</div>
+			</div>
+		);
+	}
 	if (via) {
 		const terminal = /^ao send(?= |$)/.test(via.name);
 		const [agent = "", ...rest] = via.name.split(" ");
-		const harness = Object.hasOwn(AGENT_LABELS, agent) ? (agent as AgentId) : undefined;
-		const name = terminal ? t("settings.sessionInterface.terminal") + via.name.slice("ao send".length) : harness ? [AGENT_LABELS[harness], ...rest].join(" ") : via.name;
-		const images = item.kind === "activity" ? (item.detail?.content ?? []).filter((content) => content.type === "image") : [];
+		const grokBot = /^grok bot\b/i.test(via.name);
+		const exactPrefix = !grokBot && Object.hasOwn(AGENT_LABELS, agent) ? (agent as AgentId) : undefined;
+		const lower = via.name.toLowerCase();
+		const exactName = !exactPrefix && !grokBot
+			? (Object.hasOwn(AGENT_LABELS, lower)
+				? (lower as AgentId)
+				: (Object.keys(AGENT_LABELS) as AgentId[]).find((id) => AGENT_LABELS[id].toLowerCase() === lower))
+			: undefined;
+		const harness = exactPrefix ?? exactName;
+		const name = terminal
+			? t("settings.sessionInterface.terminal") + via.name.slice("ao send".length)
+			: exactPrefix
+				? [AGENT_LABELS[exactPrefix], ...rest].join(" ")
+				: exactName
+					? AGENT_LABELS[exactName]
+					: via.name;
+		const files = agentParts(via.body, item.kind === "message" ? item.cloudAttachments : item.detail?.cloudAttachments);
+		const images = item.kind === "activity" && !files.paths ? (item.detail?.content ?? []).filter((content) => content.type === "image") : [];
+		const body = <AgentBody files={files} />;
+		const bubble = (
+			<SenderBubble avatar={<SenderAvatar provider={grokBot ? "grok" : harness} terminal={terminal} />} name={name} kind={grokBot ? t("chat.sender.externalBot") : undefined} createdAt={item.createdAt} queued={queued}>
+				{body}
+			</SenderBubble>
+		);
+		const senderHost = senderHostOf(item);
+		const remote = senderHost ? null : remoteSenderIn(via.name);
 		return (
 			<>
-				<SenderRow avatar={<SenderAvatar provider={harness} terminal={terminal} />} createdAt={item.createdAt} body={via.body} queued={queued}>
-					<span className={SENDER_NAME}>{name}</span>
-				</SenderRow>
+				{senderHost ? (
+					<HostSender sender={senderHost} createdAt={item.createdAt} queued={queued} fallback={bubble}>
+						{body}
+					</HostSender>
+				) : remote ? (
+					<RemoteSender sessionId={remote[1]!} senderName={via.name} createdAt={item.createdAt} queued={queued} fallback={bubble}>
+						{body}
+					</RemoteSender>
+				) : bubble}
 				<ConversationContentItems
 					content={images}
 					ariaLabel="Steered attachments"
 					imageLabel="Image"
 					imageAlt={(position) => `Steered attachment ${position}`}
-					className="mt-2 pl-6"
+					className="mt-2"
 				/>
+				{status ? <div className="mt-1 flex items-center">{status}</div> : null}
 			</>
 		);
 	}
-	if (!update || !source) return <>{children}</>;
+	if (!update) return <>{children}</>;
+	if (!source) {
+		if (!update.paths?.length && !update.cloudAttachments?.length) return <>{children}</>;
+		return (
+			<SenderBubble avatar={<SenderAvatar />} name={update.name} href={sessionHref(update)} createdAt={update.createdAt} queued={queued}>
+				<AgentBody files={update} />
+			</SenderBubble>
+		);
+	}
 	const { session, workspace } = source;
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
+	const kind = senderProject(source, projectId);
 	const row = (
-		<SenderRow avatar={<SenderAvatar provider={session.provider} />} createdAt={update.createdAt} body={update.body}>
-			{href ? <SenderLink href={href} name={name} /> : null}
-		</SenderRow>
+		<SenderBubble avatar={<SenderAvatar provider={session.provider} label={agentLabel(session.provider)} />} name={name} href={href} kind={kind} createdAt={update.createdAt} queued={queued}>
+			<AgentBody files={update} />
+		</SenderBubble>
 	);
 	return session.kind === "orchestrator" && workspace.identity && href ? (
-		<OrchestratorSender workspace={workspace} href={href} createdAt={update.createdAt} fallback={row}>
-			<Folded watch={update.body}>
-				<AgentProse text={update.body} />
-			</Folded>
+		<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={update.createdAt} fallback={row}>
+			<AgentBody files={update} />
 		</OrchestratorSender>
 	) : row;
 }
+
+/** The project this chat's session belongs to, so a sender from another one says so. */
+export const ChatProject = createContext<string | undefined>(undefined);
+/** Drawn at the end of a chat until the user first writes in it. */
+export const NewChatOffer = createContext<ReactNode>(null);
 
 /** This chat's own title, the headline of its opening brief ({@link OpeningBrief}). */
 export const OpeningBriefTitle = createContext<string | undefined>(undefined);
@@ -821,48 +990,55 @@ export function isOpeningBrief(message: ConversationMessage): boolean {
  * drawn as that agent's message, as {@link FromAgent} draws what it sends later:
  * its bot's mascot and name, or its avatar and name. Under it, the task's title
  * and the brief's first line, the whole brief one click away. A sender the
- * session list cannot find keeps `children`, the user's bubble.
+ * session list cannot find (still loading, or not this viewer's to open) draws
+ * as an unlinked orchestrator row, never as the person whose task it is.
  */
-export function OpeningBrief({ message, queued, status, open, onOpenChange, children }: {
+export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	message: ConversationMessage;
 	queued?: boolean;
 	/** Where the brief's turn stands (a login refusal), under the card as under the bubble. */
 	status?: ReactNode;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const title = useContext(OpeningBriefTitle);
-	const source = useWorkerSource(message.senderSessionId?.trim(), message.senderProjectId);
-	if (!source) return <>{children}</>;
+	const projectId = useContext(ChatProject);
+	const senderId = message.senderSessionId?.trim();
+	const source = useWorkerSource(senderId, message.senderProjectId);
+	const text = humanVisibleText(message.text);
+	const files = agentParts(senderId ? stripSteerSenderPrefix(text, senderId) : text, message.cloudAttachments);
+	const summary = (
+		<>
+			<AgentFiles files={files} />
+			<BriefSummary messageId={message.id} title={title} body={files.body} open={open} onOpenChange={onOpenChange} />
+		</>
+	);
+	if (!source) {
+		return (
+			<div className="min-w-0" data-chat-focus-id={message.id}>
+				<SenderBubble avatar={<SenderAvatar />} name={t("shell.orchestrator")} createdAt={message.createdAt} queued={queued}>
+					{summary}
+				</SenderBubble>
+				{status ? <div className="mt-1 flex items-center">{status}</div> : null}
+			</div>
+		);
+	}
 	const { session, workspace } = source;
 	const orchestrator = session.kind === "orchestrator";
 	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
 	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
-	const body = humanVisibleText(message.text);
-	const summary = (lead?: ReactNode) => (
-		<BriefSummary messageId={message.id} title={title} body={body} open={open} onOpenChange={onOpenChange} lead={lead} />
-	);
+	const kind = senderProject(source, projectId);
 	const row = (
-		<div className="relative min-w-0 pl-6" data-testid="agent-message">
-			<SenderAvatar provider={session.provider} />
-			<div className="text-[length:var(--chat-readable-font-size)] leading-[1.58]">
-				{summary(
-					<>
-						<SenderTime createdAt={message.createdAt} />
-						{href ? <SenderLink href={href} name={name} /> : <span className={SENDER_NAME}>{name}</span>}
-					</>,
-				)}
-			</div>
-			{queued ? <div className="mt-1"><QueuedNote /></div> : null}
-		</div>
+		<SenderBubble avatar={<SenderAvatar provider={session.provider} label={agentLabel(session.provider)} />} name={name} href={href} kind={kind} createdAt={message.createdAt} queued={queued}>
+			{summary}
+		</SenderBubble>
 	);
 	return (
 		<div className="min-w-0" data-chat-focus-id={message.id}>
 			{orchestrator && workspace.identity && href ? (
-				<OrchestratorSender workspace={workspace} href={href} createdAt={message.createdAt} fallback={row}>
-					{summary()}
+				<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={message.createdAt} fallback={row}>
+					{summary}
 				</OrchestratorSender>
 			) : row}
 			{status ? <div className="mt-1 flex items-center">{status}</div> : null}
@@ -875,13 +1051,12 @@ export function OpeningBrief({ message, queued, status, open, onOpenChange, chil
  * two lines when the chat has no title), opening in place to the whole brief.
  * Open, it is the message Find searches and highlights.
  */
-function BriefSummary({ messageId, title, body, open, onOpenChange, lead }: {
+function BriefSummary({ messageId, title, body, open, onOpenChange }: {
 	messageId: string;
 	title?: string;
 	body: string;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	lead?: ReactNode;
 }) {
 	const lines = useMemo(() => markdownPreviewLines(body), [body]);
 	const heading = title ?? lines[0];
@@ -902,7 +1077,6 @@ function BriefSummary({ messageId, title, body, open, onOpenChange, lead }: {
 	const folds = lines.length > shown || cut;
 	return (
 		<div className="min-w-0" data-find-message-id={open ? messageId : undefined} data-opening-brief="">
-			{lead}
 			{heading && !(open && !title) ? <p ref={headingRef} className="truncate text-foreground">{heading}</p> : null}
 			{open ? (
 				<div data-chat-message-body="">
@@ -916,60 +1090,140 @@ function BriefSummary({ messageId, title, body, open, onOpenChange, lead }: {
 	);
 }
 
-function SenderLink({ href, name }: { href: string; name: string }) {
-	return (
-		<SessionLabelLink href={href} className={cn(SENDER_NAME, "decoration-foreground/40 underline-offset-2 hover:underline")}>
-			{name}
-		</SessionLabelLink>
-	);
-}
-
-function OrchestratorSender({ workspace, href, createdAt, fallback, children }: { workspace: WorkspaceSummary; href: string; createdAt: string; fallback: ReactNode; children: ReactNode }) {
+function OrchestratorSender({ workspace, href, kind, createdAt, fallback, children }: { workspace: WorkspaceSummary; href: string; kind?: string; createdAt: string; fallback: ReactNode; children: ReactNode }) {
 	const bot = useProjectOrchestratorBot(workspace);
 	if (!bot) return <>{fallback}</>;
+	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={kind} createdAt={createdAt}>{children}</SenderBubble>;
+}
+
+// The name a sender gets once `ao send` (sender) and the daemon (senderName) have cleaned and cut it.
+function storedSenderName(name: string): string {
+	const sent = [...name.replace(/[\]#\n]/g, "")].slice(0, 60).join("");
+	return [...sent.replace(/(?![\t\r])\p{Cc}/gu, "").split(/\p{White_Space}+/u).filter(Boolean).join(" ")].slice(0, 60).join("");
+}
+
+/**
+ * A message a session on another machine sent here, named by that machine's
+ * host id: drawn as that session's own sender (its bot's mascot and name, or
+ * its orchestrator's), under the machine's current name, and opening it there.
+ * A machine this desktop does not know keeps `fallback`.
+ */
+function HostSender({ sender, createdAt, queued, fallback, children }: { sender: SenderHost; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
+	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const saved = hosts.find((host) => host.hostId === sender.hostId);
+	const thisComputer = useMachineId(!saved) === sender.hostId;
+	if (thisComputer) return <LocalHostSender sender={sender} createdAt={createdAt} queued={queued} fallback={fallback}>{children}</LocalHostSender>;
+	if (!saved) return <>{fallback}</>;
+	const unlisted = <UnlistedSender hostId={saved.hostId} hostLabel={saved.label} sender={sender} createdAt={createdAt} queued={queued}>{children}</UnlistedSender>;
 	return (
-		<div className={cn(REPLY_BUBBLE_CLASS, "min-w-0 self-start")} data-testid="agent-message">
-			<div className="mb-1 flex items-center gap-2">
-				<BotMascot color={bot.color} size="sm" />
-				<SessionLabelLink href={href} className="min-w-0 truncate font-medium text-foreground decoration-foreground/40 underline-offset-2 hover:underline">
-					{bot.name}
-				</SessionLabelLink>
-				<span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatTime(createdAt)}</span>
-			</div>
+		<RemoteHostSender hostId={saved.hostId} hostLabel={saved.label} connected={saved.status === "connected"} sessionId={sender.sessionId} createdAt={createdAt} queued={queued} fallback={unlisted}>
 			{children}
-		</div>
+		</RemoteHostSender>
 	);
 }
 
-function SenderAvatar({ provider, terminal }: { provider?: string; terminal?: boolean }) {
-	const Icon = terminal ? Terminal : Bot;
-	return provider
-		? <AgentAvatar provider={provider} decorative className="absolute left-0 top-[3px] size-4" />
-		: <Icon aria-hidden="true" className="absolute left-0 top-[3px] size-icon-md text-muted-foreground" />;
+function LocalHostSender({ sender, createdAt, queued, fallback, children }: { sender: SenderHost; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
+	const source = useLocalSession(sender.sessionId);
+	if (!source) return <>{fallback}</>;
+	return <RemoteSessionSender hostId={LOCAL_HOST} source={source} createdAt={createdAt} queued={queued}>{children}</RemoteSessionSender>;
 }
 
-const SENDER_NAME = "float-left mr-2 text-[length:var(--chat-readable-font-size)] font-medium leading-[1.58] text-foreground";
+/** A sender on a known machine whose lists do not have it (yet): its session id, under the machine's current name. */
+function UnlistedSender({ hostId, hostLabel, sender, createdAt, queued, children }: { hostId: string; hostLabel: string; sender: SenderHost; createdAt: string; queued?: boolean; children: ReactNode }) {
+	const { t } = useTranslation();
+	const navigate = useNavigate();
+	const { projectId, sessionId } = sender;
+	const open = useCallback(() => void navigate(sessionNavigateTarget(projectId, sessionId, hostId)), [hostId, navigate, projectId, sessionId]);
+	const bubble = (
+		<SenderBubble avatar={<SenderAvatar />} name={sessionId} href={sessionHref({ sessionId, projectId })} linkHostId={hostId} kind={t("shell.runsOnHost", { host: hostLabel })} createdAt={createdAt} queued={queued}>
+			{children}
+		</SenderBubble>
+	);
+	return projectId ? <ChatSessionLinkOpener projectId={projectId} sessionId={sessionId} open={open}>{bubble}</ChatSessionLinkOpener> : bubble;
+}
 
-function SenderRow({ avatar, createdAt, body, queued, children }: { avatar: ReactNode; createdAt: string; body: string; queued?: boolean; children: ReactNode }) {
+/**
+ * A message a session on one of the saved machines sent here, matched by the
+ * machine name in its sender label (a message from before senders carried
+ * their machine's host id). One no saved machine matches keeps `fallback`.
+ */
+function RemoteSender({ sessionId, senderName, createdAt, queued, fallback, children }: { sessionId: string; senderName: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
+	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const matches = hosts.filter((host) => storedSenderName(`${sessionId} on ${host.label}`) === senderName);
+	if (matches.length !== 1) return <>{fallback}</>;
+	const host = matches[0]!;
+	return <RemoteHostSender hostId={host.hostId} hostLabel={host.label} connected={host.status === "connected"} sessionId={sessionId} createdAt={createdAt} queued={queued} fallback={fallback}>{children}</RemoteHostSender>;
+}
+
+function RemoteHostSender({ hostId, hostLabel, connected, sessionId, createdAt, queued, fallback, children }: { hostId: string; hostLabel: string; connected: boolean; sessionId: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
+	const source = useRemoteHostSession(hostId, sessionId, { fetch: connected });
+	if (!source) return <>{fallback}</>;
+	return <RemoteSessionSender hostId={hostId} hostLabel={hostLabel} source={source} createdAt={createdAt} queued={queued}>{children}</RemoteSessionSender>;
+}
+
+/**
+ * A session on another machine (or on this computer, when this chat is on
+ * another machine) as the sidebar draws it: an orchestrator as its bot, a
+ * worker under its orchestrator's mascot, opening on that machine.
+ */
+function RemoteSessionSender({ hostId, hostLabel, source, createdAt, queued, children }: { hostId: string; hostLabel?: string; source: SenderSource; createdAt: string; queued?: boolean; children: ReactNode }) {
+	const { t } = useTranslation();
+	const navigate = useNavigate();
+	const { workspace, session, owner } = source;
+	const orchestrator = session.kind === "orchestrator";
+	const projectBot = useProjectOrchestratorBot(workspace);
+	const ownerBot = useProjectOrchestratorBot(owner ?? workspace);
+	const bot = orchestrator ? projectBot : undefined;
+	const mascot = bot ?? ownerBot;
+	const showsBot = Boolean(bot);
+	const open = useCallback(
+		() => void navigate(showsBot ? projectBotTarget(workspace) : sessionNavigateTarget(workspace.id, session.id, hostId)),
+		[hostId, navigate, session.id, showsBot, workspace],
+	);
+	const name = bot?.name || (orchestrator ? t("shell.orchestrator") : session.title || session.id);
+	const avatar = mascot ? <BotMascot color={mascot.color} size="sm" /> : <SenderAvatar provider={session.provider} label={agentLabel(session.provider)} />;
+	const kind = hostLabel ? t("shell.runsOnHost", { host: hostLabel }) : undefined;
 	return (
-		<div className="relative min-w-0 pl-6" data-testid="agent-message">
-			{avatar}
-			<Folded watch={body}>
-				{/* The name and time float into the message's first line; the rest wraps under the name. */}
-				<SenderTime createdAt={createdAt} />
+		<ChatSessionLinkOpener projectId={workspace.id} sessionId={session.id} open={open}>
+			<SenderBubble avatar={avatar} name={name} href={sessionHref({ sessionId: session.id, projectId: workspace.id })} linkHostId={hostId} kind={kind} createdAt={createdAt} queued={queued}>
 				{children}
-				<AgentProse text={body} />
-			</Folded>
+			</SenderBubble>
+		</ChatSessionLinkOpener>
+	);
+}
+
+/** `label` names the agent for screen readers, where the sender's name does not. */
+function SenderAvatar({ provider, terminal, label }: { provider?: string; terminal?: boolean; label?: string }) {
+	const Icon = terminal ? Terminal : Bot;
+	if (!provider) return <Icon aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />;
+	const avatar = <AgentAvatar provider={provider} decorative className="size-4 shrink-0" />;
+	return label ? <span role="img" aria-label={label} className="inline-flex shrink-0">{avatar}</span> : avatar;
+}
+
+/** The sender's project, when it is not this chat's. */
+function senderProject({ workspace }: { workspace: WorkspaceSummary }, projectId: string | undefined): string | undefined {
+	return projectId && workspace.id !== projectId ? workspace.name : undefined;
+}
+
+function SenderBubble({ avatar, name, href, linkHostId, kind, createdAt, queued, children }: { avatar: ReactNode; name: string; href?: string; linkHostId?: string; kind?: string; createdAt: string; queued?: boolean; children: ReactNode }) {
+	const link = href ? (
+		<SessionLabelLink href={href} className="min-w-0 truncate font-medium text-foreground decoration-foreground/40 underline-offset-2 hover:underline">
+			{name}
+		</SessionLabelLink>
+	) : null;
+	return (
+		<div className="min-w-0">
+			<div className={cn(REPLY_BUBBLE_CLASS, "min-w-0")} data-testid="agent-message">
+				<div className="mb-1 flex min-w-0 items-center gap-2">
+					{avatar}
+					{link ? (linkHostId ? <ChatLinkHost hostId={linkHostId}>{link}</ChatLinkHost> : link) : <span className="min-w-0 truncate font-medium text-foreground">{name}</span>}
+					{kind && kind !== name ? <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">{kind}</span> : null}
+					<span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">{formatMessageTimestamp(createdAt)}</span>
+				</div>
+				{children}
+			</div>
 			{queued ? <div className="mt-1"><QueuedNote /></div> : null}
 		</div>
-	);
-}
-
-function SenderTime({ createdAt }: { createdAt: string }) {
-	return (
-		<span className="float-right ml-3 text-xs leading-[calc(var(--chat-readable-font-size)*1.58)] tabular-nums text-muted-foreground">
-			{formatMessageTimestamp(createdAt)}
-		</span>
 	);
 }
 
@@ -980,17 +1234,8 @@ function SenderTime({ createdAt }: { createdAt: string }) {
  */
 export function Folded({ watch, children }: { watch: unknown; children: ReactNode }) {
 	const [open, setOpen] = useState(false);
-	const [folds, setFolds] = useState(false);
 	const body = useRef<HTMLDivElement>(null);
-	useLayoutEffect(() => {
-		const element = body.current;
-		if (!element || open) return;
-		const measure = () => setFolds(element.scrollHeight > element.clientHeight + 1);
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(element);
-		return () => observer.disconnect();
-	}, [open, watch]);
+	const folds = useClipped(body, open, watch);
 	return (
 		<>
 			<div ref={body} className={cn("min-w-0", !open && "line-clamp-5")} onToggle={(event) => (event.target as HTMLDetailsElement).open && setOpen(true)}>
@@ -1040,15 +1285,33 @@ export function TaskNamedLine({ title }: { title: string }) {
 // ponytail: reads command output; #6507's session.spawned rows replace this once merged.
 const SPAWNED = /\bspawned\s+(?:session\s+([\w.-]+)|([\w.-]+)\s+\()/i;
 
+const SPAWN_COMMAND = /\bao'?\s+spawn\b/;
+
 export function spawnedSessionIds(items: readonly ConversationItem[]): string[] {
 	const ids: string[] = [];
 	for (const item of items) {
 		if (item.kind !== "activity" || item.activityKind !== "command" || item.status !== "completed") continue;
-		if (!/\bao'?\s+spawn\b/.test(item.detail?.command ?? item.summary)) continue;
+		if (!SPAWN_COMMAND.test(item.detail?.command ?? item.summary)) continue;
 		const match = SPAWNED.exec(item.detail?.output ?? "");
 		if (match) ids.push((match[1] ?? match[2])!);
 	}
 	return ids;
+}
+
+/** The nearest `ao spawn` in `before`, a turn's items up to a spawn's record, that can have started that worker. */
+export function spawnCommandOf(sessionId: string, before: readonly ConversationItem[]): ConversationItem | undefined {
+	let stepped = false;
+	return before.findLast((item) => {
+		if (item.kind === "activity" && item.activityKind === "command" && SPAWN_COMMAND.test(item.detail?.command ?? item.summary)) {
+			if (item.status === "running" || item.status === "pending") return true;
+			const output = item.detail?.output ?? "";
+			if (output.split(/[^\w.-]+/).includes(sessionId)) return true;
+			// Its output can be cut or redirected; it still made the worker if the agent did nothing else in between.
+			if (!stepped && !SPAWNED.test(output)) return true;
+		}
+		stepped ||= item.kind === "message" ? item.role === "assistant" : item.activityKind === "command" || item.activityKind === "mcp_tool";
+		return false;
+	});
 }
 
 function completedActionTarget(item: ConversationItem, action: string): string | undefined {
@@ -1338,6 +1601,30 @@ function SpawnStateGlyph({ glyph }: { glyph: SpawnGlyph }) {
 
 /** The part of a spawned worker's row that opens its session: logo, name and state. */
 const SPAWN_LINK_CLASS = "group flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+/** The worker an action names, under that action's row: a link to it, or plain text in its own chat. */
+export function ActionWorkerRow({ sessionId, name: recordedName, harness, href }: { sessionId?: string; name?: string; harness?: string; href?: string }) {
+	const session = useWorkerSession(sessionId);
+	const provider = session?.provider ?? harness;
+	const name = recordedName || session?.title || sessionId;
+	const avatar = provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm shrink-0" /> : null;
+	if (!name) return null;
+	return (
+		<div className="flex min-h-7 min-w-0 max-w-full items-center text-control font-medium text-foreground">
+			{href ? (
+				<SessionLabelLink href={href} preview={{ side: "top", align: "start" }} className={SPAWN_LINK_CLASS}>
+					{avatar}
+					<span className="min-w-0 truncate decoration-foreground/40 underline-offset-2 group-hover:underline group-focus-visible:underline">{name}</span>
+				</SessionLabelLink>
+			) : (
+				<span className="flex min-w-0 items-center gap-1.5">
+					{avatar}
+					<span className="min-w-0 truncate">{name}</span>
+				</span>
+			)}
+		</div>
+	);
+}
 
 /**
  * A spawned worker as a reply arrow: its harness, its name, and a glyph for where

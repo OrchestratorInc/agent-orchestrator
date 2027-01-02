@@ -14,6 +14,7 @@ import { failedTaskKey, useUiStore } from "../stores/ui-store";
 
 const { queryMock, mutateMock } = vi.hoisted(() => ({ queryMock: vi.fn(), mutateMock: vi.fn() }));
 vi.mock("../hooks/useBackgroundTasks", () => ({
+	finishedTaskShownMs: 30_000,
 	useBackgroundTasks: queryMock,
 	useStopBackgroundTask: () => ({ mutateAsync: mutateMock }),
 }));
@@ -471,7 +472,7 @@ describe("a Cloud chat", () => {
 	beforeEach(() => { stopBackgroundTask.mockResolvedValue({ ok: true }); });
 
 	it("draws what the local chat draws for the same tasks", async () => {
-		const tasks = [cloudTask("a", "npm run dev"), cloudTask("b", "Watcher", { state: "failed", endedAt: ago(11 * 60_000), stoppable: false })];
+		const tasks = [cloudTask("a", "npm run dev"), cloudTask("b", "Watcher", { state: "failed", endedAt: ago(5_000), stoppable: false })];
 		const local = render(<ComposerBackgroundTasks sessionId="s" reading={readingOf(tasks)} />);
 		const cloud = render(bar(tasks));
 		const markup = (container: HTMLElement) => container.innerHTML.replace(/aria-controls="[^"]*"| id="[^"]*"/g, "");
@@ -490,6 +491,37 @@ describe("a Cloud chat", () => {
 		expect(screen.getByText("Watcher")).toBeVisible();
 		rerender(bar());
 		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("lets a failure go after 30 seconds, and keeps it gone when the stream repeats it", () => {
+		vi.useFakeTimers();
+		try {
+			const tasks = () => [cloudTask("a", "Watcher"), cloudTask("b", "Server", { state: "failed", endedAt, stoppable: false })];
+			const endedAt = ago(5_000);
+			const { container, rerender, unmount } = render(bar(tasks()));
+			expect(screen.getByText("1 failed")).toBeVisible();
+			act(() => vi.advanceTimersByTime(25_000));
+			expect(screen.queryByText("1 failed")).toBeNull();
+			expect(screen.getByText("Watcher")).toBeVisible();
+			rerender(bar());
+			rerender(bar(tasks().slice(1)));
+			expect(container).toBeEmptyDOMElement();
+			unmount();
+			expect(render(bar(tasks().slice(1))).container).toBeEmptyDOMElement();
+		} finally { vi.useRealTimers(); }
+	});
+
+	it("shows a failure without an end time for 30 seconds from when it first arrived", () => {
+		vi.useFakeTimers();
+		try {
+			const tasks = () => [cloudTask("undated", "Server", { state: "failed", stoppable: false })];
+			const { container, unmount } = render(bar(tasks()));
+			expect(screen.getByText("Server")).toBeVisible();
+			act(() => vi.advanceTimersByTime(30_000));
+			expect(container).toBeEmptyDOMElement();
+			unmount();
+			expect(render(bar(tasks())).container).toBeEmptyDOMElement();
+		} finally { vi.useRealTimers(); }
 	});
 
 	it("stops through the control plane, never the local daemon", async () => {

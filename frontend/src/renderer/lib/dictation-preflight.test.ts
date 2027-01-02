@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { checkDictationInput, probeMicrophone } from "./dictation-preflight";
+import { checkDictationInput } from "./dictation-preflight";
 
 const microphone = vi.fn();
 const enumerate = vi.fn();
@@ -37,9 +37,6 @@ it("explains a missing microphone before recording", async () => {
 	enumerate.mockResolvedValue([{ kind: "audiooutput", deviceId: "speaker", label: "Speakers" }]);
 	const result = await checkDictationInput({ context: true });
 	expect(result).toEqual({ ok: false, message: expect.stringContaining("No microphone was found") });
-	await expect(probeMicrophone()).resolves.toEqual({ ok: true });
-	microphone.mockRejectedValue(new DOMException("denied", "NotAllowedError"));
-	await expect(probeMicrophone()).resolves.toEqual({ ok: false, message: expect.stringContaining("Allow microphone access") });
 });
 
 it("explains an audio server that cannot record at 16 kHz", async () => {

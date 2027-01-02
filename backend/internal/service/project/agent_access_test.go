@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -88,5 +89,33 @@ func TestManager_V2AgentsCannotChangeTheirAccessThroughTheConfig(t *testing.T) {
 		if err := write(user, stored()); err != nil {
 			t.Fatal(err)
 		}
+	}
+	reviews := func(ctx context.Context, permissions domain.PermissionMode) error {
+		_, err := m.SetReviews(ctx, "web", project.SetReviewsInput{Reviewer: &domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Permissions: permissions}}})
+		return err
+	}
+	wantCode(t, reviews(agent, bypass), "ORCHESTRATOR_ACCESS_USER_ONLY")
+	if err := reviews(agent, ""); err != nil {
+		t.Fatalf("an agent's reviewer without a permission mode: %v", err)
+	}
+	worker, err := store.CreateSession(user, domain.SessionRecord{ProjectID: "web", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoInjectCI: true, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionReviewerConfig(user, worker.ID, domain.ReviewerClaudeCode, domain.AgentConfig{Permissions: domain.PermissionModeDefault}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, reviews(agent, ""), "ORCHESTRATOR_ACCESS_USER_ONLY")
+	if err := store.WriteSCMObservation(user, domain.PullRequest{URL: "https://github.com/acme/app/pull/1", SessionID: worker.ID, Number: 1, HeadSHA: "head", UpdatedAt: time.Now().UTC(), ObservedAt: time.Now().UTC()}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	if err := reviews(agent, ""); err != nil {
+		t.Fatalf("a worker whose open PR was not named keeps its reviewer, so nothing is replaced: %v", err)
+	}
+	if _, err := m.SetReviews(agent, "web", project.SetReviewsInput{Ask: true}); err != nil {
+		t.Fatalf("an agent turning the question back on: %v", err)
+	}
+	if err := reviews(user, bypass); err != nil {
+		t.Fatalf("the user's reviewer permission: %v", err)
 	}
 }

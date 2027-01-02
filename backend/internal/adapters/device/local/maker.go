@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -320,39 +319,17 @@ func (p *Provider) InspectMade(ctx context.Context, made ports.MadeDevice) (port
 	if udidPattern.FindString(made.ID) != made.ID || made.ID == "" {
 		return ports.MadeDeviceState{}, errors.Errorf("%q is not a simulator id", made.ID)
 	}
-	// All of them, not only the available: one whose iOS version was removed
-	// is still there.
-	out, err := p.run(ctx, "xcrun", "simctl", "list", "devices", "-j")
+	sims, err := p.simulators(ctx)
 	if err != nil {
-		return ports.MadeDeviceState{}, errors.Errorf("simctl list devices: %w: %s", err, lastLines(string(out), 3))
+		return ports.MadeDeviceState{}, err
 	}
-	var parsed struct {
-		Devices map[string][]struct {
-			UDID       string `json:"udid"`
-			Name       string `json:"name"`
-			State      string `json:"state"`
-			LastUsedAt string `json:"lastUsedAt"`
-		} `json:"devices"`
-	}
-	if err := json.Unmarshal(out, &parsed); err != nil {
-		return ports.MadeDeviceState{}, errors.Errorf("simctl list devices: %w", err)
-	}
-	dir := filepath.Join(p.DeviceStorageDir(ports.DevicePlatformIOS), made.ID)
-	for _, sims := range parsed.Devices {
-		for _, sim := range sims {
-			if sim.UDID != made.ID {
-				continue
-			}
-			state := ports.MadeDeviceState{Present: true, Ours: sim.Name == made.Name, Booted: sim.State != "Shutdown"}
-			state.UsedAt, _ = time.Parse(time.RFC3339, sim.LastUsedAt)
-			// lastUsedAt is its last start; this file changes as it stops.
-			if info, err := os.Stat(filepath.Join(dir, "device.plist")); err == nil && info.ModTime().After(state.UsedAt) {
-				state.UsedAt = info.ModTime()
-			}
-			return state, nil
+	dir := p.DeviceStorageDir(ports.DevicePlatformIOS)
+	for _, sim := range sims {
+		if sim.UDID == made.ID {
+			return ports.MadeDeviceState{Present: true, Ours: sim.Name == made.Name, Booted: sim.booted(), UsedAt: sim.usedAt(dir)}, nil
 		}
 	}
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(dir, made.ID)); !errors.Is(err, os.ErrNotExist) {
 		return ports.MadeDeviceState{}, errors.Errorf("simctl does not list %s, but its data is still there", made.ID)
 	}
 	return ports.MadeDeviceState{}, nil
@@ -366,8 +343,7 @@ func (p *Provider) inspectEmulator(ctx context.Context, made ports.MadeDevice) (
 		return ports.MadeDeviceState{}, nil
 	}
 	dir := avdDir(made.ID)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if _, err := os.ReadDir(dir); err != nil {
 		return ports.MadeDeviceState{}, errors.Errorf("read emulator %s: %w", made.ID, err)
 	}
 	boots := p.emulatorBoots(ctx)
@@ -375,12 +351,7 @@ func (p *Provider) inspectEmulator(ctx context.Context, made ports.MadeDevice) (
 		return ports.MadeDeviceState{}, errors.New("could not tell which emulators are running")
 	}
 	_, booted := boots[made.ID]
-	state := ports.MadeDeviceState{Present: true, Booted: booted}
-	for _, entry := range entries {
-		if info, err := entry.Info(); err == nil && info.ModTime().After(state.UsedAt) {
-			state.UsedAt = info.ModTime()
-		}
-	}
+	state := ports.MadeDeviceState{Present: true, Booted: booted, UsedAt: avdUsedAt(made.ID)}
 	token, _ := os.ReadFile(filepath.Join(dir, tokenFile))
 	if made.Token == "" || strings.TrimSpace(string(token)) != made.Token {
 		return state, nil
@@ -427,17 +398,5 @@ func (p *Provider) DeleteMade(ctx context.Context, made ports.MadeDevice) error 
 	}
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	if made.Platform == ports.DevicePlatformAndroid {
-		tool, args := avdmanager("delete", "avd", "-n", made.ID)
-		return p.runTool(ctx, tool, args...)
-	}
-	if err := p.runTool(ctx, "xcrun", "simctl", "delete", made.ID); err != nil {
-		return err
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		if err := os.RemoveAll(filepath.Join(home, "Library", "Logs", "CoreSimulator", made.ID)); err != nil {
-			p.log.Debug("remove a deleted simulator's logs", "device", made.ID, "err", err)
-		}
-	}
-	return nil
+	return p.deleteDevice(ctx, made.Platform, made.ID)
 }

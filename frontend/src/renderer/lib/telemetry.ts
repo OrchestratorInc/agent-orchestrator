@@ -14,6 +14,7 @@ import {
 	ARTIFACT_RECENT_SOURCES,
 	ARTIFACT_SESSION_SCOPES,
 	ARTIFACT_SIGN_IN_PROMPT_REASONS,
+	ARTIFACT_VIDEO_SIZES,
 } from "./artifact-telemetry";
 import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
@@ -35,6 +36,7 @@ import { installRendererErrorHandlers } from "../../shared/renderer-error-handle
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
 import { archiveOnMergeSnapshot } from "./archive-on-merge-snapshot";
+import { orchestratorModeSnapshot } from "./orchestrator-mode-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -55,8 +57,10 @@ const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as con
 const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
 export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
 const ORCHESTRATOR_MODES = ["v1", "v2"] as const;
-const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_got_it", "intro_dismissed", "intro_not_now"] as const;
+const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_offer", "intro_not_now"] as const;
 export type OrchestratorModeChangeSource = (typeof ORCHESTRATOR_MODE_CHANGE_SOURCES)[number];
+const ORCHESTRATOR_V2_INTRO_ACTIONS = ["shown", "turn_on", "not_now", "dismissed"] as const;
+const ORCHESTRATOR_V2_INTRO_OPENERS = ["offer", "settings"] as const;
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -705,7 +709,8 @@ async function heartbeatSessionStates(): Promise<Record<string, unknown>> {
 	const states = await Promise.resolve()
 		.then(() => aoBridge.telemetry.getSessionStates())
 		.catch(() => null);
-	return states && typeof states === "object" ? states : {};
+	const live = states && typeof states === "object" ? states : {};
+	return { orchestrator_mode: orchestratorModeSnapshot(), ...live };
 }
 
 // The desktop just created a session: the count it reports has moved.
@@ -1327,6 +1332,8 @@ function sanitizeArtifactProperties(event: string, properties?: TelemetryPropert
 			candidates = { reason: oneOf(properties?.reason, ARTIFACT_SIGN_IN_PROMPT_REASONS) };
 			break;
 		case "ao.artifacts.published":
+			candidates = { is_republish: flag(properties?.is_republish), video_size: oneOf(properties?.video_size, ARTIFACT_VIDEO_SIZES) };
+			break;
 		case "ao.artifacts.publish_cancelled":
 			candidates = { is_republish: flag(properties?.is_republish) };
 			break;
@@ -1434,6 +1441,13 @@ export async function sanitizeRendererProperties(
 			if (source) safe.source = source;
 			break;
 		}
+		case "ao.orchestrators.v2_intro_action": {
+			const action = oneOf(properties?.action, ORCHESTRATOR_V2_INTRO_ACTIONS);
+			const openedFrom = oneOf(properties?.opened_from, ORCHESTRATOR_V2_INTRO_OPENERS);
+			if (action) safe.action = action;
+			if (openedFrom) safe.opened_from = openedFrom;
+			break;
+		}
 		case "ao.exit_feedback.shown":
 		case "ao.exit_feedback.answered":
 		case "ao.exit_feedback.dismissed":
@@ -1443,7 +1457,7 @@ export async function sanitizeRendererProperties(
 			if (properties?.reason === "none_installed") safe.reason = properties.reason;
 			break;
 		case "ao.setup.checked":
-			for (const key of ["git", "tmux", "gh", "gh_signed_in"] as const) {
+			for (const key of ["git", "gh", "gh_signed_in"] as const) {
 				if (typeof properties?.[key] === "boolean") safe[key] = properties[key];
 			}
 			for (const key of ["agents_installed", "agents_signed_in"] as const) {
@@ -1470,6 +1484,9 @@ export async function sanitizeRendererProperties(
 			if (projectIDHash) safe.project_id_hash = projectIDHash;
 			if ((event === "ao.tasks.create_failed" || event === "ao.tasks.created") && properties?.scope === "standalone") {
 				safe.scope = "standalone";
+			}
+			if (event === "ao.renderer.settings_save_failed" && typeof properties?.error_code === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(properties.error_code)) {
+				safe.error_code = properties.error_code;
 			}
 			break;
 		}

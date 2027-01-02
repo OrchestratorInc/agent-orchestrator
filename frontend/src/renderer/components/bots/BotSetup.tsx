@@ -3,6 +3,7 @@ import { type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction,
 import { useTranslation } from "react-i18next";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
+import { useOrchestratorRepoFolders } from "../../hooks/useProjectBot";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
@@ -18,13 +19,13 @@ import {
 } from "../../lib/bot-setup";
 import { botColorVar } from "../../lib/bot-palette";
 import { sameRepository } from "../../lib/cloud-project-repos";
-import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { canAddRepoDirectly, checkRepos, repoFailuresText } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { BubbleReplies, formatDayStamp } from "../chat/ChatTimelineItems";
 import { BotWorkingBubble } from "../chat/BotWorkingBubble";
-import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
+import { bubbleColumnRef, REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
@@ -363,7 +364,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode; "data-setup-ready"?: string }) {
 	if (useContext(BubbleReplies)) {
 		// The face shows only beside the thinking bubble, so a setup line is the bubble alone.
-		return <p className={REPLY_BUBBLE_CLASS} {...rest}>{children}</p>;
+		return <p className={REPLY_BUBBLE_CLASS} data-bubble-side="bot" {...rest}>{children}</p>;
 	}
 	return (
 		<p className="flex items-center gap-2.5 text-sm text-foreground" {...rest}>
@@ -378,9 +379,9 @@ function setupGap(bubble: boolean) {
 	return bubble ? "gap-0.5" : "gap-3.5";
 }
 
-/** The setup's greeting, answers and the rest, one under the other; bubbles next to each other join as one group (styles.css). */
+/** The setup's greeting, answers and the rest, one under the other; bubbles next to each other join as one group (bubbleColumnRef). */
 export function BotSetupStack({ children, ...rest }: { children: ReactNode; "data-bot-setup"?: string }) {
-	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} data-bot-setup-stack="" {...rest}>{children}</div>;
+	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} data-bot-setup-stack="" ref={bubbleColumnRef} {...rest}>{children}</div>;
 }
 
 /** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello (`plain`: the hello alone, once the onboarding asked its repos). */
@@ -484,10 +485,11 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 			.map((workspace) => ({ path: workspace.path, name: workspace.name })),
 		[workspaces, host?.id, bot.id],
 	);
+	const orchestratorFolders = useOrchestratorRepoFolders(workspaces, host?.id, workspaces.find((workspace) => projectBotViewId(workspace) === bot.id)?.id);
 	// A cloud orchestrator's repos are GitHub repositories (keyed by URL): the
 	// ones the organization's GitHub App grants, or folders that join as one.
 	const cloud = Boolean(sources);
-	const folderCandidates = useMemo(() => botRepoCandidates(host ? [] : ops.recentRepos, projects), [host, ops.recentRepos, projects]);
+	const folderCandidates = useMemo(() => botRepoCandidates(host ? [] : ops.recentRepos, [...projects, ...orchestratorFolders]), [host, ops.recentRepos, orchestratorFolders, projects]);
 	const candidates = useMemo(
 		() => (sources ? sources.granted.map((repo) => ({ path: repo.url, name: repo.fullName, lastUsed: false })) : folderCandidates),
 		[folderCandidates, sources],
@@ -516,7 +518,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 				names: paths.map(nameOf),
 				paths,
 				...(setUp.length
-					? { onGitHub: setUp.map((repo) => ({ path: repo.path, name: nameOf(repo.path), repository: repo.repository, url: repo.url, ...(repo.private === undefined ? {} : { private: repo.private }) })) }
+					? { onGitHub: setUp.flatMap((repo) => repo.repository ? [{ ...repo, name: nameOf(repo.path), repository: repo.repository }] : []) }
 					: {}),
 			}),
 		);
@@ -564,7 +566,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 			setError(repoFailuresText(failures, t("bots.repos.addFailed")));
 			return;
 		}
-		const pending = checks.filter((item) => !item.check.ready);
+		const pending = checks.filter((item) => !canAddRepoDirectly(item.check));
 		if (pending.length) setToSetUp(pending);
 		else await setRepos(paths, keptSetUp(paths));
 	};

@@ -312,7 +312,7 @@ test("a task opens in the side panel's Background tasks tab and follows its outp
 
 test("a task's command uses the panel's height, and shares it with output @T0", async ({ page }, testInfo) => {
 	// A CI wait several lines long, from a chat that reports no output for it.
-	const wait = "until s=$(gh run view 45435541901 -R OrchestratorInc/agent-orchestrator --json status --jq .status) && [ \"$s\" = \"completed\" ]; do sleep 30; done; gh run view 45435541901 -R OrchestratorInc/agent-orchestrator --json conclusion,jobs --jq '{conclusion, failed: [.jobs[] | select(.conclusion == \"failure\") | .name]}'";
+	const wait = "until s=$(gh run view 45435541901 -R OrchestratorInc/agent-orchestrator --json status --jq .status) && [ \"$s\" = \"completed\" ]; do sleep 30; done; gh run view 45435541901 -R OrchestratorInc/agent-orchestrator --json conclusion,jobs --jq '{conclusion, failed: [.jobs[] | select(.conclusion == \"failure\") | .name]}' && echo \"CI finished for run 45435541901\"";
 	const script = Array.from({ length: 120 }, (_, i) => `echo "step ${i + 1}"`).join("\n");
 	const fixture: Fixture = {
 		tasks: [

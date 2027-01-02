@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudClient } from "./client";
 import { CloudError, cloudErrorMessage, isPlanRefusal } from "./errors";
-import { creditsRequiredMessage } from "./plan";
+import { creditsRequiredMessage, OWN_CODER_PLAN_MESSAGE } from "./plan";
 import { PLAN_SHEET_COOLDOWN_MS, presentPlanRefusal, resetPlanRefusalCooldown } from "./planRefusal";
 import { clearCloudPlan, loadCloudPlan } from "./planStore";
 
@@ -47,4 +47,14 @@ describe("presentPlanRefusal for credits", () => {
 		expect(open).toHaveBeenCalledExactlyOnceWith({ code: "CREDITS_REQUIRED", message: creditsRequiredMessage("overflow") });
 		expect(cloudErrorMessage(refusal)).toBe(creditsRequiredMessage("overflow"));
 	});
+});
+
+it("says in the phone's words that the organization's own Coder needs a plan", () => {
+	const open = vi.fn();
+	const refusal = new CloudError("Using your own Coder needs a paid plan. Choose one in Settings, Upgrade.",
+		{ status: 402, code: "PLAN_REQUIRED", details: { reason: "own_coder" } });
+	presentPlanRefusal(refusal, open, 1_000);
+	expect(open).toHaveBeenCalledExactlyOnceWith({ code: "PLAN_REQUIRED", message: OWN_CODER_PLAN_MESSAGE });
+	expect(cloudErrorMessage(refusal)).toBe(OWN_CODER_PLAN_MESSAGE);
+	expect(OWN_CODER_PLAN_MESSAGE).not.toMatch(/upgrade|buy|choose/i);
 });

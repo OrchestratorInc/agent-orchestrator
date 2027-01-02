@@ -253,7 +253,7 @@ const nextFrame: (callback: () => void) => unknown =
  * each check is a native measure per frame, so checks coalesce to one a frame.
  */
 export function notifyRenderViewport(): void {
-	if (viewportCheckScheduled) return;
+	if (viewportCheckScheduled || viewportListeners.size === 0) return;
 	viewportCheckScheduled = true;
 	nextFrame(() => {
 		viewportCheckScheduled = false;

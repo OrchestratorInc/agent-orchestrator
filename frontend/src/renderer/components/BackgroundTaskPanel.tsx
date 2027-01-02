@@ -146,7 +146,7 @@ function BackgroundTaskRow({ entry, now, onClick }: { entry: BackgroundTaskTab; 
 		>
 			<TaskMark entry={entry} />
 			<span className="min-w-0 truncate text-foreground">{backgroundTaskName(entry.task, t)}</span>
-			<span className="flex flex-1 items-center justify-end gap-2">
+			<span className="ml-auto flex shrink-0 items-center gap-2">
 				<TaskState entry={entry} />
 				{time ? <span className="shrink-0 text-caption tabular-nums text-passive">{time}</span> : null}
 				<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-passive group-hover/task:text-muted-foreground" />

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
@@ -149,6 +150,9 @@ Kiro security and reporting rules:
 				"denyByDefault":     true,
 			},
 		},
+	}
+	if model := strings.TrimSpace(inv.Config.Model); model != "" {
+		config["model"] = model
 	}
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {

@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	artifactDateBucket,
@@ -100,6 +99,7 @@ describe("search", () => {
 		const ranked = rankArtifacts(pickerArtifacts(groups, new Map()));
 		expect(searchArtifacts(ranked, "billing").map((item) => item.row.name)).toEqual(["board-deck.pdf"]);
 		expect(searchArtifacts(ranked, ".html").map((item) => item.row.name)).toEqual(["q4-roadmap.html", "pricing-analysis.html"]);
+		expect(searchArtifacts(ranked, "analysis pricing").map((item) => item.row.name)).toEqual(["pricing-analysis.html"]);
 		expect(searchArtifacts(ranked, "  ")).toHaveLength(ranked.length);
 	});
 

@@ -106,6 +106,7 @@ func sendWithClientID(t *testing.T, h *harness, text, clientMessageID, providerT
 		},
 		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn, TurnState: domain.TurnStateCompleted},
 	)
+	awaitTurnSettled(t, h, turn.ID)
 	return turn.ID
 }
 
@@ -201,6 +202,7 @@ func replyWithItem(t *testing.T, h *harness, text, clientMessageID, providerTurn
 		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: providerTurn, ProviderItemID: itemID, Text: reply},
 		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn, TurnState: domain.TurnStateCompleted},
 	)
+	awaitTurnSettled(t, h, turn.ID)
 	return turn.ID
 }
 

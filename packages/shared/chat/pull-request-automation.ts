@@ -13,12 +13,26 @@ export type PullRequestRef = { number: number; title?: string; url?: string; rep
 export type FailedCheck = { name: string; url?: string; log?: string };
 export type ReviewComment = { path?: string; line?: number; author: string; body: string };
 
-export type PullRequestAutomation =
-	| { kind: "ciFailing"; pr: PullRequestRef; checks: FailedCheck[] }
+/** What a PR watch reports that asks for no fix. */
+export type PullRequestState = "ciPassed" | "noChecks" | "approved" | "readyToMerge" | "newCommits" | "merged" | "closed" | "superseded";
+
+export type PullRequestAutomation = (
+	// `unlisted` counts the failing checks a watch did not name.
+	| { kind: "ciFailing"; pr: PullRequestRef; checks: FailedCheck[]; unlisted?: number }
 	// `at` is when the event happened on the forge; absent when AO does not know it.
-	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[]; at?: string }
-	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; body: string; at?: string }
-	| { kind: "mergeConflict"; pr: PullRequestRef };
+	// `unread` is what a watch says of comments whose text it does not carry.
+	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[]; unread?: { count: number; authors: string[] }; at?: string }
+	// `authors` replaces `author` in a watch's report, and is empty when it names nobody.
+	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; authors?: string[]; body: string; at?: string }
+	| { kind: "mergeConflict"; pr: PullRequestRef }
+	| { kind: "pullRequestUpdate"; pr: PullRequestRef; state: PullRequestState; authors?: string[] }
+	// The agent's own notes on the PR watches this message answers.
+) & { notes?: string[]; /** A watch's own message, which nobody but the agent asked for. */ watch?: true };
+
+/** Whether a message read as `automation` is a PR watch's own, so an orchestrator's chat keeps it a wake. */
+export function isPullRequestWatch(automation: object | null): boolean {
+	return automation !== null && "watch" in automation;
+}
 
 /** The login AO names a reviewer by when the forge gives none (a deleted account). */
 export const UNKNOWN_REVIEWER = "unknown reviewer";

@@ -14,14 +14,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+type blockedManifestCtxKey struct{}
+
 type blockedManifestStore struct {
 	*fakeStore
-	blocked context.Context
 	started chan struct{}
 }
 
 func (s *blockedManifestStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
-	if ctx == s.blocked {
+	if ctx.Value(blockedManifestCtxKey{}) != nil {
 		close(s.started)
 		<-ctx.Done()
 	}
@@ -32,9 +33,9 @@ func TestManifestRefreshIsolatesCallerCancellation(t *testing.T) {
 	root := t.TempDir()
 	writeWorkspaceFile(t, root, "note.txt", "readable")
 	synctest.Test(t, func(t *testing.T) {
-		leader, cancel := context.WithTimeout(t.Context(), time.Minute)
+		leader, cancel := context.WithTimeout(context.WithValue(t.Context(), blockedManifestCtxKey{}, true), time.Minute)
 		defer cancel()
-		st := &blockedManifestStore{fakeStore: newFakeStore(), blocked: leader, started: make(chan struct{})}
+		st := &blockedManifestStore{fakeStore: newFakeStore(), started: make(chan struct{})}
 		const id = "standalone-1"
 		st.sessions[id] = domain.SessionRecord{ID: id, Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: root}}
 		svc := NewWithDeps(Deps{Store: st})

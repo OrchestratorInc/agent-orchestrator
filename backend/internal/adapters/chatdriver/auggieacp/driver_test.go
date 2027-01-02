@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 func TestConfigureStartsACPMode(t *testing.T) {

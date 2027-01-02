@@ -50,9 +50,10 @@ type RemoveTarget = {
 	cloud: boolean;
 	/** The list the project lives in: the local daemon's or its host's. */
 	cacheKey: readonly unknown[];
+	sharedKey: readonly unknown[];
 };
 
-type CloudContext = { client: CloudCpClient; orgId?: string };
+type CloudContext = { client: CloudCpClient; orgId?: string; baseUrl: string; userId: string };
 
 const telemetryContext = (projectId: string) => ({
 	source: "project-remove",
@@ -85,13 +86,13 @@ function reinsert<T extends { id: string }>(current: T[] | undefined, item: T, i
 }
 
 /** Whether the lists the server last returned still have the project. */
-function serverStillLists(queryClient: QueryClient, { workspace, cloud, cacheKey }: RemoveTarget): boolean {
+function serverStillLists(queryClient: QueryClient, { workspace, cloud, cacheKey, sharedKey }: RemoveTarget): boolean {
 	if (cloud) {
 		// A project shared with the user is listed apart from the ones they own.
 		const listed = (lists: Array<[unknown, Array<{ id: string }> | undefined]>) =>
 			lists.some(([, projects]) => projects?.some((project) => project.id === workspace.id) === true);
 		return listed(queryClient.getQueriesData<CloudCpProject[]>({ queryKey: cloudProjectsQueryKey })) ||
-			listed(queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }));
+			listed(queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedKey, exact: true }));
 	}
 	if (workspace.hostId) {
 		const raw = queryClient.getQueryData<Array<{ id: string }>>(remoteProjectsQueryKey(workspace.hostId));
@@ -105,14 +106,14 @@ function serverStillLists(queryClient: QueryClient, { workspace, cloud, cacheKey
  * when one of them could not be read. Session lists refresh beside them, and
  * their failure does not make a removed project look present.
  */
-async function refetchLists(queryClient: QueryClient, { cloud, workspace, cacheKey }: RemoveTarget): Promise<boolean> {
+async function refetchLists(queryClient: QueryClient, { cloud, workspace, cacheKey, sharedKey }: RemoveTarget): Promise<boolean> {
 	const refresh = (queryKey: readonly unknown[], exact = false) => void queryClient.refetchQueries({ queryKey, exact });
 	const read = (queryKey: readonly unknown[], exact = false) =>
 		queryClient.refetchQueries({ queryKey, exact }, { throwOnError: true });
 	try {
 		if (cloud) {
 			refresh(cloudSessionsQueryKey);
-			await Promise.all([read(cloudProjectsQueryKey), read(sharedCloudWorkspacesQueryKey)]);
+			await Promise.all([read(cloudProjectsQueryKey), read(sharedKey, true)]);
 		} else if (workspace.hostId) {
 			// The host's combined list and its sessions come after its project list.
 			refresh(remoteSessionsQueryKey(workspace.hostId), true);
@@ -177,6 +178,7 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			workspace,
 			cloud: isCloud,
 			cacheKey: hostId ? remoteWorkspaceQueryKey(hostId) : workspaceQueryKey,
+			sharedKey: [...sharedCloudWorkspacesQueryKey, cloud.baseUrl, cloud.userId],
 		};
 		const toastKey = removalToastKey(projectId, hostId, isCloud);
 		const cachedProject = () => queryClient.getQueryData<WorkspaceSummary[]>(target.cacheKey)?.find((row) => row.id === projectId);

@@ -17,7 +17,12 @@ const EXTENSIONLESS_FILES = new Set([
 	"Justfile", "justfile", "LICENSE", "Makefile", "makefile", "GNUmakefile", "Procfile", "Rakefile", "Vagrantfile", "WORKSPACE",
 ]);
 
-const LOCATION_SUFFIX = /(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:\d+(?::\d+)?)$/i;
+const LINE_FRAGMENT = /#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i;
+const EDITOR_LOCATION = /:(\d+)(?::\d+)?$/;
+
+function stripLocationSuffixes(reference: string): string {
+	return reference.replace(LINE_FRAGMENT, "").replace(EDITOR_LOCATION, "");
+}
 
 function decode(value: string): string {
 	try {
@@ -30,7 +35,7 @@ function decode(value: string): string {
 /** The first line named by a location suffix, if any. */
 export function fileReferenceLine(reference: string): number | undefined {
 	const decoded = decode(reference.trim());
-	const match = decoded.match(/#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i) ?? decoded.match(/:(\d+)(?::\d+)?$/);
+	const match = decoded.match(LINE_FRAGMENT) ?? decoded.match(EDITOR_LOCATION);
 	if (!match) return undefined;
 	const line = Number(match[1]);
 	return Number.isSafeInteger(line) && line > 0 ? line : undefined;
@@ -55,17 +60,20 @@ export function chatFileReference(href: string): ChatFileReference | undefined {
 		} catch {
 			return undefined;
 		}
-	} else if (/^[A-Za-z][A-Za-z\d+.-]*:/.test(path.replace(LOCATION_SUFFIX, "")) && !/^[A-Za-z]:[\\/]/.test(path)) {
+	} else if (/^[A-Za-z][A-Za-z\d+.-]*:/.test(stripLocationSuffixes(path)) && !/^[A-Za-z]:[\\/]/.test(path)) {
 		// A scheme (https:, mailto:, ao:). The location suffix is stripped first
 		// so `README.md:12` is not mistaken for a "README.md:" scheme.
 		return undefined;
 	}
-	path = decode(path).replace(LOCATION_SUFFIX, "").replace(/\\/g, "/").replace(/^\.\//, "").trim();
+	const decodedPath = decode(path);
+	const pathWithoutLocation = stripLocationSuffixes(decodedPath);
+	const hasLocation = pathWithoutLocation !== decodedPath;
+	path = pathWithoutLocation.replace(/\\/g, "/").replace(/^\.\//, "").trim();
 	if (!path || path.startsWith("//") || path.split("/").includes("..")) return undefined;
 	const line = fileReferenceLine(trimmed);
 	// A bare name with a location (`Dockerfile:12`) only for files that are known
 	// to have no extension: `localhost:3000` has the same shape and is a server.
-	const looksLikeFile = path.includes("/") || /^\.[^/]+$/.test(path) || /\.[a-z\d][a-z\d._-]*$/i.test(path) || (line != null && EXTENSIONLESS_FILES.has(path));
+	const looksLikeFile = path.includes("/") || /^\.[^/]+$/.test(path) || /\.[a-z\d][a-z\d._-]*$/i.test(path) || (hasLocation && EXTENSIONLESS_FILES.has(path));
 	if (!looksLikeFile) return undefined;
 	return line == null ? { path } : { path, line };
 }

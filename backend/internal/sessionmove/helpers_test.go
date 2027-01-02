@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -234,7 +235,7 @@ func short(s string) string {
 type repoState struct{ index, head, refs, status string }
 
 // stateOf fingerprints what a capture must not change: the real index file
-// bytes, HEAD, every ref, and git status.
+// bytes, HEAD, every ref but the move's own, and git status.
 func stateOf(t *testing.T, wt string) repoState {
 	t.Helper()
 	index := g(t, wt, "rev-parse", "--git-path", "index")
@@ -248,7 +249,25 @@ func stateOf(t *testing.T, wt string) repoState {
 	return repoState{
 		index:  fmt.Sprintf("%x", sha256.Sum256(data)),
 		head:   g(t, wt, "rev-parse", "HEAD"),
-		refs:   g(t, wt, "for-each-ref"),
+		refs:   regexp.MustCompile(`(?m)^.*\trefs/ao/moved/.*\n?`).ReplaceAllString(g(t, wt, "for-each-ref"), ""),
 		status: g(t, wt, "--no-optional-locks", "status", "--porcelain=v2"),
+	}
+}
+
+// pushAndSettle takes c the whole way: the push leaves the source's branch,
+// index and files as they are, and the end of the move takes the work off them.
+func pushAndSettle(t *testing.T, wt string, c Capture) {
+	t.Helper()
+	before, branches := stateOf(t, wt), g(t, wt, "for-each-ref", "refs/heads")
+	if err := PushBranch(t.Context(), wt, c, GitHubFileLimit); err != nil {
+		t.Fatal(err)
+	}
+	after := stateOf(t, wt)
+	after.refs = before.refs
+	if after != before || g(t, wt, "for-each-ref", "refs/heads") != branches {
+		t.Fatalf("the push changed the source:\nbefore %+v\nafter  %+v", before, after)
+	}
+	if err := SettlePushed(t.Context(), wt); err != nil {
+		t.Fatal(err)
 	}
 }

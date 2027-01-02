@@ -35,7 +35,11 @@ func (s *Store) ListPRFactsForSession(ctx context.Context, id domain.SessionID) 
 	}
 	out := make([]domain.PRFacts, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, prFactsFromListRow(r))
+		facts, err := prFactsFromListRow(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, facts)
 	}
 	return out, nil
 }
@@ -57,7 +61,11 @@ func (s *Store) ListPRFactsForSessions(ctx context.Context, ids []domain.Session
 		return nil, errors.Errorf("list pr facts for sessions: %w", err)
 	}
 	for _, r := range rows {
-		out[r.SessionID] = append(out[r.SessionID], prFactsFromListRow(gen.ListPRFactsBySessionRow(r)))
+		facts, err := prFactsFromListRow(gen.ListPRFactsBySessionRow(r))
+		if err != nil {
+			return nil, err
+		}
+		out[r.SessionID] = append(out[r.SessionID], facts)
 	}
 	for _, id := range ids {
 		if out[id] == nil {
@@ -91,7 +99,11 @@ func (s *Store) ListPRStateTimes(ctx context.Context, state domain.PRState) (map
 
 // prFactsFromListRow maps a PR-facts row. The batch query selects the same
 // columns in the same order, so its rows convert to this type.
-func prFactsFromListRow(r gen.ListPRFactsBySessionRow) domain.PRFacts {
+func prFactsFromListRow(r gen.ListPRFactsBySessionRow) (domain.PRFacts, error) {
+	var checks domain.PRCheckCounts
+	if err := json.Unmarshal([]byte(r.HeadChecks), &checks); err != nil {
+		return domain.PRFacts{}, errors.Errorf("decode check counts of %s: %w", r.URL, err)
+	}
 	return domain.PRFacts{
 		URL:                      r.URL,
 		Number:                   int(r.Number),
@@ -116,7 +128,12 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) domain.PRFacts {
 		StackParent:              int(r.StackParentNumber),
 		Host:                     r.Host,
 		Repo:                     r.Repo,
-	}
+		Title:                    r.Title,
+		Additions:                int(r.Additions),
+		Deletions:                int(r.Deletions),
+		ChangedFiles:             int(r.ChangedFiles),
+		Checks:                   checks,
+	}, nil
 }
 
 func prFactsFromGen(r gen.GetDisplayPRFactsBySessionRow) domain.PRFacts {

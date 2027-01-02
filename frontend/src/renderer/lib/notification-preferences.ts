@@ -29,7 +29,7 @@ export const NOTIFICATION_KINDS = [
 	{ id: "pr_merged", types: ["pr_merged"] },
 	{ id: "pr_closed", types: ["pr_closed_unmerged"] },
 	{ id: "automations", types: ["automation_run_completed", "automation_run_failed", "automation_run_skipped"] },
-	{ id: "sharing", types: ["share_left", "share_reinvited"] },
+	{ id: "sharing", types: ["share_left", "share_reinvited", "write_access_requested", "write_access_approved", "write_access_declined"] },
 	{ id: "other", types: [] },
 ] as const satisfies readonly { id: string; types: readonly string[] }[];
 
@@ -64,13 +64,6 @@ export function notificationKind(type: string): NotificationKindId {
  * Orchestrator messages likewise have switches the daemon keeps.
  */
 const OWN_SWITCH_TYPES: ReadonlySet<string> = new Set([MENTIONED, ASIDE_REPLY, "orchestrator_message"]);
-
-const SHOWN_IN_SESSION_TYPES: ReadonlySet<string> = new Set(["needs_input", "turn_finished", "orchestrator_message"]);
-
-/** Whether the session itself shows what this type announces, so one on screen needs no alert. */
-export function isShownInSession(type: string): boolean {
-	return SHOWN_IN_SESSION_TYPES.has(type);
-}
 
 /** Where a notification came from: this machine, AO Cloud, or a remote machine. */
 export type NotificationSource = "local" | "cloud" | `remote:${string}`;

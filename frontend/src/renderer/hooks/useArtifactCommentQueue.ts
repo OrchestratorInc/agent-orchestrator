@@ -61,7 +61,7 @@ export type PublishedThreads = {
 };
 
 /** The comment threads on one artifact, kept here or, once published, on its link; `comments` is each open thread's place and first comment. */
-export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessages = true, hostId, name, noFeedback = false, onSent, path, publishedSlug = null, sendMessage, sessionId }: {
+export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessages = true, hostId, name, noFeedback = false, onSent, path, publishedSlug = null, publishedWithoutComments = false, sendMessage, sessionId }: {
 	/** Who the file is beyond its path: its identity, which a rename keeps, and its version. */
 	artifact?: ArtifactIdentity;
 	/** The session takes messages: unset for an archived or deleted one, whose comments stay here. */
@@ -75,6 +75,8 @@ export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessage
 	path: string;
 	/** The file's published link: its threads are the link's, for everyone it is shared with. */
 	publishedSlug?: string | null;
+	/** The file is published on a link that takes no comments, as a PDF's: its threads stay on this computer. */
+	publishedWithoutComments?: boolean;
 	/** A cloud session's send; unset, the daemon's. */
 	sendMessage?: SessionMessageSender;
 	sessionId: string;
@@ -203,7 +205,7 @@ export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessage
 		const outcome = await sendFileNotes(key, owner, sendMessage, t("remote.sendFailed"), new Set(notes.keys()), (ids) => {
 			for (const id of ids) {
 				const threadId = noteThreadId(notes.get(id)!)!;
-				if (!threadIds) markDelivered(threadId, notes.get(id)!.feedback);
+				markDelivered(threadId, notes.get(id)!.feedback);
 				// Everyone on the link sees it went to the agent.
 				if (publishedSlug && !localIds.has(threadId)) void markSent(threadId).catch(() => undefined);
 			}
@@ -352,7 +354,7 @@ export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessage
 		void setStatus(threadId, resolved ? "resolved" : "open").catch(() => useUiStore.getState().showGlobalToast(t("artifactComments.actionFailed"), undefined, "error"));
 	}, [key, ownIds, publishedSlug, setStatus, t]);
 
-	return { key, owner, comments, threads, add, addAt, canSend, checkedLines, noFeedback, send, published, setResolved, version: stamp };
+	return { key, owner, comments, threads, add, addAt, canSend, checkedLines, noFeedback, send, published, publishedWithoutComments, setResolved, version: stamp };
 }
 
 export type ArtifactCommentQueue = ReturnType<typeof useArtifactCommentQueue>;
@@ -362,24 +364,22 @@ export function sendOutcomeKey(outcome: "tooLong" | "waiting"): "artifactComment
 	return outcome === "waiting" ? "artifactComments.local.waiting" : "artifactComments.local.tooLong";
 }
 
-/** Comment boxes as note boxes: a comment becomes a thread on the file; Escape drops the box's text. */
+/** Comment boxes as note boxes: a comment becomes a thread on the file. */
 export function useQueuedArtifactAnnotation(annotation: FileAnnotationModel, queue: ArtifactCommentQueue, enabled = true): FileAnnotationModel {
 	const { add, canSend, version } = queue;
-	// The file may be rewritten while a box is open: its comment is on the version it was opened on.
-	const openedOn = useRef(new Map<string, string | undefined>());
 	return useMemo<FileAnnotationModel>(() => {
 		if (!enabled) return annotation;
 		const keep = (target: ActiveFileAnnotationTarget, text: string, then: ArtifactCommentThen = "note") => {
-			add(target, text, then, openedOn.current.get(fileAnnotationKey(target)));
+			const key = fileAnnotationKey(target);
+			// The file may be rewritten while a box is open: its comment is on the version it was opened on.
+			add(target, text, then, annotation.targets.find((open) => fileAnnotationKey(open) === key)?.writtenOn);
+			// Added, it is no draft any more.
+			annotation.setDraft(target, "");
 			annotation.cancel(target);
 		};
 		return {
 			...annotation,
-			begin: (target) => {
-				const key = fileAnnotationKey(target);
-				if (!annotation.targets.some((open) => fileAnnotationKey(open) === key)) openedOn.current.set(key, version);
-				annotation.begin(target);
-			},
+			begin: (target) => annotation.begin(version ? { ...target, writtenOn: version } : target),
 			add: (target, text) => keep(target, text),
 			addToChat: (target, text) => keep(target, text, "chat"),
 			sendInChat: (target, text) => keep(target, text, "send"),

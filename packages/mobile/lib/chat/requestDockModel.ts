@@ -1,3 +1,4 @@
+import { askedQuestion } from "../../../shared/chat/question";
 import { requestPresentation } from "./chatPresentation";
 import { elicitationPromptCopy, groupedQuestionInputs, humanizeInputName, inputOptions, safeHttpURL } from "./elicitationModel";
 import { pendingApproval, pendingInput, type ConversationActivity, type ConversationSnapshot, type InputProperty } from "./types";
@@ -35,6 +36,8 @@ export type RequestDockFreeText = {
 
 export type RequestDockPage = {
 	question: string;
+	/** Background that helps answer it, quieter under the question. */
+	context?: string;
 	options: RequestDockOption[];
 	/** The "Type your answer…" row, when this question accepts one. */
 	freeText?: RequestDockFreeText;
@@ -76,7 +79,8 @@ export type RequestDockModel = {
 /** An approval is the cheaper of the two to answer, so it goes first. */
 export function requestDockModel(
 	snapshot: ConversationSnapshot | undefined,
-	pending: { approval: boolean; input: boolean },
+	/** `inputInChat`: the conversation asks the question itself (see questionInChat). */
+	pending: { approval: boolean; input: boolean; inputInChat?: boolean },
 ): RequestDockModel | null {
 	if (!snapshot) return null;
 
@@ -96,7 +100,7 @@ export function requestDockModel(
 		};
 	}
 
-	const input = pendingInput(snapshot);
+	const input = pending.inputInChat ? undefined : pendingInput(snapshot);
 	if (!input) return null;
 
 	const title = requestPresentation("input", true).title;
@@ -138,8 +142,10 @@ export function requestDockModel(
 		const [name, property] = group[0];
 		const custom = group[1];
 		if (!answerableProperty(property)) return form();
+		const asked = askedQuestion(property.description?.trim() || property.title?.trim() || humanizeInputName(name), property._meta);
 		pages.push({
-			question: property.description?.trim() || property.title?.trim() || humanizeInputName(name),
+			question: asked.title,
+			context: asked.context,
 			options: inputOptions(property).map((option) => ({ id: option.value, label: option.label, description: option.description })),
 			freeText: custom ? freeTextFor(custom[0], custom[1]) : freeTextFor(name, property),
 			propertyName: name,

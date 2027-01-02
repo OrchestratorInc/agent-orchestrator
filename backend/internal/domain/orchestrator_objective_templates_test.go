@@ -11,7 +11,7 @@ import (
 
 func TestObjectiveTemplateDefaults(t *testing.T) {
 	rules, ok := OrchestratorObjectiveTemplateRules("pr-reviewer")
-	if !ok || !OrchestratorObjectiveTemplateNeedsPRWatch("pr-reviewer") || !strings.Contains(rules, "Watch only") || !strings.Contains(rules, `"addressed"`) {
+	if !ok || !OrchestratorObjectiveTemplateNeedsPRWatch("pr-reviewer") {
 		t.Fatalf("PR Reviewer rules = %q", rules)
 	}
 	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Review my PRs"}}
@@ -49,7 +49,7 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 			t.Errorf("%s does not come set up", id)
 			continue
 		}
-		for _, want := range []string{"--limit 1000", "5 or fewer PRs", "more than 5", "tell the user how many", "Watch "} {
+		for _, want := range []string{"--limit 1000", "5 or fewer PRs", "more than 5", "tell the user how many", "Watch another PR only when the user asks"} {
 			if !strings.Contains(rules, want) {
 				t.Errorf("%s rules are missing %q", id, want)
 			}
@@ -57,8 +57,8 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 		if id != "pr-reviewer" && !strings.Contains(rules, "--repo <name>") {
 			t.Errorf("%s does not scope its search before the limit", id)
 		}
-		if id != "pr-reviewer" && !strings.Contains(rules, "set the watch again") {
-			t.Errorf("%s does not set its watch again", id)
+		if strings.Contains(rules, "watch limit") || strings.Contains(rules, "watch again") {
+			t.Errorf("%s has the orchestrator count or renew its watches", id)
 		}
 		cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Do " + id}}
 		cfg.SeedObjectiveRoutines(id, time.Now())
@@ -69,7 +69,7 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 			t.Errorf("%s routines = %+v", id, cfg.Routines)
 		}
 	}
-	for id, promise := range map[string]string{"cost-cutter": "only after the user agrees to that exact item", "metric-optimizer": "one change at a time", "qa-engineer": "latest commit", "ios-engineer": "only while its checks are still running"} {
+	for id, promise := range map[string]string{"cost-cutter": "only after the user agrees to that exact item", "metric-optimizer": "one change at a time", "qa-engineer": "latest commit"} {
 		if rules, _ := OrchestratorObjectiveTemplateRules(id); !strings.Contains(strings.ToLower(rules), strings.ToLower(promise)) {
 			t.Errorf("%s rules lost %q", id, promise)
 		}
@@ -79,21 +79,21 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 func TestObjectiveRoutinesPreserveUserSchedules(t *testing.T) {
 	now := time.Now()
 	cfg := ProjectConfig{Routines: []OrchestratorRoutine{{ID: "rt_user", Name: "Daily notes"}}}
-	cfg.UpdateObjectiveRoutines(false, new(true), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(true)}, now)
 	if len(cfg.Routines) != 2 {
 		t.Fatal(cfg.Routines)
 	}
 	cfg.Routines[1].Paused = true
-	cfg.UpdateObjectiveRoutines(false, new(true), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(true)}, now)
 	if len(cfg.Routines) != 2 || !cfg.Routines[1].Paused {
 		t.Fatal(cfg.Routines)
 	}
-	cfg.UpdateObjectiveRoutines(false, new(false), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(false)}, now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].ID != "rt_user" {
 		t.Fatal(cfg.Routines)
 	}
 	cfg.Routines[0].Name = MorningBriefRoutineName
-	cfg.UpdateObjectiveRoutines(true, new(true), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Ship it"), MorningBrief: new(true)}, now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].ID != "rt_user" {
 		t.Fatal(cfg.Routines)
 	}
@@ -112,17 +112,39 @@ func TestObjectiveCustomSchedule(t *testing.T) {
 	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
 		t.Fatal(cfg.Routines)
 	}
-	cfg.UpdateObjectiveRoutines(false, new(true), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(true)}, now)
 	if len(cfg.Routines) != 1 || !cfg.Routines[0].DeliversDigest {
 		t.Fatal(cfg.Routines)
 	}
-	cfg.UpdateObjectiveRoutines(false, new(false), now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(false)}, now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
 		t.Fatal(cfg.Routines)
 	}
-	cfg.UpdateObjectiveRoutines(false, new(true), now)
-	cfg.UpdateObjectiveRoutines(true, nil, now)
-	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(true)}, now)
+	cfg.Routines[0].Paused = true
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Keep CI green")}, now)
+	if len(cfg.Routines) != 1 || !cfg.Routines[0].DeliversDigest || !cfg.Routines[0].Paused {
 		t.Fatal(cfg.Routines)
+	}
+}
+
+func TestObjectiveTemplateReplacesManagedRoutineBesideUserRoutines(t *testing.T) {
+	now := time.Now()
+	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Keep CI green."}}
+	cfg.SeedObjectiveRoutines("", now)
+	cfg.Routines = append(cfg.Routines, OrchestratorRoutine{ID: "rt_user", Name: "Daily notes"})
+	daily := cfg.Routines[0].ID
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Review my PRs"), ObjectiveTemplate: new("pr-reviewer")}, now)
+	if len(cfg.Routines) != 2 || cfg.Routines[0].ID != daily || !cfg.Routines[0].DeliversDigest || !strings.Contains(cfg.Routines[0].Instruction, "every open PR") || cfg.Routines[1].ID != "rt_user" {
+		t.Fatalf("routines = %+v, want the daily check to do the template's brief, and the user's routine", cfg.Routines)
+	}
+	cfg.EditIdentity(OrchestratorIdentityEdit{Name: new("Ops")}, now)
+	if len(cfg.Routines) != 2 || cfg.Routines[0].ID != daily {
+		t.Fatalf("routines = %+v, want an unchanged save to keep the brief", cfg.Routines)
+	}
+	cfg.EditIdentity(OrchestratorIdentityEdit{MorningBrief: new(false)}, now)
+	cfg.EditIdentity(OrchestratorIdentityEdit{Objective: new("Test my PRs"), ObjectiveTemplate: new("qa-engineer")}, now)
+	if len(cfg.Routines) != 1 || cfg.Routines[0].ID != "rt_user" {
+		t.Fatalf("routines = %+v, want only the user's routine with the brief turned off", cfg.Routines)
 	}
 }

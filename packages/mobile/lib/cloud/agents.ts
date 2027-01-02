@@ -1,9 +1,9 @@
-import { CLOUD_AGENT_NAMES, CLOUD_AGENTS, isCloudAgent, type CloudAgent } from "../../../shared/cloud/agents";
+import { CLOUD_AGENT_NAMES, CLOUD_AGENTS, cloudAgentOffered, isCloudAgent, offeredCloudAgents, type CloudAgent } from "../../../shared/cloud/agents";
 import type { CloudProviderConnection } from "./types";
 
 // The agents Orchestrator Cloud runs are the desktop's list (packages/shared),
 // so an agent the desktop adds is listed here too.
-export { CLOUD_AGENTS, isCloudAgent, type CloudAgent };
+export { CLOUD_AGENTS, cloudAgentOffered, isCloudAgent, offeredCloudAgents, type CloudAgent };
 
 export const CLOUD_AGENT_LABELS: Readonly<Record<CloudAgent, string>> = CLOUD_AGENT_NAMES;
 
@@ -57,6 +57,9 @@ export const CLOUD_CREDENTIAL_METHODS: Readonly<Partial<Record<CloudAgent, reado
 	],
 	agy: [
 		{ id: "agy-login", credentialType: "google_oauth", kind: "login", title: "Sign in with Google", description: "Use the Google account you use with Antigravity. Opens Google in the browser you're already signed in to; approve and you're back." },
+	],
+	grok: [
+		{ id: "grok-api-key", credentialType: "api_key", kind: "paste", title: "Grok Build API key", description: "Create one at grok.com/dashboard/api-keys, with the permission “Sign in to the Grok Build CLI and SDK”.", placeholder: "grok_…" },
 	],
 };
 

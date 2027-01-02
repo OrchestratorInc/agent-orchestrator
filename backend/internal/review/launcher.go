@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -111,6 +112,9 @@ type LaunchSpec struct {
 	ReviewQueue            []ports.ReviewTask
 	ReviewIndex            int
 	InterfaceMode          domain.ReviewerInterfaceMode
+	// PriorFocus reports that this reviewer was given a focus on an earlier
+	// pass, so an unfocused one must say that focus is over.
+	PriorFocus bool
 
 	ReplaceTerminalHandleID string
 	// DeferInitialMessage starts the reviewer without dispatching its review
@@ -160,11 +164,10 @@ type ReviewerChatController interface {
 	StopReviewChat(context.Context, string) error
 }
 
-const reviewerChatHandlePrefix = "review-chat:"
+const reviewerChatHandlePrefix = domain.ReviewerChatHandlePrefix
 
 // reviewerRuntime is the runtime surface the launcher needs: create a pane,
-// inject a message into a running pane, and probe liveness. The tmux runtime
-// satisfies it.
+// inject a message into a running pane, and probe liveness.
 type reviewerRuntime interface {
 	Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error)
 	Destroy(ctx context.Context, handle ports.RuntimeHandle) error
@@ -336,6 +339,16 @@ func (l *agentLauncher) InterfaceMode(harness domain.ReviewerHarness) domain.Rev
 		return domain.ReviewerInterfaceChat
 	}
 	return domain.ReviewerInterfaceTUI
+}
+
+// ModelFixed reports whether harness's reviewer cannot run on a chosen model.
+func (l *agentLauncher) ModelFixed(harness domain.ReviewerHarness, mode domain.ReviewerInterfaceMode) bool {
+	reviewer, ok := l.reviewers.Reviewer(harness)
+	if !ok || mode == domain.ReviewerInterfaceChat {
+		return false
+	}
+	_, fixed := reviewer.(ports.ReviewerModelFixed)
+	return fixed
 }
 
 func (l *agentLauncher) agentAuthStatus(ctx context.Context, harness domain.ReviewerHarness) (ports.AgentAuthStatus, bool, error) {
@@ -640,7 +653,6 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		if resolveErr != nil {
 			return LaunchResult{}, errors.Errorf("resolve Orchestrator executable: %w", resolveErr)
 		}
-		env[sessionmanager.EnvSupervisedProcess] = "1"
 		supervisorArgv := []string{executable, "agent-process", "supervise", "--session", handleID}
 		if reviewID := strings.TrimSpace(spec.ReviewSessionID); reviewID != "" {
 			supervisorArgv = append(supervisorArgv, "--activity-review", reviewID)
@@ -1147,11 +1159,6 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // the raw ring's completed lines; runtimes without a rendered view fall back
 // to raw output.
 func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.RuntimeHandle, lines int, rendered, requireRendered bool) (string, error) {
-	if requireRendered {
-		if reader, ok := l.runtime.(ports.StyledTerminalViewportReader); ok {
-			return reader.GetStyledViewport(ctx, handle, lines)
-		}
-	}
 	if rendered {
 		if reader, ok := l.runtime.(ports.StyledTerminalOutputReader); ok {
 			output, err := reader.GetStyledOutput(ctx, handle, lines)
@@ -1341,27 +1348,7 @@ func (l *agentLauncher) Alive(ctx context.Context, handleID, launchID string) (b
 	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
 		return l.chat.ReviewChatAlive(reviewID), nil
 	}
-	if strings.TrimSpace(launchID) != "" {
-		handle := ports.RuntimeHandle{ID: handleID}
-		ref := ports.SupervisedProcessRef{
-			SessionID: domain.SessionID(handleID),
-			LaunchID:  launchID,
-		}
-		tracked, err := l.runtime.HasSupervisedProcessRecord(ctx, handle)
-		if err != nil {
-			return false, err
-		}
-		if !tracked {
-			if probe, ok := l.runtime.(interface {
-				IsUnsupervisedReviewerAlive(context.Context, ports.RuntimeHandle) (bool, error)
-			}); ok {
-				return probe.IsUnsupervisedReviewerAlive(ctx, handle)
-			}
-			return l.runtime.IsChildAlive(ctx, handle)
-		}
-		return l.runtime.IsExactSupervisedProcessAlive(ctx, handle, ref)
-	}
-	return l.runtime.IsChildAlive(ctx, ports.RuntimeHandle{ID: handleID})
+	return terminal.Alive(ctx, l.runtime, handleID, launchID)
 }
 
 func (l *agentLauncher) Reusable(harness domain.ReviewerHarness) bool {

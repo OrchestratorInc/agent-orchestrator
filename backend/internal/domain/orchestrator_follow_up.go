@@ -5,6 +5,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -35,6 +37,24 @@ type OrchestratorFollowUp struct {
 	// PRSeen is what a PR watch last saw of its PR, as the watcher stores it. Outcome is what happened when it matched.
 	PRSeen  string
 	Outcome string
+	// CreatedTurnID is the orchestrator chat turn that set it up; FiredTurnID the turn its last firing was delivered into.
+	CreatedTurnID string
+	FiredTurnID   string
+	RequestedBy   FollowUpRequester
+}
+
+// FollowUpRequester is whose idea a follow-up was. The user sees every one but the orchestrator's own.
+type FollowUpRequester string
+
+// Follow-up requesters. The empty value means it was not recorded.
+const (
+	FollowUpRequestedByUser         FollowUpRequester = "user"
+	FollowUpRequestedByOrchestrator FollowUpRequester = "orchestrator"
+)
+
+// Valid reports a known requester, or none.
+func (r FollowUpRequester) Valid() bool {
+	return r == "" || r == FollowUpRequestedByUser || r == FollowUpRequestedByOrchestrator
 }
 
 // FollowUpTargetKind is who a follow-up is about.
@@ -74,6 +94,11 @@ const (
 
 // MaxFollowUpAttempts caps how often a user follow-up nudges.
 const MaxFollowUpAttempts = 10
+
+// NewFollowUpID returns an ID for a new follow-up.
+func NewFollowUpID() string {
+	return "fu_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+}
 
 // ForUser reports a follow-up with the user rather than a worker.
 func (f OrchestratorFollowUp) ForUser() bool {
@@ -132,7 +157,7 @@ var ErrInvalidFollowUp = errors.New("invalid follow-up")
 // Validate checks a new follow-up.
 func (f OrchestratorFollowUp) Validate() error {
 	if f.ID == "" || f.ProjectID == "" || f.CreatedAt.IsZero() || strings.TrimSpace(f.Instruction) == "" ||
-		utf8.RuneCountInString(f.Instruction) > MaxReportTextCharacters || f.MaxAttempts < 1 || f.MaxAttempts > MaxFollowUpAttempts {
+		utf8.RuneCountInString(f.Instruction) > MaxReportTextCharacters || f.MaxAttempts < 1 || f.MaxAttempts > MaxFollowUpAttempts || !f.RequestedBy.Valid() {
 		return ErrInvalidFollowUp
 	}
 	if f.ForUser() {
@@ -233,9 +258,9 @@ func stateMatches(match string, state ReportState) bool {
 	return state == ReportBlocked && (match == string(ReportNeedsInput) || match == string(ReportStuck))
 }
 
-// ErrDuplicatePRWatch, ErrPRWatchLimit and ErrOrchestratorPRWatchLimit distinguish admission conflicts.
+// Refusals of a PR watch.
 var (
-	ErrDuplicatePRWatch         = errors.New("this project already watches the PR for that event")
-	ErrPRWatchLimit             = errors.New("too many watched PRs")
-	ErrOrchestratorPRWatchLimit = errors.New("the orchestrator watches as many PRs as its limit allows")
+	ErrDuplicatePRWatch = errors.New("this project already watches the PR for that event")
+	// ErrPRWatchInstructionLimit refuses to join a watch whose instruction would grow past MaxReportTextCharacters.
+	ErrPRWatchInstructionLimit = errors.New("the PR watch's joined instruction is too long")
 )

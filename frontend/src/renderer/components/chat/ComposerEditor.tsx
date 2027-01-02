@@ -66,13 +66,21 @@ import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { continuesMentionName, countMentionText, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
+import { AOMascot } from "../AOMascot";
+import type { DictationStage } from "./useDictation";
+import { isWebLink } from "../../lib/external-link-policy";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
+import { readPullRequestLink } from "../../lib/pull-request-link";
+import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
-import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
+import { BubbleReplies } from "./BubbleReplies";
+import { ComposerLinkProvider, InlineLinkFavicon, MARKDOWN_LINK_CLASS, SessionLabelLink, useChatBrowserOpen } from "./ChatMarkdown";
+import { githubLinkLabel, LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { markComposerTyping } from "./chat-entrance";
-import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
+import { LinkedSessionMark } from "./LinkedSession";
+import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, ComposerChipSourcesContext, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
-import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
+import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard } from "./PullRequestLink";
 import {
 	codeRangesInText,
 	continuesComposerUrl,
@@ -143,7 +151,7 @@ export type ComposerEditorHandle = {
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
 	/** Inserts a session or pull request chip at the caret (or the end), as the `@` menu would. */
-	insertChip(reference: ComposerReference): void;
+	insertChip(reference: ComposerReference | ComposerMention): void;
 	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
 	insertText(text: string): void;
 	/**
@@ -212,13 +220,23 @@ function ComposerImageChip({ path }: { path: string }) {
 }
 
 /**
- * A pasted or typed web link drawn the same way a sent user message draws it:
- * inline site favicon + clickable link with hover preview, or a PR state chip
- * for bare GitHub pull request URLs.
+ * A pasted or typed link drawn the same way a sent user message draws it: a chip
+ * for a pull request, an issue, a commit or a place in the app, and for a web link the site's chip in
+ * a bot's chat, else its favicon and address.
  */
 function ComposerLinkChip({ href }: { href: string }) {
 	const chatBrowserOpen = useChatBrowserOpen();
-	const pullRequest = parsePullRequestLink(href);
+	const siteChip = useContext(BubbleReplies) || githubLinkLabel(href) !== undefined;
+	if (!isWebLink(href)) {
+		return (
+			<span data-composer-token="link" data-value={href} contentEditable={false} className="select-none">
+				<ComposerLinkProvider>
+					<SessionLabelLink href={href} labelText={href}>{href}</SessionLabelLink>
+				</ComposerLinkProvider>
+			</span>
+		);
+	}
+	const pullRequest = readPullRequestLink(href);
 	if (pullRequest) {
 		return (
 			<AppLink
@@ -227,12 +245,13 @@ function ComposerLinkChip({ href }: { href: string }) {
 				data-value={href}
 				contentEditable={false}
 				onBrowserOpen={chatBrowserOpen}
-				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
+				title={pullRequest.plain ? undefined : href}
+				hoverPreview={() => <PullRequestHoverCard url={pullRequest.url} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
-				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 select-none")}
+				className={cn(PULL_REQUEST_CHIP_CLASS, "select-none")}
 			>
-				<PullRequestChipContent href={href} number={pullRequest.number} />
+				<PullRequestChipContent href={pullRequest.url} number={pullRequest.number} />
 			</AppLink>
 		);
 	}
@@ -245,10 +264,16 @@ function ComposerLinkChip({ href }: { href: string }) {
 			onBrowserOpen={chatBrowserOpen}
 			target="_blank"
 			rel="noreferrer noopener"
-			className={cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]")}
+			{...(siteChip
+				? { "data-link-chip": "", title: href, className: cn(LINK_CHIP_CLASS, "select-none") }
+				: { className: cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]") })}
 		>
-			<InlineLinkFavicon href={href} />
-			{href}
+			{siteChip ? <LinkSiteChipContent url={href} /> : (
+				<>
+					<InlineLinkFavicon href={href} />
+					{href}
+				</>
+			)}
 		</AppLink>
 	);
 }
@@ -275,6 +300,14 @@ type SerializedComposerTokenNode = Spread<
 
 /** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
 const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
+
+const DICTATION_PLACEHOLDERS = {
+	idle: "chat.dictation.placeholder",
+	starting: "chat.dictation.starting",
+	listening: "chat.dictation.placeholder",
+	loading: "chat.dictation.loading",
+	finishing: "chat.dictation.transcribing",
+} as const satisfies Record<DictationStage, string>;
 
 /**
  * One letter of a dictation in progress, kept apart from the draft's own text
@@ -399,11 +432,23 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 					kind={this.__kind}
 					value={this.__value}
 					label={this.__display}
-					provider={session?.provider}
+					mark={session?.href ? <ComposerSessionMark href={session.href} provider={session.provider} /> : undefined}
 				/>
 			</ComposerChipPreview>
 		);
 	}
+}
+
+function ComposerSessionMark({ href, provider }: { href: string; provider?: string }) {
+	const { sessionHostId, sessionSourceKind } = useContext(ComposerChipSourcesContext);
+	return (
+		<LinkedSessionMark
+			href={href}
+			sourceHostId={sessionHostId}
+			sourceKind={sessionSourceKind}
+			fallback={provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm! shrink-0 self-center" /> : <AOMascot className="size-icon-sm shrink-0 self-center" />}
+		/>
+	);
 }
 
 function $createComposerTokenNode(kind: TokenKind, value: string): ComposerTokenNode {
@@ -521,7 +566,7 @@ function $insertComposerReference(path: string, display: string, wire: string): 
 	selection.insertNodes([new ComposerTokenNode("file", path, display, wire), $createTextNode(" ")]);
 }
 
-function $insertComposerChip(reference: ComposerReference): void {
+function $insertComposerChip(reference: ComposerReference | ComposerMention): void {
 	let selection = $getSelection();
 	if (!$isRangeSelection(selection)) {
 		$getRoot().selectEnd();
@@ -1156,6 +1201,8 @@ function editorSnapshot(): ComposerEditorSnapshot {
 
 function focusEditor(editor: LexicalEditor): void {
 	const root = editor.getRootElement();
+	// An inert field cannot take focus, but its update would still pull the caret out of the one that has it.
+	if (root?.closest("[inert]")) return;
 	const native = getDOMSelectionFromTarget(root);
 	// A native caret move can precede Lexical's queued selectionchange. Adopt it
 	// before focus restores the editor selection, including background clicks.
@@ -1559,6 +1606,7 @@ const EditorBridge = forwardRef<
 			},
 			appendText: (text) => {
 				editor.update(() => {
+					if (document.activeElement !== editor.getRootElement()) $addUpdateTag(SKIP_DOM_SELECTION_TAG);
 					$getRoot().selectEnd();
 					const selection = $getSelection();
 					if ($isRangeSelection(selection)) selection.insertRawText(text);
@@ -1968,13 +2016,20 @@ function FadingPlaceholder({ text }: { text: string }) {
 		const timer = setTimeout(() => setShown(text), PLACEHOLDER_FADE_MS);
 		return () => clearTimeout(timer);
 	}, [text, shown]);
+	const lead = shown.split(", ")[0];
+	const short = lead && lead !== shown ? lead : undefined;
 	return (
 		<span
 			data-slot="composer-placeholder"
 			className="transition-opacity ease-out motion-reduce:transition-none"
 			style={{ opacity: text === shown ? 1 : 0, transitionDuration: `${PLACEHOLDER_FADE_MS}ms` }}
 		>
-			{shown}
+			{short ? (
+				<>
+					<span data-placeholder-full="">{shown}</span>
+					<span data-placeholder-short="">{short}</span>
+				</>
+			) : shown}
 		</span>
 	);
 }
@@ -1992,8 +2047,7 @@ export const ComposerEditor = memo(forwardRef<
 		concealed?: boolean;
 		/** While dictating, the words arrive on their own: no caret or suggestion, and a placeholder says what is happening. */
 		dictating?: boolean;
-		/** Dictation has stopped listening and the final words are still being worked out. */
-		finishing?: boolean;
+		dictationStage?: DictationStage;
 		label: string;
 		placeholder: string;
 		promptSuggestion?: ComposerPromptSuggestion;
@@ -2022,7 +2076,7 @@ export const ComposerEditor = memo(forwardRef<
 		enterSends,
 		concealed,
 		dictating,
-		finishing,
+		dictationStage = "listening",
 		label,
 		placeholder,
 		promptSuggestion,
@@ -2077,12 +2131,13 @@ export const ComposerEditor = memo(forwardRef<
 	savedMentionsRef.current = savedMentions;
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 	const flushPendingSnapshotRef = useRef<() => void>(() => {});
+	const compositionEndedAtRef = useRef(0);
 
 	const restingHeight = compact ? "min-h-9" : "min-h-14";
 	const composerText = cn("px-[7px] text-body! leading-6", compact ? "py-1" : "pb-1");
 	const placeholderNode = useCallback(
 		() => (
-			<div aria-hidden="true" className={cn(
+			<div aria-hidden="true" data-composer-placeholder="" className={cn(
 				composerText,
 				"text-muted-foreground",
 				suggestion
@@ -2093,19 +2148,20 @@ export const ComposerEditor = memo(forwardRef<
 				{suggestion ? (
 					<span data-testid="prompt-suggestion">{suggestion.text}</span>
 				) : dictating ? (
-					<span>{t(finishing ? "chat.dictation.transcribing" : "chat.dictation.placeholder")}</span>
+					<span>{t(DICTATION_PLACEHOLDERS[dictationStage])}</span>
 				) : (
 					<FadingPlaceholder text={placeholder} />
 				)}
 			</div>
 		),
-		[composerText, dictating, finishing, placeholder, restingHeight, suggestion, t],
+		[composerText, dictating, dictationStage, placeholder, restingHeight, suggestion, t],
 	);
 
 	return (
 		<LexicalComposer initialConfig={initialConfig}>
 			<ComposerImages.Provider value={images}>
-			<div className={cn("relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
+			<div className="composer-field-frame">
+			<div className={cn("composer-field relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
 				<PlainTextPlugin
 					placeholder={placeholderNode}
 					contentEditable={
@@ -2123,7 +2179,10 @@ export const ComposerEditor = memo(forwardRef<
 							}
 							aria-autocomplete={suggestion ? "both" : "list"}
 							onCompositionStart={() => onCompositionChange(true)}
-							onCompositionEnd={() => onCompositionChange(false)}
+							onCompositionEnd={(event) => {
+								compositionEndedAtRef.current = event.nativeEvent.timeStamp;
+								onCompositionChange(false);
+							}}
 							onBlur={() => {
 								flushPendingSnapshotRef.current();
 								onBlur?.();
@@ -2133,6 +2192,11 @@ export const ComposerEditor = memo(forwardRef<
 								if (FLUSH_BEFORE_KEYS.has(event.key)) flushPendingSnapshotRef.current();
 							}}
 							onKeyDown={(event) => {
+								// IBus Hangul ends the composition first, then delivers the Escape that ended it as a plain key.
+								if (event.key === "Escape" && (event.nativeEvent.isComposing || event.keyCode === 229 || event.nativeEvent.timeStamp <= compositionEndedAtRef.current)) {
+									event.stopPropagation();
+									return;
+								}
 								if (!event.metaKey && !event.ctrlKey && !event.altKey && (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete")) {
 									markComposerTyping();
 								}
@@ -2178,6 +2242,7 @@ export const ComposerEditor = memo(forwardRef<
 					onComplete={onComplete}
 					onEnter={onEnter}
 				/>
+			</div>
 			</div>
 			</ComposerImages.Provider>
 		</LexicalComposer>

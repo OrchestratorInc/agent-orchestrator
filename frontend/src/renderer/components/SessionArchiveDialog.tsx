@@ -1,8 +1,8 @@
 import { useWorkerLabels } from "./WorkerLabelContext";
 import { type ReactElement, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sessionArtifacts, sessionDeliverables, type WorkspaceSession } from "../types/workspace";
-import { sessionPublishedCheck, type PublishedCheck } from "../lib/unpublish-artifacts";
+import { sessionArchiveDeletedFiles, sessionDeliverables, type WorkspaceSession } from "../types/workspace";
+import { archivePublishedCheck, type PublishedCheck } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
 import { useSettings } from "../hooks/useSettings";
 import { useHostShareLinks } from "./ShareArtifactPopover";
@@ -60,21 +60,27 @@ function SessionArchiveDialogModal({
 	const { t } = useTranslation();
 	const workerLabels = useWorkerLabels();
 	const checkboxId = useId();
-	const [deleteArtifacts, setDeleteArtifacts] = useState(false);
+	// Ticking the box agrees to the files listed then; when a refresh changes them, it clears.
+	const [agreedFiles, setAgreedFiles] = useState<string>();
+	const deletedFiles = session ? sessionArchiveDeletedFiles(session) : [];
+	const listedFiles = JSON.stringify(deletedFiles.map(({ path, id, deleteToken }) => [path, id ?? "", deleteToken ?? ""].join("\0")).sort());
+	if (agreedFiles !== undefined && agreedFiles !== listedFiles) setAgreedFiles(undefined);
+	const deleteArtifacts = agreedFiles === listedFiles;
 	// Every open starts from keeping the artifacts.
 	useEffect(() => {
-		if (open) setDeleteArtifacts(false);
+		if (open) setAgreedFiles(undefined);
 	}, [open]);
 	// A cloud session's teardown is restorable too — the control plane keeps its
 	// conversation and work so it can be re-provisioned later.
 	const isCloud = session?.cloud !== undefined;
 	const body = isCloud ? t("archive.bodyCloud") : t("archive.body");
-	// Counted as every list shows them: registered files, a bundle as one. The
-	// delete still takes the whole folder, so its other files are mentioned.
+	// Counted as every list shows them: registered files, a bundle as one. A
+	// daemon that deletes the whole folder takes its other files too, so they
+	// are mentioned.
 	const deliverables = session ? sessionDeliverables(session) : [];
 	const artifactCount = deliverables.length;
-	const otherFiles = session ? sessionArtifacts(session).length > deliverables.reduce((sum, artifact) => sum + (artifact.bundle?.fileCount ?? 1), 0) : false;
-	const published = sessionPublishedCheck(session);
+	const otherFiles = deletedFiles.length > deliverables.reduce((sum, artifact) => sum + (artifact.bundle?.fileCount ?? 1), 0);
+	const published = archivePublishedCheck(session);
 	const deleting = artifactCount > 0 && deleteArtifacts;
 	return (
 		<ConfirmDialog
@@ -93,7 +99,7 @@ function SessionArchiveDialogModal({
 							id={checkboxId}
 							className="mt-0.5"
 							checked={deleteArtifacts}
-							onCheckedChange={(next) => setDeleteArtifacts(next === true)}
+							onCheckedChange={(next) => setAgreedFiles(next === true ? listedFiles : undefined)}
 						/>
 						<div className="min-w-0 text-control leading-5">
 							<label htmlFor={checkboxId} className="text-foreground">
@@ -127,5 +133,5 @@ function LookedUpPublishedNote({ check }: { check: PublishedCheck }) {
 
 /** The note for a remote host's session, whose links only this computer's host links name. */
 function HostPublishedNote({ session }: { session: WorkspaceSession }) {
-	return <PublishedNote count={sessionPublishedCheck(session, useHostShareLinks()).known} />;
+	return <PublishedNote count={archivePublishedCheck(session, useHostShareLinks()).known} />;
 }

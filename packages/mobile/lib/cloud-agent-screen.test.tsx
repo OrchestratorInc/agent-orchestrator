@@ -7,7 +7,8 @@ const fixtures = vi.hoisted(() => ({
 	platform: { OS: "android", Version: 36 },
 	agent: "codex",
 	connections: [] as unknown[],
-	client: { exchangeAgyGoogleSignIn: vi.fn(), putProviderConnection: vi.fn() },
+	chatHarnesses: ["claude-code", "codex", "cursor", "agy"],
+	client: { exchangeAgyGoogleSignIn: vi.fn(), putProviderConnection: vi.fn(), deleteProviderConnection: vi.fn() },
 	prepare: vi.fn(),
 	cancelled: vi.fn(),
 	theme: new Proxy({}, { get: () => "#000000" }),
@@ -55,7 +56,8 @@ vi.mock("./cloud/CloudProvider", () => ({
 		error: null,
 		client: fixtures.client,
 		account: { id: "account-1" },
-		connections: fixtures.connections,
+		savedConnections: fixtures.connections,
+		chatHarnesses: fixtures.chatHarnesses,
 		connectionsLoaded: true,
 		refresh: vi.fn(async () => {}),
 		refreshConnections: vi.fn(async () => {}),
@@ -259,5 +261,61 @@ describe("Cloud coding agent: AGY", () => {
 		expect(row(tree, "cloud-agent-status").props.value).toBe("Sign in again");
 		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("The saved credential stopped working. Connect it again below.");
 		expect(row(tree, "cloud-agent-method-agy-login").props.label).toBe("Sign in with Google");
+	});
+});
+
+describe("Cloud coding agent: Grok", () => {
+	let tree: ReactTestRenderer;
+	const saved = { id: "c1", provider: "grok", label: "default", config: { credentialType: "api_key" }, validationState: "valid", createdAt: "", updatedAt: "" };
+	const has = (testID: string) => tree.root.findAll((node) => node.props.testID === testID).length > 0;
+
+	beforeEach(() => {
+		fixtures.agent = "grok";
+		fixtures.connections = [];
+		fixtures.chatHarnesses = ["codex", "grok"];
+		fixtures.client.putProviderConnection.mockReset().mockResolvedValue({ providerConnection: { validationState: "valid" } });
+	});
+	afterEach(() => {
+		act(() => tree?.unmount());
+		fixtures.agent = "codex";
+		fixtures.connections = [];
+		fixtures.chatHarnesses = ["claude-code", "codex", "cursor", "agy"];
+	});
+
+	it("saves a pasted Grok Build API key", async () => {
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-grok-api-key").props.onPress(); });
+		await act(async () => { row(tree, "cloud-agent-secret").props.onChangeText(" grok_key "); });
+		await act(async () => { row(tree, "cloud-agent-secret").props.onSubmitEditing(); });
+		await settle();
+		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("grok", "api_key", "grok_key");
+	});
+
+	it("only lets a saved login be removed once Cloud stops offering Grok", async () => {
+		fixtures.chatHarnesses = ["codex"];
+		fixtures.connections = [saved];
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		expect(row(tree, "cloud-agent-status").props.value).toBe("Unavailable");
+		expect(has("cloud-agent-method-grok-api-key")).toBe(false);
+		expect(has("cloud-agent-disconnect")).toBe(true);
+	});
+
+	it("closes an open key form, saving nothing, when Cloud stops offering Grok", async () => {
+		fixtures.connections = [saved];
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-grok-api-key").props.onPress(); });
+		await act(async () => { row(tree, "cloud-agent-secret").props.onChangeText("grok_key"); });
+		fixtures.chatHarnesses = ["codex"];
+		await act(async () => { tree.update(<CloudAgentScreen />); });
+		expect(has("cloud-agent-secret")).toBe(false);
+		expect(has("cloud-agent-submit")).toBe(false);
+		expect(row(tree, "cloud-agent-status").props.value).toBe("Unavailable");
+		expect(fixtures.client.putProviderConnection).not.toHaveBeenCalled();
+	});
+
+	it("opens no login page for Grok where Cloud doesn't offer it", async () => {
+		fixtures.chatHarnesses = ["codex"];
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		expect(has("cloud-agent-form")).toBe(false);
 	});
 });

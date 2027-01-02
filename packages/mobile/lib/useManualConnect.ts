@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
 import { AccessibilityInfo, Platform } from "react-native";
+import { loadAccount } from "./account";
 import { ApiError, pingServer } from "./api";
 import { DEFAULT_CONFIG, saveConfig, type ServerConfig } from "./config";
+import { confirmAddresses } from "./confirmAddresses";
 import { configForEndpoint } from "./connect";
 import { manualAddressError, resolveManualAddress } from "./connectionFields";
 import { classifyConnectionFailure, describeConnectionFailure, isLocalNetworkHost } from "./connectionError";
 import { probeEndpoint, probeIdentity } from "./connectRuntime";
+import { MACHINE_CHANGED, MachineSaveError } from "./environmentEditor";
 import { haptics } from "./haptics";
-import { renameHost, saveHost, setActiveHost, type Host } from "./hosts";
+import { findHost, renameHeldHost, saveHeldHost, saveHost, setActiveHost, type Host } from "./hosts";
 import { isPairingSecret } from "./deviceToken";
 import { pairThisDevice } from "./deviceTokenRuntime";
 import { setLocalNetworkConfirmed } from "./localNetworkStore";
-import { AccountManagedHostError, adoptManualConnection, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
+import { AccountManagedHostError, adoptManualConnection, DifferentMachineError, manualEndpoint, persistManualHostEdit } from "./manualConnect";
 import { IncompatibleHostVersionError } from "./race";
 import { isTimeoutError } from "./request";
 
@@ -69,12 +72,14 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 		setFailure(null);
 		const target = { ...cfg, host: address.host, httpPort: address.port, secure: address.secure };
 		try {
+			const accountId = (await loadAccount().catch(() => null))?.id;
 			if (editingHost) {
+				const written = (id: string | null) => { if (id === null) throw new MachineSaveError(MACHINE_CHANGED, "host"); };
 				await persistManualHostEdit(editingHost, cfg, machineName, editingEndpointIndex, {
 					probe: (endpoint) => probeEndpoint(endpoint, new AbortController().signal),
 					ping: pingServer,
-					saveHost,
-					renameHost,
+					saveHost: async (edited) => written(await saveHeldHost(editingHost, edited, accountId)),
+					renameHost: async (_id, name) => written(await renameHeldHost(editingHost, name, accountId)),
 					pair: (config) => pairThisDevice(config, { fresh: true }),
 				});
 				if (isLocalNetworkHost(target.host)) void setLocalNetworkConfirmed();
@@ -94,6 +99,8 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 				// older daemon without /identity) still goes on to them.
 				if (isTimeoutError(error)) throw error;
 			}
+			const known = hostId ? await findHost(hostId) : null;
+			if (known && !(await confirmAddresses(known, [manualEndpoint(target)]))) return;
 			// Verify BEFORE persisting. pingServer takes the config it is handed, so
 			// nothing needs to be saved to test it — and saving first would leave
 			// known-bad credentials on disk. The background poller retries every 8s,
@@ -121,7 +128,7 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 				identity: async () => hostId,
 				saveHost,
 				setActiveHost,
-			}, machineName, fallbackToken);
+			}, machineName, fallbackToken, accountId);
 			haptics.success();
 			onConnected(hostId ? { ...connection, hostId } : connection);
 		} catch (e) {
@@ -161,7 +168,7 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 
 /** Why a connect or save failed, in words, against the field it is about. */
 function connectFailure(error: unknown, target: ServerConfig, editing: boolean): ManualConnectFailure {
-	if (error instanceof DifferentMachineError || error instanceof AccountManagedHostError) {
+	if (error instanceof DifferentMachineError || error instanceof AccountManagedHostError || error instanceof MachineSaveError) {
 		return { message: error.message, field: "host", showLocalNetworkHint: false };
 	}
 	const status = error instanceof IncompatibleHostVersionError ? 426 : error instanceof ApiError ? error.status : undefined;

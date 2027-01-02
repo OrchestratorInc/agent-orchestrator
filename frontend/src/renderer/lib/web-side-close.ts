@@ -1,7 +1,19 @@
+import type { apiClient as ApiClient } from "./api-client";
 import { SIDE_CLOSE_PROTOCOL_VERSION, type SideCloseEntry, type SideCloseRequest, type SideCloseState } from "../../shared/side-close";
 
-/** Explicit browser-preview transport; desktop IPC errors never enter this path. */
-export function createWebSideCloseBridge() {
+type SideCloseConnection = { apiClient: typeof ApiClient; getIdentity: () => string };
+
+const previewConnection = async (): Promise<SideCloseConnection> => {
+	const { apiClient, getApiBaseUrl } = await import("./api-client");
+	return { apiClient, getIdentity: getApiBaseUrl };
+};
+
+/**
+ * Closes side chats over HTTP, for the browser preview and for another machine;
+ * desktop IPC errors never enter this path. A new identity means a different daemon.
+ * `trustClosedCode` takes a "closed" refusal as proof, for a daemon known to be the same one.
+ */
+export function createWebSideCloseBridge(connect: () => Promise<SideCloseConnection> = previewConnection, trustClosedCode = false) {
 	const entries = new Map<string, SideCloseEntry>();
 	const active = new Map<string, Promise<SideCloseState>>();
 	const requests = new Map<string, string>();
@@ -14,15 +26,15 @@ export function createWebSideCloseBridge() {
 	const summary = (sessionId: string | null): SideCloseState => ({ protocolVersion: SIDE_CLOSE_PROTOCOL_VERSION, epoch, revision, recovery: "ready", sessionId, sides: [...entries.values()].filter(side => !sessionId || side.sessionId === sessionId).map(side => ({ ...side })) });
 	const publish = () => { revision++; for (const listener of listeners) { try { listener(summary(null)); } catch { /* another subscriber cannot revoke proof */ } } };
 	const transport = async () => {
-		const client = await import("./api-client");
-		const next = client.getApiBaseUrl();
+		const connection = await connect();
+		const next = connection.getIdentity();
 		if (base !== undefined && next !== base) {
 			epoch = `web:${revision + 1}`;
 			for (const [id, entry] of entries) { entry.status = "unconfirmed"; entry.version++; uncertain.add(id); }
 			publish();
 		}
 		base = next;
-		return client;
+		return connection;
 	};
 	return {
 		protocolVersion: SIDE_CLOSE_PROTOCOL_VERSION,
@@ -30,9 +42,18 @@ export function createWebSideCloseBridge() {
 		capture: async () => undefined,
 		getCloseState: async (sessionId: string) => { await transport(); return summary(sessionId); },
 		onCloseStateChanged: (listener: (state: SideCloseState) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		/** Settles a delete whose answer was lost once the side chat is gone from the session's list. */
+		settleMissing: (sessionId: string, present: string[]) => {
+			let changed = false;
+			for (const [id, entry] of entries) {
+				if (entry.sessionId !== sessionId || entry.status !== "unconfirmed" || present.includes(entry.id)) continue;
+				entry.status = "closed"; entry.version++; uncertain.delete(id); changed = true;
+			}
+			if (changed) publish();
+		},
 		requestClose: async (input: SideCloseRequest): Promise<SideCloseState> => {
 			if (!input || [input.sessionId, input.sideId, input.requestId, input.epoch].some(value => typeof value !== "string" || !value || value.length > 255) || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) throw new Error("Invalid side close request");
-			const { apiClient, getApiBaseUrl } = await transport();
+			const { apiClient, getIdentity } = await transport();
 			const id = key(input.sessionId, input.sideId);
 			if (requests.has(input.requestId) && requests.get(input.requestId) !== id) throw new Error("Side close request identity was reused");
 			if (active.has(id)) return active.get(id)!;
@@ -46,7 +67,7 @@ export function createWebSideCloseBridge() {
 			const controller = new AbortController();
 			const requestEpoch = epoch;
 			const requestBase = base;
-			const same = () => requestEpoch === epoch && getApiBaseUrl() === requestBase;
+			const same = () => requestEpoch === epoch && getIdentity() === requestBase;
 			const current = () => same() && entries.get(id) === entry;
 			let expired = false;
 			let expire!: () => void;
@@ -57,13 +78,13 @@ export function createWebSideCloseBridge() {
 					uncertain.add(id);
 					const { response, error } = await apiClient.DELETE("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}", { params: { path: { sessionId: input.sessionId, sideId: input.sideId } }, signal: controller.signal });
 					if (!same()) return;
-					if (!error && response.status === 204) {
+					const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+					if ((!error && response.status === 204) || (trustClosedCode && code === "CHAT_SIDE_CLOSED")) {
 						const latest = entries.get(id)!;
 						latest.status = "closed"; latest.version++; uncertain.delete(id); publish();
 						return;
 					}
 					if (!current() || expired || entry.status === "closed") return;
-					const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
 					if (code && !priorUncertain && [400, 401, 403, 405, 409, 422].includes(response.status)) {
 						const { data, error: listError } = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/side-chats", { params: { path: { sessionId: input.sessionId } }, signal: controller.signal });
 						if (current() && !expired && entries.get(id)?.status !== "closed" && !listError && data?.sides?.some(side => side.id === input.sideId && side.sessionId === input.sessionId)) { entry.status = "rejected_open"; uncertain.delete(id); return; }

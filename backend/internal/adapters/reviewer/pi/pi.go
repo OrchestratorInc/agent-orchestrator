@@ -137,6 +137,12 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		"--tools", "ao_read,ao_search,git_inspect,github_post_review,ao_review_submit",
 		"--session-dir", sessionDir,
 	}
+	if model := strings.TrimSpace(inv.Config.Model); model != "" {
+		argv = append(argv, "--model", model)
+	}
+	if effort := strings.TrimSpace(inv.Config.Effort); effort != "" {
+		argv = append(argv, "--thinking", effort)
+	}
 	if inv.SystemPromptFile != "" {
 		argv = append(argv, "--append-system-prompt", inv.SystemPromptFile)
 	}

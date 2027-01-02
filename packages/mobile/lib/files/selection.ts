@@ -33,11 +33,25 @@ export function viewOf(branch: FilesBranch): WorkspaceView | undefined {
 	return undefined;
 }
 
+const ESCAPED_LOCAL_BRANCH_RE = /^(?:refs\/heads\/)*refs\/remotes\//;
+const ENCODED_LOCAL_BRANCH_RE = /^refs\/heads\/(?:refs\/heads\/)*refs\/remotes\//;
+
+function branchDisplayName(name: string): string {
+	if (ENCODED_LOCAL_BRANCH_RE.test(name)) return name.slice("refs/heads/".length);
+	if (name.startsWith("refs/remotes/")) return name.slice("refs/remotes/".length);
+	return name;
+}
+
 /** A branch list row as the branch it reads. */
 export function branchOfRow(row: WorkspaceBranch): FilesBranch {
 	if (row.checkedOut) return CHECKED_OUT;
 	if (row.kind === "pull_request") return { kind: "pull_request", number: row.prNumber ?? 0, url: row.prUrl ?? "", branch: row.name };
-	return { kind: "branch", name: row.kind === "remote" ? `refs/remotes/${row.name}` : row.name };
+	const name = row.kind === "remote"
+		? `refs/remotes/${row.name}`
+		: ESCAPED_LOCAL_BRANCH_RE.test(row.name)
+			? `refs/heads/${row.name}`
+			: row.name;
+	return { kind: "branch", name };
 }
 
 /** One id per branch, so a list row and a pick can be matched. */
@@ -50,7 +64,7 @@ export function branchId(branch: FilesBranch): string {
 /** The branch as the trigger names it. `checkedOutName` is the worktree's branch, when known. */
 export function branchLabel(branch: FilesBranch, checkedOutName?: string): string {
 	if (branch.kind === "pull_request") return `PR #${branch.number}`;
-	if (branch.kind === "branch") return branch.name.replace(/^refs\/remotes\//, "");
+	if (branch.kind === "branch") return branchDisplayName(branch.name);
 	return checkedOutName || "Checked out";
 }
 
@@ -230,7 +244,8 @@ export function selectionGroups(
  */
 export function annotationContext(selection: FilesSelection): { source: string; scope: string } {
 	const { branch, changes } = normalizeSelection(selection);
-	const source = branch.kind === "branch" ? `Branch ${branch.name.replace(/^refs\/remotes\//, "")}`
+	const source = branch.kind === "branch"
+		? (branch.name.startsWith("refs/remotes/") ? `Remote branch ${branch.name.slice("refs/remotes/".length)}` : `Branch ${branchDisplayName(branch.name)}`)
 		: branch.kind === "pull_request" ? `PR #${branch.number}${branch.url ? ` (${branch.url})` : ""}`
 		: "Workspace";
 	const scope = changes.kind === "commits" ? (changes.sha ? `commit ${shortSha(changes.sha)}` : "committed")

@@ -1,30 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resetDictationInstall } from "../../lib/dictation-install";
+import { useUiStore } from "../../stores/ui-store";
 import { DictationSection } from "./DictationSection";
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
 vi.mock("../../lib/api-client", () => ({ apiClient: api }));
-const client = vi.hoisted(() => ({ start: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) }));
 vi.mock("../../lib/dictation-client", () => ({
 	nativeDictationAvailable: () => true,
 	dictationClient: {
-		onEvent: () => () => {},
-		cancel: async () => {},
 		authorize: async () => ({ granted: true }),
-		start: client.start,
-		stop: client.stop,
 	},
-}));
-const preflight = vi.hoisted(() => ({
-	input: vi.fn(async (): Promise<{ ok: boolean; message?: string }> => ({ ok: true })),
-	mic: vi.fn(async (): Promise<{ ok: boolean; message?: string }> => ({ ok: true })),
-}));
-vi.mock("../../lib/dictation-preflight", () => ({
-	checkDictationInput: preflight.input,
-	probeMicrophone: preflight.mic,
 }));
 const initial = {
 	selected: "native-macos",
@@ -44,16 +32,20 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	act(() => useUiStore.getState().closeSettings());
+	vi.unstubAllGlobals();
 	resetDictationInstall();
 });
-async function show() {
-	const view = render(
+function renderSection() {
+	return render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
 			<DictationSection />
 		</QueryClientProvider>,
 	);
-	await userEvent.click(screen.getByRole("button", { name: "Advanced: models" }));
-	return view;
+}
+async function show() {
+	renderSection();
+	await userEvent.click(screen.getByRole("button", { name: /^Advanced models: / }));
 }
 it("downloads a model and shows cancellable installation progress", async () => {
 	api.POST.mockResolvedValue({ data: { ...initial, installing: "phonon-2.5", stage: "Downloading and verifying" } });
@@ -136,46 +128,8 @@ it("says when the selected engine cannot be forced to a language", async () => {
 			models: initial.models.map((model) => (model.id === "phonon-2.5" ? { ...model, languageControl: false } : model)),
 		},
 	});
-	await show();
-	expect(await screen.findByText(/recognizes its languages automatically/)).toBeInTheDocument();
-});
-
-it("explains a platform limit and unloads the loaded model", async () => {
-	api.GET.mockResolvedValue({ data: { ...initial, platformReason: "Needs glibc 2.28 or later", loaded: true } });
-	api.POST.mockResolvedValue({ data: { ...initial, platformReason: "Needs glibc 2.28 or later", loaded: false } });
-	await show();
-	expect(await screen.findByRole("alert")).toHaveTextContent("Needs glibc 2.28 or later");
-	await userEvent.click(screen.getByRole("button", { name: "Unload model" }));
-	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "unload", model: "" } });
-});
-
-it("shows why the microphone test cannot start instead of recording", async () => {
-	const installed = {
-		...initial,
-		selected: "phonon-2.5",
-		models: initial.models.map((model) => ({ ...model, installed: true })),
-	};
-	api.GET.mockResolvedValue({ data: installed });
-	preflight.input.mockResolvedValueOnce({ ok: false, message: "No microphone was found. Connect one and try again." });
-	await show();
-	await userEvent.click(await screen.findByRole("button", { name: "Test microphone" }));
-	expect(await screen.findByRole("alert")).toHaveTextContent("No microphone was found");
-	expect(client.start).not.toHaveBeenCalled();
-});
-
-it("tests the selected model directly, without reopening the first-use chooser", async () => {
-	const installed = {
-		...initial,
-		selected: "phonon-2.5",
-		models: initial.models.map((model) => ({ ...model, installed: true })),
-	};
-	api.GET.mockResolvedValue({ data: installed });
-	await show();
-	const test = await screen.findByRole("button", { name: "Test microphone" });
-	await waitFor(() => expect(test).toBeEnabled());
-	await userEvent.click(test);
-	await waitFor(() => expect(client.start).toHaveBeenCalledOnce());
-	expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	renderSection();
+	expect(await screen.findByText(/detects the language itself/)).toBeInTheDocument();
 });
 
 it("scopes language choices to the selected engine and saves through the daemon", async () => {
@@ -206,8 +160,8 @@ it("scopes language choices to the selected engine and saves through the daemon"
 	};
 	api.GET.mockResolvedValue({ data: whisper });
 	api.POST.mockResolvedValue({ data: { ...whisper, language: "fr" } });
-	await show();
-	await screen.findByText("Phone recognizer");
+	renderSection();
+	await screen.findByRole("button", { name: "Advanced models: Whisper Small" });
 	await userEvent.click(screen.getByRole("combobox", { name: "Language" }));
 	const options = await screen.findAllByRole("option");
 	expect(options.map((el) => el.textContent)).toEqual(["Same as the app", "English", "French", "German"]);
@@ -215,3 +169,52 @@ it("scopes language choices to the selected engine and saves through the daemon"
 	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "fr" } });
 });
 
+it("explains a platform limit", async () => {
+	api.GET.mockResolvedValue({ data: { ...initial, platformReason: "Needs glibc 2.28 or later" } });
+	renderSection();
+	expect(await screen.findByRole("alert")).toHaveTextContent("Needs glibc 2.28 or later");
+});
+
+it("leaves the engine, compute and microphone test off the main page", async () => {
+	renderSection();
+	await screen.findByRole("button", { name: "Advanced models: macOS · on-device" });
+	expect(screen.queryByRole("combobox", { name: "Engine" })).not.toBeInTheDocument();
+	expect(screen.queryByText("Running on")).not.toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: "Unload model" })).not.toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: "Test microphone" })).not.toBeInTheDocument();
+});
+
+it("opens models on their own page and comes back", async () => {
+	await show();
+	expect(screen.getByRole("heading", { name: "Advanced models" })).toBeInTheDocument();
+	expect(screen.queryByRole("combobox", { name: "Microphone" })).not.toBeInTheDocument();
+	await userEvent.type(screen.getByRole("textbox", { name: "Search models or languages" }), "nothing like this");
+	expect(await screen.findByText("No models match your search.")).toBeInTheDocument();
+	await userEvent.click(screen.getByRole("button", { name: "Dictation" }));
+	expect(screen.getByRole("combobox", { name: "Microphone" })).toBeInTheDocument();
+});
+
+it("opens on Advanced models when asked to, once per request", async () => {
+	act(() => useUiStore.getState().openGlobalSettings("dictation", { showDictationModels: true }));
+	const view = renderSection();
+	expect(screen.getByRole("heading", { name: "Advanced models" })).toBeInTheDocument();
+	view.unmount();
+	renderSection();
+	expect(screen.getByRole("combobox", { name: "Microphone" })).toBeInTheDocument();
+});
+
+it("shows System default once when Windows also lists a default device", async () => {
+	const device = (deviceId: string, label: string) => ({ deviceId, label, kind: "audioinput", groupId: "" });
+	vi.stubGlobal(
+		"navigator",
+		Object.create(navigator, {
+			mediaDevices: {
+				value: { enumerateDevices: async () => [device("default", "Default - Microphone (USB Audio)"), device("usb", "Microphone (USB Audio)")] },
+			},
+		}),
+	);
+	renderSection();
+	const microphone = screen.getByRole("combobox", { name: "Microphone" });
+	await waitFor(() => expect(api.GET).toHaveBeenCalled());
+	expect(microphone).toHaveTextContent(/^System default$/);
+});

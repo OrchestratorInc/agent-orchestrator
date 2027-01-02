@@ -300,6 +300,28 @@ func TestCoordinatorAcceptanceAndPiggybackFencing(t *testing.T) {
 	}
 }
 
+// A user message whose request was cancelled still gives its claimed reports
+// back, so they do not stay claimed until the daemon restarts.
+func TestReleasePiggybackOutlivesACancelledRequest(t *testing.T) {
+	now := time.Date(2026, 9, 14, 13, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	store.add(reportAt("info", "worker", now, now.Add(time.Hour), "context"))
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }, NewToken: func() string { return "piggyback-token" }})
+	batch, err := c.PreparePiggyback(context.Background(), "orch")
+	if err != nil || len(batch.Reports) != 1 {
+		t.Fatalf("prepare = %#v, err = %v", batch, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.ReleasePiggyback(ctx, batch, context.Canceled); err != nil {
+		t.Fatalf("release = %v, want nil once released", err)
+	}
+	if store.reports[0].DeliveryState != domain.ReportPending {
+		t.Fatalf("report = %s, want pending again", store.reports[0].DeliveryState)
+	}
+}
+
 func TestCoordinatorRetriesStopAtConfiguredLimit(t *testing.T) {
 	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
 	store := newCoordinatorStore(now)
@@ -1050,7 +1072,10 @@ func (s *coordinatorStore) AcknowledgeReportBatch(_ context.Context, project dom
 	s.acked += count
 	return count, nil
 }
-func (s *coordinatorStore) ReleaseReportBatch(_ context.Context, project domain.ProjectID, token string, _ time.Time, reason string) (int, error) {
+func (s *coordinatorStore) ReleaseReportBatch(ctx context.Context, project domain.ProjectID, token string, _ time.Time, reason string) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count := 0

@@ -108,19 +108,20 @@ func (c *DictationController) stream(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		return conn.Write(writeCtx, websocket.MessageText, data)
 	}
-	session, err := c.Svc.OpenStream(ctx, r.URL.Query().Get("language"), r.URL.Query().Has("language"))
-	if err != nil {
-		_ = write(dictation.Event{Type: "error", Message: err.Error()})
-		return
-	}
-	completed := false
-	defer func() { session.Close(completed) }()
+	var session *dictation.Session
+	opened := make(chan struct{})
 	failures := make(chan error, 1)
+	// Reading before the worker is free lets a disconnect withdraw a waiting request.
 	go func() {
 		for {
 			kind, data, err := conn.Read(ctx)
 			if err != nil {
-				failures <- err
+				cancel()
+				return
+			}
+			select {
+			case <-opened:
+			case <-ctx.Done():
 				return
 			}
 			if kind == websocket.MessageBinary {
@@ -143,6 +144,14 @@ func (c *DictationController) stream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
+	session, err = c.Svc.OpenStream(ctx, r.URL.Query().Get("language"), r.URL.Query().Has("language"))
+	if err != nil {
+		_ = write(dictation.Event{Type: "error", Message: err.Error()})
+		return
+	}
+	close(opened)
+	completed := false
+	defer func() { session.Close(completed) }()
 	for {
 		select {
 		case <-ctx.Done():

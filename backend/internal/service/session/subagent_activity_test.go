@@ -25,7 +25,7 @@ func TestChatShowsItsSubagentsState(t *testing.T) {
 		{ID: "asks-1", ParentSessionID: "asks", Activity: domain.ActivityActive},
 		{ID: "asks-1-1", ParentSessionID: "asks-1", Activity: domain.ActivityWaitingInput},
 	}}}
-	subagents := s.subagentActivity(context.Background())
+	overlay := s.activityOverlay(context.Background(), nil)
 	for _, tc := range []struct {
 		id        domain.SessionID
 		own, want domain.ActivityState
@@ -38,7 +38,7 @@ func TestChatShowsItsSubagentsState(t *testing.T) {
 		{"asks-1", domain.ActivityActive, domain.ActivityWaitingInput},
 	} {
 		rec := domain.SessionRecord{ID: tc.id, Activity: domain.Activity{State: tc.own}}
-		if got := withSubagentActivity(rec, subagents).Activity.State; got != tc.want {
+		if got := withActivityOverlay(rec, overlay).Activity.State; got != tc.want {
 			t.Errorf("%s (%s) = %s, want %s", tc.id, tc.own, got, tc.want)
 		}
 	}

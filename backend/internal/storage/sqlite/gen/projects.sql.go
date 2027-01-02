@@ -54,7 +54,7 @@ func (q *Queries) CountProjectsIncludingArchived(ctx context.Context) (int64, er
 }
 
 const findProjectByPath = `-- name: FindProjectByPath :one
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, default_color
 FROM projects WHERE path = ? AND archived_at IS NULL
 `
 
@@ -73,12 +73,13 @@ func (q *Queries) FindProjectByPath(ctx context.Context, path string) (Project, 
 		&i.RootManaged,
 		&i.OrchestratorID,
 		&i.IdentityRevision,
+		&i.DefaultColor,
 	)
 	return i, err
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, default_color
 FROM projects WHERE id = ?
 `
 
@@ -97,12 +98,13 @@ func (q *Queries) GetProject(ctx context.Context, id domain.ProjectID) (Project,
 		&i.RootManaged,
 		&i.OrchestratorID,
 		&i.IdentityRevision,
+		&i.DefaultColor,
 	)
 	return i, err
 }
 
 const listArchivedProjects = `-- name: ListArchivedProjects :many
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, default_color
 FROM projects WHERE archived_at IS NOT NULL ORDER BY id
 `
 
@@ -129,6 +131,7 @@ func (q *Queries) ListArchivedProjects(ctx context.Context) ([]Project, error) {
 			&i.RootManaged,
 			&i.OrchestratorID,
 			&i.IdentityRevision,
+			&i.DefaultColor,
 		); err != nil {
 			return nil, err
 		}
@@ -144,7 +147,7 @@ func (q *Queries) ListArchivedProjects(ctx context.Context) ([]Project, error) {
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, default_color
 FROM projects WHERE archived_at IS NULL ORDER BY id
 `
 
@@ -169,6 +172,64 @@ func (q *Queries) ListProjects(ctx context.Context) ([]Project, error) {
 			&i.RootManaged,
 			&i.OrchestratorID,
 			&i.IdentityRevision,
+			&i.DefaultColor,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectsBeforeDefaultColor = `-- name: ListProjectsBeforeDefaultColor :many
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, CAST('' AS TEXT) AS default_color
+FROM projects WHERE archived_at IS NULL ORDER BY id
+`
+
+type ListProjectsBeforeDefaultColorRow struct {
+	ID               domain.ProjectID
+	Path             string
+	RepoOriginURL    string
+	DisplayName      string
+	RegisteredAt     time.Time
+	ArchivedAt       sql.NullTime
+	Config           sql.NullString
+	Kind             string
+	RootManaged      int64
+	OrchestratorID   string
+	IdentityRevision int64
+	DefaultColor     string
+}
+
+// A data dir an older AO migrated, read without migrating it, has no default_color yet.
+func (q *Queries) ListProjectsBeforeDefaultColor(ctx context.Context) ([]ListProjectsBeforeDefaultColorRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectsBeforeDefaultColor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectsBeforeDefaultColorRow{}
+	for rows.Next() {
+		var i ListProjectsBeforeDefaultColorRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.RepoOriginURL,
+			&i.DisplayName,
+			&i.RegisteredAt,
+			&i.ArchivedAt,
+			&i.Config,
+			&i.Kind,
+			&i.RootManaged,
+			&i.OrchestratorID,
+			&i.IdentityRevision,
+			&i.DefaultColor,
 		); err != nil {
 			return nil, err
 		}
@@ -215,6 +276,21 @@ func (q *Queries) SetProjectConfig(ctx context.Context, arg SetProjectConfigPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setProjectDefaultColorIfUnset = `-- name: SetProjectDefaultColorIfUnset :exec
+UPDATE projects SET default_color = ?1
+WHERE id = ?2 AND default_color = ''
+`
+
+type SetProjectDefaultColorIfUnsetParams struct {
+	DefaultColor string
+	ID           domain.ProjectID
+}
+
+func (q *Queries) SetProjectDefaultColorIfUnset(ctx context.Context, arg SetProjectDefaultColorIfUnsetParams) error {
+	_, err := q.db.ExecContext(ctx, setProjectDefaultColorIfUnset, arg.DefaultColor, arg.ID)
+	return err
 }
 
 const setProjectOrchestratorIDIfUnset = `-- name: SetProjectOrchestratorIDIfUnset :execrows

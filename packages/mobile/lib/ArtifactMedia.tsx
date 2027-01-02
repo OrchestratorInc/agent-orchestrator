@@ -1,7 +1,8 @@
+import { LoadingState } from "./LoadingState";
 import { useEvent } from "expo";
 import { useVideoPlayer, VideoView, type VideoPlayer } from "expo-video";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { haptics } from "./haptics";
 import { formatMediaTime } from "./mediaTime";
@@ -46,7 +47,6 @@ export function ArtifactMedia({ source, kind, active, name, label, hint, renew, 
 	/** Offered as "Try again" when the file fails to load. */
 	retry?: () => void;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const glassInset = useGlassBarInset();
 	// The gallery mounts the pages beside the one on screen: until a page is
@@ -80,7 +80,7 @@ export function ArtifactMedia({ source, kind, active, name, label, hint, renew, 
 		const timer = setTimeout(() => setRenewTimedOut(true), RENEW_WAIT_MS);
 		return () => clearTimeout(timer);
 	}, [awaitingRenewal]);
-	if (awaitingRenewal) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (awaitingRenewal) return <View style={styles.center}><LoadingState label="Loading media" /></View>;
 	if (failed) {
 		return <View style={styles.center}><EmptyState icon={kind === "video" ? { ios: "video.slash", android: "videocam_off" } : { ios: "speaker.slash", android: "music_off" }} title={kind === "video" ? "This video can't play on the phone" : "This audio can't play on the phone"} message={hint ? `${label}\n${hint}` : label} action={retry ? <Button title="Try again" icon="refresh" onPress={retry} /> : undefined} /></View>;
 	}

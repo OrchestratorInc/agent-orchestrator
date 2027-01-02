@@ -118,10 +118,6 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "SessionID"
-          - column: "session_artifact_versions.session_id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "SessionID"
           - column: "sessions.project_id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -267,6 +263,8 @@ sql:
             go_type: "bool"
           - column: "app_settings.commit_attribution"
             go_type: "bool"
+          - column: "app_settings.more_artifacts"
+            go_type: "bool"
           - column: "app_settings.notifications_revamp"
             go_type: "bool"
           - column: "app_settings.orchestrator_needs_you_notifications"
@@ -274,6 +272,10 @@ sql:
           - column: "app_settings.orchestrator_routine_notifications"
             go_type: "bool"
           - column: "app_settings.skill_sharing"
+            go_type: "bool"
+          - column: "app_settings.browser_scripts"
+            go_type: "bool"
+          - column: "app_settings.background_ci"
             go_type: "bool"
           - column: "app_settings.canvas"
             go_type: "bool"

@@ -7,7 +7,7 @@ import (
 )
 
 // ErrTerminalTitleUnavailable reports a terminal whose runtime cannot report
-// titles: a legacy tmux handle or a host from an older protocol. Retrying the
+// titles: a host from an older protocol. Retrying the
 // same handle cannot succeed.
 var ErrTerminalTitleUnavailable = errors.New("terminal title is unavailable")
 

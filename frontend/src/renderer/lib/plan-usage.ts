@@ -4,6 +4,7 @@
  */
 
 import type { TFunction } from "i18next";
+import { usageWindowApplies } from "../../../../packages/shared/cloud/plan-limits";
 import type { CloudCpBillingSummary, CloudCpBillingUsage, CloudCpPlanLimits } from "./cloud-cp/types";
 
 /** From this share of a limit on, a meter turns amber. */
@@ -14,7 +15,7 @@ export const WARN_FRACTION = 0.8;
  * - payment: the subscription's payment failed;
  * - weeklyReached: the week's hours are used up, and sessions are paused until it resets;
  * - windowReached: the rolling window's hours are used up, until it resets;
- * - slotsFull: every running or total session slot is taken.
+ * - slotsFull: as many sessions run as the plan runs at once.
  * Nearing a limit has no banner here: the near-limit nudge above the page says it.
  */
 export type PlanUsageBanner =
@@ -39,9 +40,20 @@ export function paymentProblem(summary: CloudCpBillingSummary): boolean {
 	return status === "past_due" || status === "unpaid" || status === "incomplete";
 }
 
-/** How many sessions may run at once: the plan's running limit, or its total where it has none. */
+/** How many sessions may run at once: the plan's running limit, or an older plan's total where it has none. */
 export function runningSlots(limits: CloudCpPlanLimits): number {
 	return limits.maxRunningSandboxes && limits.maxRunningSandboxes > 0 ? limits.maxRunningSandboxes : limits.maxActiveSandboxes;
+}
+
+/** Whether the plan's usage window is a limit of its own, below the week's. */
+export function windowApplies(usage: CloudCpBillingUsage): boolean {
+	return usageWindowApplies(usage.windowLimitMinutes, usage.weeklyLimitMinutes);
+}
+
+/** Whether the plan's session hours are used up, for the window or the week. */
+export function usageLimitReached(usage: CloudCpBillingUsage): boolean {
+	return meterTone(usage.weeklyUsedMinutes, usage.weeklyLimitMinutes) === "full"
+		|| (windowApplies(usage) && meterTone(usage.windowUsedMinutes, usage.windowLimitMinutes) === "full");
 }
 
 /** The whole percent of a limit used, 0 to 100. */
@@ -66,9 +78,7 @@ export function planUsageBanner(summary: CloudCpBillingSummary): PlanUsageBanner
 	const weekly = meterTone(usage.weeklyUsedMinutes, usage.weeklyLimitMinutes);
 	const window = meterTone(usage.windowUsedMinutes, usage.windowLimitMinutes);
 	if (weekly === "full") return { kind: "weeklyReached" };
-	if (window === "full") return { kind: "windowReached" };
-	const total = usage.activeOrchestrators + usage.activeWorkers;
-	if (limits.maxActiveSandboxes > 0 && total >= limits.maxActiveSandboxes) return { kind: "slotsFull", slots: limits.maxActiveSandboxes };
+	if (window === "full" && windowApplies(usage)) return { kind: "windowReached" };
 	const running = usage.runningOrchestrators + usage.runningWorkers;
 	const slots = runningSlots(limits);
 	if (slots > 0 && running >= slots) return { kind: "slotsFull", slots };

@@ -2,8 +2,8 @@ const DAY_MS = 86_400_000;
 
 /**
  * When a reply was written, as its turn's action row shows it (the desktop's
- * message timestamp): the time today, "Yesterday · 4:17 PM", and the date for
- * anything older, with the year once it is not this one. Written out rather
+ * message timestamp): the time today, "Yesterday · 4:17 PM", and the date and time
+ * for anything older, with the year once it is not this one. Written out rather
  * than through Intl.RelativeTimeFormat, which Hermes does not have.
  */
 export function formatReplyTime(iso: string | undefined, now: Date = new Date(), locale?: string): string {
@@ -15,5 +15,5 @@ export function formatReplyTime(iso: string | undefined, now: Date = new Date(),
 	const days = Math.round((dayStart(now) - dayStart(date)) / DAY_MS);
 	if (days <= 0) return time;
 	if (days === 1) return `Yesterday · ${time}`;
-	return date.toLocaleDateString(locale, { day: "numeric", month: "short", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+	return `${date.toLocaleDateString(locale, { day: "numeric", month: "short", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) })}, ${time}`;
 }

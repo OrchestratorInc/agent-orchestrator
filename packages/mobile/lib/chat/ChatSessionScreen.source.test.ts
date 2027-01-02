@@ -94,7 +94,7 @@ describe("active turn controls", () => {
 		// Serially, so a read slower than the poll interval is never superseded (see serialPoll.test.ts).
 		expect(screenSource).toContain("return startSerialPoll(refreshConversation, STARTUP_POLL_MS);");
 		expect(screenSource).not.toContain("setInterval(() => void refreshConversation()");
-		expect(screenSource).toContain('disabled={switchingToTerminal || Boolean(failedStart)}');
+		expect(screenSource).toContain('disabled={(!accountMoveQueues && (switchingToTerminal || accountSwitching)) || Boolean(failedStart)}');
 	});
 
 	it("offers every PR the worker raised over the chat composer, leaving it in place", () => {

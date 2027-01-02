@@ -13,7 +13,7 @@ export function stepOutcome(activity: ConversationActivity, failed: boolean): St
 	const exit = nonzeroExit(activity);
 	if (exit !== undefined) return { tone: "exit", text: `exit ${exit}` };
 	if (failed) return { tone: "failed", text: "failed" };
-	if ((activity.status as string) === "recovered") return { tone: "stopped", text: "outcome unknown" };
+	if (activity.status === "recovered") return { tone: "stopped", text: "outcome unknown" };
 	if (activity.status === "cancelled") return { tone: "stopped", text: "stopped" };
 	return undefined;
 }

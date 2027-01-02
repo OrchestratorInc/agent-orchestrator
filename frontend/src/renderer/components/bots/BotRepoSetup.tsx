@@ -13,7 +13,7 @@ import {
 } from "../../hooks/useRepoSetup";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiErrorMessage } from "../../lib/api-client";
-import { checkRepos, repoFailuresText, throwRepoFailures } from "../../lib/repo-add";
+import { canAddRepoDirectly, checkRepos, repoFailuresText, throwRepoFailures } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { BotMascot } from "./BotMascot";
@@ -25,10 +25,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { type Choice, QuestionCard, SETUP_CARD_CLASS } from "./SetupQuestionCard";
 import { type BotView, useOptionalBotOps } from "./bot-ops";
 
-/** A picked folder that isn't ready to join a bot, and what the check found. */
+/** A picked folder that needs setup or a warning before it joins a bot. */
 export type BotRepoToSetUp = { path: string; check: BotRepoCheck; hostId?: string };
-/** A folder the setup put on GitHub: where it went, for the answer that names it. `private` only when the daemon reported creating it. */
-export type BotRepoSetUp = { path: string; name: string; repository: string; url?: string; private?: boolean };
+export type BotRepoSetUp = { path: string; name: string; repository?: string; url?: string; private?: boolean };
 
 /** Groups left out of the first commit that are listed by name; the rest are counted. */
 const LEFT_OUT_SHOWN = 6;
@@ -39,8 +38,8 @@ type Visibility = "private" | "public";
 
 /**
  * Adding folders to a bot that already exists (side panel, composer tray):
- * ready ones are saved at once; each one that isn't gets a setup card
- * (`element`) and is saved once it's set up. One that can't join is reported
+ * folders needing no review are saved at once. The rest get a setup card
+ * (`element`) before saving. One that can't join is reported
  * and leaves the others in. `saveRepos` saves the bot's whole repo list, by
  * folder. An aborted `signal` stops the add up to the save.
  */
@@ -63,7 +62,7 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 		setSetUpError(undefined);
 		const check = await checkBotRepo(path, hostId);
 		if (signal?.aborted) return;
-		if (check.ready) await save([path]);
+		if (canAddRepoDirectly(check)) await save([path]);
 		else setToSetUp([{ path, check }]);
 	};
 	const addFolders = async (paths: string[]) => {
@@ -72,8 +71,8 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 		const picked = [...new Set(paths)];
 		const fresh = picked.filter((path) => !repos.current.some((repo) => repo.path === path));
 		const { checks, failures } = await checkRepos(fresh, hostId);
-		const ready = checks.filter((item) => item.check.ready);
-		const pending = checks.filter((item) => !item.check.ready);
+		const ready = checks.filter((item) => canAddRepoDirectly(item.check));
+		const pending = checks.filter((item) => !canAddRepoDirectly(item.check));
 		const saved = ready.length ? await save(ready.map((item) => item.path)).then(() => undefined, (error: unknown) => ({ error })) : undefined;
 		if (pending.length) setToSetUp(pending);
 		// The only folder saved comes back with a bare error: among several picked, it says which one.
@@ -108,9 +107,7 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 }
 
 /**
- * Picked folders that aren't ready to join a bot, one setup card at a time and
- * nothing else beside it: each is set up (made a Git repo and pushed to a new
- * GitHub repo) or swapped for another, then its card gives way to the next.
+ * Review one folder at a time. A folder can join as is, be set up or be swapped for another.
  * `onReady` runs once every folder is set up, with where each went;
  * `onPickOther` drops one folder and ends the run, with the folders already
  * set up, so the caller can go back to its picker without losing where they
@@ -141,14 +138,11 @@ export function BotRepoSetupQueue({ items, look, onReady, onPickOther }: {
 				look={look}
 				position={items.length > 1 ? { current: done.length + 1, total: items.length } : undefined}
 				onDone={(result) => {
-					// No github_created step (the folder already had a remote): its visibility isn't known.
-					const created = result.steps.find((step) => step.id === "github_created");
+					const created = result?.steps.find((step) => step.id === "github_created");
 					setDone((list) => [...list, {
 						path: current.path,
 						name: current.check.name,
-						repository: result.repository ?? current.check.name,
-						url: result.url,
-						...(created ? { private: created.detail !== "public" } : {}),
+						...(result && created ? { repository: result.repository, url: result.url, private: created.detail !== "public" } : {}),
 					}]);
 				}}
 				onPickOther={() => onPickOther(current.path, done)}
@@ -260,17 +254,40 @@ function RepoSetupCard({ item, look, position, onDone, onPickOther }: {
 	item: BotRepoToSetUp;
 	look?: string;
 	position?: Position;
-	onDone: (result: BotRepoSetupResult) => void;
+	onDone: (result?: BotRepoSetupResult) => void;
 	onPickOther: () => void;
 }) {
 	const { t } = useTranslation();
 	const [reviewing, setReviewing] = useState(false);
+	const [warn, setWarn] = useState(item.check.hasUncommittedFiles);
 	const { check } = item;
 	const gaps = check.gaps ?? [];
 	const notGit = gaps.some((gap) => gap.id === "not_git");
 	const options = gaps.flatMap((gap) => gap.options).filter((option, index, all) => all.findIndex((other) => other.id === option.id) === index);
 
-	if (reviewing) return <RepoReviewCard item={item} look={look} position={position} onBack={() => setReviewing(false)} onDone={onDone} />;
+	if (warn) {
+		return (
+			<QuestionCard
+				question={t("bots.repoSetup.uncommittedFiles", { name: check.name })}
+				choices={[
+					{ id: "continue", label: t("bots.setup.continue"), onChoose: () => onDone() },
+					{ id: "pick_other", label: t("bots.repoSetup.pickOther"), onChoose: onPickOther },
+				]}
+				busy={false}
+			/>
+		);
+	}
+	if (reviewing) {
+		return (
+			<RepoReviewCard
+				item={item}
+				look={look}
+				position={position}
+				onBack={() => setReviewing(false)}
+				onDone={(result) => result.check.hasUncommittedFiles ? setWarn(true) : onDone(result)}
+			/>
+		);
+	}
 
 	const choices = options.map((option): Choice => option.id === "create_github"
 		? {

@@ -15,7 +15,7 @@ function Face() {
 	return <i data-face={useContext(WorkingMascot) ?? ""} />;
 }
 
-function live(props: { task?: string; step?: ConversationActivity; blocked?: boolean }) {
+function live(props: { task?: string; step?: ConversationActivity; blocked?: boolean; planStep?: string }) {
 	return (
 		<BubbleReplies.Provider value>
 			<LiveWorkingMarkOverride.Provider value={<Face />}>
@@ -65,6 +65,17 @@ describe("a bot's working row", () => {
 		expect(first).toHaveAttribute("data-working", "waiting");
 		expect(first).toHaveTextContent("Waiting for the worker");
 		expect(face(view.container)).toBe("paused");
+	});
+
+	it("says the plan step it is on in place of its phrase, and still says when it waits on you", () => {
+		const view = render(live({ task: "Thinking", planStep: "Rebase the PR on main" }));
+		expect(row(view.container)).toHaveTextContent("Rebase the PR on main");
+		expect(view.container.querySelector("[title='Rebase the PR on main']")).not.toBeNull();
+		expect(face(view.container)).toBe("working");
+		view.rerender(live({ task: "Run tests", step: step("a"), planStep: "Run the test suite" }));
+		expect(row(view.container)).toHaveTextContent("Run the test suite");
+		view.rerender(live({ blocked: true, planStep: "Run the test suite" }));
+		expect(row(view.container)).toHaveTextContent("Waiting on you");
 	});
 
 	it("says it is waiting on you, with the face resting, while a question or approval waits", () => {

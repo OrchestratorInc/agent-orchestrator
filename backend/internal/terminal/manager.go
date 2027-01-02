@@ -38,7 +38,7 @@ type wsConn interface {
 const (
 	defaultHeartbeat = 15 * time.Second
 	// dataWatermark caps queued PTY output per connection. Above it the producing
-	// attachment's read loop blocks, so tmux throttles at the source instead of
+	// attachment's read loop blocks, so the terminal host throttles at the source instead of
 	// the connection being torn down under a flood.
 	dataWatermark = 1 << 20
 	// burstFlushInterval spaces writes while output streams. A frame queued
@@ -569,6 +569,9 @@ func (m *Manager) Serve(ctx context.Context, conn wsConn) {
 		terms:   map[string]*attachment{},
 		writers: map[string]*inputWriter{},
 	}
+	if v, ok := conn.(interface{ ViewOnly() bool }); ok {
+		c.viewOnly = v.ViewOnly()
+	}
 	defer c.cleanup()
 
 	go c.writeLoop(ctx, burstFlushInterval)
@@ -600,6 +603,7 @@ type connState struct {
 	unsubAgents func()
 	panes       PaneConn
 	closed      bool
+	viewOnly    bool
 
 	// writers holds each terminal's newest writer. It is only touched by the
 	// read loop and, once it has returned, by cleanup, so it needs no lock.
@@ -709,6 +713,14 @@ func (c *connState) handle(msg clientMsg) {
 }
 
 func (c *connState) handleTerminal(msg clientMsg) {
+	if c.viewOnly {
+		switch msg.Type {
+		case msgData, msgResize:
+			return
+		case msgOpen:
+			msg.Role, msg.Rows, msg.Cols = roleSecondary, 0, 0
+		}
+	}
 	switch msg.Type {
 	case msgOpen:
 		c.openTerminal(msg.ID, msg.Rows, msg.Cols, msg.Role, msg.Attach)
@@ -1013,7 +1025,7 @@ func (q *outQueue) drain() []serverMsg {
 }
 
 // enqueue pushes a frame to the writer. Data frames wait for room so the
-// attachment's PTY read loop stalls and tmux throttles the producer; control
+// attachment's PTY read loop stalls and the terminal host throttles the producer; control
 // frames never wait, because the CDC fan-out enqueues on one goroutine shared
 // by every connection.
 func (c *connState) enqueue(msg serverMsg) {

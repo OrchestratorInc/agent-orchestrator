@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -9,7 +10,7 @@ import { useRemoteProjectQuery, workspaceQueryKeyForHost, workspaceQueryOptions 
 import { useOtherIntakeHosts } from "../hooks/useOtherIntakeHosts";
 import { useSettings } from "../hooks/useSettings";
 import { useConnectedHosts } from "../hooks/useHostConnection";
-import { apiClient } from "../lib/api-client";
+import { apiClient, apiErrorCode } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { isLaunchableAgent } from "../lib/agent-select-options";
@@ -28,6 +29,9 @@ import { buildIntake } from "./IntakeFields";
 import { ReviewerSelect, reviewerTrustWarning } from "./ReviewerSelect";
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
 import { CloudProjectSettingsAdapter } from "./CloudProjectSettingsForm";
+import { OrchestratorObjectiveSettings } from "./projectbots/OrchestratorObjectiveSettings";
+import { OrchestratorLookSettings } from "./projectbots/OrchestratorLookSettings";
+import { LocalOrchestratorInstructions } from "./ProjectInstructionsSettings";
 import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { SettingsRow } from "./settings/SettingsRow";
 import { Button } from "./ui/button";
@@ -51,6 +55,10 @@ export type ProjectSettingsSaveState = {
 	/** The draft is dirty but cannot be saved as it stands (e.g. an invalid name). */
 	unsaveable?: boolean;
 	retry?: () => void;
+	/** Saving the draft needs the user first: text to shorten, or a question to answer. */
+	blocked?: boolean;
+	/** The field being saved shows this state itself. */
+	shownInline?: boolean;
 };
 
 type ProjectSettingsFormProps = {
@@ -128,6 +136,15 @@ function LocalProjectSettingsAdapter({
 	);
 }
 
+function saveFailureCode(error: unknown): string | undefined {
+	for (let depth = 0; depth < 4 && error != null; depth++) {
+		const code = apiErrorCode(error);
+		if (code) return code;
+		error = error instanceof Error ? error.cause : undefined;
+	}
+	return undefined;
+}
+
 function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, section = "general", onSaveState, asOrchestrator }: {
 	project: Project;
 	projectId: string;
@@ -180,7 +197,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		intakeRepo: intake.repo ?? "",
 		intakeAssignee: intake.assignee ?? "",
 		intakeLabel: intake.label ?? "",
-		...(asOrchestrator ? { digestEnabled: config.digest?.enabled ?? false } : {}),
+		...(asOrchestrator ? { digestEnabled: config.digest?.enabled ?? false, reviewQuestion: !config.reviewQuestionOff } : {}),
 	};
 	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
@@ -273,11 +290,16 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 						disablePRFooter: values.attributionPRFooter === false || undefined,
 					}),
 				};
+		// The instructions save on their own, and this write replaces the whole config.
+		const latestConfig = queryClient.getQueryData<Project>(projectQueryKey(projectId, hostId))?.config ?? config;
+		next.agentRules = latestConfig.agentRules;
+		next.orchestratorRules = latestConfig.orchestratorRules;
 		next.browserTemporary = values.browserTemporary || undefined;
+		if (asOrchestrator) next.reviewQuestionOff = values.reviewQuestion === false || undefined;
 		if (asOrchestrator) next.digest = blankToUndefined({ ...config.digest, enabled: values.digestEnabled || undefined });
 		const selectionChanged = values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
 		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
-			throw new Error(t(asOrchestrator ? "settings.orchestrator.stateUnavailable" : "settings.project.orchestratorStateUnavailable"));
+			throw new AoError("ORCHESTRATOR_STATE_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.stateUnavailable" : "settings.project.orchestratorStateUnavailable"));
 		}
 		// Terminal sessions keep running; their new defaults apply on a future start.
 		if (activeOrchestrator?.mode === "chat" && selectionChanged) {
@@ -314,7 +336,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			void captureRendererEvent("ao.settings.saved", { project_id: projectId });
 			return result;
 		} catch (error) {
-			void captureRendererEvent("ao.renderer.settings_save_failed", { project_id: projectId });
+			void captureRendererEvent("ao.renderer.settings_save_failed", { project_id: projectId, error_code: saveFailureCode(error) });
 			throw error;
 		} finally {
 			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });
@@ -344,6 +366,13 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		modelScope={() => ""} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}
 		reviewerWarning={reviewerTrustWarning} intakeWarning={otherIntake.length ? t("settings.project.intakeElsewhere", { computers: otherIntake.join(", ") }) : undefined} save={save} saveUnchanged onSaveState={onSaveState}
 		modelHostId={hostId}
+		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={projectId} target={hostId ? { hostId } : {}} look={project.identity?.color} /> : undefined}
+		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={projectId} target={hostId ? { hostId } : {}} identity={project.identity} onSaved={(updated) => {
+			if (updated) queryClient.setQueryData(projectQueryKey(projectId, hostId), updated as Project);
+			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });
+		}} /> : undefined}
+		instructions={asOrchestrator ? <LocalOrchestratorInstructions field="orchestratorRules" project={project} hostId={hostId} /> : undefined}
+		workerInstructions={asOrchestrator ? <LocalOrchestratorInstructions field="agentRules" project={project} hostId={hostId} /> : undefined}
 		repositories={asOrchestrator && workspace ? <OrchestratorReposSettings workspace={workspace} name={project.identity?.name ?? project.name} color={project.identity?.color} target={hostId ? { hostId } : {}} /> : undefined}
 		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>

@@ -286,8 +286,8 @@ with its `result`; also `needs_input`, `failed` or `stopped`.
 ### Check before you act: `--dry-run`
 
 `--dry-run` asks whether this caller may run a command and changes nothing. It
-works on the commands that take `--host`: `task`, `session`, `subagent`, `project`, `send`,
-`orchestrator`, `pr`, `review`, `automation` and `search`. `ao spawn`, `ao call`
+works on the commands that take `--host`: `task`, `spawn`, `session`, `subagent`, `project`, `send`,
+`orchestrator`, `pr`, `review`, `automation` and `search`. `ao call`
 and `ao token` do not take it.
 
 ```console
@@ -411,9 +411,9 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | Command | What it does |
 | --- | --- |
 | `ao login` | Sign this CLI in to your Orchestrator account. It prints a link and a QR code (`--no-qr` for the link only); open it on any device, check that it shows the same code, and sign in. |
-| `ao logout` | Forget the sign-in. A machine on your account stays there. |
+| `ao logout` | Forget the sign-in and unlink this machine, so your account's other devices and Cloud agents can no longer open it. It stays listed as offline, and devices paired with a code or link stay paired. The link is left alone while the app on the machine is signed in to the same account, or when another account holds it. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
-| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
+| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -605,17 +605,17 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `ao start`                    | Open the desktop application, downloading a release if necessary; the app supervises its daemon.                                                                        |
 | `ao stop`                     | Gracefully stop the daemon via loopback `POST /shutdown` after verifying daemon identity.                                         |
-| `ao serve` / `--json`         | Reuse the daemon serving this data dir, or start the hidden `ao daemon` detached (headless, no `AO_OWNER`) and wait for `/readyz`; `--foreground` runs or watches it in process. |
-| `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS) or systemd user unit (Linux); never needs sudo. |
-| `ao update` | Local only, no daemon route: run `scripts/install.sh` again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
+| `ao serve` / `--json`         | Reuse the daemon serving this data dir, or start the hidden `ao daemon` detached (headless, no `AO_OWNER`) and wait for `/readyz`; `--foreground` runs or watches it in process. `--local-only` limits Orchestrator's own traffic to your AI providers, your Git host and your devices over Tailscale, saved for the data dir until `--local-only=false`. |
+| `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS), a systemd user unit (Linux) or a Task Scheduler task that starts at logon (Windows); never needs sudo or administrator rights. |
+| `ao update` | Local only, no daemon route: run `scripts/install.sh` (`scripts/install.ps1` on Windows) again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
 | `ao setup` / `--json` | One-command setup: the `ao serve` start path, `POST /api/v1/agents/readiness/ensure` + `POST /api/v1/agents/{id}/probe` (fix from `GET /api/v1/agents/auth-plans`), `GET /api/v1/system/github-auth`, `POST /api/v1/projects` (or reuse; `PUT /api/v1/projects/{id}/config` for a no-remote default branch), and `ao task start` with `--start`. Exit 0 ready, 10 needs a person, 1 failed, 2 usage, 3 task waiting on the user, 4 task submitted but the wait ended first (queued or interrupted; do not resend). `--check`/`--dry-run` write nothing. |
 | `ao status` / `--json`        | Report daemon state from `running.json`, process liveness, `/healthz`, and `/readyz`.                                             |
-| `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state, `git`, and (on Darwin/Linux) `tmux`; on Windows conpty is built in. |
+| `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state and `git`; on Windows conpty is built in. |
 | `ao completion <shell>`       | Generate completions for `bash`, `zsh`, `fish`, or `powershell`.                                                                  |
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |
 | `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
-| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
+| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
 | `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
 | `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
 | `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
@@ -639,7 +639,9 @@ and needs no account. `--label` sets the name devices show (default: the name
 the account already has for the machine, else the hostname). Running it again
 prints the current details and a new pairing code without rotating the
 password. `ao remote pair` prints another code, and `ao remote devices` lists
-and revokes paired devices. The LAN listener uses plain HTTP; do not publish
+and revokes paired devices. `ao remote view-only on` lets those devices, and
+the account's other machines, see this machine but not send, start, stop or
+type into anything; `off` gives them full access again. The LAN listener uses plain HTTP; do not publish
 its port directly to the internet. Cloudflare terminates tunnel TLS and can see
 its traffic.
 
@@ -651,7 +653,9 @@ login` signed in to, in the organization the desktop app opens, or with the
 API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
 `ao session ls|get|history|wait|interrupt|answer|kill` (and `get --transcript`), `ao send` (not
 `--steer`), `ao subagent start|ls|wait` (`start` needs `--session`), `ao task
-start|status|wait`, `ao project ls|get`, and `ao artifact
+start|status|wait`, `ao spawn` for a worker (`--project` required; no `--base`,
+`--account`, `--issue`, `--claim-pr`, `--attach` or `--standalone`), `ao project
+ls|get`, `ao folder` (an agent session can only `list`), and `ao artifact
 ls|get|share|unshare|shares`; any other command says it is not available on Orchestrator Cloud yet.
 `share`, `unshare` and `shares` need `ao login` (an API key is refused) and
 Orchestrator running on this machine, which keeps the record of each link.
@@ -695,10 +699,11 @@ the report. Re-running skips rows that already exist.
 | `ao project rm <id>`                | `DELETE /api/v1/projects/{id}`                 |
 | `ao agent ls`                       | `POST /api/v1/agents/readiness/ensure` (`display`) |
 | `ao agent ls --refresh`             | `POST /api/v1/agents/refresh` (forced checks) |
+| `ao agent models <agent>`           | `GET /api/v1/agents/{agent}/models`; `--refresh` uses `POST .../models/refresh` |
 | `ao account ls`                     | `GET /api/v1/agents/accounts`                  |
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
-| `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
+| `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition`; `--resume` sends `resumeUsageLimit`, so queued messages wait for the stopped request on the new account, waits too, then calls `POST /api/v1/sessions/{id}/conversation/usage-limit/resume` with the `resumeTurnId` and `resumeHarness` the move returned and the account. A later switch refuses it (`CHAT_RESUME_MOVED`), and a move with no request to resume is refused before it starts (`CHAT_USAGE_LIMIT_NOT_HELD`). If the caller gives up, the daemon tries to resume that request on that account and agent from 15 seconds after the move completes. It stops trying after about a minute, and the queue then stays behind the request, so check the chat. A restart does not lose this: the daemon resumes the request once the agent runs again, unless the session was ended or its agent stopped on purpose |
 | `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
 | `ao project repo ls/add/rm <project>` | `GET/POST /api/v1/projects/{id}/repos`, `DELETE /api/v1/projects/{id}/repos/{name}`; adding to a project whose folder is the user's repo first moves it onto a root Orchestrator owns |
 | `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
@@ -725,11 +730,16 @@ the report. Re-running skips rows that already exist.
 | `ao session top`                    | `GET /api/v1/sessions` and `GET /api/v1/usage/sessions/memory`; memory per live session. |
 | `ao session claim-pr [<id>] <pr-ref>` | `POST /api/v1/sessions/{id}/pr/claim`        |
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
-| `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
+| `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [--resume] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m`. `--resume` sends `resumeUsageLimit` with the switch; the message always follows in a call of its own. On another agent the daemon switches, then sends the stopped request's one retry ahead of the queue; `X-AO-Provider-Switched: 1` on a failure means only the resume failed, and it is known unsent only with `CHAT_RESUME_QUEUED` or `CHAT_RETRY_BUSY`. On the same agent the daemon applies the settings and resumes in one step (`resumed`), or changes nothing; with no setting named it calls `POST .../conversation/usage-limit/resume`. In Orchestrator V2 an agent may switch only itself and its own workers (`NOT_YOUR_WORKER`) |
 | `ao session answer <id> [<answer>...]` | `GET /api/v1/sessions/{id}/conversation`, then `POST .../conversation/approvals/{requestId}/resolve` or `.../inputs/{requestId}/resolve` |
 | `ao subagent start "<brief>"`       | `POST /api/v1/sessions` with `kind: subagent` and the calling session, or `--session`, as parent; `--wait` then polls `GET /api/v1/sessions/{id}/subagent-result` |
 | `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |
 | `ao subagent wait [<id>...]`        | `GET /api/v1/sessions/{id}/subagent-result` until each has finished. Read by the session that started it, a result is not delivered to that session again. |
+| `ao folder list` | `GET /api/v1/session-folders?project=<id>`; `__standalone__` is the standalone sessions' folders, and the default in a standalone session |
+| `ao folder create <name> [session...]` | `POST /api/v1/projects/{id}/session-folders`; a folder that already has the name is used |
+| `ao folder add <folder> <session...>`, `ao folder remove <session...>` | `POST /api/v1/projects/{id}/session-folders/assign`; all the sessions move, or none |
+| `ao folder rename <folder> <new-name>` | `PATCH /api/v1/projects/{id}/session-folders/{folderId}` |
+| `ao folder delete <folder>` | `DELETE /api/v1/projects/{id}/session-folders/{folderId}`; deleting keeps the sessions. An agent changes only its own project's folders (403, exit 1). `ao folder` takes `--host` only with `cloud` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao orchestrator get/set-config/pause/unpause <id>`, `ao orchestrator routine ...` | Orchestrator V2 names for `ao project get/set-config` and `ao routine`: same `GET /api/v1/projects/{id}` and `PUT /api/v1/projects/{id}/config`. `pause`/`unpause` set `paused`. `ao routine pause/resume <id>` (and `ao orchestrator routine pause/resume`) use `POST /api/v1/projects/{id}/routines/{routineId}/pause`. `--orchestrator` is an alias of `--project` on `ao spawn` and `ao session` commands. |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
@@ -742,15 +752,19 @@ the report. Re-running skips rows that already exist.
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
 | `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
 | `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
-| `ao artifact share [<session>] <path>` | `POST /api/v1/sessions/{id}/artifact-snapshots` (copy, part hashes, uploads), then Orchestrator Cloud's `/me/artifact-shares` upload and finalize routes with the `ao login` sign-in, always with access `restricted` and `privateOnly`, then `POST .../artifact-snapshots/{snapshotId}/share-record`. With `--host cloud`, `POST /orgs/{org}/sessions/{id}/artifacts/share` and `PUT /api/v1/share-links` on this machine. Refused (exit `5`) when the file's link is public or shared with someone. Inside a session, only that session. |
+| `ao artifact share [<session>] <path>` | `POST /api/v1/sessions/{id}/artifact-snapshots` (copy, part hashes, uploads), then Orchestrator Cloud's `/me/artifact-shares` upload and finalize routes with the `ao login` sign-in, always with access `restricted` and `privateOnly`, then `POST .../artifact-snapshots/{snapshotId}/share-record`. With `--host cloud`, `POST /orgs/{org}/sessions/{id}/artifacts/share` and `PUT /api/v1/share-links` on this machine. Refused (exit `5`) when the file's link is public or shared with someone. Inside a session, only that session. In an Orchestrator Cloud session (the run-file says `hosted`), no sign-in: `POST /api/v1/sessions/{id}/artifact-shares` with the `path`, and `unshare` and `shares` use `DELETE` (with `?path=`) and `GET` on that route. |
 | `ao artifact unshare [<session>] <path>` | `DELETE /me/artifact-shares/{shareId}` on Orchestrator Cloud, then `DELETE /api/v1/share-links/{shareId}` |
 | `ao artifact shares [<session>]`    | `GET /api/v1/share-links`, then Orchestrator Cloud's `GET /me/artifact-shares` and each link's grants |
+| `ao secrets [list]`                 | Orchestrator Cloud sessions only: `GET /api/v1/sessions/{id}/secrets` on the session's daemon. Names, modes, placeholders and how to use each, never a value. Elsewhere it says it works only in an Orchestrator Cloud session; so do the next three rows. |
+| `ao skills list` / `fetch <folder>` / `save <dir> [--folder <name>]` | `GET /api/v1/sessions/{id}/personal-skills`, `POST .../personal-skills/{folder}/fetch` (prints the installed folder), `POST .../personal-skills` with the absolute `dir` and `folder` |
+| `ao repo-request <owner/repo> [--action <a>] [--wait [--timeout <d>]]` | `POST /api/v1/sessions/{id}/repo-requests`; `--wait` polls `GET .../repo-requests/{requestId}` every 15 s while it is `pending`, and exits `4` at `--timeout`. The daemon checks an approved repository out beside the session's checkout. `declined` fails with the reason. |
+| `ao worker pause <worker-session-id>` | `POST /api/v1/sessions/{id}/pause` for one of the caller's workers |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
 | `ao cloud advise [--workers N]`     | `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability |
 | `ao cloud suggest --reason ...`     | `POST /api/v1/desktop/cloud-suggestions/sessions/{id}/requests`; the desktop app applies its gates and caps |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
-| `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`; Developer mode only |
+| `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`. `install` without a path runs the project's `@expo/fingerprint` and installs the build saved for that native code; `launch --dev-server <port>` points a debug app at that port |
 | `ao search [query]`                 | `GET /api/v1/search/sessions`; `--index-status` and `--reindex` use `/search/index-status` and `/search/reindex` |
 | `ao dev import-projects`            | `POST /api/v1/dev/import-projects` (hidden)    |
 | `ao browser ...`                    | `GET /api/v1/browser/status`, `POST /api/v1/browser/commands` |
@@ -761,6 +775,10 @@ the report. Re-running skips rows that already exist.
 existing table or legacy JSON projection. The daemon alone decides whether a
 native check is needed. `--refresh` is a deprecated compatibility flag that
 forces fresh installation and authentication checks before printing.
+
+`ao agent models <agent>` prints the model catalog the app's pickers show, less
+the models of providers that are not set up and those switched off in Settings. `ao spawn --model` and
+`ao review trigger --model` are checked against the same catalog.
 
 `ao spawn` resolves project context in this order: explicit `--project`,
 `AO_PROJECT_ID`, `AO_SESSION_ID` (by fetching the current session from the
@@ -791,14 +809,15 @@ remains supported for backward compatibility and cross-session coordination.
 To review someone else's PR, claim it as a review:
 `ao session claim-pr <pr-ref> --no-takeover --review`, or
 `ao spawn --claim-pr <pr-ref> --no-takeover --review`. Before the claim, the CLI
-turns off the session's automatic CI and review-comment fixing
-(`PATCH /api/v1/sessions/{id}/auto-inject-ci` and `.../auto-inject-review`) and
+turns off the session's automatic CI, merge-conflict and review-comment fixing
+(`PATCH /api/v1/sessions/{id}/auto-inject-ci`, which covers merge conflicts too,
+and `.../auto-inject-review`) and
 its native auto-review (`PUT /api/v1/sessions/{id}/auto-review`), so the session
 gets none of the PR's CI failures, merge conflicts, or review comments. These
 switches cover every PR the session owns; if the claim is refused, the CLI puts
 them back. `--review` implies `--no-takeover`, so it never takes the PR from a
 session that is working on it. To take the PR over, run `ao session claim-pr <pr-ref> --review=false`,
-which turns CI and review-comment fixing back on.
+which turns CI, merge-conflict and review-comment fixing back on.
 
 Both `ao session claim-pr` and `ao spawn --claim-pr` claim ownership metadata
 only. The claim step does not check out a branch or change HEAD, so
@@ -875,10 +894,12 @@ Agents do not open artifacts with `ao preview`. A deliverable registered with
 `ao artifact add` appears in the session's Artifacts tab whatever its file type.
 The tab previews supported formats; an unsupported binary file shows that it
 can't be previewed. When it is registered while you are viewing a running
-session, the desktop also opens that tab on it, unless you are watching a live
-page in Browser or reviewing Files, where it badges the Artifacts tab and shows
-a notice with an Open button instead; an artifact registered before you opened
-the session, or in a terminated session, waits in the Artifacts tab. `ao
+session, the desktop also opens that tab on it, if no artifact is open and the
+side panel is on Summary, on a Browser with no page (open or closed on either),
+or open on the artifact list. Otherwise it leaves the panel as it is, badges the
+Artifacts tab and shows a notice with an Open button; an artifact registered
+before you opened the session, or in a terminated session, waits in the
+Artifacts tab. `ao
 preview` is for workspace pages and running apps, or an artifact the user
 explicitly asks to see in the Browser panel. Supporting assets must not replace
 an active application preview.
@@ -930,7 +951,9 @@ queue. The head check and provider enforcement still apply.
 PR actions are available through `ao pr merge` and
 `ao pr resolve-comments`. Review actions are available through `ao review ls`,
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
-`stop`), and `ao review submit`.
+`stop`), and `ao review submit`. `ao review ls --unsubmitted` adds the full last
+message of each Chat review that ended without submitting; it is not a review
+result.
 
 ## Configuration
 
@@ -1036,7 +1059,9 @@ are preserved and must match too; `gitlab.example.com:8443` is a different
 authority from `gitlab.example.com`.
 
 Both `ao session claim-pr 42` and `ao spawn --claim-pr 42` resolve numbers against
-canonical when configured, otherwise origin. A full PR/MR URL may name either
+canonical when configured, otherwise origin. In an Orchestrator Cloud session,
+a bare number run inside one of the session's other repositories resolves
+against that repository instead. A full PR/MR URL may name either
 identity. Unrelated repositories and different hosts/providers remain rejected.
 Removing `canonicalRepoURL` restores origin-only claims. This does not unlink PRs
 already claimed or move existing worktrees. Repository identity is read at claim

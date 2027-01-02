@@ -35,15 +35,16 @@ func seedProject(t *testing.T, s *sqlite.Store, id string) {
 func sampleRecord(project string) domain.SessionRecord {
 	now := time.Now().UTC().Truncate(time.Second)
 	return domain.SessionRecord{
-		ProjectID:        domain.ProjectID(project),
-		Kind:             domain.KindWorker,
-		Harness:          domain.HarnessClaudeCode,
-		Activity:         domain.Activity{State: domain.ActivityActive, LastActivityAt: now},
-		Metadata:         domain.SessionMetadata{Branch: "feat/x", WorkspacePath: "/ws"},
-		AutoInjectReview: true,
-		AutoInjectCI:     true,
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		ProjectID:           domain.ProjectID(project),
+		Kind:                domain.KindWorker,
+		Harness:             domain.HarnessClaudeCode,
+		Activity:            domain.Activity{State: domain.ActivityActive, LastActivityAt: now},
+		Metadata:            domain.SessionMetadata{Branch: "feat/x", WorkspacePath: "/ws"},
+		AutoInjectReview:    true,
+		AutoInjectCI:        true,
+		AutoInjectConflicts: true,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 }
 
@@ -533,7 +534,9 @@ func TestSessionPersistsResolvedEffort(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
-	created, err := s.CreateSession(ctx, sampleRecord("mer"))
+	rec := sampleRecord("mer")
+	rec.BrowserTemporary = true
+	created, err := s.CreateSession(ctx, rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,6 +550,9 @@ func TestSessionPersistsResolvedEffort(t *testing.T) {
 	}
 	if got.Metadata.Effort != "high" {
 		t.Fatalf("effort = %q, want high", got.Metadata.Effort)
+	}
+	if !got.BrowserTemporary {
+		t.Fatal("the session lost its temporary browser")
 	}
 }
 
@@ -1052,6 +1058,32 @@ func TestSessionCreateAssignsPerProjectID(t *testing.T) {
 	}
 }
 
+func TestHarnessSessionUsageMatchesRetainedSessions(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "mer")
+	newest := time.Date(2026, 12, 12, 3, 0, 0, 123456789, time.UTC)
+	for i, at := range []time.Time{newest.Add(-time.Nanosecond), newest, newest.Add(-time.Hour).In(time.FixedZone("east", 5*3600)), newest.Add(time.Hour)} {
+		rec := sampleRecord("mer")
+		rec.CreatedAt = at
+		rec.IsTerminated = i == 1
+		if i == 2 {
+			rec.ProjectID = ""
+		}
+		if i == 3 {
+			rec.Harness = domain.HarnessCodex
+		}
+		if _, err := s.CreateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	usage, err := s.ListHarnessSessionUsage(ctx, []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessGoose})
+	got := usage[domain.HarnessClaudeCode]
+	if err != nil || len(usage) != 1 || got.Count != 3 || !got.LastUsedAt.Equal(newest) {
+		t.Fatalf("usage = %+v, %v", usage, err)
+	}
+}
+
 func TestListLiveSessionsMatchesTheLiveRowsOfListAllSessions(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -1449,7 +1481,7 @@ func TestSessionRuntimeLaunchIDRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	seedProject(t, s, "mer")
 	rec := sampleRecord("mer")
-	rec.Metadata.RuntimeHandleID = "tmux-1"
+	rec.Metadata.RuntimeHandleID = "pane-1"
 	rec.Metadata.RuntimeLaunchID = "launch-1"
 
 	created, err := s.CreateSession(ctx, rec)
@@ -1544,7 +1576,7 @@ func TestPRCRUD(t *testing.T) {
 	pr := domain.PullRequest{
 		URL: "https://gh/pr/1", SessionID: r.ID, Number: 1,
 		Review: domain.ReviewRequired, CI: domain.CIFailing, Mergeability: domain.MergeBlocked, UpdatedAt: now, StateChangedAt: now,
-		AutoInjectCI: true,
+		AutoInjectCI: true, AutoInjectConflicts: true,
 	}
 	if err := s.WritePR(ctx, pr, nil, nil); err != nil {
 		t.Fatal(err)
@@ -1708,7 +1740,7 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 		t.Fatalf("disable session CI policy: ok=%v err=%v", ok, err)
 	}
 	session, found, err := s.GetSession(ctx, owner.ID)
-	if err != nil || !found || session.AutoInjectCI {
+	if err != nil || !found || session.AutoInjectCI || session.AutoInjectConflicts {
 		t.Fatalf("disabled session policy = found:%v err:%v session:%+v", found, err, session)
 	}
 
@@ -1767,6 +1799,16 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 	got, _, _ = s.GetPR(ctx, second.URL)
 	if !got.AutoInjectCI {
 		t.Fatal("later session enable did not rewrite the second PR's disabled policy")
+	}
+
+	off := false
+	if ok, err := s.SetSessionAutoFix(ctx, owner.ID, domain.AutoFixSwitches{Conflicts: &off}, changedAt.Add(3*time.Minute)); err != nil || !ok {
+		t.Fatalf("disable merge-conflict fixing: ok=%v err=%v", ok, err)
+	}
+	session, _, _ = s.GetSession(ctx, owner.ID)
+	got, _, _ = s.GetPR(ctx, second.URL)
+	if session.AutoInjectConflicts || !session.AutoInjectCI || !session.AutoInjectReview || got.AutoInjectConflicts || !got.AutoInjectCI {
+		t.Fatalf("only merge-conflict fixing should be off: session=%+v pr=%+v", session, got)
 	}
 }
 
@@ -2736,6 +2778,42 @@ func TestSessionArtifactsHaveNoSessionLimit(t *testing.T) {
 	}
 }
 
+func TestRegisteringAnArtifactRegistersTheSessionsSavedFiles(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, st, "p1")
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	var ids []domain.SessionID
+	for range 2 {
+		sess, err := st.CreateSession(ctx, sampleRecord("p1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
+			{ID: string(sess.ID) + "-notes", Path: "notes.md", CreatedAt: now},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.MarkSessionArtifactSaved(ctx, sess.ID, domain.SessionArtifactRegistration{Path: "shot.png"}, now); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, sess.ID)
+	}
+	got, _, err := st.AddSessionArtifacts(ctx, ids[0], artifactRegistrations("report.md"), now)
+	if err != nil || !slices.Equal(got, []string{"report.md", "shot.png"}) {
+		t.Fatalf("registered = %v, %v", got, err)
+	}
+	other, err := st.ListSessionArtifacts(ctx, ids[1])
+	if err != nil || len(other) != 2 {
+		t.Fatalf("other session = %+v, %v", other, err)
+	}
+	for _, row := range other {
+		if row.RegisteredAt != nil || (row.SavedAt != nil) != (row.Path == "shot.png") {
+			t.Fatalf("other session = %+v", other)
+		}
+	}
+}
+
 // A rename moves an artifact's row and its versions to the new path, keeping
 // its ID; artifacts that take each other's paths do not collide on one.
 func TestApplySessionArtifactChangesMovesRowsAndVersions(t *testing.T) {
@@ -2748,7 +2826,7 @@ func TestApplySessionArtifactChangesMovesRowsAndVersions(t *testing.T) {
 	}
 	now := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
 	file := func(n uint64) domain.FileIdentity { return domain.FileIdentity{Dev: 1, Ino: n, Birth: int64(n)} }
-	if _, err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
+	if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
 		{ID: "id-a", Path: "a.html", File: file(1), CreatedAt: now},
 		{ID: "id-b", Path: "b.html", File: file(2), CreatedAt: now},
 		{ID: "id-gone", Path: "gone.html", CreatedAt: now},
@@ -2772,12 +2850,11 @@ func TestApplySessionArtifactChangesMovesRowsAndVersions(t *testing.T) {
 	version("gone.html", "sha-gone")
 
 	// a and b swap paths, and c.html, once a file that is gone, takes nothing.
-	freed, err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Move: []domain.SessionArtifactMove{
+	if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Move: []domain.SessionArtifactMove{
 		{ID: "id-a", From: "a.html", To: "b.html", File: file(1), PreviousPaths: []string{"a.html"}},
 		{ID: "id-b", From: "b.html", To: "a.html", File: file(2), PreviousPaths: []string{"b.html"}},
-	}})
-	if err != nil || len(freed) != 0 {
-		t.Fatalf("swap: freed=%v err=%v", freed, err)
+	}}); err != nil {
+		t.Fatalf("swap: %v", err)
 	}
 	rows, err := st.ListSessionArtifacts(ctx, sess.ID)
 	if err != nil {
@@ -2812,29 +2889,40 @@ func TestApplySessionArtifactChangesMovesRowsAndVersions(t *testing.T) {
 		t.Fatalf("versions at a.html = %v, want b's", got)
 	}
 
-	// A move onto the path of a file that was gone drops that row and its
-	// history, and returns the history's blobs.
-	freed, err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
+	// A drop planned before a version was saved at its path applies nothing.
+	err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
 		Drop: []domain.SessionArtifactFileUpdate{{ID: "id-gone", Path: "gone.html"}},
 		Move: []domain.SessionArtifactMove{{ID: "id-a", From: "b.html", To: "gone.html", File: file(1), PreviousPaths: []string{"a.html", "b.html"}}},
 	})
-	if err != nil || !slices.Equal(freed, []string{"sha-gone"}) {
-		t.Fatalf("move onto a gone file: freed=%v err=%v", freed, err)
+	if !errors.Is(err, domain.ErrSessionArtifactsChanged) {
+		t.Fatalf("stale drop err = %v", err)
 	}
-	if got := shas("gone.html"); !slices.Equal(got, []string{"sha-a2", "sha-a1"}) {
-		t.Fatalf("versions at gone.html = %v", got)
+	if got, unmoved := shas("gone.html"), shas("b.html"); !slices.Equal(got, []string{"sha-gone"}) || !slices.Equal(unmoved, []string{"sha-a2", "sha-a1"}) {
+		t.Fatalf("versions after a refused drop: gone.html = %v, b.html = %v", got, unmoved)
 	}
 
 	// Changes planned from rows that have changed since apply nothing.
-	_, err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
+	err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
 		Insert: []domain.SessionArtifactRecord{{ID: "id-new", Path: "new.html", CreatedAt: now}},
-		Move:   []domain.SessionArtifactMove{{ID: "id-a", From: "b.html", To: "c.html"}},
+		Move:   []domain.SessionArtifactMove{{ID: "id-a", From: "a.html", To: "c.html"}},
 	})
 	if !errors.Is(err, domain.ErrSessionArtifactsChanged) {
 		t.Fatalf("stale move err = %v", err)
 	}
-	if rows, _ := st.ListSessionArtifacts(ctx, sess.ID); len(rows) != 2 {
+	if rows, _ := st.ListSessionArtifacts(ctx, sess.ID); len(rows) != 3 {
 		t.Fatalf("rows after a stale move = %+v", rows)
+	}
+
+	// Nor does a move onto a path a save has given an artifact since.
+	version("saved.html", "sha-saved")
+	err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
+		Move: []domain.SessionArtifactMove{{ID: "id-a", From: "b.html", To: "saved.html", File: file(1)}},
+	})
+	if !errors.Is(err, domain.ErrSessionArtifactsChanged) {
+		t.Fatalf("move onto a saved path err = %v", err)
+	}
+	if got, moved := shas("saved.html"), shas("b.html"); !slices.Equal(got, []string{"sha-saved"}) || !slices.Equal(moved, []string{"sha-a2", "sha-a1"}) {
+		t.Fatalf("versions after a refused move: saved.html = %v, b.html = %v", got, moved)
 	}
 }
 
@@ -2849,7 +2937,7 @@ func TestApplySessionArtifactChangesMovesOntoADroppedPathAndForgets(t *testing.T
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
-	if _, err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
+	if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
 		{ID: "id-draft", Path: "draft.html", CreatedAt: now},
 		{ID: "id-report", Path: "report.html", CreatedAt: now},
 		{ID: "id-tmp", Path: "page.tmp", CreatedAt: now},
@@ -2862,7 +2950,7 @@ func TestApplySessionArtifactChangesMovesOntoADroppedPathAndForgets(t *testing.T
 	}, 50); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
+	if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
 		Drop:   []domain.SessionArtifactFileUpdate{{ID: "id-report", Path: "report.html"}},
 		Move:   []domain.SessionArtifactMove{{ID: "id-draft", From: "draft.html", To: "report.html", PreviousPaths: []string{"draft.html"}}},
 		Forget: []domain.SessionArtifactFileUpdate{{ID: "id-tmp", Path: "page.tmp"}, {ID: "id-kept", Path: "kept.md"}},
@@ -3141,7 +3229,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale, _, _ := s.GetProject(ctx, "ao")
-	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}, nil); err != nil || !ok {
+	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("green")}); err != nil || !ok {
 		t.Fatalf("set bot: ok=%v err=%v", ok, err)
 	}
 	staleConfig := stale.Config
@@ -3182,6 +3270,25 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	got, _, _ = s.GetProject(ctx, "ao")
 	if got.Config.Identity == nil || got.Config.Identity.V2Marked || got.Config.Identity.Name != "Ops" || got.Config.Identity.Color != "green" {
 		t.Fatalf("config = %+v, want only the bot's V2 mark cleared", got.Config)
+	}
+	stopped := domain.StoppedOrchestratorWork{SessionID: "ao-1", StoppedAt: time.Now().UTC()}
+	if err := s.SetProjectStoppedWork(ctx, "ao", stopped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("red")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearProjectStoppedWork(ctx, "ao", "ao-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = s.GetProject(ctx, "ao"); got.Config.Identity.StoppedWork == nil || *got.Config.Identity.StoppedWork != stopped {
+		t.Fatalf("a save of the identity lost the stopped work: %+v", got.Config.Identity)
+	}
+	if err := s.ClearProjectStoppedWork(ctx, "ao", "ao-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = s.GetProject(ctx, "ao"); got.Config.Identity.StoppedWork != nil {
+		t.Fatalf("stopped work = %+v, want none", got.Config.Identity.StoppedWork)
 	}
 }
 

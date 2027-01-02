@@ -11,6 +11,7 @@ export type StepActivityDetail = {
 	/** Codex records a web search as a command carrying only its query. */
 	query?: string;
 	output?: unknown;
+	outputTruncated?: boolean;
 	exitCode?: number;
 	/** ACP's own category for a built-in tool: read, search, fetch, execute, edit… */
 	toolKind?: string;

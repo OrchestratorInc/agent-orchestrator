@@ -3,41 +3,61 @@
 // orchestratorChat.ts for which items reach the timeline.
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import type { SlackSent } from "../../../shared/chat/slack";
+import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { radius, space, type } from "../tokens";
+import { radius, space, touchTarget, type } from "../tokens";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { orchestratorMessageOf } from "./orchestratorChat";
+import type { Joins } from "./bubbleRuns";
+import { orchestratorMessageOf, orchestratorMessageText } from "./orchestratorChat";
 import { useOrchestratorChat } from "./orchestratorChatContext";
-import { ReplyBubble } from "./ReplyBubbles";
+import { ReplyBubbles } from "./ReplyBubbles";
 import type { ConversationActivity } from "./types";
 
-/** A tell or digest, drawn as the orchestrator's reply: its headline, then the rest behind "Show more". */
-export function OrchestratorMessageRow({ activity }: { activity: ConversationActivity }) {
+/** A tell or digest, drawn in full as the orchestrator's own replies are. */
+export function OrchestratorMessageRow({ activity, conversationId, above, below }: { activity: ConversationActivity; conversationId: string } & Joins) {
 	const styles = useThemedStyles(makeStyles);
-	const [open, setOpen] = useState(false);
 	const { face } = useOrchestratorChat();
 	const message = orchestratorMessageOf(activity);
 	if (!message) return null;
-	const list = message.items.length > 0 ? message.items.map((line) => `- ${line.replace(/\n+/g, " ")}`).join("\n") : "";
-	const body = [message.text, list].filter(Boolean).join("\n\n");
-	const content = (
-		<>
-			<ChatMarkdown text={body} />
-			{message.detail ? (
-				open ? <View style={styles.detail}><ChatMarkdown text={message.detail} /></View> : (
-					<Pressable accessibilityRole="button" hitSlop={space.sm} onPress={() => setOpen(true)} style={styles.more}>
-						<Text style={styles.moreText}>Show more</Text>
-					</Pressable>
-				)
-			) : null}
-		</>
-	);
+	const text = orchestratorMessageText(message);
 	return (
-		<View style={styles.row} testID="orchestrator-message">
-			{face ? <ReplyBubble>{content}</ReplyBubble> : <View style={styles.plain}>{content}</View>}
+		<View style={[styles.row, above && styles.closeAbove, below && styles.closeBelow]} testID="orchestrator-message">
+			{face ? <ReplyBubbles text={text} streaming={false} selectionSource={{ conversationId, messageId: activity.id, revision: activity.revision }} turnId={activity.turnId} above={above} below={below} /> : <View style={styles.plain}><ChatMarkdown text={text} /></View>}
 		</View>
 	);
+}
+
+/** How much of a message sent in Slack shows before "Show more". */
+const SENT_TEXT_HEIGHT = 160;
+
+/** A message the orchestrator sent in Slack, and where. */
+export function SlackSentMarker({ sent }: { sent: SlackSent }) {
+	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("button");
+	const [expanded, setExpanded] = useState(false);
+	const [height, setHeight] = useState(0);
+	const long = height > SENT_TEXT_HEIGHT;
+	return (
+		<View style={styles.sent} testID="slack-sent">
+			<Text style={styles.markerText}>{sent.to === "me" ? "Sent to you in Slack" : `Sent to ${sent.to} in Slack`}</Text>
+			{sent.text ? (
+				<View style={styles.sentText}>
+					<View style={expanded ? undefined : styles.sentClip}>
+						<View onLayout={(event) => setHeight(event.nativeEvent.layout.height)} style={styles.sentWhole}><ChatMarkdown text={sent.text} /></View>
+					</View>
+					{long ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} android_ripple={feedback.android_ripple} onPress={() => setExpanded(!expanded)} style={({ pressed }) => [styles.sentMore, pressed && feedback.pressed]}><Text style={styles.markerText}>{expanded ? "Show less" : "Show more"}</Text></Pressable> : null}
+				</View>
+			) : null}
+		</View>
+	);
+}
+
+/** The user asked for Slack before the orchestrator was there. Only the desktop app adds it. */
+export function SlackNeededMarker() {
+	const styles = useThemedStyles(makeStyles);
+	return <View style={styles.sent} testID="slack-needed"><Text style={styles.markerText}>This orchestrator wasn't in Slack. Its owner can add it in the desktop app.</Text></View>;
 }
 
 /** Where the chat became an orchestrator's, or went back to its project's. */
@@ -53,12 +73,17 @@ export function OrchestratorEraMarker({ era }: { era: "v1" | "v2" }) {
 function makeStyles(t: Theme) {
 	return StyleSheet.create({
 		row: { paddingTop: space.sm, paddingBottom: space.xs, alignItems: "flex-start" },
+		closeAbove: { paddingTop: 0 },
+		closeBelow: { paddingBottom: space.xxs },
 		// Without its face it reads as the agent's reply does: on the page, not in a bubble.
 		plain: { alignSelf: "stretch" },
-		detail: { marginTop: space.sm },
-		more: { alignSelf: "flex-start", marginTop: space.xs },
-		moreText: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textSecondary, fontSize: type.footnote.fontSize },
 		marker: { alignSelf: "center", marginVertical: space.sm, paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: radius.pill, backgroundColor: t.bgSubtle },
+		sent: { alignSelf: "stretch", marginVertical: space.sm, gap: space.xs },
+		sentText: { borderLeftWidth: 2, borderLeftColor: t.borderStrong, paddingLeft: space.md },
+		sentClip: { maxHeight: SENT_TEXT_HEIGHT, overflow: "hidden" },
+		// Keeps its own height inside the clip, so that can be measured.
+		sentWhole: { flexShrink: 0 },
+		sentMore: { alignSelf: "flex-start", minHeight: touchTarget, justifyContent: "center" },
 		markerText: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize },
 	});
 }

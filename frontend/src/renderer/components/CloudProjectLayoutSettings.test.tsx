@@ -14,16 +14,19 @@ const mocks = vi.hoisted(() => ({
 	orgCoderConfig: null as Record<string, unknown> | null,
 	org: { id: "org-1", role: "admin" } as { id: string; role?: string },
 	workerWorkingFolder: undefined as boolean | undefined,
+	features: [] as string[],
+	repositoryRequests: vi.fn(),
+	approve: vi.fn(),
 }));
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
-		client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listGitHubRepositories: mocks.listRepos, createGitHubRepository: mocks.createRepository },
+		client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listGitHubRepositories: mocks.listRepos, createGitHubRepository: mocks.createRepository, listRepositoryRequests: mocks.repositoryRequests, approveRepositoryRequest: mocks.approve },
 		ready: true,
 		baseUrl: "https://cloud.test",
 	}),
 }));
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ defaultProvider: "coder", hasCoder: true, coderWorkerWorkingFolder: mocks.workerWorkingFolder }),
+	useCloudOffering: () => ({ defaultProvider: "coder", hasCoder: true, features: mocks.features, coderWorkerWorkingFolder: mocks.workerWorkingFolder }),
 }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org }) }));
 vi.mock("../hooks/useOrgCoderConfig", () => ({ useOrgCoderConfig: () => ({ data: mocks.orgCoderConfig, isLoading: false }) }));
@@ -40,6 +43,9 @@ const repository = (id: string, name: string) => ({
 beforeEach(() => {
 	mocks.orgCoderConfig = null;
 	mocks.workerWorkingFolder = undefined;
+	mocks.features = [];
+	mocks.repositoryRequests.mockReset();
+	mocks.approve.mockReset();
 	mocks.org = { id: "org-1", role: "admin" };
 	mocks.get.mockReset().mockResolvedValue({ project: project({ repos: [{ url: "https://github.com/acme/11x", branch: "develop" }] }) });
 	mocks.patch.mockReset().mockImplementation((_org: string, _id: string, body: { config: Record<string, unknown> }) =>
@@ -69,6 +75,57 @@ it("adds an additional repository and keeps a stored branch for one that stays",
 	expect(mocks.patch.mock.calls[0][2]).toEqual({
 		config: { repos: [{ url: "https://github.com/acme/11x", branch: "develop" }, { url: "https://github.com/acme/voice-calling-ai" }] },
 	});
+});
+
+it("keeps a repository approved while the page is open when other changes are saved", async () => {
+	mocks.features = ["repository-requests"];
+	const stored = { url: "https://github.com/acme/11x", branch: "develop" };
+	const billing = { url: "https://github.com/acme/billing" };
+	const request = {
+		id: "r", projectId: "p", sessionId: "s", sessionName: "Fix totals", action: "push", status: "pending", canDecide: true,
+		repository: { fullName: "acme/billing", url: billing.url, githubRepositoryId: "9" }, requestedBy: { userId: "u", name: "Ada" }, createdAt: "2026-10-16T00:00:00Z",
+	};
+	mocks.repositoryRequests.mockResolvedValue({ repositoryRequests: [request] });
+	mocks.approve.mockImplementation(async () => {
+		mocks.repositoryRequests.mockReturnValue(new Promise(() => undefined));
+		const approved = project({ repos: [stored, billing] });
+		mocks.get.mockResolvedValue({ project: approved });
+		return { repositoryRequest: { ...request, status: "approved" }, project: approved };
+	});
+	renderWith(<CloudProjectRepositoriesSettings projectId="p" cloudOrgId="org-1" />);
+	await userEvent.click(await screen.findByRole("button", { name: "Add a repository" }));
+	await userEvent.click(await screen.findByRole("option", { name: /acme\/voice-calling-ai/ }));
+	await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+	expect(await screen.findByText("acme/billing was added to this project")).toBeInTheDocument();
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(await screen.findByText("../billing")).toBeInTheDocument();
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { repos: [stored, billing, { url: "https://github.com/acme/voice-calling-ai" }] } });
+});
+
+it("saves only this page's change on top of what the server has, before the page has heard of others", async () => {
+	const release = { url: "https://github.com/acme/billing", branch: "release" };
+	renderWith(<CloudProjectRepositoriesSettings projectId="p" cloudOrgId="org-1" />);
+	await userEvent.click(await screen.findByRole("button", { name: "Add a repository" }));
+	await userEvent.click(await screen.findByRole("option", { name: /acme\/voice-calling-ai/ }));
+	mocks.get.mockResolvedValue({ project: project({ repos: [release] }) });
+	expect(screen.getByText("../11x")).toBeInTheDocument();
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { repos: [release, { url: "https://github.com/acme/voice-calling-ai" }] } });
+	expect(await screen.findByText("../billing")).toBeInTheDocument();
+	expect(screen.queryByText("../11x")).toBeNull();
+});
+
+it("says the project is full when repositories added elsewhere leave no room for this page's", async () => {
+	renderWith(<CloudProjectRepositoriesSettings projectId="p" cloudOrgId="org-1" />);
+	await userEvent.click(await screen.findByRole("button", { name: "Add a repository" }));
+	await userEvent.click(await screen.findByRole("option", { name: /acme\/voice-calling-ai/ }));
+	mocks.get.mockResolvedValue({ project: project({ repos: Array.from({ length: 10 }, (_, i) => ({ url: `https://github.com/acme/r${i}` })) }) });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(await screen.findByText("A project can have at most 10 additional repositories.")).toBeInTheDocument();
+	expect(mocks.patch).not.toHaveBeenCalled();
 });
 
 it("opens the picker for a newly added repository and drops the row when it is dismissed", async () => {
@@ -191,9 +248,93 @@ it("edits the worker and orchestrator instructions", async () => {
 it("blocks instructions over 16 KB", async () => {
 	mocks.get.mockResolvedValue({ project: project({}) });
 	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
-	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "x".repeat(16 * 1024 + 1) } });
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "é".repeat(8 * 1024 + 1) } });
 	expect(screen.getByText("Instructions must be at most 16 KB.")).toBeInTheDocument();
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(mocks.patch).not.toHaveBeenCalled();
+});
+
+it("keeps Cloud instructions read-only for members even on form submission", async () => {
+	mocks.org = { id: "org-1", role: "member" };
+	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
+	const worker = await screen.findByLabelText("Worker instructions");
+	expect(worker).toBeDisabled();
+	expect(screen.getByLabelText("Orchestrator instructions")).toBeDisabled();
+	expect(screen.getByRole("note")).toHaveTextContent("Only organization owners and admins");
+	fireEvent.change(worker, { target: { value: "Changed instructions." } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(mocks.patch).not.toHaveBeenCalled();
+});
+
+it("reports a dirty instructions draft as unsaveable when the member loses admin rights", async () => {
+	const onSaveState = vi.fn();
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const view = render(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>);
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "Unsaved worker." } });
+	mocks.org = { id: "org-1", role: "member" };
+	view.rerender(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>);
+	await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: true, unsaveable: true })));
+	expect(screen.getByLabelText("Worker instructions")).toBeDisabled();
+});
+
+it("omits a whitespace-only worker edit when saving changed orchestrator instructions", async () => {
+	mocks.get.mockResolvedValue({ project: project({}) });
+	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "   " } });
+	fireEvent.change(screen.getByLabelText("Orchestrator instructions"), { target: { value: "Updated orchestrator." } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { orchestratorRules: "Updated orchestrator." } });
+});
+
+it("preserves instruction drafts when a refresh fails and retries without replacing them", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	mocks.get.mockResolvedValue({ project: project({ agentRules: "Saved worker." }) });
+	render(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>);
+	const worker = await screen.findByLabelText("Worker instructions");
+	fireEvent.change(worker, { target: { value: "Unsaved worker." } });
+	mocks.get.mockRejectedValueOnce(new Error("Refresh unavailable"));
+	await act(() => client.invalidateQueries({ queryKey: ["cloud-project-settings"] }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("Refresh unavailable");
+	expect(worker).toHaveValue("Unsaved worker.");
+	await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+	await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+	expect(screen.getByLabelText("Worker instructions")).toBe(worker);
+	expect(worker).toHaveValue("Unsaved worker.");
+});
+
+it("adopts untouched instructions returned by a save before the next edit", async () => {
+	mocks.get.mockResolvedValue({ project: project({ agentRules: "Saved worker.", orchestratorRules: "Saved orchestrator." }) });
+	mocks.patch.mockResolvedValueOnce({ project: project({ agentRules: "New worker.", orchestratorRules: "Updated elsewhere." }) });
+	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "New worker." } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(screen.getByLabelText("Orchestrator instructions")).toHaveValue("Updated elsewhere."));
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { agentRules: "New worker." } });
+	fireEvent.change(screen.getByLabelText("Orchestrator instructions"), { target: { value: "Next orchestrator." } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
+	expect(mocks.patch.mock.calls[1][2]).toEqual({ config: { orchestratorRules: "Next orchestrator." } });
+});
+
+it("keeps saved Cloud instructions when an older refresh finishes after the save", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	mocks.get.mockResolvedValue({ project: project({ agentRules: "Saved worker." }) });
+	render(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>);
+	const worker = await screen.findByLabelText("Worker instructions");
+	fireEvent.change(worker, { target: { value: "New worker." } });
+	let finishRefresh!: (value: unknown) => void;
+	mocks.get.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+	const refresh = client.invalidateQueries({ queryKey: ["cloud-project-settings"] });
+	await waitFor(() => expect(finishRefresh).toBeDefined());
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(client.getQueryData(["cloud-project-settings", "https://cloud.test", "org-1", "p"])).toMatchObject({ config: { agentRules: "New worker." } }));
+	await act(async () => {
+		finishRefresh({ project: project({ agentRules: "Stale worker." }) });
+		await refresh;
+	});
+	expect(worker).toHaveValue("New worker.");
+	expect(client.getQueryData(["cloud-project-settings", "https://cloud.test", "org-1", "p"])).toMatchObject({ config: { agentRules: "New worker." } });
 });
 
 it("describes the working folder as the workspace user's until the control plane checks ao-worker sessions out there", async () => {
@@ -408,8 +549,10 @@ it("asks to sign in again when an upload finds the session expired", async () =>
 
 /** A workspace holding 11x and voice-calling-ai, whose next folder upload waits for finish. */
 function slowUploadSetup() {
-	workspacePatches();
-	mocks.get.mockResolvedValue({ project: project({ layout: "workspace", repos: [{ url: "https://github.com/acme/11x" }, { url: "https://github.com/acme/voice-calling-ai" }] }) });
+	let stored = project({ layout: "workspace", repos: [{ url: "https://github.com/acme/11x" }, { url: "https://github.com/acme/voice-calling-ai" }] });
+	const save = (config: Record<string, unknown>) => ({ project: stored = project({ layout: "workspace", ...config }) });
+	mocks.get.mockImplementation(async () => ({ project: stored }));
+	mocks.patch.mockImplementation(async (_org: string, _id: string, body: { config: Record<string, unknown> }) => save(body.config));
 	mocks.createRepository.mockReset().mockResolvedValue({ repository: repository("9", "notes"), created: true, pushPath: "/api/cloud/v1/orgs/org-1/github/git/acme/notes.git" });
 	const spies = [
 		vi.spyOn(aoBridge.app, "chooseDirectory").mockResolvedValue("/Users/me/notes"),
@@ -420,7 +563,7 @@ function slowUploadSetup() {
 		upload.finish = () => resolve({ status: "pushed", branch: "main", commit: "abc", source: "import", leftOut: [] });
 	}));
 	onTestFinished(() => [...spies, push].forEach((spy) => spy.mockRestore()));
-	return { upload, push };
+	return { upload, push, save };
 }
 
 it("keeps a repository removed and saved during an upload out of the workspace when the upload saves", async () => {
@@ -448,7 +591,7 @@ it("keeps a repository removed and saved during an upload out of the workspace w
 });
 
 it("saves an uploaded folder after a save in flight, on top of what it saved", async () => {
-	const { upload, push } = slowUploadSetup();
+	const { upload, push, save } = slowUploadSetup();
 	renderWith(<CloudProjectRepositoriesSettings projectId="p" cloudOrgId="org-1" />);
 	await userEvent.click(await screen.findByRole("button", { name: "Add a local folder" }));
 	await userEvent.click(await screen.findByRole("button", { name: "Upload" }));
@@ -456,7 +599,7 @@ it("saves an uploaded folder after a save in flight, on top of what it saved", a
 
 	let finishSave: () => void = () => undefined;
 	mocks.patch.mockImplementationOnce((_org: string, _id: string, body: { config: Record<string, unknown> }) => new Promise((resolve) => {
-		finishSave = () => resolve({ project: project({ layout: "workspace", ...body.config }) });
+		finishSave = () => resolve(save(body.config));
 	}));
 	await userEvent.click(screen.getByRole("button", { name: "Remove acme/11x" }));
 	fireEvent.submit(document.getElementById("project-settings-form")!);

@@ -556,6 +556,9 @@ func (p *Provider) fetchSingleMR(ctx context.Context, ref ports.SCMPRRef) (ports
 	if err != nil {
 		return ports.SCMObservation{}, errors.Errorf("gitlab scm: fetch CI: %w", err)
 	}
+	if ciObs.NoChecks && prObs.HeadFromFork {
+		ciObs.NoChecks = sourceProjectHasNoPipelines(ctx, hc, mr.SourceProjectID, mr.SHA)
+	}
 
 	// 3. Fetch approvals for review decision. A transient failure here must
 	// propagate so the observer preserves the last durable review state
@@ -632,6 +635,17 @@ func (p *Provider) fetchSourceProjectCached(ctx context.Context, hc *Client, hos
 	return srcProj.PathWithNamespace, nil
 }
 
+// sourceProjectHasNoPipelines confirms a fork runs none for headSHA either: GitLab runs a fork's pipeline in the fork
+// by default, and the target project does not list it. An unreadable fork confirms nothing.
+func sourceProjectHasNoPipelines(ctx context.Context, hc *Client, sourceProjectID int, headSHA string) bool {
+	resp, err := hc.doGET(ctx, fmt.Sprintf("/projects/%d/pipelines", sourceProjectID), url.Values{"sha": {headSHA}, "per_page": {"1"}})
+	if err != nil {
+		return false
+	}
+	var pipelines []restPipeline
+	return json.Unmarshal(resp.Body, &pipelines) == nil && len(pipelines) == 0
+}
+
 func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA string) (ports.SCMCIObservation, error) {
 	if headSHA == "" {
 		return ports.SCMCIObservation{Summary: string(domain.CIUnknown)}, nil
@@ -665,7 +679,7 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 		return ports.SCMCIObservation{}, errors.Errorf("unmarshal pipelines: %w", err)
 	}
 	if len(pipelines) == 0 {
-		return ports.SCMCIObservation{Summary: string(domain.CIUnknown), HeadSHA: headSHA}, nil
+		return ports.SCMCIObservation{Summary: string(domain.CIUnknown), HeadSHA: headSHA, NoChecks: true}, nil
 	}
 
 	latest := pipelines[0]
@@ -684,7 +698,17 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 
 	fp := gitlabFailedFingerprint(headSHA, failedChecks)
 
+	// The pipeline's own verdict allows for optional jobs, which the job list does not.
+	finished := ""
+	switch {
+	case latest.Status == "manual":
+		finished = string(domain.CIPending)
+	case ciState != domain.CIUnknown:
+		finished = string(ciState)
+	}
+
 	return ports.SCMCIObservation{
+		Finished:          finished,
 		Summary:           string(ciState),
 		HeadSHA:           headSHA,
 		FailedFingerprint: fp,
@@ -906,6 +930,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 		var comments []ports.SCMReviewCommentObservation
 		filePath := ""
 		line := 0
+		side := ""
 
 		for j, n := range d.Notes {
 			if n.System {
@@ -921,6 +946,10 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			if j == 0 && n.Position != nil {
 				filePath = n.Position.NewPath
 				line = n.Position.NewLine
+				if line == 0 && n.Position.OldLine != 0 {
+					line = n.Position.OldLine
+					side = "LEFT"
+				}
 			}
 			if j < reviewCommentLimitPerThread {
 				comments = append(comments, ports.SCMReviewCommentObservation{
@@ -938,6 +967,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			ID:       d.ID,
 			Path:     filePath,
 			Line:     line,
+			Side:     side,
 			Resolved: resolved,
 			IsBot:    allBot,
 			Comments: comments,
@@ -1012,6 +1042,7 @@ type restNote struct {
 type restNotePosition struct {
 	NewPath string `json:"new_path"`
 	NewLine int    `json:"new_line"`
+	OldLine int    `json:"old_line"`
 }
 
 func (n *restNote) noteURL(ref ports.SCMPRRef) string {

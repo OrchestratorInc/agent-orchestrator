@@ -242,6 +242,18 @@ function connect(hub: Hub, from?: number): void {
 	}, STALL_CHECK_MS);
 }
 
+/** Drops what the stream last said and reads it again now, without the pause before a next try. */
+export function reconnectCloudSessionEvents(target: CloudSessionEventsTarget): void {
+	const hub = hubs.get(hubKey(target));
+	if (!hub) return;
+	clearInterval(hub.connection?.watchdog);
+	hub.connection?.controller.abort();
+	hub.connection = undefined;
+	publish(hub, CLOSED_CLOUD_SESSION_EVENTS);
+	hub.delay = RECONNECT_MIN_MS;
+	connect(hub);
+}
+
 /** Closes the open connection and opens one that fits the current subscribers. */
 function restart(hub: Hub, from?: number): void {
 	const previous = hub.connection;

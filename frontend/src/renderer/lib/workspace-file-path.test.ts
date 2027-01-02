@@ -12,6 +12,8 @@ import {
 	workspaceFileReferenceLine,
 	createWorkspaceDirLookup,
 	namedPath,
+	isWindowsWorkspacePath,
+	isWindowsFileSystemPlatform,
 } from "./workspace-file-path";
 
 describe("workspace file lookup for a catalog", () => {
@@ -111,6 +113,66 @@ describe("workspace file lookup for a catalog", () => {
 			}
 		}
 	});
+});
+
+describe("workspace file lookup for a case-insensitive host", () => {
+	const paths = ["packages/server/src/cloud/http.ts", "docs/Readme.md"];
+	const caseInsensitive = { caseInsensitive: true };
+	const lookups = [
+		(reference: string, catalog: readonly string[], options?: { caseInsensitive?: boolean }) => findWorkspaceFilePath(reference, catalog, options),
+		(reference: string, catalog: readonly string[], options?: { caseInsensitive?: boolean }) => createWorkspaceFileLookup(catalog, options)(reference),
+	];
+
+	it.each(lookups)("resolves a unique case-only match without changing the catalog's spelling", (find) => {
+		expect(find("Cloud/HTTP.ts", paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
+		expect(find("cloud/HTTP.ts#L12", paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
+		expect(find("PACKAGES/SERVER/SRC/CLOUD/HTTP.TS", paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
+		expect(find("SRC/INDEX.TS", ["src/index.ts", "lib/index.ts"], caseInsensitive)).toBe("src/index.ts");
+		expect(find("README.MD", paths, caseInsensitive)).toBe("docs/Readme.md");
+		expect(find("docs/readme.md", paths, caseInsensitive)).toBe("docs/Readme.md");
+	});
+
+	it.each(lookups)("keeps exact matches first and leaves case-sensitive hosts unchanged", (find) => {
+		expect(find("src/index.ts", ["src/Index.ts", "src/index.ts"], caseInsensitive)).toBe("src/index.ts");
+		expect(find("Cloud/HTTP.ts", paths)).toBeUndefined();
+		expect(find("Cloud/HTTP.ts", paths, { caseInsensitive: false })).toBeUndefined();
+	});
+
+	it.each(lookups)("prefers a case-insensitive whole path to a same-named root file", (find) => {
+		expect(find("Docs/README.md", ["README.md", "docs/README.md"], caseInsensitive)).toBe("docs/README.md");
+		expect(find("SRC/Index.ts", ["index.ts", "src/index.ts"], caseInsensitive)).toBe("src/index.ts");
+		expect(find("Docs/README.md", ["README.md", "docs/README.md", "DOCS/README.md"], caseInsensitive)).toBeUndefined();
+		expect(find("Docs/README.md", ["README.md", "docs/README.md"])).toBe("README.md");
+	});
+
+	it.each(lookups)("preserves ambiguity instead of choosing a case variant", (find) => {
+		expect(find("A.TS", ["src/A.ts", "lib/A.ts"], caseInsensitive)).toBeUndefined();
+		expect(find("SRC/A.TS", ["x/Src/A.ts", "y/src/a.ts"], caseInsensitive)).toBeUndefined();
+		expect(find("SRC/a.ts", ["x/src/a.ts", "y/src/A.ts"], caseInsensitive)).toBeUndefined();
+		expect(find("Index.TS", ["src/index.ts", "SRC/INDEX.TS"], caseInsensitive)).toBeUndefined();
+		expect(find("SRC/a.ts", ["src/A.ts", "lib/b.ts"], caseInsensitive)).toBe("src/A.ts");
+	});
+
+	it.each(lookups)("still refuses shell commands and keeps the reference's line", (find) => {
+		expect(find("vitest run SRC/A.TS", ["src/a.ts"], caseInsensitive)).toBeUndefined();
+		const reference = "Cloud/HTTP.ts:12:3";
+		expect(find(reference, paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
+		expect(workspaceFileReferenceLine(reference)).toBe(12);
+	});
+
+	it("recognizes Windows workspace roots for local and remote hosts", () => {
+		expect(isWindowsWorkspacePath("C:\\Users\\me\\repo")).toBe(true);
+		expect(isWindowsWorkspacePath("D:/work/repo")).toBe(true);
+		expect(isWindowsWorkspacePath("\\\\server\\share\\repo")).toBe(true);
+		expect(isWindowsWorkspacePath("/Users/me/repo")).toBe(false);
+		expect(isWindowsWorkspacePath("")).toBe(false);
+		expect(isWindowsWorkspacePath(undefined)).toBe(false);
+	});
+
+	it.each([["windows", true], ["win32", true], ["Windows", true], ["linux", false], ["darwin", false], [undefined, false]] as const)(
+		"detects Windows file system platform %s as %s",
+		(platform, expected) => expect(isWindowsFileSystemPlatform(platform)).toBe(expected),
+	);
 });
 
 describe("matchWorkspaceFilePath", () => {

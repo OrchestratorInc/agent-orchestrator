@@ -91,11 +91,20 @@ func TestTurnFinishedNotifiesOnlyForTheUsersOwnMessages(t *testing.T) {
 }
 
 func TestReplyExcerptIsTheStartOfTheReplyOnOneLine(t *testing.T) {
-	if got := replyExcerpt("Done.\n\n  Tests   pass."); got != "Done. Tests pass." {
+	if got := replyExcerpt("Done.\n\n  Tests   pass.", nil); got != "Done. Tests pass." {
 		t.Fatalf("replyExcerpt = %q", got)
 	}
+	if got := replyExcerpt("**Not bad at all** — dogfood `pr_watch` first.\n\n```sh\nao pr watch\n```\n- See [the docs](https://example.com).", nil); got != "Not bad at all — dogfood pr_watch first. ao pr watch See the docs." {
+		t.Fatalf("replyExcerpt markdown = %q", got)
+	}
+	if got := replyExcerpt("**ao://sessions/app/app-85** is _done_.", func(string) string { return "Fix __init__" }); got != "Fix __init__ is done." {
+		t.Errorf("replyExcerpt changed a session's title: %q", got)
+	}
+	if got := replyExcerpt("Use `__init__` and `**/*.go`, *important* and _urgent_ snake_case, see [docs](https://example.com/a_(b)).", nil); got != "Use __init__ and **/*.go, important and urgent snake_case, see docs." {
+		t.Fatalf("replyExcerpt code and emphasis = %q", got)
+	}
 	long := strings.Repeat("é", turnFinishedReplyRunes+40)
-	got := replyExcerpt(long)
+	got := replyExcerpt(long, nil)
 	if !strings.HasSuffix(got, "…") || utf8.RuneCountInString(got) != turnFinishedReplyRunes+1 {
 		t.Fatalf("replyExcerpt kept %d runes: %q", utf8.RuneCountInString(got), got)
 	}

@@ -37,6 +37,8 @@ import {
   type SnapshotDelta,
 } from "./types";
 
+export const ENGINE_VERSION = process.env.AO_BROWSER_ENGINE_VERSION || undefined;
+
 export function browserShortcutAction(
   input: BrowserShortcutInput,
   isMac: boolean,
@@ -398,7 +400,7 @@ export function agentCommandOnTab(session: BrowserSessionEntry, entry: BrowserEn
 
 export function isBlankBrowserEntry(entry: BrowserEntry): boolean {
   const url = entry.view.webContents.getURL();
-  return !url || url === "about:blank";
+  return !url || (url === "about:blank" && entry.blankPopup !== true);
 }
 
 // agent-browser-runtime.ts's parseAgentBrowserJSON throws this exact code for
@@ -475,6 +477,7 @@ export function tabResult(
     ...(isLoading ? { isLoading: true } : {}),
     muted: entry.view.webContents.isAudioMuted(),
     ...(entry.audible ? { audible: true } : {}),
+    ...(entry.blankPopup ? { blankPopup: true } : {}),
     ...(entry.favicon ? { favicon: entry.favicon } : {}),
     ...(entry.agentTab !== undefined ? { remote: { tabId: entry.agentTab } } : {}),
     untrustedExternalContent: true,
@@ -558,7 +561,12 @@ export function parseSnapshotDelta(value: unknown): SnapshotDelta {
       revision,
       baseRevision,
       changes: snapshot.changes,
-      treeChange: snapshot.treeChange,
+      ...(typeof snapshot.unifiedDiff === "string"
+        ? { unifiedDiff: snapshot.unifiedDiff }
+        : {}),
+      ...(snapshot.treeChange !== undefined
+        ? { treeChange: snapshot.treeChange }
+        : {}),
     };
   }
   throw invalid();
@@ -648,7 +656,7 @@ export function isHardReloadShortcut(input: BrowserShortcutInput, isMac: boolean
 
 export function readNavState(entry: BrowserEntry): BrowserNavState {
   const page = entry.driver().page();
-  const url = page.url === "about:blank" ? "" : page.url;
+  const url = page.url === "about:blank" && entry.blankPopup !== true ? "" : page.url;
   const pendingUrl = entry.agentTab === undefined ? (entry.pendingNavigation?.url ?? entry.navigatingUrl) : undefined;
   return {
     viewId: entry.state.viewId,

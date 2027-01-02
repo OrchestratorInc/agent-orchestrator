@@ -1,7 +1,7 @@
 import type { AgentCatalog, AgentModelCatalog, ProjectDetail } from "../api";
 import { STANDALONE_PROJECT } from "../projectFilter";
 import type { SpawnComposerOption } from "../spawn-composer-controls.types";
-import { CLOUD_AGENT_LABELS, CLOUD_AGENTS, isAgentConnected } from "./agents";
+import { CLOUD_AGENT_LABELS, isAgentConnected, offeredCloudAgents } from "./agents";
 import { cloudCatalogModels, cloudModelLabel } from "./modelCatalog";
 import type { CloudChatModels, CloudProject, CloudProviderConnection } from "./types";
 
@@ -10,13 +10,13 @@ import type { CloudChatModels, CloudProject, CloudProviderConnection } from "./t
 // instead of a daemon's catalogs, in the shapes those pickers already take.
 
 /**
- * Every cloud agent, with the ones this account has connected marked usable.
+ * Every agent Cloud offers (`chatHarnesses`, from `/me`), with the ones this account has connected marked usable.
  * Orchestrator Cloud knows exactly which credentials it holds, so the rest are
  * "unauthorized", never "unknown": the picker keeps unknown agents selectable
  * (a machine that could not check), which would offer agents that cannot run.
  */
-export function cloudAgentCatalog(connections: readonly CloudProviderConnection[]): AgentCatalog {
-	const supported = CLOUD_AGENTS.map((id) => ({ id, label: CLOUD_AGENT_LABELS[id] }));
+export function cloudAgentCatalog(connections: readonly CloudProviderConnection[], chatHarnesses: readonly string[]): AgentCatalog {
+	const supported = offeredCloudAgents(chatHarnesses).map((id) => ({ id, label: CLOUD_AGENT_LABELS[id] }));
 	const withAuth = supported.map((agent) => ({ ...agent, authStatus: isAgentConnected(connections, agent.id) ? "authorized" as const : "unauthorized" as const }));
 	return {
 		supported,

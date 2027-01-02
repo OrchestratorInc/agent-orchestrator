@@ -106,6 +106,9 @@ export function useRestoreSession(): (sessionId: string, hostId?: string, cloudO
 						await queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
 						return { status: "error", message: t("restoreUnavailable.movedAway"), code: err.code };
 					}
+					if (cloudSession.kind === "orchestrator" && err instanceof CloudCpError && err.code === "conflict") {
+						return { status: "error", message: t("restoreUnavailable.orchestratorRunning"), code: err.code };
+					}
 					const failure = describeCloudError(err, t, t("cloudError.restoreFailed"));
 					return { status: "error", message: failure.summary, detail: failure.detail };
 				}

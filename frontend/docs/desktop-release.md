@@ -122,7 +122,7 @@ long quoted strings, and the home directory is shown as `~`. Prompts and termina
 output are never written. Nothing is uploaded.
 
 On Linux, `AO_DAEMON_SCOPE=systemd` (experimental) starts the daemon in its own
-transient user scope in `app-ao.slice`, so the daemon, tmux and agents leave the
+transient user scope in `app-ao.slice`, so the daemon and agents leave the
 desktop app's scope. `AO_DAEMON_MEMORY_HIGH` / `AO_DAEMON_MEMORY_MAX` (systemd
 values such as `12G` or `80%`) limit that scope. Without a reachable systemd user
 manager (Flatpak, containers, non-systemd distros) it raises the daemon's
@@ -183,7 +183,7 @@ metadata and asset inventories without relaxing the legacy prohibition.
 
 The v2 MacUpdater subclass uses the dependency's declared protected extension
 and exclusively owned handles. Range failures, including 416, settle before
-MacUpdater starts one full fallback. Stock 6.8.9's unsafe differential worker
+MacUpdater starts one full fallback. The dependency's stock differential worker
 is never invoked. Current AO remains on the stock full-only path.
 
 See [the v2 protocol and acceptance contract](mac-differential-v2.md) for exact

@@ -53,6 +53,8 @@ type officialSource struct {
 
 var cursorDownloadVersion = regexp.MustCompile(`downloads\.cursor\.com/lab/(\d[0-9A-Za-z.-]*)/`)
 
+var perplexityDownloadVersion = regexp.MustCompile(`/devx/perplexity/(\d[0-9A-Za-z.+-]*)/`)
+
 // opencodeV1Release matches an OpenCode 1 release, the line AO asks
 // opencode.ai/install for with VERSION.
 var opencodeV1Release = regexp.MustCompile(`^1\.`)
@@ -91,6 +93,8 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 		return officialSource{kind: officialJSON, ref: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/" + goos + "_" + goarch + ".json", field: "version"}, true
 	case TargetCursor:
 		return officialSource{kind: officialPage, ref: "https://cursor.com/install", match: cursorDownloadVersion}, true
+	case TargetPerplexity:
+		return officialSource{kind: officialPage, ref: "https://releases.perplexity.ai/install.sh", match: perplexityDownloadVersion}, true
 	case TargetOpencode:
 		// GitHub's Latest release may be OpenCode 2; the opencode-ai npm
 		// package is OpenCode 1 only.
@@ -99,9 +103,8 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 		// opencode.ai/v2/install reads the same release document.
 		return officialSource{kind: officialJSON, ref: "https://opencode.ai/update/api/latest/cli/npm", field: "version"}, true
 	case TargetMemcode:
-		// memcode.ai/install.sh downloads through memcode.ai/dl, which
-		// redirects to this repository's latest release.
-		return officialSource{kind: officialGitHub, ref: "memcode-ai/memcode"}, true
+		// memcode.ai/install.sh downloads the latest release from memcode.ai/dl.
+		return officialSource{kind: officialText, ref: "https://memcode.ai/dl/latest"}, true
 	case TargetQwen:
 		// The standalone installer installs the CLI's vN tags. GitHub's Latest
 		// release of the repository can be another product's (an SDK, the
