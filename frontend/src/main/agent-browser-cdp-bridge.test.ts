@@ -638,6 +638,57 @@ describe("worker-scoped agent-browser CDP bridge", () => {
 		}
 	});
 
+	it("does not wait for Runtime while a page dialog is open", async () => {
+		const debug = new FakeDebugger();
+		const targets: AgentBrowserTarget[] = [
+			{ id: "t1", url: "https://example.com/", title: "Example", debugger: debug },
+		];
+		const bridge = new AgentBrowserCDPBridge({
+			listTargets: () => targets,
+			createTarget: vi.fn(async () => targets[0]),
+			activateTarget: vi.fn(),
+			closeTarget: vi.fn(),
+		});
+		const socket = await connect(await bridge.start());
+		const methods = () => debug.sendCommand.mock.calls.map(([method]) => method);
+		const answer = debug.sendCommand.getMockImplementation()!;
+		// Chromium answers nothing but the dialog command until the dialog closes.
+		const block = () => debug.sendCommand.mockImplementation((method, params) =>
+			method === "Page.handleJavaScriptDialog" ? answer(method, params) : new Promise(() => undefined));
+
+		try {
+			await bridge.beginCommand();
+			const attached = await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true });
+			const sessionId = (attached.result as { sessionId: string }).sessionId;
+			await expectRPCResult(socket, 2, "Runtime.enable", {}, sessionId);
+
+			// The dialog opens while Runtime is being turned off.
+			block();
+			const ended = bridge.endCommand();
+			debug.emit("message", {}, "Page.javascriptDialogOpening", { type: "confirm" });
+			await ended;
+			await bridge.beginCommand();
+			await expectRPCResult(socket, 3, "Page.handleJavaScriptDialog", { accept: true }, sessionId);
+			debug.sendCommand.mockImplementation(answer);
+			debug.emit("message", {}, "Page.javascriptDialogClosed", { result: true });
+			await bridge.endCommand();
+
+			await bridge.beginCommand();
+			expect(methods().at(-1)).toBe("Runtime.enable");
+
+			// A dialog that leaves with its page is reported closed, and Runtime goes quiet.
+			debug.emit("message", {}, "Page.javascriptDialogOpening", { type: "confirm" });
+			await bridge.endCommand();
+			const closed = nextCDPEvent(socket, "Page.javascriptDialogClosed");
+			debug.emit("message", {}, "Page.frameNavigated", { frame: { id: "main" } });
+			await expect(closed).resolves.toMatchObject({ sessionId });
+			await waitFor(() => expect(methods().at(-1)).toBe("Runtime.disable"));
+		} finally {
+			socket.close();
+			await bridge.close();
+		}
+	});
+
 	it("does not quiet a target whose clients never enabled Runtime", async () => {
 		const debug = new FakeDebugger();
 		const targets: AgentBrowserTarget[] = [
