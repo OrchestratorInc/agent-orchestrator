@@ -125,6 +125,7 @@ import {
 	type ComposerArtifactCandidate as PickerArtifactCandidate,
 } from "./composerMenuTree";
 import type { ComposerArtifactSourceHandle } from "./ComposerArtifactPicker";
+import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { useTranslation } from "react-i18next";
 import { MAX_MENTIONS, isPathQuery, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import type { CloudCpMentionPerson, CloudCpMentionTeam } from "../../lib/cloud-cp/types";
@@ -4602,6 +4603,7 @@ export const ChatComposer = memo(function ChatComposer({
 								<ul className="contents" aria-label="Attached files">
 								{stripAttachments.map(({ file, path, preview, mediaUrl }) => {
 									const bytes = "bytes" in file ? file.bytes : undefined;
+									const skipPreview = (cloud || cloudAttachments || isCloudAttachmentReference(path)) && bytes !== undefined && bytes > MAX_CLOUD_CP_BINARY_BYTES;
 									const removeLabel = `Remove ${file.name}`;
 									const removeDisabled = controlsDisabled || queuedEditRecovery || draftMutationPending;
 									// Busy rather than disabled while another file attaches: it lasts a few frames,
@@ -4629,10 +4631,10 @@ export const ChatComposer = memo(function ChatComposer({
 											key={file.id}
 											name={file.name}
 											bytes={bytes}
-											imageSrc={preview}
-											file={"file" in file ? file.file : undefined}
+											imageSrc={skipPreview ? undefined : preview}
+											file={!skipPreview && "file" in file ? file.file : undefined}
 											mediaUrl={mediaUrl}
-											cloudPath={isCloudAttachmentReference(path) ? path : undefined}
+											cloudPath={!skipPreview && isCloudAttachmentReference(path) ? path : undefined}
 											removeLabel={removeLabel}
 											removeDisabled={removeDisabled}
 											removeBusy={removeBusy}
@@ -4665,7 +4667,7 @@ export const ChatComposer = memo(function ChatComposer({
 											key={file.id}
 											name={file.name}
 											mimeType={file.mimeType}
-											file={file.file}
+											file={(cloud || cloudAttachments) && file.file && file.file.size > MAX_CLOUD_CP_BINARY_BYTES ? undefined : file.file}
 											statusLabel={statusLabel}
 											cancelLabel={cancelLabel}
 											onCancel={onCancel}
@@ -4774,7 +4776,7 @@ export const ChatComposer = memo(function ChatComposer({
 				/>
 
 				{attachmentError ? (
-					<p role="alert" className="px-1.5 text-xs leading-snug text-destructive">
+					<p role="alert" className="break-words whitespace-pre-line px-1.5 text-xs leading-snug text-destructive">
 						{translateDraft(attachmentError)}
 					</p>
 				) : null}

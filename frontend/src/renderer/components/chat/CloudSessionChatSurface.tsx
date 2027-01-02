@@ -99,7 +99,7 @@ import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 import { AdaptiveStreamPacingContext, PendingSteerDelete, ShowMessageAuthors } from "./ChatTimelineItems";
-import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
+import { cloudSizeError } from "../../lib/cloud-attachment-size";
 import { CloudBackgroundTasks } from "./CloudBackgroundTasks";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
@@ -2188,18 +2188,17 @@ export function CloudSessionChatSurface({
 	// Files are offered only while the control plane takes them (attachments in
 	// the session organization's offering), up to its per-file limit.
 	const attachmentMaxBytes = offering.maxAttachmentBytes;
-	// No more than the main process carries in one request, either.
 	const cloudAttachments = useMemo(() => attachmentMaxBytes === undefined
-		? undefined : { maxBytes: Math.min(attachmentMaxBytes, MAX_CLOUD_CP_BINARY_BYTES) }, [attachmentMaxBytes]);
+		? undefined : { maxBytes: attachmentMaxBytes }, [attachmentMaxBytes]);
 	// A file attached in the composer is uploaded to the session right away;
 	// the composer lists it by reference until the message is sent.
 	const stageAttachments = useMemo(() => {
 		if (!attachmentSource || !cloudAttachments || readOnly || session.isTerminated === true) return undefined;
-		return (attachments: { mimeType: string; data: string; name?: string }[], signal?: AbortSignal) => Promise.all(attachments.map(async (attachment) =>
+		return (attachments: OutgoingAttachment[], signal?: AbortSignal) => Promise.all(attachments.map(async (attachment) =>
 			cloudAttachmentReference(rememberCloudUpload(await uploadCloudAttachment(attachmentSource.baseUrl, attachmentSource.orgId, attachmentSource.sessionId, {
-				name: attachment.name || "attachment", data: attachment.data,
-			}, { signal })))));
-	}, [attachmentSource, cloudAttachments, readOnly, session.isTerminated]);
+				name: attachment.name || "attachment", data: attachment.data, file: attachment.file,
+			}, { signal, account: userId })))));
+	}, [attachmentSource, cloudAttachments, readOnly, session.isTerminated, userId]);
 	// The newest accepted send's event per session, so a later send that fails
 	// cannot hide an earlier one still waiting for its turn. Sequences only grow,
 	// so a record stops mattering once the chat has read that far.
@@ -3194,14 +3193,15 @@ export function CloudSessionChatSurface({
 	// A side composer's files go to the session's attachments, as the main composer's do.
 	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
 		if (!attachmentSource || !cloudAttachments) throw new AoError("CLOUD_SIDE_CHAT_UNAVAILABLE", appI18n.t("sideChat.sideChatIsUnavailable"));
-		return Promise.all(items.map(async (item) => {
-			const name = item.name || "attachment";
-			const size = item.file && !item.data ? item.file.size : Math.floor(item.data.length * 3 / 4);
-			if (size > cloudAttachments.maxBytes) throw new AoError("CLOUD_ATTACHMENT_TOO_LARGE", `${name} is larger than a Cloud chat file may be.`);
-			const file = item.file && !item.data ? { name, bytes: new Uint8Array(await item.file.arrayBuffer()) } : { name, data: item.data };
-			return cloudAttachmentReference(await uploadCloudAttachment(attachmentSource.baseUrl, attachmentSource.orgId, attachmentSource.sessionId, file));
-		}));
-	}, [attachmentSource, cloudAttachments]);
+		const errors = items.flatMap((item) => {
+			const size = item.file?.size ?? Math.floor(item.data.replace(/=+$/, "").length * 3 / 4);
+			return cloudSizeError(item.name || "attachment", size, cloudAttachments.maxBytes, item.file) ?? [];
+		});
+		if (errors.length) throw new AoError("CLOUD_ATTACHMENT_TOO_LARGE", errors.join("\n"));
+		return Promise.all(items.map(async (item) =>
+			cloudAttachmentReference(await uploadCloudAttachment(attachmentSource.baseUrl, attachmentSource.orgId, attachmentSource.sessionId,
+				{ ...item, name: item.name || "attachment" }, { account: userId }))));
+	}, [attachmentSource, cloudAttachments, userId]);
 	const sideUiSessionId = sessionUiKey(session.id);
 	const sidebarShowsSideChat = useUiStore((state) =>
 		inspectorIsOpen(state.inspectorSessions, sideUiSessionId) && shownInspectorView(state.inspectorSessions, sideUiSessionId) === "sideChat");

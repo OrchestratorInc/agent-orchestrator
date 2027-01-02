@@ -332,7 +332,7 @@ describe("send keys", () => {
 		const { field } = renderComposer({ draftSessionId: "composer-cloud-limit", onStageAttachments: stage, cloudAttachments: { maxBytes: 25 * 1024 * 1024 } });
 		const big = new File([new Uint8Array(25 * 1024 * 1024 + 1)], "big.bin", { type: "application/octet-stream" });
 		fireEvent.paste(field, { clipboardData: clipboardData([big]) });
-		expect(await screen.findByText("Each file must be under 25 MB.")).toBeInTheDocument();
+		expect(await screen.findByText("big.bin is 25.01 MB. The limit is 25 MB.")).toBeInTheDocument();
 		expect(stage).not.toHaveBeenCalled();
 	});
 	it("stages a file far over the old 50 MB cap without reading it", async () => {
@@ -426,7 +426,7 @@ describe("send keys", () => {
 		const stage = vi.fn();
 		const { field } = renderComposer({ draftSessionId: "composer-cloud-cap", onStageAttachments: stage, cloudAttachments: { maxBytes: 6000 } });
 		fireEvent.paste(field, { clipboardData: textClipboard("x".repeat(7000)) });
-		expect(await screen.findByText(/Each file must be under/)).toBeInTheDocument();
+		expect(await screen.findByText(/The limit is 6,000 bytes/)).toBeInTheDocument();
 		await waitFor(() => expect(composerWireText(field)).toBe("x".repeat(7000)));
 		expect(stage).not.toHaveBeenCalled();
 	});

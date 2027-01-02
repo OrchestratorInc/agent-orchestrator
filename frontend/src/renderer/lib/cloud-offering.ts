@@ -241,7 +241,8 @@ export function resolveCloudOffering(
 			billingMode: offering.billingMode ?? billingModeFromSummary(billing) ?? (billingFailed ? "off" : undefined),
 			features: offering.features ?? [],
 			maxAttachmentBytes: offering.features?.includes(ATTACHMENTS_FEATURE)
-				? (offering.maxAttachmentBytes && offering.maxAttachmentBytes > 0 ? offering.maxAttachmentBytes : CLOUD_MAX_ATTACHMENT_BYTES)
+				? (offering.maxStreamingAttachmentBytes && offering.maxStreamingAttachmentBytes > 0 ? offering.maxStreamingAttachmentBytes
+					: offering.maxAttachmentBytes && offering.maxAttachmentBytes > 0 ? offering.maxAttachmentBytes : CLOUD_MAX_ATTACHMENT_BYTES)
 				: undefined,
 			customCoder: offering.customCoder ?? providers.includes(CODER_PROVIDER),
 			artifacts: offering.artifacts ?? false,

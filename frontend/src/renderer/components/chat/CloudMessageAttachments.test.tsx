@@ -53,6 +53,13 @@ describe("CloudMessageAttachments", () => {
 		expect(renderAttachments(undefined).container).toBeEmptyDOMElement();
 	});
 
+	it("shows a large image as a file without requesting its bytes", () => {
+		renderAttachments([attachment({ fileName: "large.png", contentType: "image/png", size: 150 << 20 })]);
+		expect(screen.getByTitle("large.png")).toBeInTheDocument();
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(mocks.fetchCloudAttachment).not.toHaveBeenCalled();
+	});
+
 	it("shows an image in place from its bytes", async () => {
 		mocks.fetchCloudAttachment.mockResolvedValue(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }));
 		renderAttachments([attachment({ id: "img", fileName: "shot.png", contentType: "image/png" })]);

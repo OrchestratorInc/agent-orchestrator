@@ -14487,8 +14487,15 @@ components:
           format: int64
           minimum: 1
           description: >-
-            The largest file one session attachment may be, in bytes. Sent
+            The per-file limit in bytes for clients buffering attachments. Sent
             with attachments in features and omitted without it.
+        maxStreamingAttachmentBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >-
+            Per-file limit in bytes for clients that stream session attachments.
+            When absent, use maxAttachmentBytes.
         customCoder:
           type: boolean
           description: >-

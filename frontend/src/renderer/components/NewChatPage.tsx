@@ -66,7 +66,6 @@ import { cn } from "../lib/utils";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { isWindowsPlatform } from "../lib/platform";
 import { isWindowsWorkspacePath } from "../lib/workspace-file-path";
-import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { TryCloudNudge } from "./nudges/Nudges";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Input } from "./ui/input";
@@ -232,7 +231,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	// (createCloudTask), up to the size one upload may be.
 	const cloudOffering = useCloudOffering(task.isCloudProject);
 	const cloudFiles = useMemo(() => task.isCloudProject && cloudOffering.maxAttachmentBytes !== undefined
-		? { maxBytes: Math.min(cloudOffering.maxAttachmentBytes, MAX_CLOUD_CP_BINARY_BYTES) } : undefined,
+		? { maxBytes: cloudOffering.maxAttachmentBytes } : undefined,
 	[cloudOffering.maxAttachmentBytes, task.isCloudProject]);
 	// A draft keeps the files it brought from a target that takes them; here
 	// they stay with why this target takes none, until they are removed.

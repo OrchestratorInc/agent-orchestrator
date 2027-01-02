@@ -13,7 +13,9 @@
 // is refused before the token is read.
 
 import { app, ipcMain, net } from "electron";
-import { randomUUID } from "node:crypto";
+import { readLimitedBody } from "../shared/limited-body";
+import { open, stat } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
 import { getCloudAccessToken, getCloudCredential } from "./cloud-auth";
 import { ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
@@ -26,6 +28,7 @@ import {
 	DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS,
 	MAX_CLOUD_CP_BINARY_BYTES,
 	MAX_CLOUD_CP_BINARY_TIMEOUT_MS,
+	MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS,
 } from "../shared/cloud-binary";
 
 export const CLOUD_CP_REQUEST_CHANNEL = "cloudCp:request";
@@ -92,7 +95,7 @@ export interface CloudCpProxyBinaryRequestInit {
 	body?: Uint8Array;
 	/** Names the request for cloudCp:cancelBinary; one the renderer chose. */
 	requestId?: string;
-	/** How long the request may take, at most MAX_CLOUD_CP_BINARY_TIMEOUT_MS. */
+	/** Requested timeout, capped by main according to the upload source. */
 	timeoutMs?: number;
 	/**
 	 * The id of the account the work was started for. When set, the request is
@@ -108,7 +111,7 @@ export interface CloudCpProxyBinaryResponse {
 	body: Uint8Array;
 }
 
-/** Bytes either way on the binary channel; the control plane takes attachments up to 25 MiB. */
+type PickedFile = { path: string; size: number; modified: number };
 export { MAX_CLOUD_CP_BINARY_BYTES };
 
 export type CloudCpStreamEvent =
@@ -131,7 +134,7 @@ export interface CloudCpProxy {
 	/** internal is for the main process only: renderer requests never carry it. */
 	request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse>;
 	/** sender is the WebContents that asked: its requests end when it goes away. */
-	requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse>;
+	requestBinary(init: unknown, sender?: CloudCpBinarySender, source?: PickedFile): Promise<CloudCpProxyBinaryResponse>;
 	/** Abort one of a WebContents' binary requests; another's is never touched. */
 	cancelBinary(sender: Pick<CloudCpBinarySender, "id">, requestId: unknown): void;
 	openStream(sender: CloudCpStreamSender, init: unknown): Promise<{ streamId: string }>;
@@ -539,52 +542,104 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		binaryRequests.get(sender.id)?.get(requestId)?.abort();
 	}
 
-	async function requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse> {
-		const valid = validateBinaryInit(init);
-		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
-		if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
-		// Over the channel's limit is a refusal with a message the person can
-		// read, not a request.
-		if (valid.body !== undefined && valid.body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) {
+	async function binaryResponse(response: Response, timeoutMs: number): Promise<CloudCpProxyBinaryResponse> {
+		const headers: Record<string, string> = {};
+		response.headers.forEach((value, key) => {
+			headers[key] = value;
+		});
+		try {
+			const body = await readLimitedBody(response, MAX_CLOUD_CP_BINARY_BYTES, { idleMs: timeoutMs });
+			return { status: response.status, headers, body };
+		} catch (error) {
+			if ((error as { code?: string }).code !== "ARTIFACT_TOO_LARGE") throw error;
 			return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
-				`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
+				`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app takes from Orchestrator Cloud at once.`);
 		}
-		const credential = await credentialFor(valid.account);
-		const token = credential?.token ?? null;
-		if (token === null || token === "") {
-			const unauthorized = unauthorizedResponse();
-			return { ...unauthorized, body: new TextEncoder().encode(unauthorized.body) };
+	}
+
+	async function uploadPickedFile(url: string, init: CloudCpProxyBinaryRequestInit, source: PickedFile, account: string | undefined, signal: AbortSignal, timeoutMs: number) {
+		if (!source.path || init.method !== "POST" || init.body !== undefined ||
+			!/\/api\/cloud\/v1\/orgs\/[^/]+\/sessions\/[^/]+\/attachments$/.test(new URL(url).pathname)) throw invalid("expected a session attachment upload.");
+		const changed = new ExpectedIpcError("The file changed. Attach it again and retry.");
+		const handle = await open(source.path, "r").catch(() => { throw changed; });
+		try {
+			const original = await handle.stat();
+			if (!original.isFile() || original.size !== source.size || Math.trunc(original.mtimeMs) !== source.modified) throw changed;
+			const check = async () => {
+				const current = await stat(source.path).catch(() => { throw changed; });
+				if (current.dev !== original.dev || current.ino !== original.ino || current.size !== original.size ||
+					current.mtimeMs !== original.mtimeMs || current.ctimeMs !== original.ctimeMs) throw changed;
+			};
+			const hash = createHash("sha256");
+			for await (const chunk of handle.createReadStream({ start: 0, autoClose: false, signal })) hash.update(chunk);
+			const digest = hash.digest("hex");
+			const credential = await getCloudCredential(getDataDir());
+			if (!credential?.token || credential.userId !== account) throw new ExpectedIpcError(ACCOUNT_CHANGED_MESSAGE);
+			await check();
+			signal.throwIfAborted();
+			const headers = buildHeaders(undefined, credential.token);
+			headers.set("Content-Type", "application/octet-stream");
+			headers.set("Content-Length", String(original.size));
+			headers.set("X-AO-Artifact-SHA256", digest);
+			const stream = handle.createReadStream({ start: 0, autoClose: false, signal });
+			async function* verifiedBody() {
+				let remaining = original.size;
+				for await (const chunk of stream) {
+					remaining -= chunk.length;
+					if (remaining <= 0) await check();
+					yield chunk;
+				}
+				if (remaining !== 0) throw changed;
+			}
+			try {
+				const request: RequestInit & { duplex: "half" } = {
+					method: "POST", headers, signal, redirect: "error", duplex: "half", body: verifiedBody() as unknown as BodyInit,
+				};
+				return await binaryResponse(await doFetch(url, request), timeoutMs);
+			} catch (error) {
+				await check();
+				throw error;
+			} finally {
+				stream.destroy();
+			}
+		} finally {
+			await handle.close();
 		}
-		if (valid.account !== undefined && credential?.userId !== valid.account) {
-			return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, ACCOUNT_CHANGED_MESSAGE);
-		}
-		const timeoutMs = Math.min(valid.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS);
+	}
+
+	async function requestBinary(init: unknown, sender?: CloudCpBinarySender, source?: PickedFile): Promise<CloudCpProxyBinaryResponse> {
+		const valid = validateBinaryInit(init);
 		const cancelled = new AbortController();
+		const ceiling = source ? MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS : MAX_CLOUD_CP_BINARY_TIMEOUT_MS;
+		const timeoutMs = Math.min(valid.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, ceiling);
 		const timeout = AbortSignal.timeout(timeoutMs);
+		const signal = AbortSignal.any([cancelled.signal, timeout]);
 		const untrack = trackBinaryRequest(sender, valid.requestId, cancelled);
 		try {
+			const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
+			if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
+			if (valid.body !== undefined && valid.body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) {
+				return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
+					`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
+			}
+			const credential = source ? await getCloudCredential(getDataDir()) : await credentialFor(valid.account);
+			const token = credential?.token;
+			if (!token) {
+				const unauthorized = unauthorizedResponse();
+				return { ...unauthorized, body: new TextEncoder().encode(unauthorized.body) };
+			}
+			if (valid.account !== undefined && credential?.userId !== valid.account) {
+				return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, ACCOUNT_CHANGED_MESSAGE);
+			}
+			signal.throwIfAborted();
+			if (source) return await uploadPickedFile(url, valid, source, credential.userId, signal, timeoutMs);
 			const response = await doFetch(url, {
 				method: valid.method.toUpperCase(),
 				headers: buildHeaders(valid.headers, token),
-				// A Uint8Array over IPC may view a SharedArrayBuffer-typed buffer; copy
-				// into a plain ArrayBuffer that fetch accepts as a body.
 				body: valid.body === undefined ? undefined : new Uint8Array(valid.body).buffer,
-				signal: AbortSignal.any([cancelled.signal, timeout]),
+				signal,
 			});
-			const headers: Record<string, string> = {};
-			response.headers.forEach((value, key) => {
-				headers[key] = value;
-			});
-			const tooLarge = () => binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
-				`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app takes from Orchestrator Cloud at once.`);
-			const declared = Number(response.headers.get("content-length"));
-			if (Number.isFinite(declared) && declared > MAX_CLOUD_CP_BINARY_BYTES) {
-				await response.body?.cancel().catch(() => undefined);
-				return tooLarge();
-			}
-			const body = new Uint8Array(await response.arrayBuffer());
-			if (body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) return tooLarge();
-			return { status: response.status, headers, body };
+			return await binaryResponse(response, timeoutMs);
 		} catch (error) {
 			if (timeout.aborted && !cancelled.signal.aborted) {
 				return binaryError(504, CLOUD_CP_BINARY_TIMEOUT,
@@ -673,7 +728,7 @@ const chromiumFetch: typeof fetch = async (input, init) => {
 export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): CloudCpProxy {
 	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl, repeatableFetchImpl: chromiumFetch });
 	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (_event, init: unknown) => proxy.request(init));
-	ipcMain.handle(CLOUD_CP_REQUEST_BINARY_CHANNEL, (event, init: unknown) => proxy.requestBinary(init, event.sender));
+	ipcMain.handle(CLOUD_CP_REQUEST_BINARY_CHANNEL, (event, init: unknown, source?: PickedFile) => proxy.requestBinary(init, event.sender, source));
 	ipcMain.on(CLOUD_CP_CANCEL_BINARY_CHANNEL, (event, requestId: unknown) => {
 		proxy.cancelBinary(event.sender, requestId);
 	});

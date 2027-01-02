@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { artifactMimeType } from "../../lib/artifact-attachment";
 import { fetchCloudAttachment } from "../../lib/cloud-attachments";
 import { cloudAttachmentIdOf } from "../../lib/cloud-side-chats";
@@ -14,10 +15,11 @@ import { ATTACHMENT_TILE_CLASS, attachmentPreviewKind, attachmentURL, IMAGE_ATTA
 export type CloudAttachmentSource = { baseUrl: string; orgId: string; sessionId: string };
 export const CloudAttachmentSourceContext = createContext<CloudAttachmentSource | undefined>(undefined);
 
-export function AttachmentPreviewButton({ path, name, mimeType, source, children, variant = "name" }: {
+export function AttachmentPreviewButton({ path, name, mimeType, bytes, source, children, variant = "name" }: {
 	path: string;
 	name: string;
 	mimeType?: string;
+	bytes?: number;
 	source?: { sessionId: string; apiBaseUrl: string | null };
 	children?: ReactNode;
 	variant?: "name" | "tile" | "overlay";
@@ -56,7 +58,7 @@ export function AttachmentPreviewButton({ path, name, mimeType, source, children
 	}, [cloud, id, path, contentType, open, url, t]);
 
 	const text = attachmentPreviewKind(name) === "text" || attachmentPreviewKind(path) === "text" || contentType.startsWith("text/");
-	if (!image && !text) return <span className="truncate">{children ?? name}</span>;
+	if ((!image && !text) || (id && bytes !== undefined && bytes > MAX_CLOUD_CP_BINARY_BYTES)) return <span className="truncate">{children ?? name}</span>;
 	const src = url ?? (loadedFile && loadedFile.path === path && loadedFile.source === cloud ? loadedFile.url : undefined);
 	const close = () => {
 		setOpen(false);

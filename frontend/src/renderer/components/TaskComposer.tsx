@@ -49,10 +49,10 @@ import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudOrchestratorModel } from "../hooks/useCloudOrchestratorModel";
 import { useProviderConnections } from "../hooks/useProviderConnections";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentInfos, cloudAgentOffered, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
-import { CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createCloudChatAgentWithFiles, createCloudChatSessionWithFiles, createCloudSession } from "../lib/cloud-session-create";
+import { type CloudTaskFile, CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createCloudChatAgentWithFiles, createCloudChatSessionWithFiles, createCloudSession } from "../lib/cloud-session-create";
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
-import { readBlobAsBase64, toWireAttachments } from "../lib/attachment-uploads";
-import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
+import { toWireAttachments } from "../lib/attachment-uploads";
+import { cloudSizeError } from "../lib/cloud-attachment-size";
 import { reportCloudSessionCreateRequested } from "../lib/cloud-telemetry";
 import { COMPUTE_REFUSAL_CODES, computeRefusalFixedInSettings, computeRefusalText } from "../lib/compute";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
@@ -407,16 +407,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// so files uploaded into it before then are already where the agent reads them.
 	const [preparedSessionId, setPreparedSessionId] = useState("");
 	const requestRef = useRef<{ payload: string; id: string } | undefined>(undefined);
-	const {
-		attachments,
-		error: attachmentError,
-		addFiles,
-		remove: removeAttachment,
-		clear: clearAttachments,
-		getAttachments,
-		toSettledPayload,
-		hasPendingWork,
-	} = useFileAttachments();
 	// Cloud vs local is decided here and nowhere else: a cloud project routes task
 	// creation to the control plane (which provisions a sandbox), while a local
 	// project keeps the existing daemon flow untouched.
@@ -437,6 +427,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// settings: the control plane gives it a project of its own.
 	const isCloudStandalone = !hostId && projectId === CLOUD_STANDALONE_WORKSPACE_ID;
 	const isCloudProject = !hostId && (Boolean(cloudProject) || isCloudStandalone);
+	const {
+		attachments,
+		error: attachmentError,
+		addFiles,
+		remove: removeAttachment,
+		clear: clearAttachments,
+		getAttachments,
+		toSettledPayload,
+		hasPendingWork,
+	} = useFileAttachments({ maxAttachmentBytes: isCloudProject ? cloudOffering.maxAttachmentBytes : undefined });
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
@@ -471,21 +471,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 						: t("newTask.cloudAttachmentsNeedChatDefault", { defaultValue: "Files can start a Cloud task only in Chat. Set the default session interface to Chat in Settings > General, or remove the files." }),
 					"CLOUD_ATTACHMENTS_NEED_CHAT");
 				}
-				// AO Cloud says how large one upload may be, and the main process carries
-				// no more than MAX_CLOUD_CP_BINARY_BYTES in one request; both read the
-				// bytes whole. Every file is held to that limit, including one already
-				// read inline; a file kept on disk is read now if it fits.
-				const cloudMaxBytes = Math.min(cloudOffering.maxAttachmentBytes ?? 0, MAX_CLOUD_CP_BINARY_BYTES);
-				const cloudFiles = await Promise.all(files.map(async (file) => {
+				if (files.some((file) => !file.data && !file.file)) {
+					throw new TaskCreateError(t("chat.draft.filesUnavailable"), "ATTACHMENTS_UNAVAILABLE");
+				}
+				const errors = files.flatMap((file) => {
 					const size = file.file?.size ?? base64Bytes(file.data);
-					if (!(file.data || file.file) || size > cloudMaxBytes) {
-						throw new TaskCreateError(t("newTask.cloudAttachmentTooLarge", {
-							size: Math.floor(cloudMaxBytes / (1024 * 1024)),
-							defaultValue: "Orchestrator Cloud takes files up to {{size}} MB each. Remove the larger ones to start this task.",
-						}), "CLOUD_ATTACHMENT_TOO_LARGE");
-					}
-					return file.data || !file.file ? file : { ...file, data: await readBlobAsBase64(file.file) };
-				}));
+					return cloudSizeError(file.name || "attachment", size, cloudOffering.maxAttachmentBytes ?? 0, file.file) ?? [];
+				});
+				if (errors.length) throw new TaskCreateError(errors.join("\n"), "CLOUD_ATTACHMENT_TOO_LARGE");
 				if (!cloudOrg?.id) throw new Error(t("newTask.unableToStart"));
 				// The agent is always the one the picker shows; with none there is nothing to start.
 				if (!input.agent) throw new Error(t("newTask.noReadyAgent"));
@@ -516,6 +509,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 					: {};
 				const filing = input.folder ? { folder: input.folder } : {};
 				const orgId = cloudOrg.id;
+				const uploadFile = (sessionId: string, file: CloudTaskFile, signal: AbortSignal) =>
+					uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, {
+						name: file.name || "attachment", data: file.data, file: file.file,
+					}, { signal, account: cloudUserId });
 				let session;
 				if (isCloudStandalone) {
 					// The agent and its project come back together; its project joins
@@ -523,7 +520,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					reportCloudSessionCreateRequested({ kind: "worker", projectId: "" });
 					const created = files.length > 0
 						? await createCloudChatAgentWithFiles(cloudClient, orgId, { ...body, interfaceMode: "chat" }, files,
-							(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
+							uploadFile,
 							{ idempotencyKey: input.clientRequestId })
 						: await cloudClient.createStandaloneAgent(orgId, body, createOptions);
 					seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, created.project);
@@ -531,8 +528,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 					session = created.session;
 				} else if (files.length > 0) {
 					({ session } = await createCloudChatSessionWithFiles(cloudClient, orgId,
-						{ projectId: input.projectId, kind: "worker", ...body, ...naming, ...filing, interfaceMode: "chat" }, cloudFiles,
-						(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
+						{ projectId: input.projectId, kind: "worker", ...body, ...naming, ...filing, interfaceMode: "chat" }, files,
+						uploadFile,
 						{ idempotencyKey: input.clientRequestId }));
 				} else {
 					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body, ...naming, ...filing }, createOptions));

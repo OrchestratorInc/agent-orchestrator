@@ -57,10 +57,11 @@ export function isUnknownInterfaceFieldRefusal(error: unknown): boolean {
 	return error instanceof CloudCpError && error.status === 400 && error.code === "invalid_request";
 }
 
-/** A file a new Cloud task starts with, as the composer holds it (base64 bytes). */
+/** A file a new Cloud task starts with, as the composer holds it. */
 export interface CloudTaskFile {
 	mimeType: string;
 	data: string;
+	file?: Blob;
 	name?: string;
 }
 

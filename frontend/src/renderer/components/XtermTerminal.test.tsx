@@ -3521,7 +3521,7 @@ describe("XtermTerminal", () => {
 		fireEvent.drop(container.firstElementChild!, { dataTransfer: dropTransfer({ isDirectory: false }, [big, small]) });
 		await waitFor(() => expect(onInput).toHaveBeenCalledWith("'/workspace/.ao/attachments/small.txt' ", "paste"));
 		expect(saveDroppedFile).toHaveBeenCalledTimes(1);
-		expect(saveDroppedFile).toHaveBeenCalledWith({ name: "small.txt", bytes: expect.any(Uint8Array) });
+		expect(saveDroppedFile).toHaveBeenCalledWith(small);
 	});
 
 	it("shows that a dropped file is being placed, then says why one could not be, without blocking the terminal", async () => {
@@ -3545,7 +3545,7 @@ describe("XtermTerminal", () => {
 		finishPlacing("/workspace/.ao/attachments/notes.txt");
 		const alert = await screen.findByRole("alert");
 		expect(alert).toHaveTextContent("Couldn’t attach locked.txt: This session does not allow workspace writes.");
-		expect(alert).toHaveTextContent("Couldn’t attach huge.bin: The file is larger than 1 MB, the most this session takes.");
+		expect(alert).toHaveTextContent("huge.bin is 1.01 MB. The limit is 1 MB.");
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 		// The file that was placed is still typed.
 		expect(onInput).toHaveBeenCalledWith("'/workspace/.ao/attachments/notes.txt' ", "paste");

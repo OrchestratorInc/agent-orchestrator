@@ -6,8 +6,9 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 // the AO Cloud token like every other control-plane call.
 
 import { formatCapturedFileReferences, type ChatFileReference } from "../../shared/chat-file-reference";
-import { DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS } from "../../shared/cloud-binary";
+import { DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS } from "../../shared/cloud-binary";
 import type { CloudCpProxyBinaryRequestInit, CloudCpProxyBinaryResponse } from "../../main/cloud-cp-proxy";
+import { cloudSizeError, diskFile } from "./cloud-attachment-size";
 import { aoBridge } from "./bridge";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
 import { raceAbort } from "./cloud-cp/transport";
@@ -52,8 +53,8 @@ const RENDERER_TIMEOUT_GRACE_MS = 15_000;
 const UPLOAD_BYTES_PER_SECOND = 128 * 1024;
 
 /** How long an upload of this many bytes may take. */
-export function uploadTimeoutMs(bytes: number): number {
-	return Math.min(MAX_CLOUD_CP_BINARY_TIMEOUT_MS, 60_000 + Math.ceil(bytes / UPLOAD_BYTES_PER_SECOND) * 1000);
+export function uploadTimeoutMs(bytes: number, ceiling = MAX_CLOUD_CP_BINARY_TIMEOUT_MS): number {
+	return Math.min(ceiling, 60_000 + Math.ceil(bytes / UPLOAD_BYTES_PER_SECOND) * 1000);
 }
 
 function isAbort(error: unknown): boolean {
@@ -68,6 +69,7 @@ function isAbort(error: unknown): boolean {
 export async function binaryRequest(
 	init: Omit<CloudCpProxyBinaryRequestInit, "requestId" | "timeoutMs">,
 	options: CloudAttachmentRequestOptions = {},
+	file?: File,
 ): Promise<CloudCpProxyBinaryResponse> {
 	const timeoutMs = options.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS;
 	const requestId = crypto.randomUUID();
@@ -77,10 +79,11 @@ export async function binaryRequest(
 	const cancel = () => aoBridge.cloudCp.cancelBinary(requestId);
 	signal.addEventListener("abort", cancel, { once: true });
 	try {
-		return await raceAbort(aoBridge.cloudCp.requestBinary({ ...init, requestId, timeoutMs }), signal);
+		const request = { ...init, requestId, timeoutMs };
+		return await raceAbort(file ? aoBridge.cloudCp.requestBinary(request, file) : aoBridge.cloudCp.requestBinary(request), signal);
 	} catch (error) {
 		if (options.signal?.aborted) throw options.signal.reason ?? error;
-		if (guard.aborted || isAbort(error)) throw new Error("Orchestrator Cloud did not answer in time. Try again.");
+		if (guard.aborted || isAbort(error)) throw new AoError("CLOUD_ATTACHMENT_TIMEOUT", "Orchestrator Cloud did not answer in time. Try again.");
 		const message = (error instanceof Error ? error.message : String(error))
 			.replace(/^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/, "").trim();
 		if (/fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|network/i.test(message)) {
@@ -105,7 +108,7 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * Upload a file (base64 bytes, as the composer holds them) to a cloud session.
+ * Upload a picked file or inline bytes to a cloud session.
  * A refusal throws the control plane's own message (the file too large, the
  * session's quota, a worker that cannot take files yet, a deleted session, a
  * name it will not take).
@@ -114,17 +117,31 @@ export async function uploadCloudAttachment(
 	baseUrl: string,
 	orgId: string,
 	sessionId: string,
-	file: { name: string; data: string } | { name: string; bytes: Uint8Array },
-	options: Omit<CloudAttachmentRequestOptions, "timeoutMs"> = {},
+	file: { name: string; data: string; file?: Blob } | { name: string; bytes: Uint8Array },
+	options: { signal?: AbortSignal; account?: string } = {},
 ): Promise<CloudAttachment> {
-	const bytes = "bytes" in file ? file.bytes : base64Bytes(file.data);
-	const response = await binaryRequest({
+	const source = "file" in file ? file.file : undefined;
+	const request = {
 		baseUrl,
 		path: `${sessionPath(orgId, sessionId)}?name=${encodeURIComponent(file.name)}`,
 		method: "POST",
-		headers: { "Content-Type": "application/octet-stream", [SHA256_HEADER]: await sha256Hex(bytes) },
-		body: bytes,
-	}, { signal: options.signal, timeoutMs: uploadTimeoutMs(bytes.byteLength) });
+		account: options.account,
+	};
+	let response: CloudCpProxyBinaryResponse;
+	if (diskFile(source)) {
+		response = await binaryRequest(request, { signal: options.signal, timeoutMs: uploadTimeoutMs(source.size, MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS) }, source);
+	} else {
+		if (source) {
+			const error = cloudSizeError(file.name, source.size, Infinity, source);
+			if (error) throw new AoError("CLOUD_ATTACHMENT_TOO_LARGE", error);
+		}
+		const bytes = source ? new Uint8Array(await source.arrayBuffer()) : "bytes" in file ? file.bytes : base64Bytes(file.data);
+		response = await binaryRequest({
+			...request,
+			headers: { "Content-Type": "application/octet-stream", [SHA256_HEADER]: await sha256Hex(bytes) },
+			body: bytes,
+		}, { signal: options.signal, timeoutMs: uploadTimeoutMs(bytes.byteLength) });
+	}
 	if (response.status !== 201) throw new AoError("CLOUD_ATTACHMENT_UPLOAD_FAILED", errorMessage(response.body, response.status));
 	const parsed = JSON.parse(new TextDecoder().decode(response.body)) as { attachment: CloudAttachment };
 	return parsed.attachment;

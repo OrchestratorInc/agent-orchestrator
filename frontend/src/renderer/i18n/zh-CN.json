@@ -333,6 +333,7 @@
 	"chat.attachment.copyText": "复制文本",
 	"chat.attachment.copied": "已复制",
 	"chat.attachment.copying": "正在复制",
+	"chat.attachment.tooLarge": "{{name}} 的大小为 {{size}}。上限为 {{limit}}。",
 	"chat.attachment.save": "保存 {{name}}",
 	"chat.attachment.saveFailed": "无法保存文件",
 	"chat.attachment.readFailed": "无法加载完整文件",

@@ -386,7 +386,7 @@ export function TaskComposerView({
 				}}
 			/>
 			{attachments.error && (
-				<p className="px-4 pb-2 text-caption text-destructive" role="alert">{attachments.error}</p>
+				<p className="break-words whitespace-pre-line px-4 pb-2 text-caption text-destructive" role="alert">{attachments.error}</p>
 			)}
 
 			{(submission.error || submission.status || submission.modelWarning) && (

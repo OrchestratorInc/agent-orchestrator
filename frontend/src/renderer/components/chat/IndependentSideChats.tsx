@@ -282,7 +282,7 @@ export function SideComposer({
 											key={file.id}
 											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-caption"
 										>
-											<AttachmentPreviewButton path={file.path} name={file.name} mimeType={file.mimeType} source={attachmentSource} />
+											<AttachmentPreviewButton path={file.path} bytes={file.bytes} name={file.name} mimeType={file.mimeType} source={attachmentSource} />
 											<Button
 												type="button"
 												variant="destructive-ghost"
@@ -1426,7 +1426,9 @@ export function useIndependentSideChats(
 				if (!available()) return false;
 				const max = backend.maxAttachments;
 				if (max !== undefined && (draftsRef.current[sideId]?.attachments.length ?? 0) + ahead + files.length > max) throw tooManyAttachments(max);
-				const payloads = await Promise.all(files.map(async (file) => ({ ...await sideFilePayload(file), name: file.name })));
+				const payloads = backend === daemonSideChatBackend
+					? await Promise.all(files.map(async (file) => ({ ...await sideFilePayload(file), name: file.name })))
+					: files.map((file) => ({ mimeType: file.type || "application/octet-stream", data: "", name: file.name, file }));
 				if (!available()) return false;
 				const paths = await stageAttachments(payloads);
 				if (!available()) return false;

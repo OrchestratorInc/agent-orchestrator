@@ -333,6 +333,7 @@
 	"chat.attachment.copyText": "テキストをコピー",
 	"chat.attachment.copied": "コピーしました",
 	"chat.attachment.copying": "コピー中",
+	"chat.attachment.tooLarge": "{{name}} は {{size}} です。上限は {{limit}} です。",
 	"chat.attachment.save": "{{name}} を保存",
 	"chat.attachment.saveFailed": "ファイルを保存できませんでした",
 	"chat.attachment.readFailed": "ファイル全体を読み込めませんでした",

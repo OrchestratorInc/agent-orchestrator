@@ -8,6 +8,7 @@
 import { useContext, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { aoBridge } from "../../lib/bridge";
 import { cloudAttachmentReference, fetchCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
@@ -147,7 +148,11 @@ export function CloudMessageAttachments({ attachments, className }: { attachment
 			<ul aria-label={t("chat.attachment.list")} className={cn("flex max-w-full flex-wrap gap-2", className)}>
 				{attachments.map((attachment) => (
 					<li key={attachment.id} className="max-w-full">
-						{rendersAsImage(attachment) ? (
+						{attachment.size > MAX_CLOUD_CP_BINARY_BYTES ? (
+							<div className={ATTACHMENT_TILE_CLASS} title={attachment.fileName}>
+								<AttachmentFileCard name={attachment.fileName} bytes={attachment.size} />
+							</div>
+						) : rendersAsImage(attachment) ? (
 							<CloudImageAttachment source={source} attachment={attachment} />
 						) : attachment.contentType === "application/pdf" ? (
 							<CloudPdfAttachment source={source} attachment={attachment} />

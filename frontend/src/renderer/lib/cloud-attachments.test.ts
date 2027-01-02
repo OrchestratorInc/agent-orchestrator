@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { requestBinary, cancelBinary } = vi.hoisted(() => ({ requestBinary: vi.fn(), cancelBinary: vi.fn() }));
 vi.mock("./bridge", () => ({ aoBridge: { cloudCp: { requestBinary, cancelBinary } } }));
 
+import { MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS } from "../../shared/cloud-binary";
 import { captureFileReference, formatCapturedFileReferences } from "../../shared/chat-file-reference";
 import { cloudAttachmentReference, cloudMessageAttachments, fetchCloudAttachment, placeCloudAttachment, splitCloudAttachmentReferences, uploadCloudAttachment, uploadTimeoutMs } from "./cloud-attachments";
 
@@ -114,6 +115,7 @@ describe("cloud attachment errors and cancellation", () => {
 	});
 
 	it("scales an upload's time with its size, within main's bound", () => {
+		expect(uploadTimeoutMs(150 * 1024 * 1024, MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS)).toBe(21 * 60_000);
 		expect(uploadTimeoutMs(0)).toBe(60_000);
 		expect(uploadTimeoutMs(25 * 1024 * 1024)).toBe(260_000);
 		expect(uploadTimeoutMs(10 * 1024 * 1024 * 1024)).toBe(15 * 60_000);

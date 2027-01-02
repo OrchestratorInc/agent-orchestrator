@@ -5007,6 +5007,19 @@ describe("useTaskLaunch Cloud start on send", () => {
 		expect(h.cloudCreateSession).not.toHaveBeenCalled();
 	});
 
+	it("refuses a restored attachment with neither bytes nor a file before creating a Cloud session", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudMaxAttachmentBytes = 150 << 20;
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		await act(async () => {
+			await expect(task.launch("Read this", { clientRequestId: "missing-file", interfaceMode: "chat",
+				attachments: [{ mimeType: "text/plain", data: "", name: "lost.txt" }],
+			})).rejects.toMatchObject({ code: "ATTACHMENTS_UNAVAILABLE" });
+		});
+		expect(h.cloudCreateSession).not.toHaveBeenCalled();
+	});
+
 	// A file small enough to read inline is still over a lower Cloud limit.
 	it("holds a file already read inline to the Cloud per-file limit", async () => {
 		const queryClient = freestyleFixture();
@@ -5108,7 +5121,7 @@ describe("useTaskLaunch Cloud start on send", () => {
 		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1",
 			expect.objectContaining({ prompt: "", interfaceMode: "chat" }),
 			{ idempotencyKey: expect.stringMatching(/^req-f5:files:/) });
-		expect(h.cloudUpload).toHaveBeenCalledWith(h.cloudBaseUrl, "org-1", "s-f5", { name: "shot.png", data: "aGk=" }, { signal: expect.any(AbortSignal) });
+		expect(h.cloudUpload).toHaveBeenCalledWith(h.cloudBaseUrl, "org-1", "s-f5", { name: "shot.png", data: "aGk=" }, { signal: expect.any(AbortSignal), account: h.cloudUserId });
 		expect(h.cloudSendSessionMessage).toHaveBeenCalledWith("org-1", "s-f5",
 			expect.objectContaining({ text: "Look at this", attachmentIds: ["file-1"] }),
 			{ idempotencyKey: expect.stringMatching(/^req-f5:files:.*:brief$/) });

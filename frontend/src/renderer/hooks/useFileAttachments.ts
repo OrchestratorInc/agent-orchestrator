@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chatDraftScopeSessionId } from "../lib/chat-drafts";
 import { INLINE_ATTACHMENT_BYTES, type OutgoingAttachment } from "../lib/attachment-uploads";
+import { cloudSizeError, diskFile } from "../lib/cloud-attachment-size";
+import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { isCloudAttachmentReference } from "../lib/cloud-attachment-reference";
 
 // Client-side mirror of the backend count cap (maxAttachments in
@@ -8,8 +10,6 @@ import { isCloudAttachmentReference } from "../lib/cloud-attachment-reference";
 // paste/drop time instead of after submit. Files have no size cap: one too
 // large to inline is streamed to the daemon from disk (lib/attachment-uploads).
 export const MAX_ATTACHMENTS = 8;
-
-const mb = (bytes: number) => Math.round(bytes / (1024 * 1024));
 
 /** A single file staged for a task/orchestrator brief. */
 export type FileAttachment = {
@@ -29,7 +29,7 @@ export type FileAttachment = {
 	dataUrl?: string;
 	/**
 	 * Base64 payload without the "data:...;base64," prefix, for upload. Only a
-	 * file up to INLINE_ATTACHMENT_BYTES (or one bound for AO Cloud) is read; a
+	 * file up to INLINE_ATTACHMENT_BYTES is read; a
 	 * larger one keeps just `file`, which is streamed from disk when it is sent.
 	 */
 	data?: string;
@@ -74,7 +74,7 @@ export type FileAttachmentOptions = {
 	onAttachmentsChange?: (attachments: FileAttachment[]) => void;
 	/**
 	 * The largest file accepted, for a destination with its own limit (AO Cloud
-	 * says how large one upload may be). Such files are read inline. Absent, any
+	 * says how large one upload may be). Absent, any
 	 * size is accepted.
 	 */
 	maxAttachmentBytes?: number;
@@ -467,15 +467,16 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 			for (const file of valid) {
 				if (generationRef.current !== generation ||
 					(initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork))) break;
-				if (maxAttachmentBytes !== undefined && file.size > maxAttachmentBytes) {
-					errors.add(`Each file must be under ${mb(maxAttachmentBytes)} MB.`);
+				const error = maxAttachmentBytes === undefined ? undefined : cloudSizeError(file.name, file.size, maxAttachmentBytes, file);
+				if (error) {
+					errors.add(error);
 					continue;
 				}
 				if (attachmentsRef.current.length + results.length >= MAX_ATTACHMENTS) {
 					errors.add(`You can attach up to ${MAX_ATTACHMENTS} files.`);
 					break;
 				}
-				if (maxAttachmentBytes === undefined && file.size > INLINE_ATTACHMENT_BYTES) {
+				if (maxAttachmentBytes === undefined ? file.size > INLINE_ATTACHMENT_BYTES : diskFile(file)) {
 					results.push({ file });
 					continue;
 				}
@@ -503,7 +504,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 				mimeType: file.type || "application/octet-stream",
 				bytes: file.size,
 				name: file.name,
-				dataUrl: isImage ? result?.dataUrl ?? fileObjectUrl(file) : undefined,
+				dataUrl: isImage && (maxAttachmentBytes === undefined || file.size <= MAX_CLOUD_CP_BINARY_BYTES) ? result?.dataUrl ?? fileObjectUrl(file) : undefined,
 				data: result?.data,
 				file,
 			});
@@ -577,7 +578,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 					if (generationRef.current !== generation) return [];
 					if (initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork)) return [];
 					errors.add("Files couldn’t be saved. Nothing was attached.");
-					const message = Array.from(errors).join(" ");
+					const message = Array.from(errors).join("\n");
 					setError(message);
 					if (initialKey) notifySharedAttachmentEntry(initialKey, { error: message });
 					return [];
@@ -587,7 +588,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 			const kept = prepared.filter((_, index) => !cancelled(acceptedFresh[index]!.id));
 			if (kept.length > 0) commit(kept);
 		}
-		const nextError = errors.size > 0 ? Array.from(errors).join(" ") : null;
+		const nextError = errors.size > 0 ? Array.from(errors).join("\n") : null;
 		setError(nextError);
 		if (initialKey) notifySharedAttachmentEntry(initialKey, { error: nextError });
 		return added;
@@ -710,7 +711,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 
 	const toPayload = useCallback(
 		(): FileAttachmentPayload[] =>
-			attachments.flatMap(({ mimeType, data, file }) => attachmentPayload({ mimeType, data, file })),
+			attachments.flatMap(attachmentPayload),
 		[attachments],
 	);
 
@@ -723,7 +724,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		while (pendingReadsRef.current.size > 0) {
 			await Promise.allSettled(Array.from(pendingReadsRef.current));
 		}
-		return attachmentsRef.current.flatMap(({ mimeType, data, file }) => attachmentPayload({ mimeType, data, file }));
+		return attachmentsRef.current.flatMap(attachmentPayload);
 	}, []);
 	// Read from the same ref as toSettledPayload so a submit resumed after FileReader
 	// completion can cache staged paths without waiting for another React render.

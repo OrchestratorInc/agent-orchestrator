@@ -7102,9 +7102,14 @@ export interface components {
             features: string[];
             /**
              * Format: int64
-             * @description The largest file one session attachment may be, in bytes. Sent with attachments in features and omitted without it.
+             * @description The per-file limit in bytes for clients buffering attachments. Sent with attachments in features and omitted without it.
              */
             maxAttachmentBytes?: number;
+            /**
+             * Format: int64
+             * @description Per-file limit in bytes for clients that stream session attachments. When absent, use maxAttachmentBytes.
+             */
+            maxStreamingAttachmentBytes?: number;
             /** @description The organization may connect its own Coder deployment: it is on a paid plan, or holds the coder capability (WorkOS metadata capabilities=coder), and the deployment offers coder. Also true while the organization still has a stored connection, so it can inspect or clear one. Absent from older control planes. */
             customCoder?: boolean;
             /** @description Whether cloud sessions keep artifact files. When false the artifact routes return 404 and requestedOutput "artifact" is rejected. Older control planes omit it. */
