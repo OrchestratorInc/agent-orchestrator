@@ -35,6 +35,15 @@ directory or register them unless the human asked to keep the files. Do not
 commit them to the PR's branch. Leave out private data: anyone who can read the
 PR can see them.
 
+Capture at a device pixel ratio of 2 or more: a 1440x900 window gives a
+2880x1800 file. A headless browser or virtual display defaults to 1, which makes
+text blurry. Set it where you capture, such as Playwright's
+`deviceScaleFactor: 2`, or start Chromium or Electron with
+`--force-device-scale-factor=2`; a Playwright or CDP recording needs the flag.
+Playwright's `recordVideo` also needs its `size` set to the doubled window, such
+as 2880x1800, or it shrinks the video to fit 800x800.
+Attach the file at the size it was captured, never scaled down or scaled up.
+
 On GitHub, `gh` 2.99 or newer uploads PNG, JPEG, GIF, WebP, SVG, MP4, MOV and
 WebM files:
 

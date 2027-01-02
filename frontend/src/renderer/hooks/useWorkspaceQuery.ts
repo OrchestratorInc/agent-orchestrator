@@ -193,6 +193,7 @@ export function toWorkspaceSession(
 		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
+		autoInjectConflicts: session.autoInjectConflicts,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
 		...(session.moveStarted ? { moveStarted: session.moveStarted } : {}),
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
@@ -340,6 +341,7 @@ export function toLocalWorkspaceSession(
 		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
+		autoInjectConflicts: session.autoInjectConflicts,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
 		...(session.moveStarted ? { moveStarted: session.moveStarted } : {}),
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
@@ -1800,27 +1802,45 @@ export function useRemoteSessionProject(sessionId: string, hostId?: string) {
 	}).data;
 }
 
-export type ParentOrchestrator = {
-	project: Pick<WorkspaceSummary, "id" | "hostId" | "cloudOrchestratorMode"> & { identity: NonNullable<WorkspaceSummary["identity"]> };
+type ScopeProject = Pick<WorkspaceSummary, "id" | "hostId" | "kind" | "name" | "path" | "repo" | "workspaceRepos" | "orchestratorAgent" | "standaloneAgent" | "identity" | "shared" | "cloudOrchestratorMode">;
+
+export type ProjectOrchestrator = {
+	project: ScopeProject;
 	orchestrator?: WorkspaceSession;
 };
 
-function selectParentOrchestrator(workspaces: WorkspaceSummary[], session: WorkspaceSession | undefined): ParentOrchestrator | undefined {
-	const project = parentOrchestratorProject(session, workspaces);
-	if (!project?.identity) return undefined;
+// Do not carry the project's complete sessions array into shell chrome. With
+// React Query's structural sharing, this small metadata projection retains
+// its identity when another session in the same project streams an update.
+function toScopeProject(workspace: WorkspaceSummary): ScopeProject {
 	return {
-		project: { id: project.id, hostId: project.hostId, cloudOrchestratorMode: project.cloudOrchestratorMode, identity: project.identity },
-		orchestrator: newestActiveOrchestrator(project.sessions),
+		id: workspace.id,
+		...(workspace.hostId ? { hostId: workspace.hostId } : {}),
+		kind: workspace.kind,
+		name: workspace.name,
+		path: workspace.path,
+		...(workspace.repo ? { repo: workspace.repo } : {}),
+		...(workspace.workspaceRepos ? { workspaceRepos: workspace.workspaceRepos } : {}),
+		orchestratorAgent: workspace.orchestratorAgent,
+		...(workspace.standaloneAgent ? { standaloneAgent: true } : {}),
+		...(workspace.identity ? { identity: workspace.identity } : {}),
+		...(workspace.shared ? { shared: workspace.shared } : {}),
+		...(workspace.cloudOrchestratorMode ? { cloudOrchestratorMode: workspace.cloudOrchestratorMode } : {}),
 	};
 }
 
+function selectParentOrchestrator(workspaces: WorkspaceSummary[], session: WorkspaceSession | undefined): ProjectOrchestrator | undefined {
+	const project = parentOrchestratorProject(session, workspaces);
+	return project ? { project: toScopeProject(project), orchestrator: newestActiveOrchestrator(project.sessions) } : undefined;
+}
+
 export type WorkspaceScope = {
-	project?: Pick<WorkspaceSummary, "id" | "kind" | "name" | "orchestratorAgent" | "standaloneAgent" | "identity" | "shared" | "cloudOrchestratorMode">;
+	project?: ScopeProject;
 	hasWorkerSessions: boolean;
 	session?: WorkspaceSession;
 	orchestrator?: WorkspaceSession;
 	/** The orchestrator that started the routed session, whichever project it is in. */
-	parent?: ParentOrchestrator;
+	parent?: ProjectOrchestrator;
 	/** The V2 project shared with this person that the routed worker is in. */
 	guestProject?: WorkspaceScope["project"];
 	/** The terminal orchestrator the routed Chat one took over from. */
@@ -1840,23 +1860,8 @@ function selectWorkspaceScope(
 		: undefined;
 	const resolvedProjectId = session?.workspaceId ?? projectId;
 	const workspace = resolvedProjectId ? workspaces.find((candidate) => candidate.id === resolvedProjectId) : undefined;
-	// Do not carry the project's complete sessions array into shell chrome. With
-	// React Query's structural sharing, this small metadata projection retains
-	// its identity when another session in the same project streams an update.
-	const project = workspace
-		? {
-				id: workspace.id,
-				kind: workspace.kind,
-				name: workspace.name,
-				orchestratorAgent: workspace.orchestratorAgent,
-				...(workspace.standaloneAgent ? { standaloneAgent: true } : {}),
-				...(workspace.identity ? { identity: workspace.identity } : {}),
-				...(workspace.shared ? { shared: workspace.shared } : {}),
-				...(workspace.cloudOrchestratorMode ? { cloudOrchestratorMode: workspace.cloudOrchestratorMode } : {}),
-			}
-		: undefined;
 	return {
-		project,
+		project: workspace && toScopeProject(workspace),
 		session,
 		hasWorkerSessions: workspace ? workerSessions(workspace.sessions).length > 0 : false,
 		orchestrator: workspace ? newestActiveOrchestrator(workspace.sessions) : undefined,

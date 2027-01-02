@@ -23,6 +23,7 @@ import (
 type reviewCapture struct {
 	method string
 	path   string
+	query  string
 	body   string
 }
 
@@ -33,6 +34,7 @@ func reviewServer(t *testing.T, status int, respBody string) (*httptest.Server, 
 		body, _ := io.ReadAll(r.Body)
 		capture.method = r.Method
 		capture.path = r.URL.Path
+		capture.query = r.URL.RawQuery
 		capture.body = string(body)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -728,6 +730,34 @@ func TestReviewListShowsFailedRunDetails(t *testing.T) {
 	}
 	if strings.Contains(out, "\x1b") {
 		t.Fatalf("raw control characters leaked in output: %q", out)
+	}
+}
+
+func TestReviewListUnsubmittedMessages(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[],"unsubmittedMessages":[
+		{"runId":"run-1","message":"one\r\ntwo\rthree \u001b[31mred"}
+	]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, aliveDeps(), "review", "ls", "mer-1", "--unsubmitted")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	if capture.query != "unsubmittedMessages=true" {
+		t.Fatalf("query = %q", capture.query)
+	}
+	if want := "not a submitted review"; !strings.Contains(out, want) {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+	if want := "\n    one\n    two\n    three [31mred\n"; !strings.Contains(out, want) || strings.ContainsAny(out, "\r\x1b") {
+		t.Fatalf("message not printed safely: %q", out)
+	}
+
+	older, _ := reviewServer(t, http.StatusOK, `{"reviews":[]}`)
+	writeRunFileFor(t, cfg, older)
+	if _, _, err := executeCLI(t, aliveDeps(), "review", "ls", "mer-1", "--unsubmitted"); err == nil || !strings.Contains(err.Error(), "older than the ao command") {
+		t.Fatalf("an older daemon read as no messages: %v", err)
 	}
 }
 

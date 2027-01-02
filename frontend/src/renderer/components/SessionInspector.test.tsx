@@ -2952,6 +2952,7 @@ describe("SessionInspector PR section", () => {
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
 
     expect(screen.getByText("Session controls")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
 
     const policyRow = (name: string) =>
       screen
@@ -3076,8 +3077,11 @@ describe("SessionInspector PR section", () => {
     expect(screen.getByRole("button", { name: "Stop turn" })).toBeEnabled();
   });
 
+  const openAutoFix = () => userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
+
   it("persists the CI injection policy", async () => {
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+    await openAutoFix();
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix CI failures",
@@ -3103,6 +3107,7 @@ describe("SessionInspector PR section", () => {
       response: { status: 500 },
     });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+    await openAutoFix();
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix CI failures",
@@ -3113,6 +3118,47 @@ describe("SessionInspector PR section", () => {
       await screen.findByText("CI policy unavailable"),
     ).toBeInTheDocument();
     expect(toggle).toBeChecked();
+  });
+
+  it("turns every automatic fix off in one request and puts them back when it fails", async () => {
+    patchMock.mockResolvedValueOnce({ error: new Error("Could not save"), response: { status: 500 } });
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { autoInjectConflicts: true })} />);
+    await openAutoFix();
+    await userEvent.click(screen.getByRole("switch", { name: "Auto fix PR" }));
+
+    expect(await screen.findByText("Could not save")).toBeInTheDocument();
+    expect(patchMock).toHaveBeenCalledTimes(1);
+    expect(patchMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/auto-fix", {
+      params: { path: { sessionId: "sess-1" } },
+      body: { autoInjectCI: false, autoInjectReview: false, autoInjectConflicts: false },
+    });
+    for (const name of ["Auto fix PR", "Automatically fix CI failures", "Automatically fix review comments", "Automatically fix merge conflicts"]) {
+      expect(screen.getByRole("switch", { name })).toBeChecked();
+    }
+  });
+
+  it("saves only the switches that were clicked when two change quickly", async () => {
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { autoInjectConflicts: true })} />);
+    await openAutoFix();
+    fireEvent.click(screen.getByRole("switch", { name: "Automatically fix merge conflicts" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Automatically fix review comments" }));
+
+    await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+    expect(patchMock.mock.calls.map(([, options]) => options.body)).toEqual([{ autoInjectConflicts: false }, { autoInjectReview: false }]);
+    expect(screen.getByRole("switch", { name: "Automatically fix CI failures" })).toBeChecked();
+  });
+
+  it("shows no merge conflict switch on a daemon without one, and restores CI when its second request fails", async () => {
+    patchMock
+      .mockResolvedValueOnce({ data: {}, response: { status: 200 } })
+      .mockResolvedValueOnce({ error: new Error("Could not save"), response: { status: 500 } });
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+    await openAutoFix();
+    expect(screen.queryByRole("switch", { name: "Automatically fix merge conflicts" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: "Auto fix PR" }));
+
+    expect(await screen.findByText("Could not save")).toBeInTheDocument();
+    expect(patchMock.mock.calls.map(([, options]) => options.body)).toEqual([{ autoInjectCI: false }, { autoInjectReview: false }, { autoInjectCI: true }]);
   });
 
   it("shows failing checks without an injection notice", () => {
@@ -5632,6 +5678,7 @@ describe("SessionInspector summary reviews", () => {
 
   it("persists the automatic review injection toggle", async () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix review comments",

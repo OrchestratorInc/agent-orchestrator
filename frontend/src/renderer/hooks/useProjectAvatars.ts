@@ -75,6 +75,8 @@ export function projectAvatarKey(project: Pick<WorkspaceSummary, "id" | "hostId"
 	return project.hostId ? `${project.hostId}\u0000${project.id}` : project.id;
 }
 
+type AvatarProject = Pick<WorkspaceSummary, "id" | "hostId" | "kind" | "standaloneAgent" | "repo" | "workspaceRepos">;
+
 // Whether a query has an answer to draw from: a failed refetch clears
 // isSuccess but keeps the last good data, which beats the stored URL.
 function answered(query: { isSuccess: boolean; dataUpdatedAt: number } | undefined): boolean {
@@ -89,7 +91,7 @@ function avatarAnswers<T>(queries: readonly UseQueryResult<T>[]): AvatarAnswer<T
 }
 
 // A Cloud project's repository: its own main one, or a workspace's first.
-function cloudRepository(project: WorkspaceSummary): string | undefined {
+function cloudRepository(project: AvatarProject): string | undefined {
 	return project.repo || project.workspaceRepos?.[0]?.repo || undefined;
 }
 
@@ -101,7 +103,7 @@ function cloudRepository(project: WorkspaceSummary): string | undefined {
 // the sidebar paints them instantly, offline too; project details then confirm
 // the owner and refresh the cache in the background. A failed refresh keeps
 // the cached image. Empty when the setting is off.
-export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<string, string> {
+export function useProjectAvatars(workspaces: readonly AvatarProject[]): Map<string, string> {
 	const enabled = useUiStore((state) => state.projectAvatars);
 	const [cache, setCache] = useState(readCache);
 	const [knownUrls] = useState(() => readStrings(urlsKey));

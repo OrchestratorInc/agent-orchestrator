@@ -68,8 +68,9 @@ for (const mode of ["chat", "tui"] as const) {
 			});
 			expect(activeTab.underline).toBe("none");
 			expect(activeTab.pillRadius).not.toBe("0px");
-			const expandedTab = await page.getByRole("tab").first().boundingBox();
-			expect(Math.abs(expandedTab!.x - expanded.region.x)).toBeLessThanOrEqual(1);
+			const stripStart = page.locator("[data-orchestrator-crumb]");
+			const expandedStart = await stripStart.boundingBox();
+			expect(Math.abs(expandedStart!.x - expanded.region.x)).toBeLessThanOrEqual(1);
 			await nav.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
 			await expect.poll(async () => (await geometry(page)).region.x).toBeLessThan(expanded.region.x);
 			const collapsed = await geometry(page);
@@ -79,11 +80,11 @@ for (const mode of ["chat", "tui"] as const) {
 			// transition. Keep the smoke assertion strict without rejecting subpixel
 			// rasterization differences across CI runners.
 			expect(Math.abs(collapsed.nav.center - TRAFFIC_LIGHT_CENTER)).toBeLessThanOrEqual(2);
-			const firstTab = await page.getByRole("tab").first().boundingBox();
-			expect(firstTab!.x).toBeGreaterThanOrEqual(collapsed.nav.x + collapsed.nav.width);
+			const collapsedStart = await stripStart.boundingBox();
+			expect(collapsedStart!.x).toBeGreaterThanOrEqual(collapsed.nav.x + collapsed.nav.width);
 			if (!fullScreen) {
 				const strip = await page.locator('[data-slot="titlebar-drag-region"]').boundingBox();
-				expect(strip!.x + strip!.width).toBeLessThanOrEqual(firstTab!.x);
+				expect(strip!.x + strip!.width).toBeLessThanOrEqual(collapsedStart!.x);
 			}
 		});
 	}
