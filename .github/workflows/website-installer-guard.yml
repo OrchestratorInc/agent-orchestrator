@@ -1,0 +1,139 @@
+name: Website installer guard
+
+# orchestrator.inc serves a copy of scripts/install.sh that is synced by hand.
+# Not part of ci-ok: a stale copy is fixed in the website repo, not in a PR here.
+# The served file is untrusted: it leaves the compare job only as base64.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/website-installer-guard.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compare:
+    if: github.event_name != 'schedule' || !github.event.repository.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      result: ${{ steps.compare.outputs.result }}
+      diff: ${{ steps.compare.outputs.diff }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: /scripts/install.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Compare the served installer with scripts/install.sh
+        id: compare
+        env:
+          URL: https://orchestrator.inc/cli/install.sh
+        run: |
+          served="$RUNNER_TEMP/install.sh"
+          if ! curl -fsSL --retry 3 --retry-all-errors --max-time 30 --max-filesize 5000000 -o "$served" "$URL" || [ ! -s "$served" ]; then
+            echo "result=unreachable" >> "$GITHUB_OUTPUT"
+            echo "::error::Could not download $URL"
+            exit 1
+          fi
+          rc=0
+          diff -au --label "$URL" --label scripts/install.sh "$served" scripts/install.sh > "$RUNNER_TEMP/diff" || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "result=match" >> "$GITHUB_OUTPUT"
+            echo "$URL matches scripts/install.sh"
+            exit 0
+          fi
+          [ "$rc" -eq 1 ] || exit "$rc"
+          # cat -v leaves printable ASCII only, so control and bidi characters show up as text.
+          LC_ALL=C cat -v "$RUNNER_TEMP/diff" | head -c 15000 > "$RUNNER_TEMP/diff.txt"
+          {
+            echo "result=differs"
+            echo "diff=$(base64 < "$RUNNER_TEMP/diff.txt" | tr -d '\n')"
+          } >> "$GITHUB_OUTPUT"
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::$token"
+          cat "$RUNNER_TEMP/diff.txt"
+          echo
+          echo "::$token::"
+          echo "::error::$URL differs from scripts/install.sh. Copy scripts/install.sh to public/cli/install.sh in ao-landing and deploy it."
+          exit 1
+
+  alert:
+    needs: compare
+    if: >-
+      !cancelled() &&
+      github.repository == 'OrchestratorInc/agent-orchestrator' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.compare.outputs.result != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.compare.outputs.result }}
+          DIFF: ${{ needs.compare.outputs.diff }}
+          ASSIGNEE: somewherelostt
+          MARKER: "<!-- website-installer-guard -->"
+          TITLE: Website install script is out of date or can't be downloaded
+        run: |
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # Only an issue this workflow opened counts: written by the Actions bot, starting with the marker.
+          numbers="$(gh api --paginate -X GET "$issues" -f state=open -f creator='github-actions[bot]' -f per_page=100 \
+            --jq '.[] | select(.pull_request == null and ((.body // "") | startswith(env.MARKER))) | .number')"
+          number="${numbers%%$'\n'*}"
+
+          if [ "$RESULT" = match ]; then
+            [ -n "$number" ] || exit 0
+            gh api "$issues/$number/comments" -f body="The website serves the current install script again. [Run]($run_url)" --silent
+            gh api -X PATCH "$issues/$number" -f state=closed -f state_reason=completed --silent
+            echo "Closed #$number"
+            exit 0
+          fi
+
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "$MARKER"
+            if [ "$RESULT" = differs ]; then
+              echo "https://orchestrator.inc/cli/install.sh differs from \`scripts/install.sh\` on \`main\`, so people installing from the website get a different script."
+              echo
+              echo "**Fix:** copy \`scripts/install.sh\` from this repo to \`public/cli/install.sh\` in \`ao-landing\`, then deploy the site."
+            else
+              echo "https://orchestrator.inc/cli/install.sh could not be downloaded, so installing from the website may be broken."
+              echo
+              echo "**Fix:** open the URL. If it fails, check the site's last deploy and that \`public/cli/install.sh\` in \`ao-landing\` is a copy of \`scripts/install.sh\` from this repo."
+            fi
+            echo
+            echo "[Latest failed run]($run_url). This issue is updated by each daily check and closes when the check passes."
+            if [ "$RESULT" = differs ]; then
+              diff="$(base64 -d <<< "$DIFF")"
+              fence='```'
+              while [[ "$diff" == *"$fence"* ]]; do fence+='`'; done
+              echo
+              echo "Lines with \`-\` are on the website, lines with \`+\` are in this repo. Long diffs are cut."
+              echo
+              printf '%s\n%s\n%s\n' "${fence}diff" "$diff" "$fence"
+            fi
+          } > "$body"
+
+          if [ -n "$number" ]; then
+            gh api -X PATCH "$issues/$number" -F body=@"$body" --silent
+            echo "Updated #$number"
+            exit 0
+          fi
+          number="$(gh api "$issues" -f title="$TITLE" -F body=@"$body" --jq .number)"
+          echo "Opened #$number"
+          assigned="$(gh api "$issues/$number/assignees" -f "assignees[]=$ASSIGNEE" --jq '[.assignees[].login] | index(env.ASSIGNEE) != null' || true)"
+          [ "$assigned" = true ] || echo "::warning::Could not assign #$number to $ASSIGNEE"
