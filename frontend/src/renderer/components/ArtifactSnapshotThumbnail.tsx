@@ -281,8 +281,7 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 			let attempts = 0;
 			const attempt = async () => {
 				if (current !== generation || element.querySelector('[data-preview-state="unavailable"]')) return;
-				if (cloud && !readPaint(key)) {
-					setFallback(undefined);
+				if (attempts === 0 && cloud && !readPaint(key)) {
 					fallbackTimer = setTimeout(() => setFallback(key), 150);
 				}
 				const result = await refresh();
