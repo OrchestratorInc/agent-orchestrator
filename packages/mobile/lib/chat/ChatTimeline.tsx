@@ -2440,7 +2440,8 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 	const single = files.length === 1 ? files[0] : undefined;
 	const fallbackPatch = activity.detail?.patchOutput;
 	// A single file without a patch still opens, onto its row: the full path, and a rename's old one.
-	const expandable = files.length > 0 || Boolean(fallbackPatch);
+	const diagnostic = activity.status === "failed" ? commandOutputText(activity.detail?.output) : "";
+	const expandable = files.length > 0 || Boolean(fallbackPatch || diagnostic);
 	return <View style={styles.activityWrap}>
 		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
 			<StepLine activity={activity} step={step} failed={failed} />
@@ -2449,6 +2450,7 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 			{expandable ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}
 		</Pressable>
 		{open ? <StepBodyLine>
+			{diagnostic ? <CodeOutput value={diagnostic} /> : null}
 			{single?.patch ? <PatchBlock patch={single.patch} truncated={single.patchTruncated} label={single.path} /> : null}
 			{files.length > 1 ? files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} />) : null}
 			{fallbackPatch && !single?.patch ? <PatchBlock patch={fallbackPatch} truncated={activity.detail?.patchOutputTruncated} /> : null}
