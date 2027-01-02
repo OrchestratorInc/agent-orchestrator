@@ -190,7 +190,7 @@ func TestPlanLoginIsNeverSentToTheProvider(t *testing.T) {
 		asked++
 		return planModelsFromAnswer([]byte(`{"models":[
 			{"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)","supportedEffortLevels":["low","high"]},
-			{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus","supportedEffortLevels":["low","high"]},
+			{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus 5.6","supportedEffortLevels":["low","high"]},
 			{"value":"claude-haiku-4-5-20251001","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5"},
 			{"value":"sonnet","displayName":"Sonnet"}]}`))
 	}
@@ -211,8 +211,8 @@ func TestPlanLoginIsNeverSentToTheProvider(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := []ports.AgentModelInfo{
-					{ID: "claude-opus-5-6", Label: "Claude Opus 5.6", Efforts: []string{"low", "high"}},
-					{ID: "claude-haiku-4-5-20251001", Label: "Claude Haiku 4.5"},
+					{ID: "claude-opus-5-6", Label: "Opus 5.6", Efforts: []string{"low", "high"}},
+					{ID: "claude-haiku-4-5-20251001", Label: "Haiku 4.5"},
 					{ID: "sonnet", Label: "Sonnet"},
 				}
 				if !reflect.DeepEqual(models, want) {

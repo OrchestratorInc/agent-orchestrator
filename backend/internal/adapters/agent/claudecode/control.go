@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
@@ -123,21 +122,7 @@ func planModelsFromAnswer(answer []byte) ([]agentcreds.Model, error) {
 			continue
 		}
 		seen[id] = true
-		models = append(models, agentcreds.Model{ID: id, DisplayName: planModelLabel(id, item.DisplayName), Efforts: item.Efforts})
+		models = append(models, agentcreds.Model{ID: id, DisplayName: item.DisplayName, Efforts: item.Efforts})
 	}
 	return models, nil
-}
-
-var planModelID = regexp.MustCompile(`^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$`)
-
-func planModelLabel(id, name string) string {
-	match := planModelID.FindStringSubmatch(id)
-	if match == nil {
-		return name
-	}
-	label := "Claude " + strings.ToUpper(match[1][:1]) + match[1][1:] + " " + match[2]
-	if match[3] != "" {
-		label += "." + match[3]
-	}
-	return label
 }
