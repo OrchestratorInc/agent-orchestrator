@@ -1,12 +1,12 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserLiveState } from "../browserLive";
-import type { BrowserCapabilities, BrowserTransport } from "../browserTransport";
+import type { BrowserCapabilities, BrowserFrame, BrowserTransport } from "../browserTransport";
 
 type Handlers = {
 	onStatus(status: "connecting" | "open" | "closed" | "error", message?: string): void;
 	onState(state: BrowserLiveState): void;
-	onFrame(frame: { sequence: bigint; capturedAtMs: bigint; width: number; height: number; jpeg: ArrayBuffer }): void;
+	onFrame(frame: BrowserFrame): void;
 	onDisabled?(reason?: string): void;
 };
 
@@ -207,6 +207,7 @@ async function showFrame() {
 		nodes("View").find((node) => typeof node.props.onLayout === "function")!.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
 		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer });
 	});
+	await act(async () => frontImage().props.onLoad({}));
 }
 
 beforeEach(() => {
@@ -718,6 +719,7 @@ describe("reading a desktop page on the phone", () => {
 			layout(0);
 			client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer });
 		});
+		await act(async () => frontImage().props.onLoad({}));
 		await act(async () => layout(600));
 		// At the reading zoom a sideways drag pans the view; at fit it would scroll the page.
 		client().sent.length = 0;
@@ -916,10 +918,58 @@ describe("live browser recovery", () => {
 });
 
 describe("frames on Android", () => {
-	const frameAt = (bytes: number[]) => act(async () => {
-		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from(bytes).buffer });
+	const frameAt = (bytes: number[], layout?: { width?: number; height?: number; crop?: BrowserFrame["crop"] }) => act(async () => {
+		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, ...layout, jpeg: Uint8Array.from(bytes).buffer });
 	});
 	const shown = () => frontImage().props.source.uri as string;
+	const back = () => nodes("Image").find((image) => image !== frontImage())!;
+
+	it("ignores taps after a broken first image until a replacement has decoded", async () => {
+		await render();
+		await open();
+		await frameAt([1]);
+		expect(gesture("tap").enabled).toBe(false);
+		await act(async () => frontImage().props.onError());
+		expect(gesture("tap").enabled).toBe(false);
+		await frameAt([2]);
+		expect(gesture("tap").enabled).toBe(false);
+		await act(async () => back().props.onLoad({}));
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
+	it("keeps a tap aligned with the visible page when a resized frame fails to load", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await toFit();
+		await frameAt([2], { width: 640, height: 1280 });
+		await act(async () => back().props.onError());
+		await act(async () => gesture("tap").onEnd({ x: 39, y: 300 }, true));
+		expect(sent()).toMatchObject([
+			{ payload: { phase: "down", x: 0.1, y: 0.5 } },
+			{ payload: { phase: "up", x: 0.1, y: 0.5 } },
+		]);
+	});
+
+	it("applies the crop of the decoded frame during a burst", async () => {
+		await render();
+		await open();
+		await showFrame();
+		const crop = { width: 1280, height: 800, imageWidth: 1920, imageHeight: 1200 };
+		await frameAt([2], { crop });
+		await frameAt([3]);
+		await frameAt([4], { width: 640, height: 1280 });
+		expect(frontImage().props.resizeMode).toBe("contain");
+		await act(async () => back().props.onLoad({}));
+		const cropped = shown();
+		expect(flatStyle(frontImage())).toMatchObject({ width: 585, height: 365.625 });
+		await act(async () => back().props.onLoad({}));
+		expect(shown()).toBe(`data:image/jpeg;base64,${btoa(String.fromCharCode(4))}`);
+		expect(frontImage().props.resizeMode).toBe("contain");
+		await frameAt([2]);
+		expect(shown()).toBe(cropped);
+		expect(frontImage().props.resizeMode).toBe("contain");
+	});
 
 	it("draws frames with no fade-in, which Android plays on every new source", async () => {
 		await render();
@@ -1030,6 +1080,7 @@ describe("transport contract", () => {
 			fake.record.handlers!.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 720, jpeg: new ArrayBuffer(3), crop: { width: 1280, height: 720, imageWidth: 1920, imageHeight: 1080 } } as never);
 		});
 		const [image] = nodes("Image");
+		await act(async () => image.props.onLoad({}));
 		// The 400×225 frame shows the 1280×720 crop; the 1920×1080 image overflows it, clipped.
 		expect(flatStyle(image)).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5, zIndex: 1 });
 		await act(async () => { gesture("tap").onEnd({ x: 400, y: 225 }, true); });
