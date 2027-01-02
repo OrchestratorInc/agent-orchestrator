@@ -212,6 +212,7 @@ func TestServiceLaunchdInstallStatusUninstall(t *testing.T) {
 func TestServiceSystemdInstallAndRollback(t *testing.T) {
 	setConfigEnv(t)
 	setServiceHome(t)
+	t.Setenv("AO_MAX_CONCURRENT_SESSIONS", "3")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	old := serviceGOOS
 	serviceGOOS = "linux"
@@ -225,6 +226,13 @@ func TestServiceSystemdInstallAndRollback(t *testing.T) {
 	var st serviceStatus
 	if err := json.Unmarshal([]byte(out), &st); err != nil {
 		t.Fatal(err)
+	}
+	unit, err := os.ReadFile(st.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(unit), `Environment="AO_MAX_CONCURRENT_SESSIONS=3"`) {
+		t.Fatal("installed service dropped the worker limit")
 	}
 	var got []string
 	for _, c := range calls {

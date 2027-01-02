@@ -31,6 +31,7 @@ type Store struct {
 	qw                    *gen.Queries // bound to the single writer connection
 	qr                    *gen.Queries // bound to the reader pool
 	writeMu               *contextMutex
+	workerLimit           int
 	autoResumeProbes      map[autoResumeProbe]int
 	usageTelemetryAllowed func() bool
 	// The session search index lives in its own file, search.db

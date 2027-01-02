@@ -14,7 +14,7 @@ import (
 func TestLoadDefaults(t *testing.T) {
 	// Clear every recognised var so we observe pure defaults regardless of the
 	// surrounding environment.
-	for _, k := range []string{"AO_TELEMETRY_RETENTION", "AO_PORT", "AO_REQUEST_TIMEOUT", "AO_SHUTDOWN_TIMEOUT", "AO_INSTALLER_SHUTDOWN_TIMEOUT", "AO_RUN_FILE", "AO_DATA_DIR", "AO_AGENT", "AO_ALLOWED_ORIGINS", "AO_TELEMETRY_EVENTS", "AO_TELEMETRY_METRICS", "AO_TELEMETRY_REMOTE", "AO_TELEMETRY_POSTHOG_KEY", "AO_TELEMETRY_POSTHOG_HOST", "AO_TELEMETRY_DISABLED_EVENTS", "AO_TELEMETRY_APP_VERSION", "AO_HARNESS_UPDATE_CHECKS", "AO_HARNESS_UPDATE_INTERVAL"} {
+	for _, k := range []string{"AO_MAX_CONCURRENT_SESSIONS", "AO_TELEMETRY_RETENTION", "AO_PORT", "AO_REQUEST_TIMEOUT", "AO_SHUTDOWN_TIMEOUT", "AO_INSTALLER_SHUTDOWN_TIMEOUT", "AO_RUN_FILE", "AO_DATA_DIR", "AO_AGENT", "AO_ALLOWED_ORIGINS", "AO_TELEMETRY_EVENTS", "AO_TELEMETRY_METRICS", "AO_TELEMETRY_REMOTE", "AO_TELEMETRY_POSTHOG_KEY", "AO_TELEMETRY_POSTHOG_HOST", "AO_TELEMETRY_DISABLED_EVENTS", "AO_TELEMETRY_APP_VERSION", "AO_HARNESS_UPDATE_CHECKS", "AO_HARNESS_UPDATE_INTERVAL"} {
 		t.Setenv(k, "")
 	}
 
@@ -24,6 +24,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.Host != LoopbackHost {
 		t.Errorf("Host = %q, want %q", cfg.Host, LoopbackHost)
+	}
+	if cfg.MaxConcurrentSessions != 0 {
+		t.Fatalf("unexpected worker limit %d", cfg.MaxConcurrentSessions)
 	}
 	if cfg.Port != DefaultPort {
 		t.Errorf("Port = %d, want %d", cfg.Port, DefaultPort)
@@ -103,6 +106,7 @@ func TestLoadOverrides(t *testing.T) {
 	runFilePath := filepath.Join(overrideDir, "ao-test-running.json")
 	dataDir := filepath.Join(overrideDir, "ao-test-data")
 
+	t.Setenv("AO_MAX_CONCURRENT_SESSIONS", "3")
 	t.Setenv("AO_PORT", "4002")
 	t.Setenv("AO_REQUEST_TIMEOUT", "5s")
 	t.Setenv("AO_SHUTDOWN_TIMEOUT", "3s")
@@ -118,6 +122,9 @@ func TestLoadOverrides(t *testing.T) {
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+	if cfg.MaxConcurrentSessions != 3 {
+		t.Fatalf("worker limit = %d, want 3", cfg.MaxConcurrentSessions)
 	}
 	if cfg.Addr() != "127.0.0.1:4002" {
 		t.Errorf("Addr() = %q, want 127.0.0.1:4002", cfg.Addr())
@@ -156,6 +163,8 @@ func TestLoadInvalid(t *testing.T) {
 		name string
 		env  map[string]string
 	}{
+		{"negative worker limit", map[string]string{"AO_MAX_CONCURRENT_SESSIONS": "-1"}},
+		{"invalid worker limit", map[string]string{"AO_MAX_CONCURRENT_SESSIONS": "many"}},
 		{"non-numeric port", map[string]string{"AO_PORT": "abc"}},
 		{"port out of range", map[string]string{"AO_PORT": "70000"}},
 		{"bad request timeout", map[string]string{"AO_REQUEST_TIMEOUT": "soon"}},

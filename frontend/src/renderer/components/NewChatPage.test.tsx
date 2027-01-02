@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
+import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, saveNewChatRecovery, writeChatComposerText } from "../lib/chat-drafts";
 import { takeComposerHandoff, watchComposerHandoff } from "../lib/chat-context-bus";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
@@ -893,6 +893,19 @@ describe("NewChatPage", () => {
 		expect(readChatSessionDraft(draftScope).composer.text).toBe("Fix the build");
 		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
 		expect(useUiStore.getState().newTaskRequest?.nonce).not.toBe(nonce);
+	});
+
+	it("keeps the refused follow-up out of another project sharing the same New Chat draft", async () => {
+		const page = renderPage();
+		h.launch.mockResolvedValue("sess-2");
+		expect(saveNewChatRecovery(undefined, {
+			brief: "Fix the build",
+			followUp: { id: "cid-1", projectId: "proj-1", text: "Also add tests" },
+		})).toBe("saved");
+		act(() => page.showProject("proj-2"));
+		await act(async () => { await h.workspace?.onSend?.("Fix the build", undefined, "cid-2"); });
+		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-2", sessionId: "sess-2" } })));
+		expect(takeComposerHandoff("sess-2")).toBeUndefined();
 	});
 
 	it("says a background start whose answer was lost may have started anyway", async () => {

@@ -9736,7 +9736,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Speculatively create the next task's worktree
+      summary: Prepare the next task's worktree or list its base files
       tags:
       - projects
   /api/v1/projects/clone:
@@ -38337,6 +38337,12 @@ components:
       type: object
     PrepareTaskResponse:
       properties:
+        filePaths:
+          items:
+            type: string
+          type: array
+        filePathsTruncated:
+          type: boolean
         ok:
           type: boolean
         taskPreparation:

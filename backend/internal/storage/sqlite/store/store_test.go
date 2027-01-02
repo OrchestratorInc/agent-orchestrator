@@ -2387,6 +2387,86 @@ func TestSessionPinFiresCDCEvent(t *testing.T) {
 	}
 }
 
+func TestWorkerLimitCountsConcurrentSeedsAndSurvivesRestart(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	s.SetWorkerLimit(2)
+	seedProject(t, s, "demo")
+	request := sampleRecord("demo")
+	request.ClientRequestID, request.ClientRequestHash = "draft", "v1:brief"
+	first, fresh, err := s.CreateClientRequestSession(ctx, request)
+	if err != nil || !fresh {
+		t.Fatalf("first worker: fresh=%v err=%v", fresh, err)
+	}
+
+	const attempts = 16
+	start := make(chan struct{})
+	results := make(chan error, attempts)
+	for i := range attempts {
+		go func() {
+			seed := sampleRecord([]string{"demo", ""}[i%2])
+			seed.ProvisionState = domain.SessionProvisionProvisioning
+			<-start
+			_, err := s.CreateSession(ctx, seed)
+			results <- err
+		}()
+	}
+	close(start)
+	admitted := 0
+	for range attempts {
+		var full *domain.WorkerLimitError
+		if err := <-results; err == nil {
+			admitted++
+		} else if !errors.As(err, &full) || full.Limit != 2 {
+			t.Errorf("unexpected refusal: %v", err)
+		}
+	}
+	all, err := s.ListAllSessions(ctx)
+	if err != nil || admitted != 1 || len(all) != 2 {
+		t.Fatalf("admitted=%d rows=%d err=%v", admitted, len(all), err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := sqlite.OpenPreMigrated(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened
+	s.SetWorkerLimit(2)
+	var full *domain.WorkerLimitError
+	if _, err := s.CreateSession(ctx, sampleRecord("")); !errors.As(err, &full) {
+		t.Fatalf("restart lost a worker slot: %v", err)
+	}
+	if replay, fresh, err := s.CreateClientRequestSession(ctx, request); err != nil || fresh || replay.ID != first.ID {
+		t.Fatalf("replay at capacity: id=%s fresh=%v err=%v", replay.ID, fresh, err)
+	}
+	orch := sampleRecord("demo")
+	orch.Kind = domain.KindOrchestrator
+	if _, err := s.CreateSession(ctx, orch); err != nil {
+		t.Fatalf("orchestrator at capacity: %v", err)
+	}
+	for _, rec := range all {
+		if rec.ID == first.ID {
+			continue
+		}
+		if ok, err := s.SetSessionProvisionState(ctx, rec.ID, domain.SessionProvisionFailed, "setup failed", time.Now()); err != nil || !ok {
+			t.Fatalf("record failed start: ok=%v err=%v", ok, err)
+		}
+	}
+	if _, err := s.CreateSession(ctx, sampleRecord("")); err != nil {
+		t.Fatalf("failed start held a slot: %v", err)
+	}
+	if _, err := s.CreateSession(ctx, sampleRecord("demo")); !errors.As(err, &full) {
+		t.Fatalf("retry released more than one slot: %v", err)
+	}
+}
+
 func TestConcurrentSessionCreateAssignsUniqueNums(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

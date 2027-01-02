@@ -1826,9 +1826,9 @@ func TestEditMessageRestoresSourceAfterRequestCancellationDuringClose(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	completeTurn(t, h, "A", "provider-turn-1")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	awaitIdleWithMessages(t, h, 2)
 	second := completeTurn(t, h, "B", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 
 	closeStarted := make(chan struct{})
 	closeRelease := make(chan struct{})
@@ -1855,6 +1855,9 @@ func TestEditMessageRestoresSourceAfterRequestCancellationDuringClose(t *testing
 	}()
 	select {
 	case <-closeStarted:
+	case err := <-editDone:
+		close(closeRelease)
+		t.Fatalf("EditMessage returned before source close: %v", err)
 	case <-time.After(3 * time.Second):
 		close(closeRelease)
 		t.Fatal("source close did not start")

@@ -1949,10 +1949,12 @@ type SetTaskAgentRequest struct {
 	AutoCompactWindow string                `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 }
 
-// PrepareTaskResponse returns the opaque token for a speculative task workspace.
+// PrepareTaskResponse supplies a prepared workspace token or read-only file suggestions.
 type PrepareTaskResponse struct {
-	OK              bool   `json:"ok"`
-	TaskPreparation string `json:"taskPreparation,omitempty"`
+	FilePaths          []string `json:"filePaths,omitempty"`
+	FilePathsTruncated bool     `json:"filePathsTruncated,omitempty"`
+	OK                 bool     `json:"ok"`
+	TaskPreparation    string   `json:"taskPreparation,omitempty"`
 }
 
 // DelegateTaskResponse confirms which worker was spawned and, when available,

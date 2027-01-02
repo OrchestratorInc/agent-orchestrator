@@ -12,10 +12,11 @@ import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
-import { apiErrorMessage } from "../lib/api-client";
+import { aoBridge } from "../lib/bridge";
+import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
-import { chatDraftScopeKey, getChatComposerMutation, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
+import { chatDraftScopeKey, newChatDraftScope, readChatSessionDraft, saveNewChatRecovery, type NewChatFollowUp, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { labelForHost } from "../lib/host-clients";
 import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
@@ -196,9 +197,6 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	}, []);
 	// Bumped when a saved launch is resolved, so the page re-reads it.
 	const [, setLaunchRevision] = useState(0);
-	// "@" files and attachments go through the prepared worktree's session, which
-	// becomes the task's session on send. Until it is ready, and in Scratchpad, which
-	// has none, attachments stay in the composer and are uploaded with the task.
 	const preparedId = task.preparedSessionId || undefined;
 	const workspaceFiles = useQuery({
 		queryKey: ["new-chat-files", hostKey, preparedId ?? ""],
@@ -241,6 +239,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			? t("newTask.cloudAttachmentsUnsupported", { defaultValue: "File attachments are not supported for cloud tasks yet." })
 			: t("newTask.cloudProjectNoFiles", { defaultValue: "Files can't start a task in this Cloud project yet. Remove them to continue." })
 		: undefined;
+	const fileSuggestions = preparedId ? workspaceFiles.data : task.baseFiles;
 	const workspaceReady = Boolean(preparedId && workspaceFiles.data);
 	// Files staged into one project's worktree do not exist in another's.
 	const attachmentsProject = useRef(projectId);
@@ -408,15 +407,17 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		// A Cloud standalone agent opens in the project the control plane made for it.
 		const sessionProjectId = target.projectId === CLOUD_STANDALONE_WORKSPACE_ID ? standaloneAgentProjectId(sessionId) : target.projectId;
 		const finishOpen = () => {
-			if (live?.detached) {
-				if (sessionChat && live.followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), { ...live.followUp, send: false });
-				return;
-			}
-			if (!mounted.current) return;
 			const here = targetRef.current;
-			if (here.projectId === target.projectId && here.hostId === target.hostId) {
-				const followUp = sessionChat ? composerRef.current?.takeDraft() : undefined;
-				if (followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), followUp);
+			const active = mounted.current && !live?.detached && here.projectId === target.projectId && here.hostId === target.hostId;
+			if (sessionChat) {
+				const current = active ? composerRef.current?.takeDraft() : live?.followUp;
+				const held = live?.heldFollowUp;
+				const followUp = held ? { text: joinFollowUps(held.text, current), send: false } : current;
+				if (followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), { ...followUp, send: active && followUp.send });
+				if (held) dismissFollowUpNotice(held);
+			}
+			if (live?.detached || !mounted.current) return;
+			if (active) {
 				void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
 				return;
 			}
@@ -461,7 +462,9 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const send = (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
 		let release!: () => void;
 		const released = new Promise<void>((resolve) => { release = resolve; });
+		const { newChatFollowUp } = readChatSessionDraft(draftScope).composer;
 		const live: LiveSend = {
+			heldFollowUp: newChatFollowUp?.projectId === targetRef.current.projectId ? newChatFollowUp : undefined,
 			id: clientMessageId,
 			name: briefName(text) || t("newTask.untitledBrief"),
 			projectId: targetRef.current.projectId,
@@ -539,7 +542,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		} catch (error) {
 			if (live.detached) {
 				clearPendingLaunch(hostKey, clientMessageId);
-				reportBackgroundStartFailure(t, live, hostId, live.followUp ? `${text}\n\n${live.followUp.text}` : text, error);
+				reportBackgroundStartFailure(t, live, hostId, text, error);
 				return;
 			}
 			setEcho(undefined);
@@ -551,7 +554,16 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			if (saved && !sendIsUncertain(error)) setRefusedRetry(apiErrorMessage(error, t("newTask.unableToStart")));
 			if (sendIsUncertain(error) || saved) throw error;
 			resolveLaunch(clientMessageId);
-			keepFollowUpBelowBrief();
+			if (apiErrorCode(error) === "WORKER_LIMIT_REACHED" || live.heldFollowUp) {
+				const current = composerRef.current?.takeDraft();
+				if (current) {
+					const held = holdFollowUp(live, current);
+					const result = saveNewChatRecovery(hostId, { clientMessageId, followUp: held });
+					showFollowUpNotice(t, held, result === "saved");
+				}
+			} else {
+				keepFollowUpBelowBrief();
+			}
 			const refused = Object.assign(apiErrorException(error, t("newTask.unableToStart")), { code: "TASK_CREATE_FAILED" });
 			setReportedSendError(refused.message);
 			throw refused;
@@ -755,9 +767,9 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				attachmentsRefusal={pendingLaunch ? undefined : attachmentsRefusal}
 				onHeldAttachmentsChange={onHeldAttachmentsChange}
 				onStageAttachments={workspaceReady ? stagePrepared : undefined}
-				filePaths={workspaceFiles.data?.paths}
+				filePaths={fileSuggestions?.paths}
 				filePathsCaseInsensitive={caseInsensitiveFilePaths}
-				filePathsTruncated={workspaceFiles.data?.truncated}
+				filePathsTruncated={fileSuggestions?.truncated}
 				filePathsLoading={workspaceFiles.isLoading}
 				skills={skills}
 				emptyComposerPlaceholder={task.isCloudProject ? t("chat.welcome.cloudPlaceholder") : undefined}
@@ -912,6 +924,7 @@ type LiveSend = {
 	resetRequested: boolean;
 	detached: boolean;
 	followUp?: ComposerHandoff;
+	heldFollowUp?: NewChatFollowUp;
 	release: () => void;
 	settled?: Promise<unknown>;
 };
@@ -924,26 +937,56 @@ function briefName(text: string): string {
 // Each host's open new chat composer, so a restore never replaces typing that was not saved.
 const openNewChatComposers = new Map<string, RefObject<ChatComposerHandle | null>>();
 
-function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown, blocked = false): void {
-	const scope = newChatDraftScope(hostId);
+function joinFollowUps(text: string, current?: ComposerHandoff): string {
+	return current ? `${text}\n\n${current.text}` : text;
+}
+
+function holdFollowUp(live: LiveSend, current: ComposerHandoff): NewChatFollowUp {
+	const held = live.heldFollowUp;
+	return held ? { ...held, text: joinFollowUps(held.text, current) } : { id: live.id, projectId: live.projectId, text: current.text };
+}
+
+function showFollowUpNotice(t: TFunction, held: NewChatFollowUp, saved: boolean): void {
+	const show = useUiStore.getState().showGlobalToast;
+	show(t(saved ? "chat.unsent.label" : "chat.draft.saveFailed"), briefName(held.text), {
+		dedupeKey: `new-chat-follow-up-${held.id}`, durationMs: 0, dismissible: true,
+		action: { label: t("chat.unsent.copy"), run: () => {
+			void aoBridge.clipboard.writeText(held.text).catch(() => showFollowUpNotice(t, held, saved));
+		} },
+	});
+}
+
+function dismissFollowUpNotice(held: NewChatFollowUp): void {
+	const ui = useUiStore.getState();
+	const toast = ui.globalToasts.find((item) => item.dedupeKey === `new-chat-follow-up-${held.id}`);
+	if (toast) ui.dismissGlobalToast(toast.nonce);
+}
+
+function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown): void {
 	const uncertain = sendIsUncertain(error);
 	const reason = uncertain ? t("newTask.backgroundStartUncertain") : apiErrorMessage(error, t("newTask.unableToStart"));
-	const restore = () => {
-		const { composer } = readChatSessionDraft(scope);
-		const open = openNewChatComposers.get(hostId ?? "local")?.current;
-		// The action closes its toast, so a box that is not free yet brings it back with the reason.
-		if (composer.text.trim() || composer.attachments.length > 0 || open?.isEmpty() === false || open?.hasPendingAttachments?.() || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, text).ok) {
-			reportBackgroundStartFailure(t, live, hostId, text, error, true);
-			return;
-		}
-		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
-		useUiStore.getState().requestNewTask(live.projectId, hostId, { report: live.report });
-	};
-	useUiStore.getState().showGlobalToast(
+	const held = live.followUp && (live.heldFollowUp || apiErrorCode(error) === "WORKER_LIMIT_REACHED")
+		? holdFollowUp(live, live.followUp) : live.heldFollowUp;
+	const show = (detail: string) => useUiStore.getState().showGlobalToast(
 		t(uncertain ? "newTask.backgroundStartMaybe" : "newTask.backgroundStartFailed", { name: live.name }),
-		blocked ? t("newTask.restoreNeedsEmptyBox") : live.hadFiles ? `${reason} ${t("newTask.backgroundFilesNotRestored")}` : reason,
+		detail,
 		{ tone: "error", durationMs: 0, dismissible: true, action: { label: t("newTask.restoreBrief"), run: restore } },
 	);
+	function restore() {
+		const open = openNewChatComposers.get(hostId ?? "local")?.current;
+		const result = open?.isEmpty() === false || open?.hasPendingAttachments?.() ? "busy" : saveNewChatRecovery(hostId, {
+			brief: held ? text : joinFollowUps(text, live.followUp),
+			followUp: held,
+		});
+		if (result !== "saved") {
+			show(t(result === "busy" ? "newTask.restoreNeedsEmptyBox" : "chat.draft.saveFailed"));
+			return;
+		}
+		if (held) showFollowUpNotice(t, held, true);
+		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
+		useUiStore.getState().requestNewTask(live.projectId, hostId, { report: live.report });
+	}
+	show(live.hadFiles ? `${reason} ${t("newTask.backgroundFilesNotRestored")}` : reason);
 }
 
 type PendingLaunch = { clientMessageId: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings };

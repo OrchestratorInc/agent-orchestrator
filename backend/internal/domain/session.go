@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,6 +23,15 @@ type (
 // ao://sessions/{project}/{session} needs two segments, and a standalone
 // session has no project. The app routes this id to /sessions/{session}.
 const StandaloneLinkProject ProjectID = "__standalone__"
+
+// WorkerLimitError reports the local worker limit that refused a new session.
+type WorkerLimitError struct {
+	Limit int
+}
+
+func (e *WorkerLimitError) Error() string {
+	return fmt.Sprintf("Local worker limit reached (%d). No worker was started. Retry after a worker is archived.", e.Limit)
+}
 
 // SessionKind distinguishes a worker session from an orchestrator session.
 type SessionKind string

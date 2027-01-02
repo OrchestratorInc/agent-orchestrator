@@ -174,6 +174,8 @@ export interface ChatElicitationDraft {
 	activeQuestion: number;
 }
 
+export type NewChatFollowUp = { id: string; projectId: string; text: string };
+
 export interface ChatSessionDraft {
 	schemaVersion: typeof CHAT_DRAFT_SCHEMA_VERSION;
 	sessionId: string;
@@ -188,6 +190,7 @@ export interface ChatSessionDraft {
 	fileReferences?: ChatFileReference[];
 		/** Durable delivery journal. Present until acceptance is durably cleared. */
 		delivery?: ChatComposerDelivery;
+		newChatFollowUp?: NewChatFollowUp;
 	};
 	/**
 	 * A send whose outcome is unknown and that nothing is sending now (an app
@@ -982,6 +985,9 @@ function isChatSessionDraft(value: unknown, scope: ChatDraftScope): value is Cha
 			(Array.isArray(composer.excerpts) && composer.excerpts.every(isExcerptReference))) &&
 		(composer.fileReferences === undefined || (Array.isArray(composer.fileReferences) && composer.fileReferences.every(isFileReference))) &&
 		(composer.delivery === undefined || isComposerDelivery(composer.delivery)) &&
+		(composer.newChatFollowUp === undefined || (composer.newChatFollowUp !== null &&
+			typeof composer.newChatFollowUp.id === "string" && typeof composer.newChatFollowUp.projectId === "string" &&
+			typeof composer.newChatFollowUp.text === "string")) &&
 		(draft.unsent === undefined || (isComposerDelivery(draft.unsent) &&
 			draft.unsent.kind === "send" && draft.unsent.state === "dispatching" && draft.unsent.draft !== undefined)) &&
 		(draft.steering === undefined || (Array.isArray(draft.steering) && draft.steering.every((steer) =>
@@ -1271,6 +1277,7 @@ export function prepareChatComposerDelivery(
 			excerpts,
 			fileReferences,
 			delivery: mutation,
+			newChatFollowUp: loaded.draft.composer.newChatFollowUp,
 		},
 	};
 	const result = persistDraftProven(next, storage);
@@ -1354,6 +1361,7 @@ export function clearRejectedChatComposerDelivery(
 			...(delivery.resetContext ? { resetContext: true } : {}),
 			revision: loaded.draft.composer.revision + (delivery.draft ? 1 : 0),
 			text: delivery.draft?.text ?? loaded.draft.composer.text,
+			newChatFollowUp: loaded.draft.composer.newChatFollowUp,
 			attachments: delivery.draft?.attachments ?? loaded.draft.composer.attachments,
 			excerpts: loaded.draft.composer.excerpts,
 			fileReferences: loaded.draft.composer.fileReferences,
@@ -1732,6 +1740,28 @@ export function writeChatComposerResetContext(scope: ChatDraftScopeInput, resetC
 	return result;
 }
 
+export function saveNewChatRecovery(
+	hostId: string | undefined,
+	recovery: { clientMessageId: string; followUp: NewChatFollowUp } | { brief: string; followUp?: NewChatFollowUp },
+): "saved" | "busy" | "failed" {
+	const scope = newChatDraftScope(hostId);
+	const storage = rendererStorage();
+	const { ok, draft } = loadChatSessionDraft(scope, storage);
+	if (!ok) return "failed";
+	const { composer } = draft;
+	if ("brief" in recovery) {
+		if (composer.text.trim() || composer.attachments.length || composer.delivery || getChatComposerMutation(scope).pending) return "busy";
+		composer.text = recovery.brief;
+		composer.revision++;
+	} else if (composer.delivery?.clientMessageId !== recovery.clientMessageId) {
+		return "busy";
+	}
+	composer.newChatFollowUp = recovery.followUp;
+	if (!persistDraftProven(draft, storage).ok) return "failed";
+	if ("brief" in recovery) invalidateAcceptedDraftMutation(scope, "composer");
+	return "saved";
+}
+
 export function writeChatComposerText(
 	scope: ChatDraftScopeInput,
 	text: string,
@@ -1752,6 +1782,7 @@ export function writeChatComposerText(
 			...draft,
 			composer: {
 				...draft.composer,
+				newChatFollowUp: text.trim() || draft.composer.delivery ? draft.composer.newChatFollowUp : undefined,
 				revision: draft.composer.revision + 1,
 				text,
 			},

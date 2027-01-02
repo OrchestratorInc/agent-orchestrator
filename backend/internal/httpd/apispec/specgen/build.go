@@ -7064,7 +7064,7 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/projects/{id}/tasks/prepare", id: "prepareTask", tag: "projects",
-			summary:    "Speculatively create the next task's worktree",
+			summary:    "Prepare the next task's worktree or list its base files",
 			pathParams: []any{controllers.ProjectIDParam{}},
 			resps: []respUnit{
 				{http.StatusAccepted, controllers.PrepareTaskResponse{}},

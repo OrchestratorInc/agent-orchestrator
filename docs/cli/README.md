@@ -965,6 +965,7 @@ The CLI and daemon share the same environment-driven config:
 | `AO_RUN_FILE`         | `~/.ao/running.json` | PID/port handshake.                                                                            |
 | `AO_DATA_DIR`         | `~/.ao/data`         | SQLite data directory.                                                                         |
 | `AO_LOG_LEVEL`        | `debug`              | Daemon log level: `trace`, `debug`, `info`, `warn` or `error`. Unknown values fall back to `debug`. `trace` adds the desktop app's routine reads (fast, successful GET, HEAD and OPTIONS requests). The desktop app run from source (`npm run dev`) defaults to `trace` unless the shell sets it. |
+| `AO_MAX_CONCURRENT_SESSIONS` | `0` (unlimited) | Maximum open local workers across this daemon’s projects and standalone sessions. Set a non-negative integer before starting the daemon. |
 | `AO_REQUEST_TIMEOUT`  | `60s`                | REST request timeout.                                                                          |
 | `AO_SHUTDOWN_TIMEOUT` | `10s`                | Graceful shutdown cap. Also scales how long a new daemon waits for the data dir (8x + 18s, plus the installer wait). |
 | `AO_INSTALLER_SHUTDOWN_TIMEOUT` | about `285s` | How long the daemon waits at shutdown for an agent CLI install or update it started to stop and clean up. Never less than `AO_SHUTDOWN_TIMEOUT`. A new daemon on the same data directory waits for this too. Tests set it low. |
@@ -974,6 +975,28 @@ The CLI and daemon share the same environment-driven config:
 
 The primary daemon always binds `127.0.0.1`. Connect Mobile is a separate,
 opt-in authenticated listener; see [network boundaries](../architecture.md#multi-listener-architecture-loopback--lan).
+
+### Limit new local workers
+
+For example, start the daemon with `AO_MAX_CONCURRENT_SESSIONS=3 ao serve --foreground`.
+The limit takes effect when a daemon starts. An installed service can watch an
+existing daemon without changing its limit. To start with the new setting,
+quit the desktop app, stop the existing daemon with `ao stop`, then run
+`AO_MAX_CONCURRENT_SESSIONS=3 ao service install`. Set the same variable in
+the desktop app’s launch environment if it can start a replacement daemon.
+
+At capacity, new workers get `409 WORKER_LIMIT_REACHED` before a session or
+worktree is created. Direct requests are not queued. Retry after a worker is archived.
+Scheduled runs keep their normal retry policy. A newer occurrence can supersede
+a pending one, which appears as failed in run history.
+With a limit, Start Task prepares the worktree and agent only on submission.
+If you leave a send running in the background and it fails, Restore message
+recovers the text. Attach its files again before retrying.
+
+Starting, idle and hibernated workers count. A failed start releases its slot
+and keeps its existing recovery options. Orchestrators, subagents and imported
+histories awaiting their first resume are outside the count. Restoring existing
+work can exceed the limit. New workers must wait until the count drops below it.
 
 ## Manual smoke test
 

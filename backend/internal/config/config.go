@@ -275,7 +275,8 @@ type Config struct {
 	AgentBrowserToken string
 	// TerminateOnPRMerge is the daemon-wide default for whether worker sessions auto-terminate
 	// when their PR is merged (AO_TERMINATE_ON_PR_MERGE). Nil falls back to hardcoded true.
-	TerminateOnPRMerge *bool
+	TerminateOnPRMerge    *bool
+	MaxConcurrentSessions int
 }
 
 // Addr returns the host:port the HTTP server binds. It uses net.JoinHostPort so
@@ -290,6 +291,7 @@ func (c Config) Addr() string {
 //
 // Recognised variables:
 //
+//	AO_MAX_CONCURRENT_SESSIONS  local worker limit (default 0, unlimited)
 //	AO_PORT              bind port           (default 3001)
 //	AO_REQUEST_TIMEOUT   per-request timeout (Go duration > 0, default 60s)
 //	AO_SHUTDOWN_TIMEOUT  shutdown deadline   (Go duration > 0, default 10s)
@@ -343,6 +345,13 @@ func Load() (Config, error) {
 		PRWatch:                true,
 	}
 
+	if raw := strings.TrimSpace(os.Getenv("AO_MAX_CONCURRENT_SESSIONS")); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 0 {
+			return Config{}, errors.Errorf("invalid AO_MAX_CONCURRENT_SESSIONS %q: expected a non-negative integer", raw)
+		}
+		cfg.MaxConcurrentSessions = limit
+	}
 	if raw := os.Getenv("AO_PORT"); raw != "" {
 		port, err := strconv.Atoi(raw)
 		if err != nil {

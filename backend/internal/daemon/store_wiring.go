@@ -30,6 +30,7 @@ func openStore(cfg config.Config, log *slog.Logger) (*sqlite.Store, error) {
 	if err != nil {
 		return nil, errors.Errorf("open store: %w", err)
 	}
+	store.SetWorkerLimit(cfg.MaxConcurrentSessions)
 	if newInstall {
 		if err := store.SetOrchestratorMode(context.Background(), domain.OrchestratorModeV2, time.Now().UTC()); err != nil {
 			log.Warn("start a new install on Orchestrator V2", "error", err)

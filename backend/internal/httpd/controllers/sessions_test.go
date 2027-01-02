@@ -567,9 +567,9 @@ func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.Deleg
 	}, nil
 }
 
-func (f *fakeSessionService) PrepareTask(_ context.Context, projectID domain.ProjectID) (string, error) {
+func (f *fakeSessionService) PrepareTask(_ context.Context, projectID domain.ProjectID) (string, sessionsvc.WorkspaceFilePaths, error) {
 	f.preparedProject = projectID
-	return "prep-token", nil
+	return "prep-token", sessionsvc.WorkspaceFilePaths{}, nil
 }
 
 func (f *fakeSessionService) SetTaskAgent(_ context.Context, token string, in *sessionsvc.DelegateTaskInput) {

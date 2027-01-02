@@ -484,6 +484,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		// no_signal only makes sense for harnesses with complete lifecycle signal
 		// coverage; partial callbacks cannot prove that silence is abnormal.
 		SignalCapable:        activitydispatch.FullySupportsHarness,
+		DeferTaskWorkspace:   cfg.MaxConcurrentSessions > 0,
 		OutputTypeReconciler: lcm,
 		ArtifactDeleter:      artifactVersions,
 		PlaybackCopies:       playbackcopy.New(ctx, cfg.DataDir, log),

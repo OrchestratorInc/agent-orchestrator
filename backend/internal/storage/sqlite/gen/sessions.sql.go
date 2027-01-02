@@ -155,6 +155,20 @@ func (q *Queries) CommitSessionControllerEpoch(ctx context.Context, arg CommitSe
 	return result.RowsAffected()
 }
 
+const countLiveWorkers = `-- name: CountLiveWorkers :one
+SELECT COUNT(*) FROM sessions
+WHERE kind = 'worker' AND is_terminated = 0 AND is_task_preparation = 0
+    AND provision_state <> 'failed'
+    AND (import_source = '' OR json_extract(import_source, '$.adopted') = 1)
+`
+
+func (q *Queries) CountLiveWorkers(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countLiveWorkers)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countStaleBinarySessions = `-- name: CountStaleBinarySessions :many
 SELECT harness, COUNT(*) AS sessions FROM sessions
 WHERE is_terminated = 0 AND hibernated_at IS NULL AND activity_state <> 'exited'
