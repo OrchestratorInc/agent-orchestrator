@@ -143,6 +143,7 @@ function QueuedMessageRowContent({
 	canCancelMessage,
 	turnId,
 	busy,
+	cancelling,
 	steady = false,
 	onRunAction,
 	showGrip,
@@ -168,6 +169,7 @@ function QueuedMessageRowContent({
 	canCancelMessage?: (message: ConversationMessage) => boolean;
 	turnId: string;
 	busy?: boolean;
+	cancelling?: boolean;
 	/** Busy only while the composer sends: the actions wait without dimming. */
 	steady?: boolean;
 	onRunAction: (turnId: string, action: () => Promise<unknown>) => void;
@@ -245,7 +247,7 @@ function QueuedMessageRowContent({
 				aria-hidden="true"
 				className="size-icon-xs shrink-0 text-passive"
 			/>
-			<div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+			<div className={cn("flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden", cancelling && "opacity-50 line-through")}>
 				{imageSource ? (
 					<span className="flex shrink-0 items-center gap-1" data-testid="queued-message-images">
 						{images.slice(0, ROW_IMAGE_LIMIT).map((path) => (
@@ -283,6 +285,7 @@ function QueuedMessageRowContent({
 					<span className="shrink-0 text-xs leading-relaxed text-muted-foreground">{referenceCount}</span>
 				) : null}
 			</div>
+			{cancelling ? <span role="status" className="shrink-0 text-xs text-muted-foreground">{t("move.cancelling")}</span> : null}
 			<div className="queue-dock-actions flex shrink-0 items-center gap-0.5 whitespace-nowrap">
 				{showHoverSteerButton ? (
 					<Tooltip>
@@ -427,6 +430,7 @@ function SortableQueuedMessageRow({
 	onCancelQueuedTurn,
 	canCancelMessage,
 	busy,
+	cancelling,
 	steady,
 	error,
 	status,
@@ -453,6 +457,7 @@ function SortableQueuedMessageRow({
 	onCancelQueuedTurn?: (turnId: string) => Promise<unknown>;
 	canCancelMessage?: (message: ConversationMessage) => boolean;
 	busy?: boolean;
+	cancelling?: boolean;
 	steady?: boolean;
 	error?: string;
 	/** What is happening to the row now (steering, deleting), shown under it. */
@@ -494,6 +499,7 @@ function SortableQueuedMessageRow({
 				attachmentSource={attachmentSource}
 				busy={busy}
 				steady={steady}
+				cancelling={cancelling}
 				canSteer={canSteer}
 				dragHandleProps={{ ...attributes, ...listeners }}
 				dragHandleRef={setActivatorNodeRef}
@@ -545,6 +551,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	onReorderQueuedTurns,
 	promotePendingTurnId,
 	cancelPendingTurnId,
+	cancelPendingTurnIds,
 	steeringTurnIds,
 	steerErrors,
 	attachmentSource,
@@ -572,6 +579,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	onReorderQueuedTurns?: (turnIds: string[]) => Promise<unknown>;
 	promotePendingTurnId?: string;
 	cancelPendingTurnId?: string;
+	cancelPendingTurnIds?: ReadonlySet<string>;
 	/**
 	 * Queued messages being steered into the running turn. They stay in the queue, in their
 	 * place, until the agent takes them, with their Delete still offered and no second Steer.
@@ -651,7 +659,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		[displayTurnIds, messagesByTurnId, pendingMessages],
 	);
 	const reorderEnabled =
-		Boolean(onReorderQueuedTurns) && fifoTurnIds.length > 1 && isOpen;
+		Boolean(onReorderQueuedTurns) && fifoTurnIds.length > 1 && isOpen && !cancelPendingTurnIds?.size;
 	// Grips appear with the second row, a send still in flight included, and
 	// then stay put while sends come and go; only dragging waits.
 	const showGrip = Boolean(onReorderQueuedTurns) && displayMessages.length > 1 && isOpen;
@@ -711,7 +719,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
-		if (next.resetContext || canSteerMessage?.(next.message) === false) {
+		if (cancelPendingTurnIds?.has(next.turnId) || next.resetContext || canSteerMessage?.(next.message) === false) {
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
@@ -722,6 +730,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		});
 	}, [
 		canSteerNext,
+		cancelPendingTurnIds,
 		canSteerMessage,
 		displayMessages,
 		handledSteerNextRequest,
@@ -773,7 +782,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			setDragSnapshot(null);
 			setHoveredTurnId(null);
 			suppressHoverSteer();
-			if (!over || !onReorderQueuedTurns) return;
+			if (!reorderEnabled || !over || !onReorderQueuedTurns) return;
 			const nextDisplay = dropOrder(active, over).next;
 			if (!nextDisplay) return;
 			setReorderError(undefined);
@@ -785,7 +794,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 				);
 			});
 		},
-		[dropOrder, onReorderQueuedTurns, suppressHoverSteer],
+		[dropOrder, onReorderQueuedTurns, reorderEnabled, suppressHoverSteer],
 	);
 
 	const rowProps = {
@@ -871,9 +880,10 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 								{displayMessages.map(({ turnId, message, pending, resetContext }, index) => {
 									const steering = steeringTurnIds?.has(turnId) ?? false;
 									const deleting = cancelPendingTurnId === turnId;
+									const cancelling = cancelPendingTurnIds?.has(turnId);
 									// A steering row keeps its Delete: deleting it withdraws the steer.
 									const rowBusy =
-										disabled || (promotePendingTurnId === turnId && !steering) || deleting;
+										disabled || (promotePendingTurnId === turnId && !steering) || deleting || cancelling === true;
 									const busy = rowBusy || Boolean(sending);
 									const isNextQueuedTurn = turnId === nextQueuedTurnId;
 									return (
@@ -892,9 +902,10 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											sendNow={Boolean(canSendNow && isNextQueuedTurn)}
 											busy={busy}
 											steady={busy && !rowBusy}
+											cancelling={cancelling}
 											dragSnapshot={resetContext ? undefined : dragSnapshot}
 											error={errors[turnId] ?? steerErrors?.[turnId]}
-											status={deleting ? "Deleting…" : steering ? "Steering into the running turn…" : undefined}
+											status={deleting ? "Deleting…" : steering && !cancelling ? "Steering into the running turn…" : undefined}
 											isReordering={isReordering}
 											onRowHoverChange={setHoveredTurnId}
 											showGrip={showGrip}

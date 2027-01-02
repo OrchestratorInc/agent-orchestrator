@@ -949,6 +949,7 @@ export interface ChatWorkspaceProps {
 	/** The agent refused a steer for good: queued messages can start a turn, not join one. */
 	steerUnsupported?: boolean;
 	cancelQueuedTurnPendingTurnId?: string;
+	cancelQueuedTurnPendingTurnIds?: ReadonlySet<string>;
 	editQueuedTurnPendingTurnId?: string;
 	/** Replaces the turn settings bar, for a chat whose session does not exist yet. */
 	draftSettings?: ReactNode;
@@ -1299,6 +1300,7 @@ function ChatWorkspaceContent({
 	promoteQueuedTurnPendingTurnId,
 	steerUnsupported,
 	cancelQueuedTurnPendingTurnId,
+	cancelQueuedTurnPendingTurnIds,
 	editQueuedTurnPendingTurnId,
 	draftSettings,
 	draftNotice,
@@ -2863,7 +2865,8 @@ function ChatWorkspaceContent({
 				? () => beginQueuedEdit(turnId, message.text) : undefined,
 			onDelete: !newWorkDisabled && !turnId.startsWith("local:") && onCancelQueuedTurn && (canCancelQueuedMessage?.(message) ?? true)
 				? () => handleCancelQueuedTurn(turnId) : undefined,
-			busy: Boolean(queueEdit?.clientMessageId) || cancelQueuedTurnPendingTurnId === turnId || promoteQueuedTurnPendingTurnId === turnId,
+			cancelling: cancelQueuedTurnPendingTurnIds?.has(turnId),
+			busy: Boolean(queueEdit?.clientMessageId) || cancelQueuedTurnPendingTurnIds?.has(turnId) || cancelQueuedTurnPendingTurnId === turnId || promoteQueuedTurnPendingTurnId === turnId,
 			...(waitsInChat ? {
 				waits: true,
 				error: queuedSteerFailures[turnId],
@@ -2871,7 +2874,7 @@ function ChatWorkspaceContent({
 					? { onSteer: () => void promoteQueuedTurn(turnId), steerHint } : {}),
 			} : {}),
 		}]));
-	}, [canSteerQueuedMessage, maySteerQueuedMessage, promoteQueuedTurn, promoteQueuedTurnPendingTurnId, waitsInChat, queuedSteerFailures, steerHint, steeringQueuedTurnIds, beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, pendingQueuedMessages, queuedInline, queuedMessages]);
+	}, [canSteerQueuedMessage, maySteerQueuedMessage, promoteQueuedTurn, promoteQueuedTurnPendingTurnId, waitsInChat, queuedSteerFailures, steerHint, steeringQueuedTurnIds, beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, cancelQueuedTurnPendingTurnIds, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, pendingQueuedMessages, queuedInline, queuedMessages]);
 	const focusComposer = useCallback(() => composerFocusRef.current?.focus(), [composerFocusRef]);
 	const queuedRevision = (turnId: string | undefined) => queuedMessages.find((entry) => entry.turnId === turnId)?.message.revision;
 	const editedRevision = queuedRevision(queueEdit?.turnId);
@@ -2907,6 +2910,7 @@ function ChatWorkspaceContent({
 					onReorderQueuedTurns={newWorkDisabled || !onReorderQueuedTurns ? undefined : reorderQueuedTurns}
 					promotePendingTurnId={promoteQueuedTurnPendingTurnId}
 					cancelPendingTurnId={cancelQueuedTurnPendingTurnId}
+					cancelPendingTurnIds={cancelQueuedTurnPendingTurnIds}
 					steerErrors={queuedSteerFailures}
 					steeringTurnIds={steeringQueuedTurnIds}
 				/>
@@ -2919,6 +2923,7 @@ function ChatWorkspaceContent({
 			maySteerQueuedMessage,
 			canSendQueuedMessageNow,
 			cancelQueuedTurnPendingTurnId,
+			cancelQueuedTurnPendingTurnIds,
 			draftPersistenceAvailable,
 			handleCancelQueuedTurn,
 			newWorkDisabled,

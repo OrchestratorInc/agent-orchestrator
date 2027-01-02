@@ -91,6 +91,27 @@ function simulateDrag(activeId: string, overId: string) {
 	});
 }
 
+it("marks only the cancelling row and blocks reordering until cancellation settles", () => {
+	const onReorderQueuedTurns = vi.fn();
+	const props = {
+		messages: queuedMessages(["first queued", "second queued"]),
+		onCancelQueuedTurn: vi.fn(),
+		onReorderQueuedTurns,
+	};
+	const view = render(<QueuedMessageDock {...props} cancelPendingTurnIds={new Set(["queued-1"])} />);
+	expect(screen.getByText("Cancelling…")).toHaveAttribute("role", "status");
+	expect(screen.getByText("first queued").closest(".line-through")).toBeInTheDocument();
+	expect(screen.getByText("second queued").closest(".line-through")).toBeNull();
+	const buttons = screen.getAllByRole("button", { name: "Delete queued message" });
+	expect(buttons[0]).toBeDisabled();
+	expect(buttons[1]).toBeEnabled();
+	simulateDrag("queued-2", "queued-1");
+	expect(onReorderQueuedTurns).not.toHaveBeenCalled();
+	view.rerender(<QueuedMessageDock {...props} />);
+	expect(screen.queryByText("Cancelling…")).toBeNull();
+	expect(buttons[0]).toBeEnabled();
+});
+
 describe("QueuedMessageDock reorder", () => {
 	it("submits FIFO order when dragging the last row to the top", async () => {
 		const onReorderQueuedTurns = vi.fn().mockResolvedValue(undefined);

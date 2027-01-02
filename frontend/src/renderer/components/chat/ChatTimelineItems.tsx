@@ -1728,6 +1728,7 @@ export const PendingSteerDelete = createContext<{
 
 /** The user's queued messages drawn in the chat rather than the dock, by turn, with the dock's edit and delete. */
 export type QueuedPromptAction = {
+	cancelling?: boolean;
 	onEdit?: () => void;
 	onDelete?: () => Promise<unknown>;
 	onSteer?: () => void;
@@ -2209,11 +2210,11 @@ export function HumanMessage({
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
-			{waits || ((fromSlack || (authorName && !aside)) && (!joinedAbove || bubbleChat)) ? (
+			{waiting?.cancelling || waits || ((fromSlack || (authorName && !aside)) && (!joinedAbove || bubbleChat)) ? (
 				<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
 					{authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
 					{fromSlack && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate">{slackPlaceLabel(t, slackPlace)}</span> : null}
-					{waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
+					{waiting?.cancelling ? <span role="status" className="text-caption text-muted-foreground">{t("move.cancelling")}</span> : waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
 				</span>
 			) : null}
 			{/* A queued message reads as not-yet-sent rather than as sent-and-ignored:
@@ -2297,7 +2298,7 @@ export function HumanMessage({
 							   apart in CSS because it paints an enclosure only around a sent one. */
 							data-queued={queued || waits ? "" : undefined}
 							data-bubble-side="user"
-							className={humanBubbleClass(queued || waits)}
+							className={cn(humanBubbleClass(queued || waits), waiting?.cancelling && "opacity-50 line-through")}
 							ref={besideBubble ? tightBubbleRef : undefined}
 						>
 							<CollapsibleHumanBody stateKey={visibleMessageText}>

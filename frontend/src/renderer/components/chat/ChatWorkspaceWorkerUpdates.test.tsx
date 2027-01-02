@@ -2679,6 +2679,17 @@ describe("Orchestrator V2 chat", () => {
 			});
 		});
 
+		it("marks an inline cancellation while the daemon is deciding", () => {
+			const ask = { ...human("t4", 4, "What is the status?"), delivery: "queued" as const };
+			show(running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]), {
+				onCancelQueuedTurn: vi.fn(),
+				cancelQueuedTurnPendingTurnIds: new Set(["t4"]),
+			});
+			expect(screen.getByText("Cancelling…")).toHaveAttribute("role", "status");
+			expect(screen.getByText("What is the status?").closest(".line-through")).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Delete queued message" })).toBeDisabled();
+		});
+
 		it("lets the user edit or delete a message that waits in the chat", async () => {
 			const user = userEvent.setup();
 			const ask = { ...human("t4", 4, "What is the status?"), delivery: "queued" as const };

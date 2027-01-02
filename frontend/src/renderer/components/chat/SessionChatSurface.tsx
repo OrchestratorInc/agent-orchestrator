@@ -1742,7 +1742,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onCancelQueuedTurn={commands.cancelQueuedTurn}
 				onReorderQueuedTurns={commands.reorderQueuedTurns}
 				promoteQueuedTurnPendingTurnId={commands.promoteQueuedTurnPendingTurnId}
-				cancelQueuedTurnPendingTurnId={commands.cancelQueuedTurnPendingTurnId}
+				cancelQueuedTurnPendingTurnIds={commands.cancelQueuedTurnPendingTurnIds}
 				editQueuedTurnPendingTurnId={commands.editQueuedTurnPendingTurnId}
 			/>
 			</HiddenWorkerReportsContext.Provider>
