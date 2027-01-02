@@ -39,20 +39,92 @@ function highlights(): { Highlight?: new (...ranges: Range[]) => unknown; regist
 	return { Highlight: api.Highlight, registry: api.CSS?.highlights };
 }
 
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const BLOCK_ELEMENT = "p,li,td,th,h1,h2,h3,h4,h5,h6,pre,blockquote,div,section,article,header,footer,aside,dt,dd,figcaption";
+
+function codePointBefore(value: string, offset: number): string {
+	if (offset <= 0) return "";
+	const code = value.charCodeAt(offset - 1);
+	if (code >= 0xdc00 && code <= 0xdfff && offset >= 2) return value.slice(offset - 2, offset);
+	return value[offset - 1]!;
+}
+
+function codePointAfter(value: string, offset: number): string {
+	if (offset >= value.length) return "";
+	return String.fromCodePoint(value.codePointAt(offset)!);
+}
+
+function hasInterveningWhitespace(
+	edge: { node: Text; offset: number },
+	neighbor: { node: Text; offset: number },
+	direction: "before" | "after",
+): boolean {
+	const range = document.createRange();
+	if (direction === "before") {
+		range.setStart(neighbor.node, neighbor.offset + 1);
+		range.setEnd(edge.node, edge.offset);
+	} else {
+		range.setStart(edge.node, edge.offset + 1);
+		range.setEnd(neighbor.node, neighbor.offset);
+	}
+	return /\s/.test(range.toString());
+}
+
+function hasAdjacentWordChar(
+	edge: { node: Text; offset: number },
+	neighbor: { node: Text; offset: number } | undefined,
+	direction: "before" | "after",
+): boolean {
+	const char = direction === "before"
+		? codePointBefore(edge.node.data, edge.offset)
+		: codePointAfter(edge.node.data, edge.offset + 1);
+	if (char) return WORD_CHAR.test(char);
+	if (!neighbor || neighbor.node === edge.node) return false;
+	const neighborChar = direction === "before"
+		? codePointBefore(neighbor.node.data, neighbor.node.data.length)
+		: codePointAfter(neighbor.node.data, 0);
+	if (!neighborChar || !WORD_CHAR.test(neighborChar)) return false;
+	const edgeAtBoundary = direction === "before" ? neighbor.offset === neighbor.node.data.length - 1 : neighbor.offset === 0;
+	if (!edgeAtBoundary) return false;
+	if (edge.node.parentElement?.closest(BLOCK_ELEMENT) !== neighbor.node.parentElement?.closest(BLOCK_ELEMENT)) return false;
+	return !hasInterveningWhitespace(edge, neighbor, direction);
+}
+
 /**
  * The first range in `container` whose text reads as `quote`, ignoring
  * whitespace: the text a reader selected, found again in the page. A
  * selection's text and the page's differ only in the spaces and line breaks
- * between blocks, so those are left out of the match.
+ * between blocks, so those are left out of the match. Prefers a standalone
+ * whole-word match over a substring inside a longer Unicode word, falling
+ * back to the first substring match so fragments and edited files stay placed.
  */
 export function findQuoteRange(container: HTMLElement, quote: string, index?: QuoteIndex): Range | null {
 	const wanted = quote.replace(/\s+/g, "");
 	if (!wanted) return null;
 	const { at, text } = index ?? quoteIndex(container);
-	const start = text.indexOf(wanted);
-	if (start < 0) return null;
-	const first = at[start]!;
-	const last = at[start + wanted.length - 1]!;
+	const startsWithWord = WORD_CHAR.test(codePointAfter(wanted, 0));
+	const endsWithWord = WORD_CHAR.test(codePointBefore(wanted, wanted.length));
+	let fallback = -1;
+	let chosen = -1;
+	for (let from = 0; from <= text.length - wanted.length; ) {
+		const start = text.indexOf(wanted, from);
+		if (start < 0) break;
+		if (fallback < 0) fallback = start;
+		const end = start + wanted.length;
+		const first = at[start]!;
+		const last = at[end - 1]!;
+		const standalone = (!startsWithWord || !hasAdjacentWordChar(first, at[start - 1], "before"))
+			&& (!endsWithWord || !hasAdjacentWordChar(last, at[end], "after"));
+		if (standalone) {
+			chosen = start;
+			break;
+		}
+		from = start + 1;
+	}
+	const match = chosen >= 0 ? chosen : fallback;
+	if (match < 0) return null;
+	const first = at[match]!;
+	const last = at[match + wanted.length - 1]!;
 	const range = document.createRange();
 	range.setStart(first.node, first.offset);
 	range.setEnd(last.node, last.offset + 1);
