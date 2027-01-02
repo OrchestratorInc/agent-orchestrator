@@ -309,6 +309,10 @@ describe("CloudSessionChatSurface", () => {
 				await waitFor(() => expect(picker().pendingAccount?.value).toBe("c-1"));
 				act(() => picker().pendingAccount.onPick("c-2"));
 				await waitFor(() => expect(picker().pendingAccount?.value).toBe("c-2"));
+				act(() => picker().onPendingChange({ harness: "claude-code" }));
+				await waitFor(() => expect(picker().pendingAccount).toMatchObject({ value: "b-2", disabled: true }));
+				act(() => picker().onPendingChange({ harness: "cursor" }));
+				await waitFor(() => expect(picker().pendingAccount).toMatchObject({ value: "c-2", disabled: true }));
 				await act(async () => { savePick["claude-code"](); });
 
 				cloudMocks.startInterfaceTransition.mockClear();
