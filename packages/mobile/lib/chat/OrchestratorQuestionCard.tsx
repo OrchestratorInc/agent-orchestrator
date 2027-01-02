@@ -44,7 +44,7 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 	useEffect(() => keepQuestionDraft(activity.id, { answers, step, written }), [activity.id, answers, step, written]);
 	if (!question) return null;
 
-	const send = async (action: InputResponse["action"], content?: InputAnswers) => {
+	const send = async (action: InputResponse["action"], content?: InputAnswers, typed?: string) => {
 		setSending(true);
 		setError(undefined);
 		try {
@@ -54,6 +54,7 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 			haptics.success();
 		} catch (cause) {
 			setError(userFacingError(cause, "The answer could not be sent."));
+			if (typed?.trim()) setWritten(typed);
 			setSending(false);
 			haptics.error();
 		}
@@ -66,13 +67,13 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 		setWritten(typeof text === "string" ? text : undefined);
 		setStep(next);
 	};
-	const answer = (next: InputAnswers) => {
+	const answer = (next: InputAnswers, typed?: string) => {
 		setAnswers(next);
 		if (step < questions.length - 1) {
 			haptics.select();
 			show(step + 1, next);
-		} else if (anyAnswered(questions, next)) void send("accept", next);
-		else void send("decline");
+		} else if (anyAnswered(questions, next)) void send("accept", next, typed);
+		else void send("decline", undefined, typed);
 	};
 	const back = () => {
 		const kept = withWritten(answers, question, written);
@@ -80,10 +81,13 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 		setAnswers(kept);
 		show(step - 1, kept);
 	};
-	const chosen = answers[question.name];
+	const chosen = withWritten(answers, question, written)[question.name];
 	const picked = (value: string) => question.multi ? Array.isArray(chosen) && chosen.includes(value) : chosen === value;
 	const pick = (value: string) => {
-		if (!question.multi) return answer(withAnswer(answers, question, question.name, value));
+		if (!question.multi) {
+			setWritten(undefined);
+			return answer(withAnswer(answers, question, question.name, value), written);
+		}
 		haptics.select();
 		setAnswers({ ...answers, [question.name]: toggleInputValue(Array.isArray(chosen) ? chosen : [], value) });
 	};

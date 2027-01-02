@@ -128,7 +128,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 	const question = questions[step];
 	if (!question) return null;
 
-	async function send(action: InputAction, content?: Record<string, unknown>) {
+	async function send(action: InputAction, content?: Record<string, unknown>, typed?: string) {
 		if (!requestId || !onResolve) return;
 		setSending(true);
 		setError(undefined);
@@ -138,6 +138,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 			forgetQuestionDraft(activity.id);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : t("bots.question.sendFailed"));
+			if (typed?.trim()) setDraft(typed);
 			setSending(false);
 		}
 	}
@@ -150,7 +151,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 		setStep(next);
 	}
 
-	function answer(next: Record<string, unknown>) {
+	function answer(next: Record<string, unknown>, typed?: string) {
 		setValues(next);
 		if (step < questions.length - 1) {
 			goTo(step + 1, next);
@@ -158,7 +159,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 		}
 		// The last answer keeps what was written until it is accepted, so a failed send can be retried.
 		const answered = questions.some((entry) => !blank(next[entry.name]) || (entry.other !== undefined && !blank(next[entry.other])));
-		void (answered ? send("accept", next) : send("decline"));
+		void (answered ? send("accept", next, typed) : send("decline", undefined, typed));
 	}
 
 	// A single choice has one answer: a pick clears a typed answer, and the other way round.
@@ -203,7 +204,8 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 	function pick(value: string) {
 		if (disabled) return;
 		if (!question!.multi) {
-			answer(withAnswer(question!.name, value));
+			setDraft(undefined);
+			answer(withAnswer(question!.name, value), draft);
 			return;
 		}
 		const picked = Array.isArray(values[question!.name]) ? (values[question!.name] as string[]) : [];
@@ -226,13 +228,11 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 	}
 
 	const otherLabel = question.otherLabel ?? t("bots.question.somethingElse");
-	const picked = (value: string) => question.multi
-		? Array.isArray(values[question.name]) && (values[question.name] as string[]).includes(value)
-		: values[question.name] === value;
+	const picks = cardPicks(question, withDraft());
 
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-bot-question="" data-chat-focus-id={activity.id}>
-			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
+			<CardRow copy={questionAsChecklist(question.prompt, question.options, picks)} createdAt={activity.createdAt}>
 			<div ref={groupRef} role="group" aria-label={question.asked.title} aria-describedby={question.asked.context ? contextId : undefined} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card" onKeyDown={pickByNumber}>
 				<div className="px-1.5 pb-1.5 pt-1">
 					<ChatMarkdown safeOrigin text={question.asked.title} className="whitespace-pre-wrap break-words text-sm leading-body-md text-foreground" />
@@ -241,7 +241,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 				{question.options.map((option) => (
 					<OptionRow
 						key={option.value}
-						checked={picked(option.value)}
+						checked={picks.picked.includes(option.value)}
 						disabled={disabled}
 						label={option.label}
 						description={option.description}
@@ -404,13 +404,13 @@ type CardPicks = { picked: readonly string[]; written: readonly string[] };
 
 function cardPicks(question: CardQuestion, content: Record<string, unknown> | undefined): CardPicks {
 	const value = content?.[question.name];
-	const values = Array.isArray(value) ? value : blank(value) ? [] : [value];
+	const values = Array.isArray(value) ? value : value === undefined ? [] : [value];
 	const property = { type: question.multi ? "array" : "string", oneOf: question.options.map((option) => ({ const: option.value, title: option.label })) };
 	const picked: string[] = [];
 	const written: string[] = [];
 	for (const item of values) {
 		if (typeof item === "string" && question.options.some((option) => option.value === item)) picked.push(item);
-		else written.push(answerText(property, item));
+		else if (!blank(item)) written.push(answerText(property, item));
 	}
 	const other = question.other ? content?.[question.other] : undefined;
 	if (typeof other === "string" && other.trim()) written.push(other.trim());
