@@ -61,8 +61,9 @@ project. `--on <machine>` and `--on here` choose for one run.
   anything, on Linux, after they agreed.
 - A
   test script must be in the checkout and not ignored; it need not be committed.
-- Of this shell's variables only `AO_VERIFY_...` go along. Do not put a secret
-  in one: the test's output is in the report.
+- On every machine, the app and its test get only these of this shell's variables:
+  `AO_VERIFY_...`, and those for Docker and a proxy. Do not put a secret in an
+  `AO_VERIFY_...` one: the test's output is in the report.
 - A run with `--url` stays on this computer. The folder of a `--repo` is sent too.
 - **Exit code 77** means that nothing could be tested: Docker is not here and no
   remote host is chosen, or the chosen one is offline. It says which. That is no

@@ -140,7 +140,8 @@ type Options struct {
 	Show func(address string) (hide func(), err error)
 	// Log receives progress and the test's own output.
 	Log io.Writer
-	// Env is the environment of the recipe's commands; nil is this process's.
+	// Env is the environment of the recipe's commands; nil is what they need of
+	// this process's.
 	Env []string
 
 	port, project string
@@ -368,11 +369,7 @@ func (o *Options) command(ctx context.Context, line string) *exec.Cmd {
 	// A program the command left behind must not keep its output open.
 	cmd.WaitDelay = stopGrace + time.Second
 	cmd.Dir = o.Root
-	env := o.Env
-	if env == nil {
-		env = os.Environ()
-	}
-	cmd.Env = append(slices.Clone(env), "AO_VERIFY_URL="+o.Recipe.URL)
+	cmd.Env = append(o.environment(), "AO_VERIFY_URL="+o.Recipe.URL)
 	for _, repo := range o.Repos {
 		cmd.Env = append(cmd.Env, repo.Env()+"="+repo.Dir)
 	}
@@ -383,6 +380,13 @@ func (o *Options) command(ctx context.Context, line string) *exec.Cmd {
 		cmd.Env = append(cmd.Env, "AO_VERIFY_PORT="+o.port, "COMPOSE_PROJECT_NAME="+o.project)
 	}
 	return cmd
+}
+
+func (o *Options) environment() []string {
+	if o.Env != nil {
+		return slices.Clone(o.Env)
+	}
+	return recipeEnvironment(os.Environ())
 }
 
 // waitReady returns once the app answers its URL. A Start command that ends
@@ -556,7 +560,11 @@ func (o *Options) test(ctx context.Context, result *Result) (string, error) {
 	testCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := o.command(testCtx, o.Recipe.Test)
-	cmd.Env = append(cmd.Env, o.browserEnv...)
+	if o.browserEnv != nil {
+		cmd.Env = append(cmd.Env, o.browserEnv...)
+	} else {
+		cmd.Env = append(cmd.Env, sessionBrowser(os.Environ())...)
+	}
 	if o.Show != nil {
 		cmd.Env = append(cmd.Env, WithPersonEnv+"=1")
 	}
