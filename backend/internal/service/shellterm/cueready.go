@@ -14,7 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const cueBashRC = `if [ -f ~/.bashrc ]; then . ~/.bashrc; fi
+const cueBashRC = `if [ -f ~/.bashrc ]; then . ~/.bashrc || :; fi
 case "${PROMPT_COMMAND[*]-}" in
 *AO_CUE_READY_SENT*) ;;
 *) PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND
