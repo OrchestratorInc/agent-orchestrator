@@ -7,16 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
+	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 func configureProviderProcess(cmd *exec.Cmd) {
@@ -30,7 +28,7 @@ func configureProviderProcess(cmd *exec.Cmd) {
 // before its first instruction can spawn descendants. The host is not in the
 // job. Closing it before Run's final child.Wait terminates descendants whose
 // bridge already exited, releasing inherited pipes so host cleanup can finish.
-func startProviderProcess(cmd *exec.Cmd) (func(), error) {
+func startProviderProcess(cmd *exec.Cmd) (*providerTree, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, errors.Errorf("create provider job: %w", err)
@@ -46,7 +44,7 @@ func startProviderProcess(cmd *exec.Cmd) (func(), error) {
 		_ = windows.CloseHandle(job)
 		return nil, err
 	}
-	abort := func(err error) (func(), error) {
+	abort := func(err error) (*providerTree, error) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		_ = windows.CloseHandle(job)
@@ -65,7 +63,7 @@ func startProviderProcess(cmd *exec.Cmd) (func(), error) {
 	if err := resumeProviderProcess(cmd.Process.Pid); err != nil {
 		return abort(errors.Errorf("resume provider process: %w", err))
 	}
-	return func() { _ = windows.CloseHandle(job) }, nil
+	return &providerTree{cmd: cmd, job: job}, nil
 }
 
 func resumeProviderProcess(pid int) error {
@@ -100,17 +98,38 @@ func resumeProviderProcess(pid int) error {
 	return err
 }
 
-func killProviderProcess(ctx context.Context, cmd *exec.Cmd) error {
-	if cmd.Process == nil {
+// providerTree is the provider's Job Object. Run reaps the bridge before it
+// stops the tree, and reaping releases the bridge's handle, so its pid can
+// then name an unrelated process: a pid-based taskkill /T could end that
+// process's tree (#10182). Stopping through the job handle reaches only the
+// bridge and the descendants it left behind.
+type providerTree struct {
+	cmd *exec.Cmd
+	mu  sync.Mutex
+	job windows.Handle // zero once closed
+}
+
+func (t *providerTree) kill(context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job == 0 {
+		// Closing the kill-on-close job already ended the tree.
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	kill := aoprocess.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(cmd.Process.Pid), "/T", "/F")
-	if err := kill.Run(); err != nil {
-		return cmd.Process.Kill()
+	if err := windows.TerminateJobObject(t.job, 1); err != nil {
+		// Kill uses the owned handle and refuses once the bridge was reaped.
+		return t.cmd.Process.Kill()
 	}
 	return nil
+}
+
+func (t *providerTree) close() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job != 0 {
+		_ = windows.CloseHandle(t.job)
+		t.job = 0
+	}
 }
 
 // terminateProviderProcess has no graceful equivalent on Windows; the stop
