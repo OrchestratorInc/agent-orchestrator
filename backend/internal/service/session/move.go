@@ -491,6 +491,10 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 		EffortOverride:  m.Effort != "",
 		RequestedMode:   m.Mode,
 		RequestedOutput: m.RequestedOutput,
+		// Set at creation, so a move cut short after it keeps them.
+		TerminateOnPRMerge: &m.TerminateOnPRMerge, AutoReview: &m.AutoReview,
+		AutoInjectReview: &m.AutoInjectReview, AutoInjectCI: &m.AutoInjectCI,
+		AutoInjectConflicts: cmp.Or(m.AutoInjectConflicts, &m.AutoInjectCI),
 		// The session's own name outranks the title Claude Code gives its terminal.
 		DisplayName: m.DisplayName, KeepDisplayName: m.DisplayName != "", DisplayNameExplicit: m.DisplayName != "",
 	}
@@ -573,19 +577,6 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 		if _, err := s.ClaimPR(ctx, sess.ID, url, ClaimPROptions{AllowTakeover: true}); err != nil {
 			s.moveLog().WarnContext(ctx, "move: claim a pull request", "session", sess.ID, "pr", url, "err", err)
 			out.Warnings = append(out.Warnings, fmt.Sprintf("Could not claim %s: %s", url, publicMessage(err, "claim it from the session menu")))
-		}
-	}
-	for _, set := range []func() error{
-		func() error { _, err := s.SetAutoReview(ctx, sess.ID, m.AutoReview); return err },
-		func() error { _, err := s.SetTerminateOnPRMerge(ctx, sess.ID, m.TerminateOnPRMerge); return err },
-		func() error {
-			_, err := s.SetAutoFix(ctx, sess.ID, domain.AutoFixSwitches{CI: &m.AutoInjectCI, Review: &m.AutoInjectReview, Conflicts: cmp.Or(m.AutoInjectConflicts, &m.AutoInjectCI)})
-			return err
-		},
-	} {
-		if err := set(); err != nil {
-			s.moveLog().WarnContext(ctx, "move: copy a session setting", "session", sess.ID, "err", err)
-			out.Warnings = append(out.Warnings, "Could not copy a session setting; check the session's settings.")
 		}
 	}
 	if fresh, err := s.Get(ctx, sess.ID); err == nil {
