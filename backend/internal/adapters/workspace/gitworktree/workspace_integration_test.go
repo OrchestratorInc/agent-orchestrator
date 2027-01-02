@@ -2779,3 +2779,39 @@ func TestWorkspaceIntegrationAddReturnsWhileHookHangs(t *testing.T) {
 		t.Errorf("retried worktree is not complete:\n%s", status)
 	}
 }
+
+// A process a finished hook left behind must neither hold up a start that
+// succeeded nor be killed by it.
+func TestWorkspaceIntegrationAddIgnoresAProcessItsHookLeftBehind(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	release, survived := filepath.Join(tmp, "release"), filepath.Join(tmp, "survived")
+	hook := "#!/bin/sh\n(while [ -d '" + filepath.ToSlash(repo) + "' ] && [ ! -e '" + filepath.ToSlash(release) + "' ]; do sleep 0.1; done; echo late; echo later; echo x >'" + filepath.ToSlash(survived) + "') &\n"
+	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/left", BaseBranch: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("create waited for the process its hook left behind")
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(survived); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the process left behind did not survive writing to git's output")
+		}
+	}
+}
