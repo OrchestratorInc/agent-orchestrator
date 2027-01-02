@@ -361,7 +361,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 			if ctx.dryRun && ctx.onCloud() {
 				return usageError{errors.New("--dry-run is not available on Orchestrator Cloud")}
 			}
-			if cmd.Flags().Changed("org") && !ctx.onCloud() {
+			if ctx.org != "" && !ctx.onCloud() {
 				return usageError{errors.New("--org applies only with --host cloud")}
 			}
 			if ctx.host != "" {
