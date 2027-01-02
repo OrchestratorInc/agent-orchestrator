@@ -47,6 +47,7 @@ const AGENT_HUES: Record<AgentId, number | null> = {
 	tau: null,
 	perplexity: null,
 	freebuff: null,
+	freehand: null,
 };
 
 export function agentTone(harness: string): string {
