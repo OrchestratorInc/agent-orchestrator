@@ -89,7 +89,7 @@ func (s *Service) offerReview(ctx context.Context, caller domain.SessionRecord, 
 		if err != nil {
 			return nil, err
 		}
-		if !found || project.Config.ReviewQuestionOff || project.Config.WorkersRequestReview || owner.AutoReviewEnabled || (!owner.AutoInjectCI && !owner.AutoInjectReview) {
+		if !found || project.Config.ReviewQuestionOff || project.Config.WorkersRequestReview || owner.AutoReviewEnabled || (!owner.AutoInjectCI && !owner.AutoInjectReview && !owner.AutoInjectConflicts) {
 			return nil, nil
 		}
 		owned, err := s.reviews.ListPRsBySession(ctx, owner.ID)

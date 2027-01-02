@@ -7,10 +7,11 @@ INSERT INTO pr (
     provider_state, provider_mergeable, provider_merge_state_status, html_url,
     created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider,
     metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, review_partial,
-    head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_ci
+    head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_ci, auto_inject_conflicts
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    COALESCE((SELECT s.auto_inject_ci FROM sessions AS s WHERE s.id = ?), TRUE),
+    COALESCE((SELECT c.auto_inject_conflicts FROM sessions AS c WHERE c.id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     number = excluded.number,
     -- A successful merge is authoritative and irreversible. A poll that
@@ -83,10 +84,11 @@ ON CONFLICT (url) DO UPDATE SET
 -- name: UpsertLegacyPR :exec
 INSERT INTO pr (
     url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, state_changed_at,
-    is_draft, is_merged, is_closed, review_observed_at, review_partial, auto_inject_ci
+    is_draft, is_merged, is_closed, review_observed_at, review_partial, auto_inject_ci, auto_inject_conflicts
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    COALESCE((SELECT s.auto_inject_ci FROM sessions AS s WHERE s.id = ?), TRUE),
+    COALESCE((SELECT c.auto_inject_conflicts FROM sessions AS c WHERE c.id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     number = excluded.number,
     -- Keep legacy writers from regressing the same irreversible transition.
@@ -239,8 +241,11 @@ SELECT last_nudge_signature FROM pr WHERE url = ?;
 -- name: UpdatePRLastNudgeSignature :exec
 UPDATE pr SET last_nudge_signature = ? WHERE url = ?;
 
--- name: SetPRAutoInjectCIBySession :exec
-UPDATE pr SET auto_inject_ci = ? WHERE session_id = ?;
+-- name: SetPRAutoFixBySession :exec
+UPDATE pr SET
+    auto_inject_ci = COALESCE(CAST(sqlc.narg(auto_inject_ci) AS BOOLEAN), auto_inject_ci),
+    auto_inject_conflicts = COALESCE(CAST(sqlc.narg(auto_inject_conflicts) AS BOOLEAN), auto_inject_conflicts)
+WHERE session_id = sqlc.arg(session_id);
 
 -- name: GetDisplayPRFactsBySession :one
 SELECT
@@ -695,14 +700,15 @@ LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url
 ORDER BY pr.session_id, pr.updated_at DESC;
 
 -- name: ClaimPRForSession :exec
-INSERT INTO pr (url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, state_changed_at, auto_inject_ci)
+INSERT INTO pr (url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, state_changed_at, auto_inject_ci, auto_inject_conflicts)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    COALESCE((SELECT s.auto_inject_ci FROM sessions AS s WHERE s.id = ?), TRUE),
+    COALESCE((SELECT c.auto_inject_conflicts FROM sessions AS c WHERE c.id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     session_id = excluded.session_id,
-    -- The PR follows its new owner's "Automatically fix CI failures" switch,
-    -- not the previous owner's.
+    -- The PR follows its new owner's switches, not the previous owner's.
     auto_inject_ci = excluded.auto_inject_ci,
+    auto_inject_conflicts = excluded.auto_inject_conflicts,
     state_changed_at = CASE
         WHEN pr.pr_state != excluded.pr_state THEN excluded.updated_at
         WHEN pr.state_changed_at IS NULL THEN excluded.state_changed_at

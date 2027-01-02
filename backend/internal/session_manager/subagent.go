@@ -151,7 +151,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	seed.ProvisionState = domain.SessionProvisionProvisioning
 	seed.Metadata.Permissions = cfg.AgentConfig.Permissions
 	seed.Metadata.Model, seed.Metadata.Effort = cfg.AgentConfig.Model, cfg.AgentConfig.Effort
-	seed.AutoReviewEnabled, seed.AutoInjectReview, seed.AutoInjectCI, seed.TerminateOnPRMerge = false, false, false, false
+	seed.AutoReviewEnabled, seed.AutoInjectReview, seed.AutoInjectCI, seed.AutoInjectConflicts, seed.TerminateOnPRMerge = false, false, false, false, false
 	rec, fresh, err := m.createSubagent(ctx, seed)
 	if err != nil {
 		return fail(err)

@@ -14,14 +14,15 @@ import (
 )
 
 const claimPRForSession = `-- name: ClaimPRForSession :exec
-INSERT INTO pr (url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, state_changed_at, auto_inject_ci)
+INSERT INTO pr (url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, state_changed_at, auto_inject_ci, auto_inject_conflicts)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    COALESCE((SELECT s.auto_inject_ci FROM sessions AS s WHERE s.id = ?), TRUE),
+    COALESCE((SELECT c.auto_inject_conflicts FROM sessions AS c WHERE c.id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     session_id = excluded.session_id,
-    -- The PR follows its new owner's "Automatically fix CI failures" switch,
-    -- not the previous owner's.
+    -- The PR follows its new owner's switches, not the previous owner's.
     auto_inject_ci = excluded.auto_inject_ci,
+    auto_inject_conflicts = excluded.auto_inject_conflicts,
     state_changed_at = CASE
         WHEN pr.pr_state != excluded.pr_state THEN excluded.updated_at
         WHEN pr.state_changed_at IS NULL THEN excluded.state_changed_at
@@ -42,6 +43,7 @@ type ClaimPRForSessionParams struct {
 	UpdatedAt      time.Time
 	StateChangedAt sql.NullTime
 	ID             domain.SessionID
+	ID_2           domain.SessionID
 }
 
 func (q *Queries) ClaimPRForSession(ctx context.Context, arg ClaimPRForSessionParams) error {
@@ -56,6 +58,7 @@ func (q *Queries) ClaimPRForSession(ctx context.Context, arg ClaimPRForSessionPa
 		arg.UpdatedAt,
 		arg.StateChangedAt,
 		arg.ID,
+		arg.ID_2,
 	)
 	return err
 }
@@ -249,7 +252,7 @@ func (q *Queries) GetDisplayPRFactsBySession(ctx context.Context, sessionID doma
 }
 
 const getPR = `-- name: GetPR :one
-SELECT url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, provider, host, repo, source_branch, target_branch, head_sha, title, additions, deletions, changed_files, author, base_sha, merge_commit_sha, is_draft, is_merged, is_closed, provider_state, provider_mergeable, provider_merge_state_status, html_url, created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider, metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, last_nudge_signature, state_changed_at, auto_inject_ci, provider_id, author_avatar_url, review_partial, head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry FROM pr WHERE url = ?
+SELECT url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, provider, host, repo, source_branch, target_branch, head_sha, title, additions, deletions, changed_files, author, base_sha, merge_commit_sha, is_draft, is_merged, is_closed, provider_state, provider_mergeable, provider_merge_state_status, html_url, created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider, metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, last_nudge_signature, state_changed_at, auto_inject_ci, provider_id, author_avatar_url, review_partial, head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_conflicts FROM pr WHERE url = ?
 `
 
 func (q *Queries) GetPR(ctx context.Context, url string) (PR, error) {
@@ -304,12 +307,13 @@ func (q *Queries) GetPR(ctx context.Context, url string) (PR, error) {
 		&i.HeadIsDefaultBranch,
 		&i.MergeQueueRequired,
 		&i.MergeQueueEntry,
+		&i.AutoInjectConflicts,
 	)
 	return i, err
 }
 
 const getPRByNumber = `-- name: GetPRByNumber :one
-SELECT url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, provider, host, repo, source_branch, target_branch, head_sha, title, additions, deletions, changed_files, author, base_sha, merge_commit_sha, is_draft, is_merged, is_closed, provider_state, provider_mergeable, provider_merge_state_status, html_url, created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider, metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, last_nudge_signature, state_changed_at, auto_inject_ci, provider_id, author_avatar_url, review_partial, head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry FROM pr
+SELECT url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, provider, host, repo, source_branch, target_branch, head_sha, title, additions, deletions, changed_files, author, base_sha, merge_commit_sha, is_draft, is_merged, is_closed, provider_state, provider_mergeable, provider_merge_state_status, html_url, created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider, metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, last_nudge_signature, state_changed_at, auto_inject_ci, provider_id, author_avatar_url, review_partial, head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_conflicts FROM pr
 WHERE number = ?
 ORDER BY
     CASE WHEN pr_state NOT IN ('merged', 'closed') THEN 0 ELSE 1 END,
@@ -372,12 +376,13 @@ func (q *Queries) GetPRByNumber(ctx context.Context, number int64) (PR, error) {
 		&i.HeadIsDefaultBranch,
 		&i.MergeQueueRequired,
 		&i.MergeQueueEntry,
+		&i.AutoInjectConflicts,
 	)
 	return i, err
 }
 
 const getPRByProviderIdentity = `-- name: GetPRByProviderIdentity :one
-SELECT url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, provider, host, repo, source_branch, target_branch, head_sha, title, additions, deletions, changed_files, author, base_sha, merge_commit_sha, is_draft, is_merged, is_closed, provider_state, provider_mergeable, provider_merge_state_status, html_url, created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider, metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, last_nudge_signature, state_changed_at, auto_inject_ci, provider_id, author_avatar_url, review_partial, head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry
+SELECT url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, provider, host, repo, source_branch, target_branch, head_sha, title, additions, deletions, changed_files, author, base_sha, merge_commit_sha, is_draft, is_merged, is_closed, provider_state, provider_mergeable, provider_merge_state_status, html_url, created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider, metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, last_nudge_signature, state_changed_at, auto_inject_ci, provider_id, author_avatar_url, review_partial, head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_conflicts
 FROM pr
 WHERE provider = ?1
   AND host = ?2
@@ -443,12 +448,13 @@ func (q *Queries) GetPRByProviderIdentity(ctx context.Context, arg GetPRByProvid
 		&i.HeadIsDefaultBranch,
 		&i.MergeQueueRequired,
 		&i.MergeQueueEntry,
+		&i.AutoInjectConflicts,
 	)
 	return i, err
 }
 
 const getPRByURLOrAlias = `-- name: GetPRByURLOrAlias :one
-SELECT pr.url, pr.session_id, pr.number, pr.pr_state, pr.review_decision, pr.ci_state, pr.mergeability, pr.updated_at, pr.provider, pr.host, pr.repo, pr.source_branch, pr.target_branch, pr.head_sha, pr.title, pr.additions, pr.deletions, pr.changed_files, pr.author, pr.base_sha, pr.merge_commit_sha, pr.is_draft, pr.is_merged, pr.is_closed, pr.provider_state, pr.provider_mergeable, pr.provider_merge_state_status, pr.html_url, pr.created_at_provider, pr.updated_at_provider, pr.merged_at_provider, pr.closed_at_provider, pr.metadata_hash, pr.ci_hash, pr.review_hash, pr.observed_at, pr.ci_observed_at, pr.review_observed_at, pr.last_nudge_signature, pr.state_changed_at, pr.auto_inject_ci, pr.provider_id, pr.author_avatar_url, pr.review_partial, pr.head_from_fork, pr.head_is_default_branch, pr.merge_queue_required, pr.merge_queue_entry
+SELECT pr.url, pr.session_id, pr.number, pr.pr_state, pr.review_decision, pr.ci_state, pr.mergeability, pr.updated_at, pr.provider, pr.host, pr.repo, pr.source_branch, pr.target_branch, pr.head_sha, pr.title, pr.additions, pr.deletions, pr.changed_files, pr.author, pr.base_sha, pr.merge_commit_sha, pr.is_draft, pr.is_merged, pr.is_closed, pr.provider_state, pr.provider_mergeable, pr.provider_merge_state_status, pr.html_url, pr.created_at_provider, pr.updated_at_provider, pr.merged_at_provider, pr.closed_at_provider, pr.metadata_hash, pr.ci_hash, pr.review_hash, pr.observed_at, pr.ci_observed_at, pr.review_observed_at, pr.last_nudge_signature, pr.state_changed_at, pr.auto_inject_ci, pr.provider_id, pr.author_avatar_url, pr.review_partial, pr.head_from_fork, pr.head_is_default_branch, pr.merge_queue_required, pr.merge_queue_entry, pr.auto_inject_conflicts
 FROM pr
 WHERE pr.url = COALESCE(
     (SELECT canonical_url FROM pr_url_alias WHERE alias_url = ?1),
@@ -508,6 +514,7 @@ func (q *Queries) GetPRByURLOrAlias(ctx context.Context, url string) (PR, error)
 		&i.HeadIsDefaultBranch,
 		&i.MergeQueueRequired,
 		&i.MergeQueueEntry,
+		&i.AutoInjectConflicts,
 	)
 	return i, err
 }
@@ -1161,7 +1168,7 @@ func (q *Queries) ListPRStateTimes(ctx context.Context, prState domain.PRState) 
 }
 
 const listPRsBySession = `-- name: ListPRsBySession :many
-SELECT url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, provider, host, repo, source_branch, target_branch, head_sha, title, additions, deletions, changed_files, author, base_sha, merge_commit_sha, is_draft, is_merged, is_closed, provider_state, provider_mergeable, provider_merge_state_status, html_url, created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider, metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, last_nudge_signature, state_changed_at, auto_inject_ci, provider_id, author_avatar_url, review_partial, head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry FROM pr
+SELECT url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, provider, host, repo, source_branch, target_branch, head_sha, title, additions, deletions, changed_files, author, base_sha, merge_commit_sha, is_draft, is_merged, is_closed, provider_state, provider_mergeable, provider_merge_state_status, html_url, created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider, metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, last_nudge_signature, state_changed_at, auto_inject_ci, provider_id, author_avatar_url, review_partial, head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_conflicts FROM pr
 WHERE pr.session_id = ?
 ORDER BY updated_at DESC
 `
@@ -1224,6 +1231,7 @@ func (q *Queries) ListPRsBySession(ctx context.Context, sessionID domain.Session
 			&i.HeadIsDefaultBranch,
 			&i.MergeQueueRequired,
 			&i.MergeQueueEntry,
+			&i.AutoInjectConflicts,
 		); err != nil {
 			return nil, err
 		}
@@ -1439,17 +1447,21 @@ func (q *Queries) ResolveConflictingPRAliasNotifications(ctx context.Context, ar
 	return err
 }
 
-const setPRAutoInjectCIBySession = `-- name: SetPRAutoInjectCIBySession :exec
-UPDATE pr SET auto_inject_ci = ? WHERE session_id = ?
+const setPRAutoFixBySession = `-- name: SetPRAutoFixBySession :exec
+UPDATE pr SET
+    auto_inject_ci = COALESCE(CAST(?1 AS BOOLEAN), auto_inject_ci),
+    auto_inject_conflicts = COALESCE(CAST(?2 AS BOOLEAN), auto_inject_conflicts)
+WHERE session_id = ?3
 `
 
-type SetPRAutoInjectCIBySessionParams struct {
-	AutoInjectCI bool
-	SessionID    domain.SessionID
+type SetPRAutoFixBySessionParams struct {
+	AutoInjectCI        sql.NullBool
+	AutoInjectConflicts sql.NullBool
+	SessionID           domain.SessionID
 }
 
-func (q *Queries) SetPRAutoInjectCIBySession(ctx context.Context, arg SetPRAutoInjectCIBySessionParams) error {
-	_, err := q.db.ExecContext(ctx, setPRAutoInjectCIBySession, arg.AutoInjectCI, arg.SessionID)
+func (q *Queries) SetPRAutoFixBySession(ctx context.Context, arg SetPRAutoFixBySessionParams) error {
+	_, err := q.db.ExecContext(ctx, setPRAutoFixBySession, arg.AutoInjectCI, arg.AutoInjectConflicts, arg.SessionID)
 	return err
 }
 
@@ -1486,10 +1498,11 @@ func (q *Queries) UpgradeWorkerPRUsageIdentity(ctx context.Context, prUrl string
 const upsertLegacyPR = `-- name: UpsertLegacyPR :exec
 INSERT INTO pr (
     url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, state_changed_at,
-    is_draft, is_merged, is_closed, review_observed_at, review_partial, auto_inject_ci
+    is_draft, is_merged, is_closed, review_observed_at, review_partial, auto_inject_ci, auto_inject_conflicts
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    COALESCE((SELECT s.auto_inject_ci FROM sessions AS s WHERE s.id = ?), TRUE),
+    COALESCE((SELECT c.auto_inject_conflicts FROM sessions AS c WHERE c.id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     number = excluded.number,
     -- Keep legacy writers from regressing the same irreversible transition.
@@ -1532,6 +1545,7 @@ type UpsertLegacyPRParams struct {
 	ReviewObservedAt sql.NullTime
 	ReviewPartial    bool
 	ID               domain.SessionID
+	ID_2             domain.SessionID
 }
 
 func (q *Queries) UpsertLegacyPR(ctx context.Context, arg UpsertLegacyPRParams) error {
@@ -1551,6 +1565,7 @@ func (q *Queries) UpsertLegacyPR(ctx context.Context, arg UpsertLegacyPRParams) 
 		arg.ReviewObservedAt,
 		arg.ReviewPartial,
 		arg.ID,
+		arg.ID_2,
 	)
 	return err
 }
@@ -1564,10 +1579,11 @@ INSERT INTO pr (
     provider_state, provider_mergeable, provider_merge_state_status, html_url,
     created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider,
     metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, review_partial,
-    head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_ci
+    head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_ci, auto_inject_conflicts
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    COALESCE((SELECT s.auto_inject_ci FROM sessions AS s WHERE s.id = ?), TRUE),
+    COALESCE((SELECT c.auto_inject_conflicts FROM sessions AS c WHERE c.id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     number = excluded.number,
     -- A successful merge is authoritative and irreversible. A poll that
@@ -1686,6 +1702,7 @@ type UpsertPRParams struct {
 	MergeQueueRequired       bool
 	MergeQueueEntry          string
 	ID                       domain.SessionID
+	ID_2                     domain.SessionID
 }
 
 func (q *Queries) UpsertPR(ctx context.Context, arg UpsertPRParams) error {
@@ -1737,6 +1754,7 @@ func (q *Queries) UpsertPR(ctx context.Context, arg UpsertPRParams) error {
 		arg.MergeQueueRequired,
 		arg.MergeQueueEntry,
 		arg.ID,
+		arg.ID_2,
 	)
 	return err
 }

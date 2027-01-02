@@ -584,6 +584,7 @@ func TestClaimPRTakeoverAppliesNewOwnerAutoInjectCI(t *testing.T) {
 	}
 	reviewerRecord := sampleRecord("mer")
 	reviewerRecord.AutoInjectCI = false
+	reviewerRecord.AutoInjectConflicts = false
 	reviewer, err := s.CreateSession(ctx, reviewerRecord)
 	if err != nil {
 		t.Fatal(err)
@@ -620,6 +621,9 @@ func TestClaimPRTakeoverAppliesNewOwnerAutoInjectCI(t *testing.T) {
 	}
 	if got.AutoInjectCI {
 		t.Fatal("claimed PR kept the previous owner's enabled CI injection policy")
+	}
+	if got.AutoInjectConflicts {
+		t.Fatal("claimed PR kept the previous owner's enabled merge-conflict policy")
 	}
 }
 

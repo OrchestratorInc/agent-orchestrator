@@ -349,19 +349,18 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// and re-polls.
 	var blockedCheckErr error
 	if o.Mergeability == domain.MergeConflicting {
-		// The session's "Automatically fix CI failures" switch also covers merge
-		// conflicts, so a session reviewing someone else's PR with the switch off
-		// is never told to rebase it. Fail closed: an unreadable policy skips
+		// A session reviewing someone else's PR has the merge-conflict switch off,
+		// so it is never told to rebase it. Fail closed: an unreadable policy skips
 		// this nudge and is surfaced below, like the parent-stack check.
 		pr, prFound, prErr := m.store.GetPR(ctx, o.URL)
 		var skip bool
 		var err error
 		switch {
 		case prErr != nil:
-			err = errors.Errorf("load CI injection policy for %s: %w", o.URL, prErr)
+			err = errors.Errorf("load merge-conflict policy for %s: %w", o.URL, prErr)
 		case !prFound:
-			err = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
-		case !pr.AutoInjectCI:
+			err = errors.Errorf("load merge-conflict policy for %s: PR not found", o.URL)
+		case !pr.AutoInjectConflicts:
 			skip = true
 		default:
 			// Only the bottom of a stack is eligible for the rebase nudge. A PR

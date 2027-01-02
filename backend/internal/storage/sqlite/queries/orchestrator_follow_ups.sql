@@ -142,7 +142,7 @@ WHERE kind = 'event_watch' AND fired_report_id IN (sqlc.slice(report_ids));
 -- name: ListWorkerTrackedPRs :many
 -- PRs live workers track, as the SCM observer discovers them. Merged and closed ones count only while a watch waits on them.
 SELECT sqlc.embed(pr), s.id AS worker_id, s.project_id, s.activity_state,
-    CAST(s.auto_inject_ci OR s.auto_inject_review AS BOOLEAN) AS handled
+    CAST(s.auto_inject_ci OR s.auto_inject_review OR s.auto_inject_conflicts AS BOOLEAN) AS handled
 FROM pr
 JOIN sessions AS s ON s.id = pr.session_id
 LEFT JOIN projects AS p ON p.id = s.project_id
@@ -176,7 +176,7 @@ SELECT pr.url, p.id AS project_id, CAST((
     WHERE o.project_id = s.project_id AND o.kind = 'orchestrator' AND o.is_terminated = 0
     ORDER BY o.created_at DESC LIMIT 1
 ) AS TEXT) AS orchestrator_id,
-    CAST(s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review) AS BOOLEAN) AS fixing,
+    CAST(s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review OR s.auto_inject_conflicts) AS BOOLEAN) AS fixing,
     CAST(COALESCE((SELECT f.status FROM orchestrator_follow_ups AS f
       WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
         AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
@@ -191,7 +191,7 @@ JOIN projects AS p ON p.id = s.project_id
 WHERE s.kind = 'worker' AND s.branch != '' AND p.archived_at IS NULL
   AND pr.pr_state NOT IN ('merged', 'closed')
   AND s.started_by_user = 0 AND s.requested_output != 'routine'
-  AND ((s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review)) OR (
+  AND ((s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review OR s.auto_inject_conflicts)) OR (
       SELECT f.status = 'fired' FROM orchestrator_follow_ups AS f
       WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
         AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)

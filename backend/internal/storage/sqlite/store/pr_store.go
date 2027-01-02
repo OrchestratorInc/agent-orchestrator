@@ -186,7 +186,7 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 		if err := q.ClaimPRForSession(ctx, gen.ClaimPRForSessionParams{
 			URL: pr.URL, SessionID: pr.SessionID, Number: int64(pr.Number), PRState: prState(pr),
 			ReviewDecision: reviewOrDefault(pr.Review), CIState: ciOrDefault(pr.CI), Mergeability: mergeabilityOrDefault(pr.Mergeability), UpdatedAt: pr.UpdatedAt,
-			StateChangedAt: nullTime(initialPRStateChangedAt(pr)), ID: pr.SessionID,
+			StateChangedAt: nullTime(initialPRStateChangedAt(pr)), ID: pr.SessionID, ID_2: pr.SessionID,
 		}); err != nil {
 			return err
 		}
@@ -814,6 +814,7 @@ func genPRParams(r domain.PullRequest) gen.UpsertPRParams {
 		MergeQueueRequired:       r.MergeQueueRequired,
 		MergeQueueEntry:          encodeMergeQueueEntry(r.MergeQueue),
 		ID:                       r.SessionID,
+		ID_2:                     r.SessionID,
 	}
 }
 
@@ -858,6 +859,7 @@ func genLegacyPRParams(r domain.PullRequest) gen.UpsertLegacyPRParams {
 		ReviewObservedAt: nullTime(r.ReviewObservedAt),
 		ReviewPartial:    r.ReviewPartial,
 		ID:               r.SessionID,
+		ID_2:             r.SessionID,
 	}
 }
 
@@ -944,6 +946,7 @@ func prRowFromGen(p gen.PR) domain.PullRequest {
 		ReviewObservedAt:         timeFromNull(p.ReviewObservedAt),
 		ReviewPartial:            p.ReviewPartial,
 		AutoInjectCI:             p.AutoInjectCI,
+		AutoInjectConflicts:      p.AutoInjectConflicts,
 		MergeQueueRequired:       p.MergeQueueRequired,
 		MergeQueue:               decodeMergeQueueEntry(p.MergeQueueEntry),
 	}

@@ -35,15 +35,16 @@ func seedProject(t *testing.T, s *sqlite.Store, id string) {
 func sampleRecord(project string) domain.SessionRecord {
 	now := time.Now().UTC().Truncate(time.Second)
 	return domain.SessionRecord{
-		ProjectID:        domain.ProjectID(project),
-		Kind:             domain.KindWorker,
-		Harness:          domain.HarnessClaudeCode,
-		Activity:         domain.Activity{State: domain.ActivityActive, LastActivityAt: now},
-		Metadata:         domain.SessionMetadata{Branch: "feat/x", WorkspacePath: "/ws"},
-		AutoInjectReview: true,
-		AutoInjectCI:     true,
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		ProjectID:           domain.ProjectID(project),
+		Kind:                domain.KindWorker,
+		Harness:             domain.HarnessClaudeCode,
+		Activity:            domain.Activity{State: domain.ActivityActive, LastActivityAt: now},
+		Metadata:            domain.SessionMetadata{Branch: "feat/x", WorkspacePath: "/ws"},
+		AutoInjectReview:    true,
+		AutoInjectCI:        true,
+		AutoInjectConflicts: true,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 }
 
@@ -1739,7 +1740,7 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 		t.Fatalf("disable session CI policy: ok=%v err=%v", ok, err)
 	}
 	session, found, err := s.GetSession(ctx, owner.ID)
-	if err != nil || !found || session.AutoInjectCI {
+	if err != nil || !found || session.AutoInjectCI || session.AutoInjectConflicts {
 		t.Fatalf("disabled session policy = found:%v err:%v session:%+v", found, err, session)
 	}
 
@@ -1798,6 +1799,16 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 	got, _, _ = s.GetPR(ctx, second.URL)
 	if !got.AutoInjectCI {
 		t.Fatal("later session enable did not rewrite the second PR's disabled policy")
+	}
+
+	off := false
+	if ok, err := s.SetSessionAutoFix(ctx, owner.ID, domain.AutoFixSwitches{Conflicts: &off}, changedAt.Add(3*time.Minute)); err != nil || !ok {
+		t.Fatalf("disable merge-conflict fixing: ok=%v err=%v", ok, err)
+	}
+	session, _, _ = s.GetSession(ctx, owner.ID)
+	got, _, _ = s.GetPR(ctx, second.URL)
+	if session.AutoInjectConflicts || !session.AutoInjectCI || !session.AutoInjectReview || got.AutoInjectConflicts || !got.AutoInjectCI {
+		t.Fatalf("only merge-conflict fixing should be off: session=%+v pr=%+v", session, got)
 	}
 }
 

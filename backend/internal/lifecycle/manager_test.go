@@ -24,14 +24,15 @@ import (
 var ctx = context.Background()
 
 type fakeStore struct {
-	sessions   map[domain.SessionID]domain.SessionRecord
-	projects   map[string]domain.ProjectRecord
-	prs        map[domain.SessionID][]domain.PullRequest
-	checks     map[string][]domain.PullRequestCheck
-	reviews    map[string][]domain.PullRequestReview
-	comments   map[string][]domain.PullRequestComment
-	prPolicies map[string]bool
-	signatures map[string]string
+	sessions         map[domain.SessionID]domain.SessionRecord
+	projects         map[string]domain.ProjectRecord
+	prs              map[domain.SessionID][]domain.PullRequest
+	checks           map[string][]domain.PullRequestCheck
+	reviews          map[string][]domain.PullRequestReview
+	comments         map[string][]domain.PullRequestComment
+	prPolicies       map[string]bool
+	conflictPolicies map[string]bool
+	signatures       map[string]string
 
 	listPRsErr        error
 	listChecksErr     error
@@ -94,8 +95,13 @@ func (f *fakeStore) GetPR(_ context.Context, prURL string) (domain.PullRequest, 
 			}
 			if policy, ok := f.prPolicies[prURL]; ok {
 				pr.AutoInjectCI = policy
+				pr.AutoInjectConflicts = policy
 			} else {
 				pr.AutoInjectCI = true
+				pr.AutoInjectConflicts = true
+			}
+			if policy, ok := f.conflictPolicies[prURL]; ok {
+				pr.AutoInjectConflicts = policy
 			}
 			return pr, true, nil
 		}
@@ -104,7 +110,11 @@ func (f *fakeStore) GetPR(_ context.Context, prURL string) (domain.PullRequest, 
 	if !explicitlySet {
 		policy = true
 	}
-	return domain.PullRequest{URL: prURL, AutoInjectCI: policy}, true, nil
+	conflicts, conflictsSet := f.conflictPolicies[prURL]
+	if !conflictsSet {
+		conflicts = policy
+	}
+	return domain.PullRequest{URL: prURL, AutoInjectCI: policy, AutoInjectConflicts: conflicts}, true, nil
 }
 
 func (f *fakeStore) ListPRReviews(_ context.Context, prURL string) ([]domain.PullRequestReview, error) {
@@ -3374,23 +3384,24 @@ func TestPRObservation_MergeConflictNudgesAgent(t *testing.T) {
 	}
 }
 
-// TestPRObservation_CISwitchOffSilencesMergeConflict: the "Automatically fix
-// CI failures" switch also covers merge conflicts, so a session reviewing
-// someone else's PR with it off is never told to rebase that PR.
-func TestPRObservation_CISwitchOffSilencesMergeConflict(t *testing.T) {
+// A session reviewing someone else's PR has the merge-conflict switch off and is
+// never told to rebase that PR, even while CI fixing is on.
+func TestPRObservation_ConflictSwitchOffSilencesMergeConflict(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
-	st.prPolicies["pr1"] = false
+	st.conflictPolicies = map[string]bool{"pr1": false}
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 0 {
-		t.Fatalf("CI switch is off; want no merge-conflict nudge, got %v", msg.msgs)
+		t.Fatalf("merge-conflict switch is off; want no merge-conflict nudge, got %v", msg.msgs)
 	}
 
-	// Turning the switch back on (taking the PR over) brings the nudge back.
-	st.prPolicies["pr1"] = true
+	// Turning the switch back on (taking the PR over) brings the nudge back, and
+	// CI fixing being off does not hold it.
+	st.prPolicies["pr1"] = false
+	st.conflictPolicies["pr1"] = true
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}

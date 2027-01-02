@@ -391,6 +391,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		UpdatedAt:           rec.UpdatedAt,
 		AutoInjectReview:    rec.AutoInjectReview,
 		AutoInjectCI:        rec.AutoInjectCI,
+		AutoInjectConflicts: rec.AutoInjectConflicts,
 		TerminateOnPRMerge:  rec.TerminateOnPRMerge,
 		ProvisionState:      rec.ProvisionState.WithDefault(),
 		ClientRequestID:     rec.ClientRequestID,
@@ -1016,38 +1017,49 @@ func (s *Store) SetSessionAutoInjectReview(ctx context.Context, id domain.Sessio
 	return rows > 0, nil
 }
 
-// SetSessionAutoInjectCI persists the CI-failure injection policy for the
-// session and every PR currently owned by it. Future PRs still inherit this
-// value from the session row when first observed.
+// SetSessionAutoInjectCI persists the CI-failure and merge-conflict policies
+// together, as clients that predate the merge-conflict switch expect.
 func (s *Store) SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error) {
+	return s.SetSessionAutoFix(ctx, id, domain.AutoFixSwitches{CI: &autoInject, Conflicts: &autoInject}, updatedAt)
+}
+
+// SetSessionAutoFix persists the named automatic fixing switches in one
+// transaction, for the session and every PR currently owned by it. Future PRs
+// inherit the values from the session row when first observed.
+func (s *Store) SetSessionAutoFix(ctx context.Context, id domain.SessionID, switches domain.AutoFixSwitches, updatedAt time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	ci, review, conflicts := optionalBool(switches.CI), optionalBool(switches.Review), optionalBool(switches.Conflicts)
 	var updated bool
-	err := s.inTx(ctx, fmt.Sprintf("set auto-inject CI for session %s", id), func(q *gen.Queries) error {
-		rows, err := q.SetSessionAutoInjectCI(ctx, gen.SetSessionAutoInjectCIParams{
-			ID:           id,
-			AutoInjectCI: autoInject,
-			UpdatedAt:    updatedAt,
+	err := s.inTx(ctx, fmt.Sprintf("set automatic fixing for session %s", id), func(q *gen.Queries) error {
+		rows, err := q.SetSessionAutoFix(ctx, gen.SetSessionAutoFixParams{
+			ID:                  id,
+			AutoInjectCI:        ci,
+			AutoInjectReview:    review,
+			AutoInjectConflicts: conflicts,
+			UpdatedAt:           updatedAt,
 		})
-		if err != nil {
+		if err != nil || rows == 0 {
 			return err
-		}
-		if rows == 0 {
-			return nil
 		}
 		updated = true
-		if err := q.SetPRAutoInjectCIBySession(ctx, gen.SetPRAutoInjectCIBySessionParams{
-			AutoInjectCI: autoInject,
-			SessionID:    id,
-		}); err != nil {
-			return err
-		}
-		return nil
+		return q.SetPRAutoFixBySession(ctx, gen.SetPRAutoFixBySessionParams{
+			AutoInjectCI:        ci,
+			AutoInjectConflicts: conflicts,
+			SessionID:           id,
+		})
 	})
 	if err != nil {
 		return false, err
 	}
 	return updated, nil
+}
+
+func optionalBool(value *bool) sql.NullBool {
+	if value == nil {
+		return sql.NullBool{}
+	}
+	return sql.NullBool{Bool: *value, Valid: true}
 }
 
 // SetSessionReviewerConfig persists the reviewer preference for one session.
@@ -1594,6 +1606,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		TerminateOnPRMerge:     row.TerminateOnPRMerge,
 		AutoInjectReview:       row.AutoInjectReview,
 		AutoInjectCI:           row.AutoInjectCI,
+		AutoInjectConflicts:    row.AutoInjectConflicts,
 		OutputType:             normalizeSessionOutputType(domain.SessionOutputType(row.SessionOutputType)),
 		Metadata: domain.SessionMetadata{
 			ImportSource:                     unmarshalImportSource(row.ImportSource),
@@ -1756,6 +1769,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		TerminateOnPRMerge:               rec.TerminateOnPRMerge,
 		AutoInjectReview:                 rec.AutoInjectReview,
 		AutoInjectCI:                     rec.AutoInjectCI,
+		AutoInjectConflicts:              rec.AutoInjectConflicts,
 		CleanupGeneration:                rec.CleanupGeneration,
 		BrowserCapabilityVerifier:        rec.Metadata.BrowserCapabilityVerifier,
 		ArtifactDir:                      rec.Metadata.ArtifactDir,
@@ -1831,6 +1845,7 @@ func recordToUpdate(rec domain.SessionRecord) gen.UpdateSessionParams {
 		TerminateOnPRMerge:               rec.TerminateOnPRMerge,
 		AutoInjectReview:                 rec.AutoInjectReview,
 		AutoInjectCI:                     rec.AutoInjectCI,
+		AutoInjectConflicts:              rec.AutoInjectConflicts,
 		CleanupGeneration:                rec.CleanupGeneration,
 		BrowserCapabilityVerifier:        rec.Metadata.BrowserCapabilityVerifier,
 		ProviderConversationID:           rec.Metadata.ProviderConversationID,

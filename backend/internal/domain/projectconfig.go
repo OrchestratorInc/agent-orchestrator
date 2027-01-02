@@ -100,7 +100,7 @@ type ProjectConfig struct {
 	TerminateOnPRMerge *bool `json:"terminateOnPrMerge,omitempty"`
 
 	// AutoInjectCI controls whether new sessions spawned for this project start
-	// with failing CI checks and merge conflicts sent to their agent to fix.
+	// with failing CI checks sent to their agent to fix.
 	// Nil keeps the default (on). Users can still change the per-session toggle
 	// after spawn.
 	AutoInjectCI *bool `json:"autoInjectCI,omitempty"`
@@ -109,6 +109,11 @@ type ProjectConfig struct {
 	// start with PR review comments sent to their agent to fix. Nil keeps the
 	// default (on). Users can still change the per-session toggle after spawn.
 	AutoInjectReview *bool `json:"autoInjectReview,omitempty"`
+
+	// AutoInjectConflicts controls whether new sessions spawned for this project
+	// start with merge conflicts sent to their agent to fix. Nil follows
+	// AutoInjectCI, which covered conflicts before they had their own setting.
+	AutoInjectConflicts *bool `json:"autoInjectConflicts,omitempty"`
 
 	// WorkersRequestReview changes what worker sessions are told about AO's
 	// native reviewer. When set, a worker requests an AO review of its own PR
