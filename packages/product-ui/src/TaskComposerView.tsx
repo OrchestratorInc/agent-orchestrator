@@ -396,7 +396,7 @@ export function TaskComposerView({
 							className="flex items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
 							role="alert"
 						>
-							<span>{submission.error}</span>
+							<span className="min-w-0 wrap-anywhere">{submission.error}</span>
 							{submission.errorAction ? (
 								<div className="flex shrink-0 items-center gap-2">
 									{submission.errorAction.input ? <input
@@ -422,7 +422,7 @@ export function TaskComposerView({
 							) : null}
 						</div>
 					)}
-					{submission.status && <p className="text-caption text-foreground" role="status">{submission.status}</p>}
+					{submission.status && <p className="wrap-anywhere text-caption text-foreground" role="status">{submission.status}</p>}
 					{!submission.error && submission.modelWarning ? (
 						typeof submission.modelWarning === "string"
 							? <p className="text-caption text-warning" role="status">{submission.modelWarning}</p>

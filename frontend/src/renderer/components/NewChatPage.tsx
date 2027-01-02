@@ -666,7 +666,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const sendErrorInComposer = task.error !== undefined && task.error === reportedSendError;
 	const notice = pending ? null : task.error && (task.errorAction || fallbackFailed) ? (
 		<div role={sendErrorInComposer ? undefined : "alert"} className={cn("flex items-center gap-2 px-1 text-xs text-destructive", sendErrorInComposer && "justify-end")}>
-			{sendErrorInComposer ? null : <span>{task.error}</span>}
+			{sendErrorInComposer ? null : <span className="min-w-0 wrap-anywhere">{task.error}</span>}
 			{task.errorAction ? <div className="flex items-center gap-2">
 				{task.errorAction.input ? <input
 					aria-label={task.errorAction.input.label}
@@ -680,7 +680,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			</div> : null}
 		</div>
 	) : task.status ? (
-		<p role="status" className="px-1 text-xs text-foreground">{task.status}</p>
+		<p role="status" className="wrap-anywhere px-1 text-xs text-foreground">{task.status}</p>
 	) : task.fallbackAction ? (
 		<div className="flex items-center justify-end">
 			<Button size="sm" variant="secondary" disabled={attachmentsPreparing} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button>
