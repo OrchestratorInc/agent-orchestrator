@@ -68,6 +68,7 @@ type PreviewTarget = { sessionId: string; kind: "static" | "app" | "artifact" | 
 // the plain server, and HTTP/1.1 or HTTP/2 ones from the TLS server.
 type ProxyRequest = Readable & { headers: IncomingHttpHeaders; url?: string; method?: string };
 type ProxyResponse = Writable & {
+	req: ProxyRequest;
 	headersSent: boolean;
 	writableFinished: boolean;
 	socket?: object | null;

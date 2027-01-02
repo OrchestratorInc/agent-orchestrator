@@ -46,6 +46,7 @@ func IsVideo(name string) bool {
 // Action is what a video needs to play and seek well.
 type Action string
 
+// The actions: play the video as it is, repack it, or encode it again.
 const (
 	Keep   Action = "keep"
 	Remux  Action = "remux"
