@@ -133,6 +133,9 @@ func newScan(policy Policy, dir string) *scan {
 	if home, err := os.UserHomeDir(); err == nil {
 		s.at.vars["HOME"] = home
 	}
+	if policy.Artifacts != "" {
+		s.at.vars["AO_ARTIFACT_DIR"] = policy.Artifacts
+	}
 	return s
 }
 
