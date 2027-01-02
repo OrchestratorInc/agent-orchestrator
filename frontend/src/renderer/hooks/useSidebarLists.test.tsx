@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "../lib/query-client";
-import { publishSavedRows, showsSavedProject, useSavedRowState } from "../lib/sidebar-snapshot";
+import { publishSavedRows, showsSavedProject, useSavedRowState, type SidebarSnapshot } from "../lib/sidebar-snapshot";
 import { STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { RemoteHost } from "./useRemoteHosts";
 import { sessionFoldersQueryKey } from "./useSessionFolders";
@@ -15,7 +15,7 @@ vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: daemon.setting
 
 type Input = Parameters<typeof useSidebarLists>[0];
 
-const session = (id: string, extra: Partial<WorkspaceSession> = {}) => ({ id, title: id, status: "working", prs: [], ...extra }) as unknown as WorkspaceSession;
+const session = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, workspaceId: "", workspaceName: "", title: id, provider: "codex", status: "working", updatedAt: "2026-12-01T00:00:00Z", prs: [], ...extra });
 const project = (id: string, sessions: WorkspaceSession[], extra: Partial<WorkspaceSummary> = {}): WorkspaceSummary => ({ id, name: id, path: `/repos/${id}`, sessions, ...extra });
 const local = () => [project("web", [session("web-1")]), project(STANDALONE_WORKSPACE_ID, [session("solo")])];
 const cloudProject = (...ids: string[]) => project("growth", ids.map((id) => session(id)), { kind: "cloud" });
@@ -174,6 +174,38 @@ describe("useSidebarLists", () => {
 			expect(result.current.loading).toBe(true);
 			unmount();
 		}
+	});
+
+	it.each([
+		["a session field", (saved: SidebarSnapshot) => { Reflect.deleteProperty(saved.workspaces[0].sessions[0], "provider"); }],
+		["a session field of another kind", (saved: SidebarSnapshot) => { Reflect.set(saved.workspaces[0].sessions[0], "prs", { items: [] }); }],
+		["a project field", (saved: SidebarSnapshot) => { Reflect.deleteProperty(saved.workspaces[0], "path"); }],
+		["a session field on another machine", (saved: SidebarSnapshot) => { Reflect.set(saved.remoteWorkspaces[0].sessions[0], "updatedAt", null); }],
+	])("starts without a list that an older app saved without %s newer code needs, and saves a new one", (_field, saveAsBefore) => {
+		savedBy(everything);
+		const key = localStorage.key(0) ?? "";
+		const saved = JSON.parse(localStorage.getItem(key) ?? "{}") as SidebarSnapshot;
+		saveAsBefore(saved);
+		localStorage.setItem(key, JSON.stringify(saved));
+		const { rerender, seen } = open(nothing);
+		rerender(everything);
+		expect(seen).toEqual(["loading", ALL_ROWS]);
+		act(() => { vi.advanceTimersByTime(SIDEBAR_WAIT_MS); });
+		expect(rows(open(nothing).result.current)).toBe(ALL_ROWS);
+	});
+
+	it("keeps the list after an update that changes no required field, and leaves out only an incomplete pull request", () => {
+		const pr = { url: "https://git.test/1", number: 1, state: "open", ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-12-01T00:00:00Z" } as const;
+		savedBy({ ...everything, workspaces: [project("web", [session("web-1", { prs: [pr, { ...pr, number: 2 }] })])] });
+		const key = localStorage.key(0) ?? "";
+		const saved = JSON.parse(localStorage.getItem(key) ?? "{}") as SidebarSnapshot;
+		Reflect.set(saved.workspaces[0].sessions[0], "fieldNoLongerUsed", true);
+		Reflect.deleteProperty(saved.workspaces[0].sessions[0].prs[1], "mergeability");
+		saved.workspaces[0].sessions[0].prs.push("https://git.test/3" as never);
+		localStorage.setItem(key, JSON.stringify(saved));
+		const { result } = open(nothing);
+		expect(rows(result.current)).toBe("web web-1 infra infra-1");
+		expect(result.current.workspaces[0].sessions[0].prs).toEqual([pr]);
 	});
 
 	it("never shows one account's saved projects to another, and forgets them on sign-out", () => {

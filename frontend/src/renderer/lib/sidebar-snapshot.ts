@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import type { SavedFolders } from "../hooks/useSessionFolders";
-import { CLOUD_PROJECT_KIND, isOrchestratorSession, ownScratchpadWorkspaces, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, ownScratchpadWorkspaces, STANDALONE_WORKSPACE_ID, type PullRequestFacts, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { sessionUiKey } from "./hosts";
 import { isArchivedSession } from "./standalone-archive";
 
@@ -14,7 +14,30 @@ export type SidebarLists = Pick<SidebarSnapshot, "workspaces" | "remoteWorkspace
 export type SavedRowState = "pending" | "unread" | "unreachable" | "gone";
 
 const STORAGE_PREFIX = "ao.sidebar.saved:";
+/** Raise it when saved rows would mislead newer code in a way REQUIRED_FIELDS cannot tell. */
 const VERSION = 1;
+
+type FieldKind<Value> = Value extends string ? "string" : Value extends number ? "number" : Value extends boolean ? "boolean" : Value extends readonly unknown[] ? "array" : "object";
+type RequiredFields<Row> = { [Key in keyof Row as undefined extends Row[Key] ? never : Key]: FieldKind<Row[Key]> };
+
+/** What every saved row must hold. A new required field does not compile until it is listed here, so rows an older app saved without it are not used. */
+const REQUIRED_FIELDS: { project: RequiredFields<WorkspaceSummary>; session: RequiredFields<WorkspaceSession>; pullRequest: RequiredFields<PullRequestFacts> } = {
+	project: { id: "string", name: "string", path: "string", sessions: "array" },
+	session: { id: "string", workspaceId: "string", workspaceName: "string", title: "string", provider: "string", status: "string", updatedAt: "string", prs: "array" },
+	pullRequest: { url: "string", number: "number", state: "string", ci: "string", review: "string", mergeability: "string", reviewComments: "boolean", updatedAt: "string" },
+};
+
+function isComplete(row: unknown, fields: Record<string, string>): boolean {
+	return typeof row === "object" && row !== null && Object.entries(fields).every(([field, kind]) => {
+		const value: unknown = Reflect.get(row, field);
+		return kind === "array" ? Array.isArray(value) : value !== null && typeof value === kind;
+	});
+}
+
+/** A pull request only adds details to a row, so an incomplete one waits for the current list instead of taking the row with it. */
+function withCompletePullRequests(workspaces: readonly WorkspaceSummary[]): WorkspaceSummary[] {
+	return workspaces.map((workspace) => ({ ...workspace, sessions: workspace.sessions.map((session) => ({ ...session, prs: session.prs.filter((pr) => isComplete(pr, REQUIRED_FIELDS.pullRequest)) })) }));
+}
 
 /** The account and environment a saved sidebar belongs to. */
 export function sidebarScope(baseUrl: string, userId: string): string {
@@ -39,10 +62,10 @@ export function readSidebarSnapshot(scope: string): SidebarSnapshot | undefined 
 		const lists = [saved.workspaces, saved.remoteWorkspaces, saved.hosts];
 		if (!lists.every(Array.isArray) || !saved.hosts.every((host) => typeof host?.hostId === "string")) return undefined;
 		if (![...saved.workspaces, ...saved.remoteWorkspaces].every((workspace) =>
-			typeof workspace?.id === "string" && Array.isArray(workspace.sessions) && workspace.sessions.every((session) => typeof session?.id === "string"))) return undefined;
+			isComplete(workspace, REQUIRED_FIELDS.project) && workspace.sessions.every((session) => isComplete(session, REQUIRED_FIELDS.session)))) return undefined;
 		if (!Object.values(saved.folders ?? {}).every((hosted) => Object.values(hosted).every((listed) => listed.every((folder) =>
 			typeof folder.id === "string" && typeof folder.name === "string" && Array.isArray(folder.sessionKeys))))) return undefined;
-		return { workspaces: saved.workspaces, remoteWorkspaces: saved.remoteWorkspaces, hosts: saved.hosts, folders: saved.folders };
+		return { workspaces: withCompletePullRequests(saved.workspaces), remoteWorkspaces: withCompletePullRequests(saved.remoteWorkspaces), hosts: saved.hosts, folders: saved.folders };
 	} catch {
 		return undefined;
 	}

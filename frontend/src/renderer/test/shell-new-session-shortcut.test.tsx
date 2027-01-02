@@ -580,6 +580,9 @@ const workspaces = [
 	},
 ] as unknown as WorkspaceSummary[];
 
+// A saved list is used only when its rows hold every required field.
+const savedSessionFields = { workspaceName: "", title: "", provider: "codex", updatedAt: "", prs: [] };
+
 async function renderShell() {
 	const view = await act(async () => {
 		return render(
@@ -811,7 +814,7 @@ describe("shell workspace startup", () => {
 		shellMocks.state.cloudSessionStatus = "authenticated";
 		const project = (sessions: unknown[]) => ({ hostId: "box-a", id: "infra", name: "Infra", path: "/infra", sessions }) as unknown as WorkspaceSummary;
 		writeSidebarSnapshot(sidebarScope("", "test-user"), {
-			workspaces: [], remoteWorkspaces: [project([{ id: "infra-orch", kind: "orchestrator", status: "working", hostId: "box-a" }])],
+			workspaces: [], remoteWorkspaces: [project([{ ...savedSessionFields, id: "infra-orch", workspaceId: "infra", kind: "orchestrator", status: "working", hostId: "box-a" }])],
 			hosts: [{ hostId: "box-a", label: "Box A", url: "https://box-a.test" }],
 		});
 		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connected" }, { hostId: "box-b", status: "connecting" }], listed: true, settled: true, refresh: async () => undefined };
@@ -1149,7 +1152,7 @@ describe("shell workspace startup", () => {
 	it("keeps the saved sidebar on screen from before the daemon answers until the shell is ready", async () => {
 		localStorage.clear();
 		shellMocks.state.cloudSessionStatus = "authenticated";
-		localStorage.setItem(`ao.sidebar.saved:${JSON.stringify(["", "test-user"])}`, JSON.stringify({ version: 1, workspaces, remoteWorkspaces: [], hosts: [] }));
+		localStorage.setItem(`ao.sidebar.saved:${JSON.stringify(["", "test-user"])}`, JSON.stringify({ version: 1, workspaces: workspaces.map((workspace) => ({ ...workspace, sessions: workspace.sessions.map((session) => ({ ...savedSessionFields, ...session })) })), remoteWorkspaces: [], hosts: [] }));
 		shellMocks.state.daemonStatus = { state: "starting" };
 		shellMocks.queryClient.fetchQuery.mockResolvedValue(workspaces);
 		const view = await renderShell();
