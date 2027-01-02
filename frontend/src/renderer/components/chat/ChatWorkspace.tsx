@@ -4322,7 +4322,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
-			leading={<SessionOwnerCrumb ownerName={session?.ownerName} session={session} />}
+			leading={<SessionOwnerCrumb session={session} />}
 			fullscreen={fullscreen}
 			actions={headerActions}
 			clearanceClassName={cn(isMac && "session-topbar-titlebar-clearance-mac")}
