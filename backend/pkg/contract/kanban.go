@@ -29,9 +29,9 @@ const (
 	// placed by the same rules.
 	KanbanValidating KanbanColumn = "validating"
 	// KanbanNeedsAttention is an open PR with failing CI or merge conflicts
-	// that no AO loop is fixing ("Automatically fix CI failures", which covers
-	// both, is off, or its agent was told about the conflict a while ago and
-	// stopped without resolving it), an open PR whose failing CI, conflict or
+	// that no AO loop is fixing (its "Auto fix PR" switch is off, or its agent
+	// was told about the conflict a while ago and stopped without resolving
+	// it), an open PR whose failing CI, conflict or
 	// review thread the agent left after AO reminded it domain.PRFollowUpLimit
 	// times on the same head, review threads the agent answered that are
 	// still unresolved, a draft with nothing else left, or a session with no
@@ -79,6 +79,8 @@ type KanbanSessionFacts struct {
 	AutoReview          bool
 	AutoInjectReview    bool
 	AutoInjectCI        bool
+	// AutoInjectConflicts is nil where conflicts follow AutoInjectCI.
+	AutoInjectConflicts *bool
 	// HumanPromptAt is when a person last prompted the worker. Messages from
 	// other sessions (an orchestrator's wrap-up note, a report) and passive
 	// changes such as PR polls, CI results, previews and artifact writes never
@@ -422,9 +424,9 @@ func mergeBlockedByPR(pr KanbanPRFacts) bool {
 // aoOwnsNextStep reports whether an AO loop is turning the PR: its review pass
 // on the current head is still running, it is addressing its own review's
 // feedback, or it is fixing failing CI or merge conflicts. The lifecycle's
-// "Automatically fix CI failures" switch drives both of those last nudges, and
-// its follow-up sweep reminds an agent that leaves them until
-// FollowUpLimit runs out (followUpsRanOut). A person's approval overrides AO's
+// "Auto fix PR" switches drive those last nudges (aoFixesMergeBlocker), and its
+// follow-up sweep reminds an agent that leaves them until FollowUpLimit runs
+// out (followUpsRanOut). A person's approval overrides AO's
 // settled feedback.
 func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts) bool {
 	if pr.ReviewRun.Running {
@@ -433,10 +435,17 @@ func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts) bool {
 	if session.AutoInjectReview && pr.ReviewRun.ChangesRequested && !externallyApproved(pr) {
 		return true
 	}
-	if !session.AutoInjectCI {
-		return false
+	return aoFixesMergeBlocker(session, pr)
+}
+
+// aoFixesMergeBlocker reports whether something that stops the PR merging
+// (mergeBlockedByPR) has its automatic fixing switch on.
+func aoFixesMergeBlocker(session KanbanSessionFacts, pr KanbanPRFacts) bool {
+	conflicts := session.AutoInjectCI
+	if session.AutoInjectConflicts != nil {
+		conflicts = *session.AutoInjectConflicts
 	}
-	return ciFailsOnPR(pr) || pr.Mergeability == MergeConflicting
+	return session.AutoInjectCI && ciFailsOnPR(pr) || conflicts && pr.Mergeability == MergeConflicting
 }
 
 func liveKanbanPRs(prs []KanbanPRFacts) []KanbanPRFacts {
@@ -854,14 +863,14 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 		return followUpStep(pr, now)
 	// In Needs attention, a conflict or failing CI is the person's to fix,
 	// whatever CI is doing on the head meanwhile.
-	case column == KanbanNeedsAttention && mergeBlockedByPR(pr) && !session.AutoInjectCI:
+	case column == KanbanNeedsAttention && mergeBlockedByPR(pr) && !aoFixesMergeBlocker(session, pr):
 		return "Auto-fix is off, needs you"
 	case !ciFinishedGreen(pr, now) && pr.CI != CIFailing:
 		if pr.CIChangedAt.IsZero() {
 			return "Waiting on CI"
 		}
 		return "Waiting on CI since " + clockTime(pr.CIChangedAt, now)
-	case mergeBlockedByPR(pr) && !session.AutoInjectCI:
+	case mergeBlockedByPR(pr) && !aoFixesMergeBlocker(session, pr):
 		return "Auto-fix is off, needs you"
 	case mergeBlockedByPR(pr):
 		return "Needs you"

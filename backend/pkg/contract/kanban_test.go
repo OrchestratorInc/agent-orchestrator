@@ -214,6 +214,15 @@ func TestDeriveKanbanColumnSinglePR(t *testing.T) {
 			want: contract.KanbanValidating,
 		},
 		{
+			name:    "merge conflicts with only their own switch off need attention",
+			session: contract.KanbanSessionFacts{AutoInjectCI: true, AutoInjectConflicts: new(false)},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing,
+				Review: contract.ReviewRequired, Mergeability: contract.MergeConflicting,
+			},
+			want: contract.KanbanNeedsAttention,
+		},
+		{
 			name: "human approval with green ci is ready to merge",
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", CI: contract.CIPassing, Review: contract.ReviewApproved,
@@ -1774,6 +1783,7 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 		}), "Agent restarts within a minute"},
 		{"follow-ups that ran out", idle(nil), withPR(func(p *contract.KanbanPRFacts) { p.FollowUpsExhausted = true }), "Reminded 3 times, needs you"},
 		{"a conflict with auto-fix off", idle(func(s *contract.KanbanSessionFacts) { s.AutoInjectCI = false }), conflicting, "Auto-fix is off, needs you"},
+		{"a conflict with only its own switch off", idle(func(s *contract.KanbanSessionFacts) { s.AutoInjectConflicts = new(false) }), conflicting, "Auto-fix is off, needs you"},
 		// The conflict is the person's to fix; CI still running on the head does
 		// not change that.
 		{"a conflict with auto-fix off while ci runs", idle(func(s *contract.KanbanSessionFacts) { s.AutoInjectCI = false }), withPR(func(p *contract.KanbanPRFacts) {

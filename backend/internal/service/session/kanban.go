@@ -158,6 +158,7 @@ func toContractKanbanSessionFacts(rec domain.SessionRecord, interrupted, onlySub
 		AutoReview:          rec.AutoReviewEnabled,
 		AutoInjectReview:    rec.AutoInjectReview,
 		AutoInjectCI:        rec.AutoInjectCI,
+		AutoInjectConflicts: new(rec.AutoInjectConflicts),
 		// Only a person's prompt resumes a done session. LatestInteractionAt
 		// also counts messages from other sessions, such as an orchestrator's
 		// note after the merge, which must leave the session done.
