@@ -306,7 +306,7 @@ import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivi
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
+import { AnswerLocations, type AnswerLocation, ElicitationDock, ElicitationHistory, givenAnswers, historyFields, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
 import { asksInTimeline, BotQuestion, BotQuestionCard } from "./BotQuestionCard";
 import { ReviewQuestionCard } from "./ReviewQuestion";
 import { reviewOffer } from "../../lib/review-offer";
@@ -4163,7 +4163,7 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
  * Everything else is kept, including an activity this build does not fully
  * understand — dropping an unrecognized item would hide work the agent really did.
  */
-function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
+function readableItems(snapshot: ConversationSnapshot) {
 	const plannedTurns = new Set(
 		snapshot.turns.filter((turn) => turn.plan?.steps.length && !turn.plan.earlier).map((turn) => turn.id),
 	);
@@ -4188,13 +4188,40 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.map((item) => item.turnId || ""),
 	);
 	const replaced = replacedBotNotices(snapshot.items);
-	// A delivered answer reads under its question, once; one queued, failed, cancelled or edited in the queue keeps its own row.
-	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
-	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "queued" || turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
-	const edited = new Set(snapshot.items.flatMap((item) => ((item.kind === "message" ? item.revision > 0 : item.detail?.answerEdited) ? answeredQuestionRequestId(item) ?? [] : [])));
-	return snapshot.items.filter((item) => {
-		const answers = answeredQuestionRequestId(item);
-		if (answers && questions.has(answers) && !edited.has(answers) && !(item.turnId && undelivered.has(item.turnId))) return false;
+	const locations = new Map<string, AnswerLocation>();
+	const questions = new Map<string, ConversationActivity>();
+	const turns = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
+	let hidden: Set<string> | undefined;
+	for (const item of snapshot.items) {
+		if (item.kind !== "activity" || item.activityKind !== "user_input" || !item.requestId || item.status === "pending") continue;
+		if (item.turnId && (turns.get(item.turnId)?.rolledBack || (hidden ??= hiddenTimelineTurnIds(snapshot)).has(item.turnId))) continue;
+		questions.set(item.requestId, item);
+	}
+	const items = snapshot.items.filter((item) => {
+		const id = answeredQuestionRequestId(item);
+		const question = id && questions.get(id);
+		if (id && question) {
+			const turn = turns.get(item.turnId ?? "");
+			if (turn?.rolledBack || turn?.state === "queued") return true;
+			if (isUserQueuePrompt(item) && turn?.state === "cancelled") {
+				if (!locations.has(id) && question.inputResponse?.action === "accept") locations.set(id, { kind: "cancelled", item });
+				return true;
+			}
+			if (item.turnId && (hidden ??= hiddenTimelineTurnIds(snapshot)).has(item.turnId)) return true;
+			const edited = item.kind === "message" ? item.answerEdited ?? item.revision > 0 : item.detail?.answerEdited;
+			if (edited) return true;
+			const response = question.inputResponse;
+			const answered = (question.status === "resolved" || question.status === "completed") && response?.action === "accept"
+				&& givenAnswers(historyFields(question), response.content).length > 0;
+			const delivered = item.kind === "message"
+				? turn?.state !== "failed" && (!item.delivery || item.delivery === "accepted")
+				: item.status === "completed" && !item.detail?.pending && !item.detail?.deliveredBeforeDelete;
+			if (answered && delivered) {
+				if (locations.get(id)?.kind !== "message") locations.set(id, { kind: "delivered", item });
+				return false;
+			}
+			locations.set(id, { kind: "message" });
+		}
 		if (item.kind !== "activity") return true;
 		if (replaced.has(item.id)) return false;
 		if (item.activityKind === "usage" || item.detail?.event === "steer_returned") return false;
@@ -4216,6 +4243,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 		) return false;
 		return true;
 	});
+	return { items, locations: locations.size ? locations : undefined };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -5965,15 +5993,9 @@ export function Timeline({
 	const stableSubmitMessageEdit = useLatestCallback(submitMessageEdit);
 
 	const replyStartFor = useMemo(() => indexSplitReplies(snapshot.items), [snapshot.items]);
-	const readable = useMemo(() => readableItems(snapshot), [snapshot]);
+	const { items: readable, locations } = useMemo(() => readableItems(snapshot), [snapshot]);
 	const items = useStableList(readable, itemKey, sameContent);
-	const editedMessageVisible = Boolean(
-		messageEdit &&
-		items.some(
-			(item) =>
-				item.kind === "message" && item.role === "user" && item.turnId === messageEdit.turnId,
-		),
-	);
+	const editedMessageVisible = turnEditing(items, messageEdit, locations);
 	const localItems = useMemo(() => {
 		const backgroundQueuedTurnIds = new Set(
 			localEchos
@@ -6121,7 +6143,7 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withResponseSwitches(withoutRepeatedRecords(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, undrawnTurns: new Set([...hiddenTurns, ...(daemonTurns ?? wakeTurnIds ?? [])]) })
+		const visible = withResponseSwitches(withoutRepeatedRecords(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved, locations, undrawnTurns: new Set([...hiddenTurns, ...(daemonTurns ?? wakeTurnIds ?? [])]) })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)), !drawsBubbles), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
@@ -6229,7 +6251,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return { listed: folded, every };
-	}, [batchedReports, collapseEmptyTurns, draws, drawsBubbles, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, joinedReactions, offersUndo, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, tailIsBot, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, collapseEmptyTurns, draws, drawsBubbles, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, joinedReactions, locations, offersUndo, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, tailIsBot, timelineItems, workerUpdateIndex, workerUpdates]);
 	const { visibleGroups, tailBot } = useMemo(() => {
 		const collapsed = collapseEmptyModeSwitches(grouped.listed);
 		const sharing = drawsBubbles ? collapsed.visibleGroups : withOneLiveRow(collapsed.visibleGroups, hideWakeTurns);
@@ -6558,7 +6580,7 @@ export function Timeline({
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range);
 			let added = false;
-			const editing = messageEdit ? groups.findIndex((group) => turnEditing(group, messageEdit)) : -1;
+			const editing = messageEdit ? groups.findIndex((group) => turnEditing(group.items, messageEdit, locations)) : -1;
 			if (editing >= 0 && !indexes.includes(editing)) {
 				indexes.push(editing);
 				added = true;
@@ -6567,7 +6589,8 @@ export function Timeline({
 				indexes.push(groups.length - 1);
 				added = true;
 			}
-			const held = heldSourceId ? groups.findIndex((group) => group.items.some((item) => item.id === heldSourceId)) : -1;
+			const heldSource = messageTarget(heldSourceId, locations);
+			const held = heldSourceId ? groups.findIndex((group) => group.items.some(heldSource)) : -1;
 			if (held >= 0 && !indexes.includes(held)) {
 				indexes.push(held);
 				added = true;
@@ -6621,16 +6644,17 @@ export function Timeline({
 			setFindTarget(undefined);
 			return;
 		}
-		const index = groups.findIndex((group) => group.items.some((item) => item.id === findTarget.messageId));
+		const target = messageTarget(findTarget.messageId, locations);
+		const index = groups.findIndex((group) => group.items.some(target));
 		if (index < 0) return;
 		const mounted = Array.from(scrollContent.current?.querySelectorAll<HTMLElement>("[data-find-message-id]") ?? [])
 			.some((element) => element.dataset.findMessageId === findTarget.messageId);
 		// The active highlight persists; mounting completes this one reveal request.
 		if (mounted) { setFindTarget(undefined); return; }
-		const keys = revealKeys(groups[index], (item) => item.id === findTarget.messageId);
+		const keys = revealKeys(groups[index], target);
 		if (keys.some((key) => !activityDisclosureOverrides[key])) setActivityDisclosureOverrides((current) => ({ ...current, ...Object.fromEntries(keys.map((key) => [key, true])) }));
 		if (virtualized) virtualizer.scrollToIndex(index, { align: "center" });
-	}, [find.open, find.engaged, find.active, findTarget, groups, virtualRows, virtualized, virtualizer, activityDisclosureOverrides]);
+	}, [find.open, find.engaged, find.active, findTarget, groups, locations, virtualRows, virtualized, virtualizer, activityDisclosureOverrides]);
 	renderedVirtualHeight.current = virtualHeight;
 	// Fork is offered on finished turns; the latest is marked because every
 	// agent can fork it, while older turns need one that cuts its copy.
@@ -6780,7 +6804,8 @@ export function Timeline({
 			});
 			return () => cancelAnimationFrame(frame);
 		}
-		const index = groups.findIndex((group) => group.items.some((item) => item.id === annotationTarget.messageId));
+		const target = messageTarget(annotationTarget.messageId, locations);
+		const index = groups.findIndex((group) => group.items.some(target));
 		if (index < 0) {
 			if (loadingOlder) return;
 			if (hasOlder && onLoadOlder && annotationOlderRequestCursor.current !== sourceSnapshot.oldestSequence) {
@@ -6795,7 +6820,7 @@ export function Timeline({
 		const source = Array.from(scrollContent.current?.querySelectorAll<HTMLElement>("[data-chat-message-id], [data-chat-activity-id]") ?? [])
 			.find((element) => (element.dataset.chatMessageId ?? element.dataset.chatActivityId) === annotationTarget.messageId);
 		if (!source) {
-			const keys = revealKeys(groups[index], (item) => item.id === annotationTarget.messageId);
+			const keys = revealKeys(groups[index], target);
 			if (keys.some((key) => !activityDisclosureOverrides[key])) {
 				setActivityDisclosureOverrides((current) => ({ ...current, ...Object.fromEntries(keys.map((key) => [key, true])) }));
 			}
@@ -6883,7 +6908,7 @@ export function Timeline({
 			setAnnotationTarget(undefined);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [annotationTarget, groups, hasOlder, loadingOlder, onLoadOlder, sourceSnapshot.oldestSequence, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, showFindWindowAt, openSubagent, openSubagentId, subagentPanel?.container]);
+	}, [annotationTarget, groups, hasOlder, loadingOlder, locations, onLoadOlder, sourceSnapshot.oldestSequence, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, showFindWindowAt, openSubagent, openSubagentId, subagentPanel?.container]);
 	const showTimelineStart = Boolean(timelineStart) && (!hasOlder || Boolean(timelineStartWithOlder));
 	// The prefix (timelineStart) sits above the virtual content: its coming or
 	// going, and any change in its height (a bot's setup answers settling), move
@@ -7575,7 +7600,8 @@ export function Timeline({
 			request.landed = true;
 			onFocusMessageDone?.(focusMessage.key);
 		};
-		const index = groups.findIndex((group) => group.items.some((item) => item.id === focusMessage.messageId));
+		const target = messageTarget(focusMessage.messageId, locations);
+		const index = groups.findIndex((group) => group.items.some(target));
 		if (index < 0) {
 			if (timelineHistoryPending) return undefined;
 			if (loadingOlder) {
@@ -7607,7 +7633,7 @@ export function Timeline({
 			.find((element) => element.dataset.chatFocusId === focusMessage.messageId);
 		if (!source || !node) {
 			// A message inside a closed "Worked for" (or a folded turn) opens it first.
-			const keys = revealKeys(groups[index]!, (item) => item.id === focusMessage.messageId);
+			const keys = revealKeys(groups[index]!, target);
 			if (keys.some((key) => !activityDisclosureOverrides[key])) {
 				setActivityDisclosureOverrides((current) => ({ ...current, ...Object.fromEntries(keys.map((key) => [key, true])) }));
 			}
@@ -7637,7 +7663,7 @@ export function Timeline({
 		flashChatMessage(source);
 		done();
 		return undefined;
-	}, [activityDisclosureOverrides, focusMessage, focusRetry, groups, hasOlder, loadingOlder, oldestRow, onFocusMessageDone, onLoadOlder, releaseFollow, markWritten, timelineHistoryPending, virtualRows, virtualized, virtualizer]);
+	}, [activityDisclosureOverrides, focusMessage, focusRetry, groups, hasOlder, loadingOlder, locations, oldestRow, onFocusMessageDone, onLoadOlder, releaseFollow, markWritten, timelineHistoryPending, virtualRows, virtualized, virtualizer]);
 	useEffect(() => clearChatFlash, []);
 
 	// The pause-then-resume for a reader who only nudged up a little: armed by their
@@ -8040,6 +8066,7 @@ export function Timeline({
 		<LiveStepChoices.Provider value={liveStepChoices}>
 		<LiveStepMemories.Provider value={liveStepMemories}>
 		<FirstNewMessage.Provider value={firstNewMessageId}>
+		<AnswerLocations.Provider value={locations}>
 		<TimeStampedMessages.Provider value={timeStamps}>
 		<div
 			ref={findSurface}
@@ -8162,7 +8189,7 @@ export function Timeline({
 									onOpenArtifact={onOpenArtifact ? openArtifact : undefined}
 									retry={retry}
 									onEditHumanMessage={canEditHumanMessage ? editHumanMessage : undefined}
-									messageEdit={turnEditing(turn, messageEdit) ? messageEdit : undefined}
+									messageEdit={turnEditing(turn.items, messageEdit, locations) ? messageEdit : undefined}
 									onStartMessageEdit={stableStartMessageEdit}
 									onUpdateMessageEdit={updateMessageEdit}
 									onCancelMessageEdit={cancelMessageEdit}
@@ -8173,7 +8200,7 @@ export function Timeline({
 									editPending={inlineEditPending}
 									editSendBlocked={inlineEditSendBlocked}
 									editRecoveryLabel={translateDraft(inlineEditRecoveryLabel)}
-									editBusy={turnEditing(turn, messageEdit) && Boolean(editBusy || newWorkDisabled)}
+									editBusy={turnEditing(turn.items, messageEdit, locations) && Boolean(editBusy || newWorkDisabled)}
 									editError={translateDraft(editError ??
 										draftPersistenceError ??
 										inlineEditRecoveryNotice ??
@@ -8396,6 +8423,7 @@ export function Timeline({
 			) : null}
 		</div>
 		</TimeStampedMessages.Provider>
+		</AnswerLocations.Provider>
 		</FirstNewMessage.Provider>
 		</LiveStepMemories.Provider>
 		</LiveStepChoices.Provider>
@@ -9423,8 +9451,8 @@ const TimelineItem = memo(function TimelineItem({
 	const bubbleChat = useContext(BubbleReplies);
 	const hasCommentMarkers = Boolean(useContext(CommentMarkersContext));
 	const wrapCompactGap = !bubbleChat && Boolean(userCompactGapAbove) && hasCommentMarkers && item.sequence !== undefined;
-	if (item.kind === "message") {
-		if (item.role === "assistant") {
+	if (item.kind === "message" || item.activityKind === "user_input") {
+		if (item.kind === "message" && item.role === "assistant") {
 			return (
 				<CommentTarget finished={!item.streaming && !live} kind="agent_message" sequence={item.sequence} text={item.text}>
 					<AssistantMessage
@@ -9440,13 +9468,7 @@ const TimelineItem = memo(function TimelineItem({
 				</CommentTarget>
 			);
 		}
-		// A continue after a stop reaches the agent as a message, but the user did
-		// not write it: mark where the turn picked back up instead of a bubble.
-		if (item.continuation) return <ContinuedMarker />;
-		// A user-role message that did not come from this human is an automation or
-		// worker relay, and is attributed differently. So is one an outside tool
-		// sent through the API, which AO can store as the human's.
-		if (item.origin === "human" && !relayedVia(item)) {
+		function renderHuman(item: ConversationMessage, answer?: ReactNode) {
 			const editAvailable = Boolean(
 				!bubbleChat && item.editAvailable && item.turnId && editableTurns.has(item.turnId) && onEditHumanMessage,
 			);
@@ -9464,6 +9486,7 @@ const TimelineItem = memo(function TimelineItem({
 				>
 				<HumanMessage
 					message={item}
+					answer={answer}
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					queued={queued}
@@ -9493,7 +9516,7 @@ const TimelineItem = memo(function TimelineItem({
 				/>
 				</CommentTarget>
 			);
-			if (!isOpeningBrief(item) || editing) return human;
+			if (answer || !isOpeningBrief(item) || editing) return human;
 			return (
 				<OpeningBrief
 					message={item}
@@ -9504,6 +9527,16 @@ const TimelineItem = memo(function TimelineItem({
 				/>
 			);
 		}
+		if (item.kind === "activity") {
+			return item.status === "pending" ? <PendingBotQuestion activity={item} /> : <ElicitationHistory activity={item} harness={harness} sessionId={sessionId} apiBaseUrl={apiBaseUrl} renderHuman={renderHuman} />;
+		}
+		// A continue after a stop reaches the agent as a message, but the user did
+		// not write it: mark where the turn picked back up instead of a bubble.
+		if (item.continuation) return <ContinuedMarker />;
+		// A user-role message that did not come from this human is an automation or
+		// worker relay, and is attributed differently. So is one an outside tool
+		// sent through the API, which AO can store as the human's.
+		if (item.origin === "human" && !relayedVia(item)) return renderHuman(item);
 		// The note that asks a new orchestrator to open its chat is for the agent only.
 		if (isOrchestratorGreetingNote(item)) return null;
 		// An earlier message of its PR feedback burst draws this one.
@@ -9523,9 +9556,6 @@ const TimelineItem = memo(function TimelineItem({
 		// marks the live turn as blocked, while omitting the timeline card itself.
 		if (item.status === "pending") return null;
 		return <ApprovalCard activity={item} onDecide={onDecide} busy={busy} />;
-	}
-	if (item.activityKind === "user_input") {
-		return item.status === "pending" ? <PendingBotQuestion activity={item} /> : <ElicitationHistory activity={item} harness={harness} />;
 	}
 	if (isCompaction(item)) {
 		return <CompactionMarker activity={item} />;
@@ -10825,7 +10855,12 @@ const sentEcho = (item: ConversationItem) =>
  * daemon refuses to roll back a turn it still holds open; the stopped banner's
  * Resume and Open shell are the way on.
  */
-function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports, undrawnTurns }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string>; undrawnTurns?: ReadonlySet<string> } = {}): TimelineGroup[] {
+function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports, undrawnTurns, locations }: {
+	controllerStopped?: boolean;
+	movedReports?: ReadonlySet<string>;
+	undrawnTurns?: ReadonlySet<string>;
+	locations?: ReadonlyMap<string, AnswerLocation>;
+} = {}): TimelineGroup[] {
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
@@ -11009,7 +11044,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	const { placed, hosts, waiting } = reportsWhereTheyArrived(groups, byTurn, movedReports);
 	const beside = turnsBeside(placed, byTurn);
 	for (const [host, reports] of hosts) beside.set(host, [...(beside.get(host) ?? []), ...reports].sort((a, b) => a.anchor - b.anchor));
-	const split = [...placed.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds)), ...waiting];
+	const split = [...placed.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds, locations)), ...waiting];
 	if (!conversation) return inDrawOrder(split, placed, byTurn);
 	const segments = split.map((segment) => withSubagentSteps(segment, conversation));
 	const childChanges = childTurnChanges(segments, conversation);
@@ -11388,6 +11423,7 @@ function splitTurn(
 	group: TimelineGroup,
 	beside: readonly TimelineGroup[],
 	hiddenStepIds?: ReadonlySet<string>,
+	locations?: ReadonlyMap<string, AnswerLocation>,
 ): TimelineGroup[] {
 	const startedBetween = (from: number, to: number) => beside.findLast((turn) => turn.anchor > from && turn.anchor < to);
 	const cutAt = (index: number, turn: TimelineGroup) =>
@@ -11397,7 +11433,10 @@ function splitTurn(
 	for (let index = 0; index < group.items.length; index += 1) {
 		const item = group.items[index]!;
 		if (index > 0) {
-			if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && segmentHasWork) {
+			// Only a turnless question needs to replace the break left by its folded steer.
+			const answer = item.turnId ? undefined : deliveredAnswer(item, locations);
+			const replacesSteer = answer?.kind === "activity" && answer.turnId && answer.turnId === group.turnId;
+			if (segmentHasWork && (replacesSteer || (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId))) {
 				cuts.push({ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence });
 				segmentHasWork = false;
 				continue;
@@ -11559,9 +11598,23 @@ const EMPTY_DISCLOSURE_OVERRIDES: Readonly<Record<string, boolean>> = Object.fre
  * and `busy` only on an approval card; other turns get the same value every time
  * and keep their memoized render.
  */
-function turnEditing(group: TimelineGroup, edit: MessageEditDraft | undefined): boolean {
-	return Boolean(edit && group.items.some((item) => item.kind === "message" && item.turnId === edit.turnId));
+function turnEditing(items: readonly ConversationItem[], edit: MessageEditDraft | undefined, locations?: ReadonlyMap<string, AnswerLocation>): boolean {
+	return Boolean(edit && items.some((item) => {
+		const message = deliveredAnswer(item, locations) ?? item;
+		return message.kind === "message" && message.role === "user" && message.turnId === edit.turnId;
+	}));
 }
+
+function deliveredAnswer(item: ConversationItem, locations?: ReadonlyMap<string, AnswerLocation>) {
+	if (item.kind !== "activity" || item.activityKind !== "user_input" || !item.requestId) return undefined;
+	const location = locations?.get(item.requestId);
+	return location?.kind === "delivered" ? location.item : undefined;
+}
+
+function messageTarget(id: string | undefined, locations?: ReadonlyMap<string, AnswerLocation>) {
+	return (item: ConversationItem) => id !== undefined && (item.id === id || deliveredAnswer(item, locations)?.id === id);
+}
+
 function turnShowsApproval(group: TimelineGroup): boolean {
 	return group.items.some((item) => item.kind === "activity" && item.activityKind === "approval");
 }

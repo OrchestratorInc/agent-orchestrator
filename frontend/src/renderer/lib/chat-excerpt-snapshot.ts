@@ -7,6 +7,19 @@ const BLOCKS = new Set(["P", "PRE", "LI", "TR", "H1", "H2", "H3", "H4", "H5", "H
 const EXCLUDED = 'button:not([data-excerpt-include]), input, select, textarea, [hidden], .katex-mathml, [data-excerpt-exclude], [data-markdown="code-header"]';
 type TextEntry = { node: Text; start: number; end: number };
 
+// Keep each field in place. Its option rows follow the schema on screen but the send follows pick order.
+function deliveredParts(root: HTMLElement) {
+	const fields = new Map<Element, HTMLElement[]>();
+	for (const part of root.querySelectorAll<HTMLElement>("[data-history-prompt], [data-history-value]")) {
+		const row = part.dataset.historyValue ? part.closest("[data-history-answer]") : null;
+		const field = row?.parentElement ?? part;
+		const values = fields.get(field);
+		if (values) values.push(part);
+		else fields.set(field, [part]);
+	}
+	return [...fields.values()].flatMap(values => values.sort((a, b) => Number(a.dataset.historyValue) - Number(b.dataset.historyValue)));
+}
+
 /** One projection for capture and navigation, independent of browser whitespace rules. */
 export function excerptRenderedText(root: HTMLElement): { text: string; entries: TextEntry[] } {
 	let text = "";
@@ -32,7 +45,19 @@ export function excerptRenderedText(root: HTMLElement): { text: string; entries:
 		for (const child of node.childNodes) walk(child);
 		if (BLOCKS.has(node.tagName)) newline();
 	}
-	walk(root);
+	if (root.hasAttribute("data-history-form")) {
+		let separator = "";
+		for (const part of deliveredParts(root)) {
+			const prompt = part.hasAttribute("data-history-prompt");
+			if (text) text += prompt ? "\n" : separator;
+			const fragment = excerptRenderedText(part);
+			const offset = text.length;
+			for (const entry of fragment.entries) entries.push({ node: entry.node, start: offset + entry.start, end: offset + entry.end });
+			text += fragment.text.slice(0, fragment.entries.at(-1)?.end ?? 0);
+			separator = prompt ? " " : "; ";
+		}
+		newline();
+	} else walk(root);
 	return { text, entries };
 }
 

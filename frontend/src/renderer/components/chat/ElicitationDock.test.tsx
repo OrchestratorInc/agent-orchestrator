@@ -78,9 +78,11 @@ describe("ElicitationDock", () => {
 				},
 			},
 		})} onResolve={onResolve} />);
-		await user.type(screen.getByRole("textbox", { name: /other answer or additional details/ }), "SDK wrapper");
-		await user.click(screen.getByRole("button", { name: "Continue" }));
-		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { codex_other_0: "SDK wrapper" });
+		const field = screen.getByRole("textbox", { name: /other answer or additional details/ });
+		await user.type(field, "SDK wrapper{Shift>}{Enter}{/Shift}Keep the bridge");
+		expect(onResolve).not.toHaveBeenCalled();
+		await user.keyboard("{Enter}");
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { codex_other_0: "SDK wrapper\nKeep the bridge" });
 		expect(screen.getAllByRole("radio")).toHaveLength(2);
 	});
 

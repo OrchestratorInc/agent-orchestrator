@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import foldExceptions from "./chat-find-fold.json";
 import { remarkMath } from "./remark-math";
+import { excerptRenderedText } from "./chat-excerpt-snapshot";
 import { isBareBreakTag, isFlowParent } from "./remark-html-breaks";
 
 export type FindOccurrence = { messageId: string; revision: number; sequence: number; block: number; start: number; end: number };
@@ -98,6 +99,17 @@ export function occurrenceKey(hit: FindOccurrence): string {
 }
 
 export function renderedFindBlocks(root: HTMLElement): Array<{ text: string; nodes: Text[] }> {
+	if (root.hasAttribute("data-history-form")) {
+		const { text, entries } = excerptRenderedText(root);
+		const nodes: Text[] = [];
+		let offset = 0;
+		for (const { node, start, end } of entries) {
+			if (start > offset) nodes.push(document.createTextNode(text.slice(offset, start)));
+			nodes.push(node);
+			offset = end;
+		}
+		return [{ text: text.slice(0, offset), nodes }];
+	}
 	const blocks = new Map<Element, { text: string; nodes: Text[] }>();
 	// Inline file references are message text rendered as buttons, not toolbar controls.
 	const excluded = "button:not([data-chat-find-include]), svg, img, iframe, script, style, [aria-hidden='true'], .katex, [data-chat-find-exclude], [data-words-island-fallback][hidden], [data-markdown='code-header'], [data-markdown='code-block']:is([data-language='mermaid' i], [data-language='math' i])";
@@ -126,11 +138,19 @@ export function renderedFindBlocks(root: HTMLElement): Array<{ text: string; nod
 
 export function findRange(nodes: Text[], start: number, end: number): Range | undefined {
 	const range = document.createRange();
-	let offset = 0, started = false;
+	let offset = 0;
+	let last: Text | undefined;
 	for (const node of nodes) {
 		const next = offset + node.length;
-		if (!started && start < next) { range.setStart(node, start - offset); started = true; }
-		if (started && end <= next) { range.setEnd(node, end - offset); return range; }
+		if (node.parentNode && start < next) {
+			if (!last) range.setStart(node, Math.max(0, start - offset));
+			last = node;
+		}
+		if (end <= next) {
+			if (!last) return undefined;
+			range.setEnd(last, last === node ? end - offset : last.length);
+			return range;
+		}
 		offset = next;
 	}
 	return undefined;

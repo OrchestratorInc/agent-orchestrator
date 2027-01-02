@@ -1,3 +1,6 @@
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
+import { findRange, renderedFindBlocks } from "../../lib/chat-find";
+import { captureExcerptSnapshot, renderedExcerptRange } from "../../lib/chat-excerpt-snapshot";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import { formatArtifactCommentsWithMessage, parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
@@ -9,6 +12,7 @@ import { NewChatOffer } from "./WorkerUpdates";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { toSnapshot } from "./CloudSessionChatSurface";
 import { ChatComposer } from "./ChatComposer";
+import { CommentMarkersContext } from "./AsideMarker";
 import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { heldArtifactNoteIds } from "./ArtifactNotesCards";
 import userEvent from "@testing-library/user-event";
@@ -3017,6 +3021,30 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("live-working-timer")).toBeNull();
 	});
 
+	it("keeps a steered Cloud worker answer between the messages before and after the question", () => {
+		const event = (sequence: number, type: string, payload: Record<string, unknown> = {}) => ({
+			sessionId: chatSession.id, createdAt: chatSession.updatedAt, sequence, type, payload: { turnId: "first", ...payload },
+		});
+		const schema = { type: "object", properties: { walk: { type: "string" } } };
+		const snapshot = toSnapshot(chatSession, [
+			event(1, "chat.user_message", { text: "Write a guide." }),
+			event(2, "chat.turn_started"),
+			event(3, "chat.assistant_delta", { text: "One detail first." }),
+			event(4, "chat.input_requested", { requestId: "q", async: true, mode: "form", message: "Which walk?", schema }),
+			event(5, "chat.user_message", { turnId: "answer", clientMessageId: "input-answer:q", text: "Pond loop" }),
+			event(6, "chat.input_resolved", { requestId: "q", action: "accept", content: { walk: "Pond loop" } }),
+			event(7, "chat.turn_steered", { queuedTurnId: "answer", text: "Pond loop" }),
+			event(8, "chat.turn_interrupted", { turnId: "answer", reason: "steered" }),
+			event(9, "chat.assistant_delta", { text: "I’ll start there." }),
+			event(10, "chat.turn_completed"),
+		]);
+		render(<ChatWorkspace snapshot={snapshot} sessionRole="worker" />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		expect(log).toHaveTextContent(/One detail first\..*Which walk\?.*Pond loop.*I’ll start there\./);
+		expect(within(log).getByText("One detail first.")).toBeVisible();
+		expect(within(log).getByText("Pond loop")).toBeVisible();
+	});
+
 	it("keeps a Cloud orchestrator question before work resumed in the same turn and after replay", () => {
 		const session = { ...chatSession, kind: "orchestrator" as const };
 		const event = (sequence: number, type: string, payload: Record<string, unknown> = {}) => ({
@@ -5171,8 +5199,8 @@ describe("ChatWorkspace timeline", () => {
 		if (!field) throw new Error("missing answered Direction field");
 		const answer = within(field).getByRole("definition");
 		expect(answer).toBeVisible();
-		expect(answer.textContent).toBe("Native");
-		expect(history.queryByText("Bridge", { exact: false })).not.toBeInTheDocument();
+		expect(within(answer).getByText("Native").closest("[data-checked]")).toBeVisible();
+		expect(within(answer).getByText("Bridge")).toHaveClass("text-passive");
 		expect(history.queryByText("Use the native protocol", { exact: false })).not.toBeInTheDocument();
 		expect(history.queryByText("Keep the bridge", { exact: false })).not.toBeInTheDocument();
 		expect(onResolveInput).toHaveBeenCalledExactlyOnceWith("input-1", "accept", { first_value: "Native" });
@@ -5191,6 +5219,243 @@ describe("ChatWorkspace timeline", () => {
 		expect(history.getByText("Please tell me the worktree names first.")).toBeVisible();
 		expect(history.queryByRole("radio")).not.toBeInTheDocument();
 		expect(history.queryByRole("textbox")).not.toBeInTheDocument();
+	});
+
+	it("pairs a late steer with its question and keeps independent and unlinked messages", async () => {
+		const snapshot = withUserInput("resolved");
+		const ask = snapshot.items.find((item) => item.id === "input-1");
+		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
+		const text = "Start at the pond.\nFinish at the bridge.";
+		ask.inputResponse = { action: "accept", content: { question_0_custom: text } };
+		snapshot.turns[0] = { ...snapshot.turns[0], state: "failed" };
+		snapshot.items.push(
+			{ ...ask, id: "input-2", requestId: "input-2", sequence: 101, detail: { ...ask.detail, message: "Which format?" }, inputResponse: { action: "accept", content: { question_0: "acp" } } },
+			{ kind: "activity", id: "steer", sequence: 102, revision: 1, turnId: ask.turnId, activityKind: "system", status: "completed", summary: "Steered",
+				detail: { event: "steer", text, origin: "human", clientMessageId: "input-answer:input-1" }, createdAt: ask.createdAt },
+		);
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot} focusMessage={{ messageId: "steer", key: "answer" }} />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		expect(log.querySelector('[data-chat-focus-id="steer"] .chat-question-card')).toHaveAttribute("data-chat-flash");
+		expect([...log.querySelectorAll(".chat-question-card [data-checked] [data-history-value]")].map((row) => row.textContent)).toEqual([text, "ACP"]);
+		expect(log.querySelector('[data-chat-focus-id="steer"] .cursor-chat-human-message')).toBeNull();
+
+		const markers = {
+			canComment: true,
+			forMessage: (sequence?: number) => sequence === 102 ? { state: "unread" as const, asideIds: ["thread"], quotes: [] } : undefined,
+			openMessage: vi.fn(), openThread: vi.fn(), startComment: vi.fn(),
+		};
+		const shared = render(<CommentMarkersContext.Provider value={markers}><ChatWorkspace snapshot={snapshot} /></CommentMarkersContext.Provider>);
+		const anchor = shared.container.querySelector('[data-comment-anchor="102"][data-comment-kind="steer"]');
+		expect(anchor?.querySelector("[data-history-value]")?.textContent).toBe(text);
+		expect(anchor?.querySelector('[data-comment-marker="unread"]')).toBeVisible();
+		const posted = { ...humanMessage(text), id: "posted", turnId: "posted", sequence: 102, revision: 0, authorName: "Robin", clientMessageId: "input-answer:input-1" };
+		const message = { ...snapshot, turns: [...snapshot.turns, { id: "posted", state: "completed" as const, requestedAt: ask.createdAt }],
+			items: [...snapshot.items.filter((item) => item.id !== "steer"), posted] };
+		shared.rerender(<CommentMarkersContext.Provider value={markers}><ChatWorkspace snapshot={message} /></CommentMarkersContext.Provider>);
+		const target = shared.container.querySelector('[data-comment-anchor="102"][data-comment-kind="user_message"]');
+		expect(target?.querySelector("[data-history-value]")?.textContent).toBe(text);
+		expect(target?.querySelector("[data-chat-message-author]")).toHaveTextContent("Robin");
+		expect(target?.querySelector('[data-comment-marker="unread"]')).toBeVisible();
+		const source = target?.querySelector('[data-find-message-id="posted"][data-chat-message-id="posted"]');
+		expect(source).toHaveAttribute("data-chat-message-role", "user");
+		expect(source).toHaveAttribute("data-chat-message-revision", "0");
+		shared.rerender(<CommentMarkersContext.Provider value={markers}>
+			<ChatWorkspace snapshot={message} annotationNavigationRequest={{ id: "excerpt", messageId: "posted", text: "at the pond", revision: 0 }} />
+		</CommentMarkersContext.Provider>);
+		await waitFor(() => expect(source?.querySelector("[data-chat-message-body]")).toHaveClass("chat-annotation-target"));
+		const branched = { ...message, branchPoints: [{ turnId: "posted", position: 2, total: 2, previousBranchId: "first" }],
+			items: message.items.map((row) => row === posted ? { ...posted, asideId: "thread" } : row) };
+		shared.rerender(<CommentMarkersContext.Provider value={markers}>
+			<ChatWorkspace snapshot={branched} onActivateBranch={vi.fn()} />
+		</CommentMarkersContext.Provider>);
+		const branch = shared.container.querySelector('[data-chat-message-id="posted"]');
+		expect(branch?.querySelector("[data-chat-message-author]")).toHaveTextContent("Robin");
+		expect(branch).toHaveTextContent("2 / 2");
+		shared.unmount();
+		expect(log.textContent?.split(text)).toHaveLength(2);
+
+		const next = structuredClone(snapshot);
+		next.turns.push({ id: "independent-turn", state: "completed", requestedAt: ask.createdAt });
+		next.items.push({ ...humanMessage(text), id: "independent", turnId: "independent-turn", sequence: 103, revision: 0, clientMessageId: "another-message" });
+		rerender(<ChatWorkspace snapshot={next} />);
+		expect(log.querySelector('[data-chat-message-id="independent"]')).toHaveTextContent("Start at the pond.");
+
+		const edited = structuredClone(snapshot);
+		const changed = edited.items.find((item) => item.id === "steer");
+		if (changed?.kind === "activity") changed.detail = { ...changed.detail, answerEdited: true, text: "Start at the bridge instead." };
+		rerender(<ChatWorkspace snapshot={edited} />);
+		expect(log.querySelector("[data-history-value]")?.textContent).toBe(text);
+		expect(log.textContent?.split(text)).toHaveLength(2);
+		expect(within(log).getByText("Start at the bridge instead.")).toBeVisible();
+
+		const withdrawn = structuredClone(snapshot);
+		const delivered = withdrawn.items.find((item) => item.id === "steer");
+		if (delivered?.kind === "activity" && delivered.detail) delivered.detail.deliveredBeforeDelete = true;
+		rerender(<ChatWorkspace snapshot={withdrawn} />);
+		expect(within(log).getByText(/the agent took it before your delete could stop it/)).toBeVisible();
+		expect(log.textContent?.split(text)).toHaveLength(2);
+
+		const unlinked = structuredClone(snapshot);
+		const steer = unlinked.items.find((item) => item.id === "steer");
+		if (steer?.kind === "activity") delete steer.detail?.clientMessageId;
+		rerender(<ChatWorkspace snapshot={unlinked} />);
+		expect(log.textContent?.split(text)).toHaveLength(3);
+
+		const legacy = structuredClone(snapshot);
+		const question = legacy.items.find((item) => item.id === "input-1");
+		if (question?.kind === "activity") delete question.inputResponse;
+		rerender(<ChatWorkspace snapshot={legacy} />);
+		expect(log.textContent?.split(text)).toHaveLength(2);
+	});
+
+	it("keeps an undelivered answer visible and shows it once when a retry replaces the failed turn", () => {
+		const snapshot = withUserInput("resolved");
+		const ask = snapshot.items.find((item) => item.id === "input-1");
+		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
+		ask.inputResponse = { action: "accept", content: { question_0: "acp" } };
+		const original: ConversationMessage = { ...humanMessage("ACP"), id: "original", turnId: "attempt", sequence: 101, revision: 0, clientMessageId: "input-answer:input-1" };
+		const turn: ConversationTurn = { id: "attempt", state: "failed", failureCode: "auth_required", requestedAt: ask.createdAt };
+		const failed = { ...snapshot, turns: [...snapshot.turns, turn], items: [...snapshot.items, original] };
+		const { rerender } = render(<ChatWorkspace snapshot={failed} />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		expect(log.querySelector('[data-chat-message-id="original"]')).toHaveTextContent("ACP");
+		expect(within(log).getAllByText("ACP")).toHaveLength(1);
+
+		rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [...snapshot.turns, { ...turn, state: "running", failureCode: undefined }],
+			items: [...snapshot.items, { ...original, delivery: "failed" }] }} />);
+		expect(log.querySelector('[data-chat-message-id="original"]')).toHaveTextContent("ACP");
+
+		rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [...snapshot.turns, { ...turn, state: "completed", failureCode: undefined }],
+			items: [...snapshot.items, { ...original, revision: 1, text: "Use the native protocol instead." }] }} />);
+		expect(log.querySelector("[data-history-answer]")).toHaveTextContent("ACP");
+		expect(within(log).getByText("Use the native protocol instead.")).toBeVisible();
+
+		const cancelled = { ...turn, state: "cancelled" as const, failureCode: undefined };
+		rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [...snapshot.turns, cancelled], items: [...snapshot.items, original] }} />);
+		expect(within(log).getAllByText("ACP")).toHaveLength(1);
+		expect(within(log).getByText("Cancelled")).toBeVisible();
+
+		rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [...snapshot.turns, cancelled],
+			items: [...snapshot.items, { ...original, revision: 1, text: "Use the native protocol instead." }] }} />);
+		expect(log.querySelector("[data-history-answer]")).toHaveTextContent("ACP");
+		const card = within(log).getByText("Cancelled").closest(".chat-question-card");
+		expect(card).toContainElement(within(log).getByText("ACP"));
+		expect(card).toContainElement(within(log).getByText("Use the native protocol instead."));
+
+		const deleted = { ...ask, inputResponse: { ...ask.inputResponse, withdrawn: true } };
+		rerender(<ChatWorkspace snapshot={{ ...snapshot, items: snapshot.items.map((row) => row === ask ? deleted : row) }} />);
+		expect(log.querySelector("[data-history-answer]")).toHaveTextContent("ACP");
+		expect(within(log).getByText("Cancelled")).toBeVisible();
+
+		const retried = structuredClone(failed);
+		retried.turns.push({ id: "retry", state: "completed", retryOfTurnId: turn.id, requestedAt: ask.createdAt });
+		retried.items.push({ ...original, id: "resent", turnId: "retry", sequence: 102, clientMessageId: "input-answer:retry:1:input-1", delivery: "accepted" });
+		rerender(<ChatWorkspace snapshot={retried} />);
+		expect(log.querySelector("[data-history-answer]")).toHaveTextContent("ACP");
+		expect(within(log).getAllByText("ACP")).toHaveLength(1);
+
+		const worked = structuredClone(retried);
+		worked.turns.find((entry) => entry.id === turn.id)!.artifacts = [{ path: "guide.md", status: "added" }];
+		rerender(<ChatWorkspace snapshot={worked} />);
+		expect(log.querySelector('[data-chat-message-id="original"]')).toHaveTextContent("ACP");
+		expect(within(log).getAllByText("ACP")).toHaveLength(1);
+	});
+
+	it.each([["Pond loop", "Hill loop"], ["Hill loop", "Pond loop"]])("finds and quotes multi-select answers delivered as %s then %s", (first, second) => {
+		const snapshot = idleSnapshot(withUserInput("resolved"));
+		const ask = snapshot.items.find((item) => item.id === "input-1");
+		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
+		const options = ["Pond loop", "Hill loop"];
+		ask.detail = { schema: { properties: {
+			question_0: { type: "array", description: "Which walks?", items: { anyOf: options.map((value) => ({ const: value, title: value })) } },
+		} } };
+		ask.inputResponse = { action: "accept", content: { question_0: [first, second] } };
+		const text = `${first}; ${second}`;
+		snapshot.items.push({ ...humanMessage(text), id: "route", turnId: "posted", sequence: 101, revision: 0, clientMessageId: "input-answer:input-1" });
+		snapshot.turns.push({ id: "posted", state: "completed", requestedAt: ask.createdAt });
+		const { container } = render(<ChatWorkspace snapshot={snapshot} />);
+		const body = container.querySelector<HTMLElement>('[data-find-message-id="route"] [data-chat-message-body]')!;
+		expect([...body.querySelectorAll("[data-history-value]")].map((row) => row.textContent)).toEqual(options);
+		const [block] = renderedFindBlocks(body);
+		expect(block.text).toBe(text);
+		for (const pick of options) {
+			const start = text.indexOf(pick);
+			const match = findRange(block.nodes, start, start + pick.length)!;
+			expect(match.toString()).toBe(pick);
+			const quote = captureExcerptSnapshot(body, match, text);
+			expect(quote.snapshot.sourceRange).toMatchObject({ start, end: start + pick.length });
+			expect(quote.snapshot.rawText).toBe(pick);
+			expect(renderedExcerptRange(body, pick, quote.snapshot)?.toString()).toBe(pick);
+		}
+	});
+
+	it("keeps Find and excerpt offsets for the second answer in a delivered form", () => {
+		const snapshot = idleSnapshot(withUserInput("resolved"));
+		const ask = snapshot.items.find((item) => item.id === "input-1");
+		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
+		ask.detail = { schema: { properties: {
+			question_0: { type: "string", description: "First walk?\n\nStart here.", _meta: { _askUserQuestionContext: "Start here." } },
+			question_0_custom: { type: "string", title: "Other" },
+			question_1: { type: "string", description: "Next walk?" },
+		} } };
+		ask.inputResponse = { action: "accept", content: { question_0: "Pond loop", question_0_custom: "Creek loop", question_1: "Hill loop" } };
+		const text = "First walk? Pond loop; Creek loop\nNext walk? Hill loop";
+		snapshot.items.push({ ...humanMessage(text), id: "route", turnId: "posted", sequence: 101, revision: 1, answerEdited: false, clientMessageId: "input-answer:input-1" });
+		snapshot.turns.push({ id: "posted", state: "completed", requestedAt: ask.createdAt });
+		const { container, rerender } = render(<ChatWorkspace snapshot={{ ...snapshot, items: snapshot.items.filter((item) => item !== ask) }} />);
+		const oldBody = container.querySelector<HTMLElement>('[data-chat-message-id="route"] [data-chat-message-body]')!;
+		const [oldBlock] = renderedFindBlocks(oldBody);
+		const start = text.lastIndexOf("loop");
+		const prior = captureExcerptSnapshot(oldBody, findRange(oldBlock!.nodes, start, text.length)!, text);
+		rerender(<ChatWorkspace snapshot={snapshot} />);
+		const source = container.querySelectorAll('[data-find-message-id="route"][data-chat-message-revision="1"]');
+		expect(source).toHaveLength(1);
+		const body = source[0]!.querySelector<HTMLElement>("[data-chat-message-body]")!;
+		const [block] = renderedFindBlocks(body);
+		expect(screen.getByText("Start here.")).toBeVisible();
+		expect(block?.text).toBe(text);
+		const match = findRange(block!.nodes, start, text.length)!;
+		const second = screen.getByText("Hill loop");
+		expect(second.contains(match.startContainer)).toBe(true);
+		const quote = captureExcerptSnapshot(body, match, text);
+		expect(quote.snapshot.rawText).toBe("loop");
+		for (const saved of [prior, quote]) {
+			const restored = renderedExcerptRange(body, saved.text, saved.snapshot);
+			expect(restored?.startContainer).toBe(match.startContainer);
+			expect(restored?.startOffset).toBe(5);
+			expect(restored?.toString()).toBe("loop");
+		}
+		const prompt = text.indexOf("Next walk?");
+		const selection = findRange(block!.nodes, prompt, prompt + "Next walk?".length)!;
+		expect(captureExcerptSnapshot(body, selection, text).snapshot.rawText).toBe("Next walk?");
+		const end = text.indexOf(";");
+		expect(findRange(block!.nodes, end - 4, end + 1)?.toString()).toBe("loop");
+		expect(findRange(block!.nodes, end, end + "; Creek".length)?.toString()).toBe("Creek");
+	});
+
+	it("edits a delivered answer under its question using the delivery turn", async () => {
+		const snapshot = idleSnapshot(withUserInput("resolved"));
+		const ask = snapshot.items.find((item) => item.id === "input-1");
+		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
+		ask.inputResponse = { action: "accept", content: { question_0: "acp" } };
+		snapshot.hasMoreBefore = false;
+		snapshot.items = [ask, { ...humanMessage("Which harness?: ACP"), id: "posted", turnId: "posted", sequence: 101, revision: 0,
+			clientMessageId: "input-answer:input-1", editAvailable: true }];
+		snapshot.turns.push({ id: "posted", state: "completed", requestedAt: ask.createdAt });
+		const onEditMessage = vi.fn();
+		render(<ChatWorkspace snapshot={snapshot} onEditMessage={onEditMessage} focusMessage={{ messageId: "posted", key: "jump" }} />);
+		const history = screen.getByRole("region", { name: "Agent question history" });
+		expect(history.querySelector("[data-chat-flash]")).toHaveTextContent("ACP");
+		expect(within(history).getByText("ACP").closest(".chat-question-card [data-checked]")).toBeVisible();
+		await userEvent.click(within(history).getByRole("button", { name: "Copy user message" }));
+		expect(writeText).toHaveBeenCalledWith("Which harness?: ACP");
+		fireEvent.click(within(history).getByRole("button", { name: "Edit user message" }));
+		const editor = screen.getByRole("textbox", { name: "Edit message" });
+		expect(history).toContainElement(editor);
+		expect(editor).toHaveValue("Which harness?: ACP");
+		fireEvent.change(editor, { target: { value: "Use the native protocol." } });
+		fireEvent.click(within(history).getByRole("button", { name: "Send edited message" }));
+		await waitFor(() => expect(onEditMessage).toHaveBeenCalledWith("posted", "Use the native protocol.", expect.any(String)));
 	});
 
 	it("retains the earlier reply when the agent asks another question in the same turn", () => {

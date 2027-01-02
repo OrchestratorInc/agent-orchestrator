@@ -1924,6 +1924,16 @@ export function humanBubbleClass(queued?: boolean): string {
 	);
 }
 
+export function humanMessageSource(message?: ConversationMessage) {
+	if (!message) return undefined;
+	return {
+		"data-chat-message-id": message.id,
+		"data-find-message-id": message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined,
+		"data-chat-message-revision": message.revision,
+		"data-chat-message-role": message.role,
+	};
+}
+
 /** The time a message was sent. `timeOnly` leaves the day out, for a chat whose day stamps already say it; a bubbles chat writes it as its stamps do. */
 export function MessageTimestamp({ createdAt, timeOnly }: { createdAt: string; timeOnly?: boolean }) {
 	const bubble = useContext(BubbleReplies);
@@ -2064,6 +2074,7 @@ export function humanMessageClusterShape(message: ConversationMessage): { showBu
 
 export function HumanMessage({
 	message,
+	answer,
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	queued,
@@ -2091,6 +2102,8 @@ export function HumanMessage({
 	compactGapAbove = joinedAbove,
 	joinedBelow = false,
 }: {
+	/** A linked answer keeps the original message actions and editor around its question card. */
+	answer?: ReactNode;
 	message: ConversationMessage;
 	/** The staged paths are relative to this session's workspace. */
 	sessionId: string;
@@ -2156,7 +2169,7 @@ export function HumanMessage({
 	// A message that tags people started an aside: it draws as only a dashed box
 	// with its text and chips (no author line, no fill, no tint), the same for
 	// everyone. Its thread's marker is the comment icon in the right margin.
-	const aside = useAsideMarker(message.asideId) && !editing ? message.asideId : undefined;
+	const aside = useAsideMarker(message.asideId) && !editing && !answer ? message.asideId : undefined;
 	// The time and actions keep their own line under the bubble, shown on hover, so
 	// they never sit over the reply's "Worked for" line below. A status leads the
 	// row and keeps it in view.
@@ -2193,7 +2206,7 @@ export function HumanMessage({
 		</>
 	);
 	const besideBubble = bubbleChat && showBubble && !aside && !message.fromAside;
-	const clubbedPlain = !bubbleChat && showBubble && !aside && !message.fromAside && !editing && !status && !(branchPoint && onActivateBranch) && !queued && !waits && (joinedAbove || joinedBelow);
+	const clubbedPlain = !answer && !bubbleChat && showBubble && !aside && !message.fromAside && !editing && !status && !(branchPoint && onActivateBranch) && !queued && !waits && (joinedAbove || joinedBelow);
 	const actionsBesideBubble = besideBubble || clubbedPlain;
 	// The editor's Cancel and Send take that same line, so starting an edit moves nothing.
 	const editActionRowClass = "mt-1 flex h-7 items-center gap-1";
@@ -2201,11 +2214,8 @@ export function HumanMessage({
 		<div
 			className={cn("group/message relative flex flex-col items-end gap-1", !bubbleChat && compactGapAbove && "-mt-1.5")}
 			data-bubble-user={besideBubble ? "" : undefined}
-			data-chat-message-id={!queued && !editing ? message.id : undefined}
+			{...humanMessageSource(!queued && !editing ? message : undefined)}
 			data-chat-focus-id={message.id}
-			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
-			data-chat-message-revision={!queued && !editing ? message.revision : undefined}
-			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
@@ -2244,6 +2254,8 @@ export function HumanMessage({
 						return onEdit(message.turnId, text);
 					}}
 				/>
+			) : answer ? (
+				<div className="w-full min-w-0" data-chat-message-body="" data-history-form="">{answer}</div>
 			) : (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}

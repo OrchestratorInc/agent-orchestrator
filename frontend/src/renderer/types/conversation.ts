@@ -359,6 +359,7 @@ export interface ConversationMessage {
 	clientMessageId?: string;
 	/** Where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
 	slackPlace?: string;
+	answerEdited?: boolean;
 	/** Files a cloud message carries, read back from the control plane. */
 	cloudAttachments?: CloudAttachment[];
 	createdAt: string;
@@ -912,7 +913,7 @@ export function isSteer(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "steer";
 }
 
-const INPUT_ANSWER_PREFIX = "input-answer:";
+export const INPUT_ANSWER_PREFIX = "input-answer:";
 
 /** The request id of the question a message or steer answers, when AO sent it as that answer. */
 export function answeredQuestionRequestId(item: ConversationItem): string | undefined {
@@ -1011,6 +1012,7 @@ export interface ConversationActivity {
 	requestId?: string;
 	/** Structured-input resolution decoded from the daemon's detail payload. */
 	inputResponse?: {
+		withdrawn?: boolean;
 		action: "accept" | "decline" | "cancel";
 		content?: Record<string, unknown>;
 		/** Set when it was answered in Slack: "#dev", "me" for a direct message, "" when the channel is not known. */
