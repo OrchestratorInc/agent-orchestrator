@@ -1,5 +1,6 @@
 import Constants from "expo-constants";
 import * as Linking from "expo-linking";
+import { getNetworkStateAsync, NetworkStateType } from "expo-network";
 import * as Notifications from "expo-notifications";
 import * as Updates from "expo-updates";
 import { usePathname } from "expo-router";
@@ -8,6 +9,7 @@ import { AppState } from "react-native";
 import { useTheme } from "./ThemeProvider";
 import {
 	checkAndDownload,
+	downloadsOnMeteredLink,
 	importantNumber,
 	latestTime,
 	manifestConfig,
@@ -88,7 +90,11 @@ export function UpdatesManager(): null {
 				lastCheckStarted.current = now;
 				// A new download flips `isUpdatePending` or changes the update, and the
 				// effect above offers it if it is important.
-				void checkAndDownload(Updates).then((outcome) => {
+				void checkAndDownload(Updates, async (check) => {
+					if (downloadsOnMeteredLink(check, importantNumber(Constants.expoConfig))) return true;
+					const network = await getNetworkStateAsync().catch(() => undefined);
+					return network?.type !== NetworkStateType.CELLULAR;
+				}).then((outcome) => {
 					if (outcome.kind === "error") console.warn("[updates] check failed", outcome.error);
 				});
 			}

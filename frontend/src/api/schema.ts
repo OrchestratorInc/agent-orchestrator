@@ -18515,6 +18515,13 @@ export interface operations {
                     "application/json": components["schemas"]["AgentModelsResponse"];
                 };
             };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Bad Request */
             400: {
                 headers: {
@@ -32775,6 +32782,8 @@ export interface operations {
             query?: {
                 /** @description Set to 1 to read the page as the agent wrote it: the stored bytes as text/plain, without the theme bootstrap. */
                 source?: "1" | null;
+                /** @description For a PNG, JPEG, GIF or WebP image larger than this many pixels on its longer side, a copy scaled to fit, between 64 and 1024. Other files, and images that already fit, are served as they are. */
+                thumb?: null | number;
             };
             header?: never;
             path: {
@@ -32828,6 +32837,8 @@ export interface operations {
             query?: {
                 /** @description Set to 1 to read the page as the agent wrote it: the stored bytes as text/plain, without the theme bootstrap. */
                 source?: "1" | null;
+                /** @description For a PNG, JPEG, GIF or WebP image larger than this many pixels on its longer side, a copy scaled to fit, between 64 and 1024. Other files, and images that already fit, are served as they are. */
+                thumb?: null | number;
             };
             header?: never;
             path: {
@@ -35096,6 +35107,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConversationConfigOptionsResponse"];
                 };
+            };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not Found */
             404: {
@@ -42446,6 +42464,8 @@ export interface operations {
                 raw?: boolean;
                 /** @description With source=artifact, serve this saved version of the file instead of its current content. */
                 artifactVersion?: number;
+                /** @description For a PNG, JPEG, GIF or WebP image larger than this many pixels on its longer side, a copy scaled to fit, between 64 and 1024. Other files, and images that already fit, are served as they are. */
+                thumb?: number;
             };
             header?: never;
             path: {
@@ -42503,6 +42523,8 @@ export interface operations {
                 raw?: boolean;
                 /** @description With source=artifact, serve this saved version of the file instead of its current content. */
                 artifactVersion?: number;
+                /** @description For a PNG, JPEG, GIF or WebP image larger than this many pixels on its longer side, a copy scaled to fit, between 64 and 1024. Other files, and images that already fit, are served as they are. */
+                thumb?: number;
             };
             header?: never;
             path: {

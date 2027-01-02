@@ -663,7 +663,7 @@ func (c *ConversationsController) configOptions(w http.ResponseWriter, r *http.R
 		writeConversationError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, configOptionsPayload(options))
+	writeJSONWithETag(w, r, configOptionsPayload(options))
 }
 
 // setConfigOption applies one advertised provider value and returns the complete

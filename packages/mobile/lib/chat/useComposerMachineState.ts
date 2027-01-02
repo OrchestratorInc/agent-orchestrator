@@ -2,7 +2,7 @@ import { useEffect, useMemo, useReducer, useRef } from "react";
 import { AppState } from "react-native";
 
 import { shouldPoll } from "../appStatePoll";
-import { UNKNOWN_PHONE_NETWORK } from "../linkHealth";
+import { classifyLink, EMPTY_LINK_TRACKER, UNKNOWN_PHONE_NETWORK } from "../linkHealth";
 import { composerMachineState, composerMachineStateKey, machineFreshness, type ComposerMachineState } from "../machineFreshness";
 import { useApp, useAppSelector, useAppSnapshot } from "../store";
 import { FRESHNESS_TICK_MS } from "../useMachineFreshness";
@@ -22,11 +22,13 @@ export function readComposerMachineState(
 	if (!host) return phoneOffline ? composerMachineState({ machine: undefined, freshness: undefined, lastSyncAt: 0, phoneOffline, now }) : null;
 	// The selected machine's snapshot trails its polls (see readFleetFreshness).
 	const lastSyncAt = app.getPrimaryLastSyncAt(host.hostId) ?? host.lastSyncAt;
+	const phone = app.phoneNetwork ?? UNKNOWN_PHONE_NETWORK;
 	return composerMachineState({
 		machine: host.name,
-		freshness: machineFreshness({ ...host, lastSyncAt }, app.phoneNetwork ?? UNKNOWN_PHONE_NETWORK, now),
+		freshness: machineFreshness({ ...host, lastSyncAt }, phone, now),
 		lastSyncAt,
 		phoneOffline,
+		slow: classifyLink(host.linkTracker ?? EMPTY_LINK_TRACKER, phone, now) === "slow",
 		now,
 	});
 }

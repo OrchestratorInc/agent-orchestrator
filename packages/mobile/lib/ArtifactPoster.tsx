@@ -15,6 +15,8 @@ import type { Theme } from "./theme";
 import { useThemeState, useThemedStyles } from "./ThemeProvider";
 import { fontScaleCap, space, type } from "./tokens";
 
+const ARTIFACT_THUMBNAIL_EDGE = 1024;
+
 type Capture = { capture(page: boolean): Promise<PosterFrame | null> };
 const native = requireOptionalNativeModule<{ addListener(name: string, callback: () => void): unknown }>("AOArtifactFrame");
 const Frame = native ? requireNativeView<{
@@ -125,7 +127,9 @@ function Layer({ backend, sessionId, artifact, versionOf, cacheKey, attempt, ima
 
 	const failed = useCallback((error?: unknown) => attempt?.finish(undefined, error), [attempt]);
 	const active = attempt && !attempt.signal.aborted;
-	const thumbnail = active && artifactViewKind(artifact) === "image" ? backend.imageSource(sessionId, path, artifact.updatedAt) : undefined;
+	const thumbnail = active && artifactViewKind(artifact) === "image"
+		? backend.thumbnailSource?.(sessionId, path, artifact.updatedAt, ARTIFACT_THUMBNAIL_EDGE) ?? backend.imageSource(sessionId, path, artifact.updatedAt)
+		: undefined;
 	const request = thumbnail ? JSON.stringify([attempt?.id, sourceKey(thumbnail)]) : null;
 	const picture = useVerifiedFor(backend, request) ? thumbnail : undefined;
 	const source = useMemo(() => !Frame && picture

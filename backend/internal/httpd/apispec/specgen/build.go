@@ -2253,6 +2253,11 @@ type renderSourceQuery struct {
 	Source *string `query:"source,omitempty" enum:"1" description:"Set to 1 to read the page as the agent wrote it: the stored bytes as text/plain, without the theme bootstrap."`
 }
 
+type artifactFileQuery struct {
+	Source *string `query:"source,omitempty" enum:"1" description:"Set to 1 to read the page as the agent wrote it: the stored bytes as text/plain, without the theme bootstrap."`
+	Thumb  *int64  `query:"thumb,omitempty" minimum:"1" description:"For a PNG, JPEG, GIF or WebP image larger than this many pixels on its longer side, a copy scaled to fit, between 64 and 1024. Other files, and images that already fit, are served as they are."`
+}
+
 type conversationSnapshotQuery struct {
 	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
 	Limit          *int64 `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
@@ -3145,6 +3150,7 @@ func shellTerminalOperations() []operation {
 			pathParams: []any{controllers.SessionIDParam{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ConversationConfigOptionsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -4371,6 +4377,7 @@ func agentOperations() []operation {
 			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentModelsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.AgentModelsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -5558,7 +5565,7 @@ func sessionOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/artifact-files/*", id: "getSessionArtifactFile", tag: "sessions",
 			summary:    "Serve a session artifact file sandboxed, an HTML page with the render theme bootstrap",
-			pathParams: []any{controllers.SessionIDParam{}, renderSourceQuery{}},
+			pathParams: []any{controllers.SessionIDParam{}, artifactFileQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, ""},
 				{http.StatusNotFound, envelope.APIError{}},
@@ -5570,7 +5577,7 @@ func sessionOperations() []operation {
 		{
 			method: http.MethodHead, path: "/api/v1/sessions/{sessionId}/artifact-files/*", id: "headSessionArtifactFile", tag: "sessions",
 			summary:    "Read the headers of a session artifact file",
-			pathParams: []any{controllers.SessionIDParam{}, renderSourceQuery{}},
+			pathParams: []any{controllers.SessionIDParam{}, artifactFileQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, ""},
 				{http.StatusNotFound, ""},

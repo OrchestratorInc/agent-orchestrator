@@ -2,6 +2,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { FreshnessDot } from "./FreshnessDot";
 import { ConnectionRetry } from "./ConnectionRetry";
+import { classifyLink, EMPTY_LINK_TRACKER } from "./linkHealth";
 import { freshnessLine, machineFreshness } from "./machineFreshness";
 import { useApp } from "./store";
 import type { Theme } from "./theme";
@@ -39,6 +40,7 @@ export function FreshnessLine({ hostId, onRetry, retrying = false }: { hostId?: 
 		freshness: host ? machineFreshness({ ...host, lastSyncAt }, app.phoneNetwork, now) : undefined,
 		lastSyncAt,
 		phoneOffline,
+		slow: host ? classifyLink(host.linkTracker ?? EMPTY_LINK_TRACKER, app.phoneNetwork, now) === "slow" : false,
 		now,
 	});
 	if (!line) return null;

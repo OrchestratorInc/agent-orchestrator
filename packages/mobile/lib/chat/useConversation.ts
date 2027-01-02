@@ -10,6 +10,7 @@ import {
 	getConversationConfigOptions,
 	getConversationModels,
 	getConversationPage,
+	getConversationTailSince,
 	getReviewerConversationPage,
 	getConversationSkills,
 	mergeConversationPages,
@@ -49,6 +50,7 @@ import type { ConversationRowsListener } from "./sse";
 import { conversationPollIntervalFor } from "./conversationPoll";
 import { createAsyncValueCache } from "./asyncValueCache";
 import { createRefreshQueue } from "./refreshQueue";
+import { LIVE_PAGE_FULL_READ_MS, readLiveConversationPage } from "./liveConversationRead";
 import { monotonicNow, nextRefreshCost, REFRESH_INTERVAL_MS, refreshGapFor } from "./refreshPacing";
 import { conversationSaver, loadSavedConversation } from "./savedConversations";
 import { withAttachmentReferences } from "./messageAttachments";
@@ -90,6 +92,8 @@ export const QUIET_READ_RETRY_MS = 10_000;
  * one over a slow tunnel) would otherwise leave the transcript stale unseen.
  */
 export const QUIET_READ_FAILURES_BEFORE_ERROR = 3;
+/** The same on a link the board finds slow: its status line says so, so reads get longer to land, but not forever. */
+export const SLOW_LINK_QUIET_READ_FAILURES_BEFORE_ERROR = 9;
 
 // The base pace lives with the pacing rule; tests read it from here.
 export { REFRESH_INTERVAL_MS };
@@ -280,7 +284,7 @@ export function useMobileConversation(
 		 * since nothing else on screen would say the chat is stuck. Without this
 		 * option every failed read reports its error, as the reviewer chat needs.
 		 */
-		quietUnanswered?: { machineAnswering: boolean };
+		quietUnanswered?: { machineAnswering: boolean; linkSlow?: boolean };
 	},
 ): MobileConversation {
 	const scope = options?.reviewId ? `review:${options.reviewId}` : sessionId;
@@ -440,6 +444,8 @@ export function useMobileConversation(
 	const heldRows = useRef<Array<{ frame: ConversationRowsFrame; prior: ConversationRowsEnvelope | undefined }>>([]);
 	const holdingRows = useRef(false);
 	const applyRows = useRef<ConversationRowsListener>(() => {});
+	const untailedChat = useRef<string | undefined>(undefined);
+	const lastWholeRead = useRef<{ chat: string; at: number } | undefined>(undefined);
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
 	// The agent the chat runs, for a retried switch's send (see deliver).
@@ -522,10 +528,20 @@ export function useMobileConversation(
 			holdingRows.current = true;
 			const replyAtSent = boardReplyAtRef.current ?? undefined;
 			try {
+				let wholeRead = false;
 				const live = options?.reviewId
 					? await getReviewerConversationPage(cfg, options.reviewId)
-					: await getConversationPage(cfg, sessionId);
+					: await readLiveConversationPage(newestPages.current[0], {
+						full: () => getConversationPage(cfg, sessionId),
+						tail: (request) => getConversationTailSince(cfg, sessionId, request),
+						current: () => newestPages.current[0],
+					}, untailedChat.current !== cacheKey, lastWholeRead.current?.chat !== cacheKey || monotonicNow() - lastWholeRead.current.at >= LIVE_PAGE_FULL_READ_MS).then((read) => {
+						if (read.kind === "untailed") untailedChat.current = cacheKey;
+						wholeRead = read.kind !== "tail";
+						return read.page;
+					});
 				if (!mounted.current || !isCurrent()) return false;
+				if (wholeRead) lastWholeRead.current = { chat: cacheKey, at: monotonicNow() };
 				const old = newestPages.current;
 				const next = withLivePage(old, live);
 				cacheConversationPages(conversationPageCache, cacheKey, old, next);
@@ -559,7 +575,7 @@ export function useMobileConversation(
 					// No banner offers Retry, and no event may follow (the agent's last
 					// reply), so the next read is not left to one: it comes by itself.
 					scheduleQuietRetry();
-					// The board has lost the machine too: its status line says so, and
+					// The board has lost the machine: its status line says so, and
 					// reads made then are not this chat's problem, so the count restarts.
 					if (!quiet.machineAnswering) {
 						quietFailures.current = 0;
@@ -574,7 +590,7 @@ export function useMobileConversation(
 					// The board still hears the machine, so its status line stays hidden:
 					// reads that keep failing are this chat's problem, and are said.
 					quietFailures.current += 1;
-					if (quietFailures.current < QUIET_READ_FAILURES_BEFORE_ERROR) return false;
+					if (quietFailures.current < (quiet.linkSlow ? SLOW_LINK_QUIET_READ_FAILURES_BEFORE_ERROR : QUIET_READ_FAILURES_BEFORE_ERROR)) return false;
 				}
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
 				setErrorUnreachable(unanswered && !classified.permanent);

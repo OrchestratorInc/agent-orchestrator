@@ -39,6 +39,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/imagethumb"
 	"github.com/aoagents/agent-orchestrator/backend/internal/playbackcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
@@ -1398,6 +1399,33 @@ func (c *SessionsController) serveRootedPreviewFile(w http.ResponseWriter, r *ht
 	serveOpenedPreviewFile(w, r, file, info, clean)
 }
 
+// servePreviewThumbnail answers ?thumb=N with the image scaled to fit, and
+// false, with file rewound, when the original should be served instead.
+func servePreviewThumbnail(w http.ResponseWriter, r *http.Request, file *os.File, info fs.FileInfo, clean string) bool {
+	edge, ok := imagethumb.ClampEdge(thumbnailEdge(r))
+	if !ok || r.Header.Get("Range") != "" || !thumbnailExtensions[strings.ToLower(path.Ext(clean))] {
+		return false
+	}
+	etag := fmt.Sprintf(`"%d-%d-thumb%d"`, info.Size(), info.ModTime().UnixNano(), edge)
+	header := w.Header()
+	if etagMatches(r.Header.Values("If-None-Match"), etag) {
+		header.Set("ETag", etag)
+		header.Set("Cache-Control", "private, no-cache")
+		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
+	thumb, ok, err := imageThumbnails.Make(r.Context(), file.Name()+"\x00"+etag, edge, file)
+	if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil || err != nil || !ok {
+		return false
+	}
+	header.Set("ETag", etag)
+	header.Set("Cache-Control", "private, no-cache")
+	header.Set("Content-Type", thumb.ContentType)
+	header.Set("Access-Control-Expose-Headers", fileExposedHeaders)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(thumb.Data))
+	return true
+}
+
 // serveArtifactPreviewFile serves an artifact file as serveRootedPreviewFile
 // does, naming in previewutil.ResolvedPathHeader the path the opened file
 // is at, read from the open handle itself, for a shared page's files: it
@@ -1417,6 +1445,9 @@ func serveArtifactPreviewFile(w http.ResponseWriter, r *http.Request, rootPath, 
 
 func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.File, info fs.FileInfo, clean string) {
 	sandboxLegacyPreview(w, r)
+	if servePreviewThumbnail(w, r, file, info, clean) {
+		return
+	}
 
 	if !previewutil.IsMarkdownPath(clean) || previewRawRequested(r) {
 		// Last-Modified alone cannot distinguish replacements within one second.

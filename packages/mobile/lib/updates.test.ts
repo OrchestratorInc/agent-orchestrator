@@ -3,6 +3,7 @@ import {
 	checkAndDownload,
 	CHECK_STALE_MS,
 	describeUpdateRow,
+	downloadsOnMeteredLink,
 	importantNumber,
 	latestTime,
 	manifestConfig,
@@ -99,6 +100,29 @@ describe("checkAndDownload", () => {
 		expect(await checkAndDownload(a)).toEqual({ kind: "downloaded" });
 	});
 
+	it("leaves an ordinary update for Wi-Fi on a metered link, but not an important one", async () => {
+		const update = (importantUpdate: number) => api({
+			checkForUpdateAsync: vi.fn(async () => ({ isAvailable: true, isRollBackToEmbedded: false, manifest: { extra: { expoClient: { extra: { importantUpdate } } } } }) as never),
+			fetchUpdateAsync: vi.fn(async () => ({ isNew: true, isRollBackToEmbedded: false }) as never),
+		});
+		const ordinary = update(2);
+		expect(await checkAndDownload(ordinary, (check) => downloadsOnMeteredLink(check, 2))).toEqual({ kind: "deferred" });
+		expect(ordinary.fetchUpdateAsync).not.toHaveBeenCalled();
+		expect(await checkAndDownload(update(3), (check) => downloadsOnMeteredLink(check, 2))).toEqual({ kind: "downloaded" });
+	});
+
+	it("still downloads for Check now when it joins a check that left the update for Wi-Fi", async () => {
+		const a = api({
+			checkForUpdateAsync: vi.fn(async () => ({ isAvailable: true, isRollBackToEmbedded: false }) as never),
+			fetchUpdateAsync: vi.fn(async () => ({ isNew: true, isRollBackToEmbedded: false }) as never),
+		});
+		const automatic = checkAndDownload(a, () => false);
+		const manual = checkAndDownload(a);
+		expect(await automatic).toEqual({ kind: "deferred" });
+		expect(await manual).toEqual({ kind: "downloaded" });
+		expect(a.fetchUpdateAsync).toHaveBeenCalledOnce();
+	});
+
 	it("treats a rollback directive as something to restart into", async () => {
 		const a = api({
 			checkForUpdateAsync: vi.fn(async () => ({ isAvailable: false, isRollBackToEmbedded: true }) as never),
@@ -132,9 +156,9 @@ describe("checkAndDownload", () => {
 		vi.mocked(a.checkForUpdateAsync).mockImplementationOnce(() => new Promise<never>((r) => { release = r; }));
 		const first = checkAndDownload(a);
 		const second = checkAndDownload(a);
-		expect(second).toBe(first);
 		release({ isAvailable: false, isRollBackToEmbedded: false } as never);
 		expect(await first).toEqual({ kind: "up-to-date" });
+		expect(await second).toEqual({ kind: "up-to-date" });
 		expect(a.checkForUpdateAsync).toHaveBeenCalledTimes(1);
 		// Once settled, the next call is a fresh request.
 		await checkAndDownload(a);

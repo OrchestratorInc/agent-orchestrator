@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"maps"
@@ -3076,6 +3078,90 @@ func TestSessionsAPI_PreviewFileServesCanonicalAttachmentWithoutWorkspace(t *tes
 	}
 	if !bytes.Equal(body, want) {
 		t.Fatalf("canonical attachment body = %q, want %q", body, want)
+	}
+}
+
+func TestSessionsAPI_PreviewFileScalesAttachmentImagesForThumb(t *testing.T) {
+	dataDir := t.TempDir()
+	workspace := t.TempDir()
+	photo := func(width, height int) []byte {
+		var out bytes.Buffer
+		if err := jpeg.Encode(&out, image.NewGray(image.Rect(0, 0, width, height)), nil); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	original := photo(2000, 1000)
+	if err := attachmentstore.New(dataDir).Put(context.Background(), "ao-1", workspace, "attachment-stored.jpg", original); err != nil {
+		t.Fatal(err)
+	}
+	loose := filepath.Join(workspace, ".ao", "attachments", "attachment-loose.jpg")
+	if err := os.WriteFile(loose, photo(1600, 1600), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := newFakeSessionService()
+	session := svc.sessions["ao-1"]
+	session.Metadata = domain.SessionMetadata{WorkspacePath: workspace}
+	svc.sessions["ao-1"] = session
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(
+		config.Config{DataDir: dataDir}, log, nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{},
+	))
+	t.Cleanup(srv.Close)
+	get := func(path, etag string) ([]byte, int, http.Header) {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions/ao-1/preview/files/.ao/attachments/"+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body, resp.StatusCode, resp.Header
+	}
+
+	body, status, header := get("attachment-stored.jpg?thumb=256", "")
+	if status != http.StatusOK || header.Get("Content-Type") != "image/jpeg" || header.Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("thumbnail = %d %q %q", status, header.Get("Content-Type"), header.Get("Cache-Control"))
+	}
+	config, err := jpeg.DecodeConfig(bytes.NewReader(body))
+	if err != nil || config.Width != 256 || config.Height != 128 {
+		t.Fatalf("thumbnail size = %dx%d, %v; want 256x128", config.Width, config.Height, err)
+	}
+	etag := header.Get("ETag")
+	if !strings.HasSuffix(etag, `-thumb256"`) {
+		t.Fatalf("thumbnail ETag = %q", etag)
+	}
+	if body, status, _ := get("attachment-stored.jpg?thumb=256", etag); status != http.StatusNotModified || len(body) != 0 {
+		t.Fatalf("unchanged thumbnail = %d with %d bytes, want 304", status, len(body))
+	}
+	if body, status, _ := get("attachment-stored.jpg", ""); status != http.StatusOK || !bytes.Equal(body, original) {
+		t.Fatalf("original = %d with %d bytes, want the stored %d", status, len(body), len(original))
+	}
+
+	_, status, header = get("attachment-loose.jpg?thumb=256", "")
+	looseTag := header.Get("ETag")
+	if status != http.StatusOK || !strings.HasSuffix(looseTag, `-thumb256"`) {
+		t.Fatalf("workspace thumbnail = %d %q", status, looseTag)
+	}
+	if err := os.WriteFile(loose, photo(1200, 600), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body, status, header = get("attachment-loose.jpg?thumb=256", looseTag)
+	if status != http.StatusOK || header.Get("ETag") == looseTag {
+		t.Fatalf("replaced workspace image = %d %q, want a new thumbnail", status, header.Get("ETag"))
+	}
+	if config, err := jpeg.DecodeConfig(bytes.NewReader(body)); err != nil || config.Width != 256 || config.Height != 128 {
+		t.Fatalf("replaced thumbnail size = %dx%d, %v; want 256x128", config.Width, config.Height, err)
 	}
 }
 

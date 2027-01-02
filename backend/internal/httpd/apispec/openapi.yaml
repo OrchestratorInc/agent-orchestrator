@@ -1619,6 +1619,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/AgentModelsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "400":
           content:
             application/json:
@@ -12770,6 +12772,19 @@ paths:
           type:
           - "null"
           - string
+      - description: For a PNG, JPEG, GIF or WebP image larger than this many pixels
+          on its longer side, a copy scaled to fit, between 64 and 1024. Other files,
+          and images that already fit, are served as they are.
+        in: query
+        name: thumb
+        schema:
+          description: For a PNG, JPEG, GIF or WebP image larger than this many pixels
+            on its longer side, a copy scaled to fit, between 64 and 1024. Other files,
+            and images that already fit, are served as they are.
+          minimum: 1
+          type:
+          - "null"
+          - integer
       responses:
         "200":
           content:
@@ -12821,6 +12836,19 @@ paths:
           type:
           - "null"
           - string
+      - description: For a PNG, JPEG, GIF or WebP image larger than this many pixels
+          on its longer side, a copy scaled to fit, between 64 and 1024. Other files,
+          and images that already fit, are served as they are.
+        in: query
+        name: thumb
+        schema:
+          description: For a PNG, JPEG, GIF or WebP image larger than this many pixels
+            on its longer side, a copy scaled to fit, between 64 and 1024. Other files,
+            and images that already fit, are served as they are.
+          minimum: 1
+          type:
+          - "null"
+          - integer
       responses:
         "200":
           description: OK
@@ -14755,6 +14783,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConversationConfigOptionsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "404":
           content:
             application/json:
@@ -20908,6 +20938,18 @@ paths:
           format: int64
           minimum: 1
           type: integer
+      - description: For a PNG, JPEG, GIF or WebP image larger than this many pixels
+          on its longer side, a copy scaled to fit, between 64 and 1024. Other files,
+          and images that already fit, are served as they are.
+        in: query
+        name: thumb
+        schema:
+          description: For a PNG, JPEG, GIF or WebP image larger than this many pixels
+            on its longer side, a copy scaled to fit, between 64 and 1024. Other files,
+            and images that already fit, are served as they are.
+          format: int64
+          minimum: 1
+          type: integer
       responses:
         "200":
           content:
@@ -20973,6 +21015,18 @@ paths:
         schema:
           description: With source=artifact, serve this saved version of the file
             instead of its current content.
+          format: int64
+          minimum: 1
+          type: integer
+      - description: For a PNG, JPEG, GIF or WebP image larger than this many pixels
+          on its longer side, a copy scaled to fit, between 64 and 1024. Other files,
+          and images that already fit, are served as they are.
+        in: query
+        name: thumb
+        schema:
+          description: For a PNG, JPEG, GIF or WebP image larger than this many pixels
+            on its longer side, a copy scaled to fit, between 64 and 1024. Other files,
+            and images that already fit, are served as they are.
           format: int64
           minimum: 1
           type: integer

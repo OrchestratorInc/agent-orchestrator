@@ -25,6 +25,7 @@ export type UpdateOutcome =
 	| { kind: "disabled" }
 	| { kind: "up-to-date" }
 	| { kind: "downloaded" }
+	| { kind: "deferred" }
 	| { kind: "error"; error: unknown };
 
 /** A resume checks for an update when the last check, by native or by us, is at least this old. */
@@ -80,25 +81,34 @@ export function latestTime(a: number | null | undefined, b: number | null | unde
 
 let inflight: Promise<UpdateOutcome> | null = null;
 
-/** Check and download. Never throws, never reloads; concurrent callers share one request. */
-export function checkAndDownload(api: UpdatesApi): Promise<UpdateOutcome> {
+/**
+ * Check and download. Never throws, never reloads; concurrent callers share one request.
+ * A caller with no rule (Settings' Check now) always downloads: when the check it
+ * joined left the update for Wi-Fi, it checks again once that one ends.
+ */
+export function checkAndDownload(api: UpdatesApi, shouldDownload?: (check: UpdateCheckResult) => boolean | Promise<boolean>): Promise<UpdateOutcome> {
 	if (!api.isEnabled) return Promise.resolve({ kind: "disabled" });
-	if (inflight) return inflight;
-	inflight = run(api).finally(() => {
+	if (inflight) return shouldDownload ? inflight : inflight.then((outcome) => outcome.kind === "deferred" ? checkAndDownload(api) : outcome);
+	inflight = run(api, shouldDownload ?? (() => true)).finally(() => {
 		inflight = null;
 	});
 	return inflight;
 }
 
-async function run(api: UpdatesApi): Promise<UpdateOutcome> {
+async function run(api: UpdatesApi, shouldDownload: (check: UpdateCheckResult) => boolean | Promise<boolean>): Promise<UpdateOutcome> {
 	try {
 		const check = await api.checkForUpdateAsync();
 		if (!check.isAvailable && !check.isRollBackToEmbedded) return { kind: "up-to-date" };
+		if (!(await shouldDownload(check))) return { kind: "deferred" };
 		const fetched = await api.fetchUpdateAsync();
 		return fetched.isNew || fetched.isRollBackToEmbedded ? { kind: "downloaded" } : { kind: "up-to-date" };
 	} catch (error) {
 		return { kind: "error", error };
 	}
+}
+
+export function downloadsOnMeteredLink(check: UpdateCheckResult, running: number): boolean {
+	return check.isRollBackToEmbedded || importantNumber(manifestConfig(check.manifest)) > running;
 }
 
 export type UpdateRowInput = {

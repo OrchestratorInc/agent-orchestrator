@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/imagethumb"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -64,7 +66,48 @@ func (c *SessionsController) artifactFile(w http.ResponseWriter, r *http.Request
 		writeArtifactFileNotFound(w, r)
 		return
 	}
+	if edge, ok := imagethumb.ClampEdge(thumbnailEdge(r)); ok && r.Header.Get("Range") == "" && serveArtifactThumbnail(w, r, renderContentSecurityPolicy, rec.Metadata.ArtifactDir, asset, edge) {
+		return
+	}
 	serveArtifactFile(w, r, renderContentSecurityPolicy, rec.Metadata.ArtifactDir, asset)
+}
+
+var imageThumbnails = imagethumb.New(2)
+
+var thumbnailExtensions = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".jfif": true, ".gif": true, ".webp": true}
+
+func thumbnailEdge(r *http.Request) int {
+	edge, err := strconv.Atoi(r.URL.Query().Get("thumb"))
+	if err != nil {
+		return 0
+	}
+	return edge
+}
+
+// serveArtifactThumbnail answers with asset scaled to fit edge, and false when
+// the original should be served instead.
+func serveArtifactThumbnail(w http.ResponseWriter, r *http.Request, csp, root, asset string, edge int) bool {
+	file, info, clean, err := previewutil.OpenWorkspaceFile(root, asset)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	if !thumbnailExtensions[strings.ToLower(path.Ext(clean))] {
+		return false
+	}
+	etag := fmt.Sprintf("%d-%d-thumb%d", info.Size(), info.ModTime().UnixNano(), edge)
+	w.Header().Set("Access-Control-Expose-Headers", fileExposedHeaders)
+	if notModified(w, r, csp, etag) {
+		return true
+	}
+	key := root + "\x00" + clean + "\x00" + etag
+	thumb, ok, err := imageThumbnails.Make(r.Context(), key, edge, file)
+	if err != nil || !ok {
+		w.Header().Del("Access-Control-Expose-Headers")
+		return false
+	}
+	serveSandboxed(w, r, csp, thumb.Data, thumb.ContentType, etag)
+	return true
 }
 
 // wildcardPath returns the route's "*" tail unescaped. chi matches the escaped

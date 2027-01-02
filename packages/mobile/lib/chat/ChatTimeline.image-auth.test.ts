@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 
-it("forwards scoped authentication through the real Android Image wrapper for both thumbnail and viewer", () => {
+it("draws the tile from the scaled copy and the viewer from the photo, both with scoped authentication", () => {
 	const output = execFileSync(process.execPath, ["-e", String.raw`
 const fs = require("node:fs"), path = require("node:path"), Module = require("node:module");
 const React = require("react"), Renderer = require("react-test-renderer");
@@ -29,6 +29,7 @@ Module._load = function(name, parent, main) {
  }
  if (parent?.filename === timelineFile || parent?.filename === viewerFile) {
   if (name === "../ImageViewer") return imageViewer;
+  if (name === "expo-image") return { Image: "ExpoImage" };
   if (name === "react-native") return {
    Image: AndroidImage, Platform: { OS: "android" }, StyleSheet: styles,
    View: "View", Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text",
@@ -68,16 +69,16 @@ const timeline = compile(timelineFile, ts.transpileModule(fs.readFileSync(timeli
 }).outputText + "\nexports.TestAttachment = StagedAttachment;");
 const source = { uri: "http://qa:58928/api/v1/sessions/standalone-2/preview/files/.ao/attachments/attachment-test.png", headers: { Authorization: "Bearer qa-test", "X-AO-Expected-Host-ID": "qa-host-a" } };
 let renderer;
-React.act(() => { renderer = Renderer.create(React.createElement(timeline.TestAttachment, { name: "attachment-test.png", source, tileSize: 160 })); });
+React.act(() => { renderer = Renderer.create(React.createElement(timeline.TestAttachment, { name: "attachment-test.png", source, thumbnail: attachmentHelpers.attachmentThumbnailSource(source), tileSize: 160 })); });
 const thumbnail = renderer.root.findByType("NativeImage").props;
 React.act(() => renderer.root.findByProps({ accessibilityLabel: "Open attachment-test.png" }).props.onPress());
-const viewer = renderer.root.findAllByType("NativeImage")[1].props;
-console.log(JSON.stringify([thumbnail, viewer].map(props => ({ headers: props.headers, uri: props.source[0].uri }))));
+const viewer = renderer.root.findByType("ExpoImage").props;
+console.log(JSON.stringify([{ headers: thumbnail.headers, uri: thumbnail.source[0].uri }, { headers: viewer.source.headers, uri: viewer.source.uri, cachePolicy: viewer.cachePolicy }]));
 React.act(() => renderer.unmount());
 `], { cwd: process.cwd(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 	const expected = {
 		headers: { Authorization: "Bearer qa-test", "X-AO-Expected-Host-ID": "qa-host-a" },
 		uri: "http://qa:58928/api/v1/sessions/standalone-2/preview/files/.ao/attachments/attachment-test.png",
 	};
-	expect(JSON.parse(output)).toEqual([expected, expected]);
+	expect(JSON.parse(output)).toEqual([{ ...expected, uri: `${expected.uri}?thumb=1024` }, { ...expected, cachePolicy: "none" }]);
 });

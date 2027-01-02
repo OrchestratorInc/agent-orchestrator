@@ -145,6 +145,7 @@ export function holdArtifactsBackend(slot: LiveSlot<ArtifactsBackend>, first: Ar
 		text: (sessionId, path, signal) => on((live) => live.text(sessionId, path, signal), signal),
 		page: (sessionId, path, signal) => on((live) => live.page(sessionId, path, signal), signal),
 		imageSource: heldSource(slot, (live, sessionId: string, path: string, version?: string) => live.imageSource(sessionId, path, version)),
+		...(first.thumbnailSource ? { thumbnailSource: heldSource(slot, (live, sessionId: string, path: string, version: string | undefined, edge: number) => live.thumbnailSource?.(sessionId, path, version, edge)) } : {}),
 		webSource: heldSource(slot, (live, sessionId: string, path: string) => live.webSource(sessionId, path)),
 		streamSource: heldSource(slot, (live, sessionId: string, path: string, version?: string) => live.streamSource(sessionId, path, version)),
 		markdownImageSource: heldSource(slot, (live, sessionId: string, documentPath: string, url: string, versionOf?: (path: string) => string | undefined) => live.markdownImageSource(sessionId, documentPath, url, versionOf)),
