@@ -326,8 +326,8 @@ func TestSweepPRFollowUpsPicksUpAConflictTheAgentLeft(t *testing.T) {
 	}
 }
 
-// The sweep follows the reaction's rules: nothing with the CI auto-fix switch
-// off, and a stopped agent that will not stay up is started a few times only.
+// The sweep follows the reaction's rules: nothing with the merge-conflict
+// switch off, whatever the CI switch says, and a stopped agent that will not stay up is started a few times only.
 func TestSweepPRFollowUpsHonoursTheSwitchAndBoundsResumes(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityExited)
@@ -335,11 +335,11 @@ func TestSweepPRFollowUpsHonoursTheSwitchAndBoundsResumes(t *testing.T) {
 	resumes := 0
 	resume := func(context.Context, domain.SessionID) error { resumes++; return nil }
 
-	st.prPolicies["pr1"] = false
+	st.conflictPolicies = map[string]bool{"pr1": false}
 	if err := m.SweepPRFollowUps(ctx, resume); err != nil || resumes != 0 || len(msg.msgs) != 0 {
 		t.Fatalf("switch off: err=%v resumes=%d msgs=%v", err, resumes, msg.msgs)
 	}
-	st.prPolicies["pr1"] = true
+	st.prPolicies["pr1"], st.conflictPolicies["pr1"] = false, true
 	for range 5 {
 		if err := m.SweepPRFollowUps(ctx, resume); err != nil {
 			t.Fatal(err)
@@ -1106,7 +1106,7 @@ func TestSweepPRFollowUpsLogsWhyItLeavesAStoppedAgentsConflict(t *testing.T) {
 	f.st.prPolicies = map[string]bool{"pr1": false}
 	f.sweep(t)
 	f.sweep(t)
-	if got := strings.Count(logs.String(), "skips a conflicting PR"); got != 1 || !strings.Contains(logs.String(), "automatic CI fixing is off") {
+	if got := strings.Count(logs.String(), "skips a conflicting PR"); got != 1 || !strings.Contains(logs.String(), "automatic merge-conflict fixing is off") {
 		t.Fatalf("%d skip lines, want one naming auto-fix:\n%s", got, logs.String())
 	}
 	pr.HeadSHA = "head-2"

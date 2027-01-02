@@ -127,9 +127,9 @@ type conflictToRaise struct {
 }
 
 // SweepPRFollowUps picks up the open work on each live session's open PRs,
-// drafts and PRs stacked on another included: a merge conflict
-// ("Automatically fix CI failures" on), failing CI (same switch) and unresolved review threads the
-// agent has not replied in ("Automatically address review comments" on). A
+// drafts and PRs stacked on another included: a merge conflict, failing CI and
+// unresolved review threads the agent has not replied in, each while its
+// "Auto fix PR" switch is on. A
 // working agent, and one waiting on its person, is left alone. An idle agent is
 // told about a conflict on a new head at once, and is reminded in one message
 // of every item AO raised at least followUpAfter ago with no push since, at
@@ -406,8 +406,8 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		switch {
 		case conflict != nil:
 			conflicts = append(conflicts, *conflict)
-		case !pr.AutoInjectCI:
-			skip("automatic CI fixing is off for it")
+		case !pr.AutoInjectConflicts:
+			skip("automatic merge-conflict fixing is off for it")
 		case settling.Number != 0:
 			skip(fmt.Sprintf("it is stacked on #%d, which is still moving (%s)", settling.Number, settling.Reason))
 		case holdConflict:
@@ -638,7 +638,7 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	}
 	// A PR stacked on another open PR included: its conflict is with the
 	// parent's branch, and rebasing onto that branch clears it.
-	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting && !skipConflict {
+	if pr.AutoInjectConflicts && pr.Mergeability == domain.MergeConflicting && !skipConflict {
 		key, sig := mergeConflictKey(pr.URL), mergeConflictSignature(domain.MergeConflicting, pr.HeadSHA)
 		switch {
 		case m.followUpsRanOut(key, pr.HeadSHA):
