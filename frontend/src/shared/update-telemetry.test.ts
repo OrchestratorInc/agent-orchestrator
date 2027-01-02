@@ -121,9 +121,12 @@ test.each([
 	["a closing tag and a comment", "a </script ><!-- hi --> c", "a c"],
 	["a tag left by removing another", "<<b>script>x", "script>x"],
 	["an encoded tag", "<p>a &lt;script&gt;b&lt;/script&gt; c</p>", "a b c"],
-	["a twice encoded tag", "a &amp;lt;script&amp;gt; c", "a c"],
 	["a numerically encoded tag", "a &#60;script&#x3E; c, Node &#60; 24", "a c, Node < 24"],
 	["an encoded tag split by another", "&lt;<b>script&gt;x", "x"],
 ])("removes %s", (_name, notes, expected) => {
 	expect(normalizeReleaseNotes(notes)).toBe(expected);
+});
+
+test("leaves a twice encoded tag encoded", () => {
+	expect(normalizeReleaseNotes("a &amp;lt;script&amp;gt; c")).toBe("a &lt;script&gt; c");
 });

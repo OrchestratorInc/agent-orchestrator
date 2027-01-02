@@ -175,11 +175,11 @@ export function normalizeReleaseNotes(
 		.replace(/<br\s*\/?>/gi, "\n");
 	const decoded = stripTags(flattened)
 		.replace(/&nbsp;/gi, " ")
-		.replace(/&amp;/gi, "&")
 		.replace(/&(?:lt|#0*60|#x0*3c);/gi, "<")
 		.replace(/&(?:gt|#0*62|#x0*3e);/gi, ">")
 		.replace(/&quot;/gi, '"')
-		.replace(/&#39;/gi, "'");
+		.replace(/&#39;/gi, "'")
+		.replace(/&amp;/gi, "&");
 	const text = stripTags(decoded)
 		.replace(/[ \t]+/g, " ")
 		.replace(/\n{3,}/g, "\n\n")
