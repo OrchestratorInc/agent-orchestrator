@@ -10,7 +10,7 @@ import { fileMediaKind } from "../lib/file-media";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { cn } from "../lib/utils";
 import { FileMediaPreview } from "./FileMediaPreview";
-import { MarkdownFileView } from "./markdown/MarkdownFileView";
+import { SwitchedMarkdownFileView } from "./markdown/SwitchedMarkdownFileView";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "./ui/dropdown-menu";
 import { PanelMessage } from "./WorkspaceDiffView";
@@ -270,7 +270,7 @@ export function ArtifactVersionPreview({
 							<div className="border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">{t("artifacts.history.truncated")}</div>
 						) : null}
 						{markdown ? (
-							<MarkdownFileView artifactOrigin={artifactOrigin} content={query.data.content} filePath={path} hostId={hostId} sessionId={sessionId} truncated={false} version={query.dataUpdatedAt} />
+							<SwitchedMarkdownFileView artifactOrigin={artifactOrigin} content={query.data.content} filePath={path} hostId={hostId} sessionId={sessionId} truncated={false} version={query.dataUpdatedAt} />
 						) : (
 							<pre className="whitespace-pre-wrap break-words p-4 font-mono text-sm text-foreground">{query.data.content}</pre>
 						)}

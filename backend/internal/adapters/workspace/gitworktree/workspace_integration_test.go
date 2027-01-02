@@ -117,6 +117,56 @@ func TestWorkspaceIntegrationRestoreUsesLastCheckedOutBranch(t *testing.T) {
 	}
 }
 
+// A removed worktree whose branch is gone is recreated from a fresh base when
+// the recorded one no longer exists, instead of failing on an invalid ref.
+func TestWorkspaceIntegrationRestoreResolvesAGoneRecordedBase(t *testing.T) {
+	git := requireGit(t)
+	const branch = "ao/sess/root"
+	for name, tc := range map[string]struct {
+		baseRef, baseBranch, want string
+		removeOrigin              bool
+	}{
+		"remote branch gone": {baseRef: "refs/remotes/origin/gone", want: "refs/remotes/origin/main"},
+		"repo has no origin": {baseRef: "refs/remotes/origin/main", baseBranch: "main", want: "refs/heads/main", removeOrigin: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: branch}
+			info, err := ws.Create(ctx, cfg)
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if err := ws.Destroy(ctx, info); err != nil {
+				t.Fatalf("destroy: %v", err)
+			}
+			if gitOutput(t, git, repo, "branch", "--list", branch) != "" {
+				runGit(t, git, repo, "branch", "-D", branch)
+			}
+			if tc.removeOrigin {
+				runGit(t, git, repo, "remote", "remove", "origin")
+			}
+
+			cfg.Path, cfg.BaseRef, cfg.BaseBranch = info.Path, tc.baseRef, tc.baseBranch
+			restored, err := ws.Restore(ctx, cfg)
+			if err != nil {
+				t.Fatalf("restore with recorded base %s: %v", tc.baseRef, err)
+			}
+			if restored.BaseRef != tc.want {
+				t.Fatalf("restored.BaseRef = %q, want %q", restored.BaseRef, tc.want)
+			}
+			if got := gitOutput(t, git, restored.Path, "branch", "--show-current"); got != branch {
+				t.Fatalf("worktree has %q checked out, want %q", got, branch)
+			}
+		})
+	}
+}
+
 func TestWorkspaceIntegrationRestoreAfterFastForwardMerge(t *testing.T) {
 	git := requireGit(t)
 	const sessionBranch, topicBranch = "ao/sess/root", "feature/root"

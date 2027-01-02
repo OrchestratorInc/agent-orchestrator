@@ -1,21 +1,18 @@
 import { Pencil } from "@/components/app-icons";
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { fetchArtifactSource, updateSessionArtifactFile, type ArtifactSource } from "../hooks/useSessionWorkspaceFiles";
-import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useArtifactPageEdits, type ArtifactPageEdits } from "../hooks/useArtifactPageEdits";
 import { SAME_ESCAPE_MS } from "../lib/artifact-escape";
 import { applyArtifactTextChanges, type ArtifactTextChange } from "../lib/artifact-text-edits";
+import { fillSourceElement } from "../lib/artifact-source-edits";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
-import { useUiStore } from "../stores/ui-store";
 import { useFrameIn } from "./artifact-comments/LocalArtifactPageComments";
 import { noteBridgeTheme } from "./artifact-comments/useCommentBridge";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const MAX_CHANGES = 2000;
-const MAX_UNDO = 20;
 /** Turning editing off finishes the open edit, whose report comes just after. */
 const LAST_REPORT_MS = 1000;
 
@@ -29,9 +26,45 @@ function readChanges(params: Record<string, unknown>): ArtifactTextChange[] | nu
 	return valid ? changes as ArtifactTextChange[] : null;
 }
 
-function isStale(error: unknown): boolean {
-	const failure = error as { cause?: { code?: string }; code?: string } | null;
-	return (failure?.code ?? failure?.cause?.code) === "ARTIFACT_FILE_STALE";
+/** What the page reports for one edit, by the edit's id. */
+type Typed = { changes?: ArtifactTextChange[]; fill?: Fill };
+
+/** A later report of an edit already handed over, as changes from the text that hand-over saved. */
+function after(handed: Typed | undefined, changes: ArtifactTextChange[]): ArtifactTextChange[] {
+	if (!handed?.changes) return changes;
+	return changes.flatMap((change) => {
+		const saved = handed.changes!.find((each) => each.path === change.path && each.turn === change.turn);
+		if (!saved) return [change];
+		return saved.after === change.after ? [] : [{ ...change, before: saved.after }];
+	});
+}
+
+/** What the page reported itself is no longer for the end of the edit to settle. */
+function noteReported(handed: Typed, changes: readonly ArtifactTextChange[]): void {
+	for (const { after: text, path, turn } of changes) {
+		if (handed.fill?.path === path && turn === 0) handed.fill = { ...handed.fill, text };
+		handed.changes = handed.changes?.map((each) => each.path === path && each.turn === turn ? { ...each, after: text } : each);
+	}
+}
+
+/** What an edit that ended must still change, when the page shows another text than the one handed over and reported nothing for it. */
+function leftAfter(handed: Typed, params: Record<string, unknown>): ArtifactTextChange[] {
+	const texts = Array.isArray(params.texts) ? params.texts as Partial<Record<"path" | "text" | "turn", unknown>>[] : [];
+	const saved = handed.fill ? [{ path: handed.fill.path, turn: 0, before: "", after: handed.fill.text }] : handed.changes ?? [];
+	return saved.flatMap(({ path, turn, after: before }) => {
+		const text = texts.find((each) => each?.path === path && each.turn === turn)?.text;
+		return typeof text === "string" && text !== before ? [{ path, turn, before, after: text }] : [];
+	});
+}
+
+/** Text typed into an empty box on the page, as a design edit, or null. */
+type Fill = { path: string; tag: string; text: string };
+
+function readFill(params: Record<string, unknown>): Fill | null {
+	const { path, tag, text } = params;
+	if (typeof path !== "string" || path.length > 2048 || !/^body(>[A-Za-z][A-Za-z0-9-]*:[1-9][0-9]*)+$/.test(path)) return null;
+	if (typeof tag !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(tag) || typeof text !== "string") return null;
+	return { path, tag, text };
 }
 
 /**
@@ -40,7 +73,7 @@ function isStale(error: unknown): boolean {
  * edit is written into the page's source and saved. The page is not reloaded
  * for what was typed on it, only for what changed elsewhere.
  */
-export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revision, sessionId, toolbarHost }: {
+export function ArtifactPageTextEditor({ children, path, rawUrl, revision, sessionId, ...props }: {
 	/** The page, shown at the given revision. */
 	children: (revision: string) => ReactNode;
 	enabled: boolean;
@@ -50,152 +83,130 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 	sessionId: string;
 	toolbarHost: HTMLElement | null;
 }) {
+	const edits = useArtifactPageEdits({ path, rawUrl, revision, sessionId });
+	return <ArtifactPageTextEditing edits={edits} {...props}>{children(edits.shown)}</ArtifactPageTextEditing>;
+}
+
+/**
+ * The Edit text button and what it turns on, for the first page among its
+ * children. Managed, editing is always on and the page decides what to edit
+ * (slides, deck_mode.js), so there is no button.
+ */
+export function ArtifactPageTextEditing({ children, edits, enabled, managed = false, toolbarHost }: {
+	children: ReactNode;
+	edits: ArtifactPageEdits;
+	enabled: boolean;
+	managed?: boolean;
+	toolbarHost?: HTMLElement | null;
+}) {
 	const { t } = useTranslation();
-	const queryClient = useQueryClient();
+	const { change, discardUnsaved, hold, registerHandover, setTyping, stepHistory, tellLost } = edits;
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const frame = useFrameIn(wrapperRef);
 	const frameRef = useRef(frame);
 	frameRef.current = frame;
 	const [wanted, setWanted] = useState(false);
-	const on = wanted && enabled;
-	const [typing, setTyping] = useState(false);
-	// Once editing was on, the file's revision the page shows: one it made itself is not a new one.
-	const [held, setHeld] = useState<string | null>(null);
-	const [reloads, setReloads] = useState(0);
-	const target = `${held ?? revision}${reloads ? `#${reloads}` : ""}`;
-	const [shown, setShown] = useState(target);
-	// A reload would drop what is being typed: it waits for that edit to finish.
-	if (!typing && shown !== target) setShown(target);
-
-	// The fingerprint of the content the page shows.
-	const seen = useRef<string | null>(null);
-	// The fingerprint the next shown page will have, while the page shown is out of date.
-	const nextSeen = useRef<string | null>(null);
-	const generation = useRef(0);
-	useLayoutEffect(() => {
-		generation.current += 1;
-		if (nextSeen.current === null) return;
-		seen.current = nextSeen.current;
-		nextSeen.current = null;
-	}, [shown]);
-	const past = useRef<string[]>([]);
-	const future = useRef<string[]>([]);
-	const work = useRef<Promise<void>>(Promise.resolve());
-	const enqueue = useCallback((step: () => Promise<void>) => {
-		work.current = work.current.then(step).catch((error: unknown) => {
-			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), error instanceof Error ? error.message : undefined, "error");
-		});
-	}, [t]);
-	const read = useCallback(() => fetchArtifactSource(sessionId, path, rawUrl, t("files.error.loadArtifact")), [path, rawUrl, sessionId, t]);
-	const write = useCallback(async (source: ArtifactSource, content: string) => {
-		const saved = await updateSessionArtifactFile({ content, expectedFileFingerprint: source.fingerprint, path, sessionId });
-		seen.current = saved.fileFingerprint;
-		void queryClient.invalidateQueries({ queryKey: ["session-artifact-file", rawUrl ?? "", sessionId, path] });
-		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() });
-	}, [path, queryClient, rawUrl, sessionId]);
+	const commenting = useArtifactCommentsStore((state) => state.pickingFor !== null);
+	const on = enabled && (managed ? !commenting : wanted);
 
 	const setEditing = useCallback((next: boolean) => {
 		setWanted(next);
 		if (!next) return;
 		useArtifactCommentsStore.getState().setPicking(null);
-		setHeld((current) => current ?? revision);
-		enqueue(async () => {
-			seen.current ??= (await read()).fingerprint;
-		});
-	}, [enqueue, read, revision]);
-	const commenting = useArtifactCommentsStore((state) => state.pickingFor !== null);
+		hold();
+	}, [hold]);
 	useEffect(() => {
 		if (commenting) setWanted(false);
 	}, [commenting]);
 
-	useEffect(() => {
-		if (held === null || held === revision) return;
-		let current = true;
-		enqueue(async () => {
-			const { fingerprint } = await read();
-			if (!current || fingerprint === (nextSeen.current ?? seen.current)) return;
-			nextSeen.current = fingerprint;
-			past.current = [];
-			future.current = [];
-			setHeld(revision);
-		});
-		return () => { current = false; };
-	}, [enqueue, held, read, revision]);
-
-	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[], from: number) => {
+	// settled: a hand-over of the open edit, told whether it was saved.
+	const applyChanges = useCallback((page: HTMLIFrameElement, id: unknown, changes: ArtifactTextChange[], settled?: (saved: boolean) => void) => {
+		const typed = managed ? changes.map((each) => each.after).join("\n") : undefined;
 		const revert = () => page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit: { revert: id } } }, "*");
-		const refuse = () => {
-			revert();
-			useUiStore.getState().showGlobalToast(t("artifacts.editText.failed"), t("artifacts.editText.changedDetail"), "error");
-		};
-		const attempt = async (retry: boolean): Promise<void> => {
-			if (from !== generation.current || nextSeen.current !== null) return refuse();
-			const source = await read();
-			if (from !== generation.current || nextSeen.current !== null) return refuse();
-			if (source.fingerprint !== seen.current) {
-				nextSeen.current = source.fingerprint;
-				past.current = [];
-				future.current = [];
-				setReloads((count) => count + 1);
-				return refuse();
-			}
-			const content = applyArtifactTextChanges(source.content, changes);
-			if (content === null) {
+		change({
+			apply: (source, older) => applyArtifactTextChanges(source, changes, older !== undefined),
+			shown: () => frameRef.current === page,
+			onPage: true,
+			// A deck is typed in while its agent works on it: text goes into a newer file where it can only land on its own element.
+			rebase: managed ? "reload" : undefined,
+			onSaved: () => settled?.(true),
+			onRefused: () => {
+				settled?.(false);
 				revert();
-				useUiStore.getState().showGlobalToast(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), "error");
-				return;
-			}
-			try {
-				await write(source, content);
-			} catch (error) {
-				if (retry && isStale(error)) return attempt(false);
-				throw error;
-			}
-			past.current = [...past.current, source.content].slice(-MAX_UNDO);
-			future.current = [];
-			if (frameRef.current !== page) setReloads((count) => count + 1);
-		};
-		enqueue(() => attempt(true).catch((error: unknown) => {
-			revert();
-			throw error;
-		}));
-	}, [enqueue, read, t, write]);
+				tellLost(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), typed);
+			},
+			onFailed: () => {
+				settled?.(false);
+				revert();
+			},
+			typed,
+		});
+	}, [change, managed, t, tellLost]);
+	// earlier: text of the same box handed over before, which the source may have by now.
+	const applyFill = useCallback((page: HTMLIFrameElement, fill: Fill, earlier?: string, settled?: (saved: boolean) => void) => {
+		change({
+			apply: (source, older) => fillSourceElement(source, fill, fill.text, older)
+				?? (earlier ? applyArtifactTextChanges(source, [{ path: fill.path, turn: 0, before: earlier, after: fill.text }], older !== undefined) : null),
+			shown: () => frameRef.current === page,
+			onPage: true,
+			rebase: managed ? "reload" : undefined,
+			onSaved: () => settled?.(true),
+			onRefused: () => {
+				settled?.(false);
+				tellLost(t("artifacts.editText.unavailable"), t("artifacts.editText.unavailableDetail"), fill.text);
+			},
+			onFailed: () => settled?.(false),
+			typed: fill.text,
+		});
+	}, [change, managed, t, tellLost]);
 
-	const stepHistory = useCallback((redo: boolean) => enqueue(async () => {
-		const [from, to] = redo ? [future, past] as const : [past, future] as const;
-		const content = from.current.at(-1);
-		if (content === undefined) return;
-		const source = await read();
-		if (source.fingerprint !== seen.current) {
-			useUiStore.getState().showGlobalToast(t("artifacts.editText.undoUnavailable"), undefined, "error");
-			return;
-		}
-		await write(source, content);
-		from.current = from.current.slice(0, -1);
-		to.current = [...to.current, source.content];
-		setReloads((count) => count + 1);
-	}), [enqueue, read, t, write]);
+	// Managed, what is typed in the open box and not reported yet (ao/textEditDraft), and edits handed over while open.
+	const draft = useRef<Typed & { id: number; page: HTMLIFrameElement } | null>(null);
+	const handed = useRef(new Map<number, Typed>());
+	const handOver = useCallback(() => {
+		const open = draft.current;
+		if (!open) return;
+		draft.current = null;
+		// What this edit's report is measured against: every text run as it was last handed over.
+		const last = handed.current.get(open.id);
+		const earlier = last?.changes ?? [];
+		const changes = open.changes ?? [];
+		const kept = earlier.filter((each) => !changes.some((change) => change.path === each.path && change.turn === each.turn));
+		handed.current.set(open.id, open.fill ? { fill: open.fill } : { changes: [...kept, ...changes] });
+		// Saved, the page starts the open edit from it; not saved, later reports are measured from the page again.
+		const settled = (saved: boolean) => {
+			if (!saved) return void handed.current.delete(open.id);
+			const textEdit = { saved: { id: open.id, ...(open.fill ? { fill: open.fill } : { changes: open.changes }) } };
+			open.page.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit } }, "*");
+		};
+		if (open.changes) applyChanges(open.page, open.id, open.changes, settled);
+		else if (open.fill) applyFill(open.page, open.fill, last?.fill?.text, settled);
+	}, [applyChanges, applyFill]);
+	useEffect(() => (managed ? registerHandover(handOver) : undefined), [handOver, managed, registerHandover]);
 
 	const onRef = useRef(on);
 	const offAt = useRef(Number.NEGATIVE_INFINITY);
 	useEffect(() => {
 		if (onRef.current && !on) offAt.current = performance.now();
 		onRef.current = on;
-		if (!on) setTyping(false);
-	}, [on]);
-	useEffect(() => setTyping(false), [frame]);
+		if (!on) {
+			setTyping(false);
+			draft.current = null;
+		}
+	}, [on, setTyping]);
+	useEffect(() => setTyping(false), [frame, setTyping]);
 
 	useEffect(() => {
 		if (!frame || !on) return;
 		const post = (textEdit: object) => frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { textEdit } }, "*");
-		const start = () => post({ on: true, accent: noteBridgeTheme().accent });
+		const start = () => post({ on: true, managed, accent: noteBridgeTheme().accent });
 		start();
 		frame.addEventListener("load", start);
 		return () => {
 			frame.removeEventListener("load", start);
 			post({ on: false });
 		};
-	}, [frame, on]);
+	}, [frame, managed, on]);
 
 	const leftByEscapeAt = useRef(Number.NEGATIVE_INFINITY);
 	useEffect(() => {
@@ -205,21 +216,49 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 			const { jsonrpc, method, params } = event.data as Record<string, unknown>;
 			if (jsonrpc !== "2.0" || typeof method !== "string" || !params || typeof params !== "object") return;
 			const values = params as Record<string, unknown>;
+			const reported = onRef.current || performance.now() - offAt.current < LAST_REPORT_MS;
+			const id = typeof values.id === "number" ? values.id : undefined;
+			const earlier = id === undefined ? undefined : handed.current.get(id);
+			if (id !== undefined && draft.current?.id === id && (method === "ao/textEdit" || method === "ao/textEditFill")) draft.current = null;
+			if (method === "ao/textEditTyping" && values.active !== true && earlier && reported) {
+				const left = leftAfter(earlier, values);
+				if (left.length) applyChanges(frame, id, left);
+			}
 			if (method === "ao/textEdit") {
 				const changes = readChanges(values);
-				if (changes && (onRef.current || performance.now() - offAt.current < LAST_REPORT_MS)) applyChanges(frame, values.id, changes, generation.current);
+				const left = changes && after(earlier, changes);
+				if (left?.length && reported) applyChanges(frame, values.id, left);
+				if (earlier && changes) noteReported(earlier, changes);
+			} else if (method === "ao/textEditFill") {
+				const fill = managed ? readFill(values) : null;
+				if (fill && reported && fill.text !== earlier?.fill?.text) applyFill(frame, fill, earlier?.fill?.text);
+				if (fill && earlier?.fill) earlier.fill = fill;
 			} else if (!onRef.current) return;
-			else if (method === "ao/textEditTyping") setTyping(values.active === true);
+			else if (method === "ao/textEditDraft") {
+				if (!managed || id === undefined) return;
+				const changes = Array.isArray(values.changes) && values.changes.length === 0 ? [] : readChanges(values);
+				const fill = values.fill && typeof values.fill === "object" ? readFill(values.fill as Record<string, unknown>) : null;
+				const typed = fill ? { fill } : changes?.length ? { changes: after(handed.current.get(id), changes) } : null;
+				draft.current = typed && (typed.fill || typed.changes?.length) ? { ...typed, id, page: frame } : null;
+			} else if (method === "ao/textEditTyping") {
+				setTyping(values.active === true);
+				if (values.active !== true) {
+					draft.current = null;
+					handed.current.clear();
+				}
+			}
 			else if (method === "ao/textEditHistory") stepHistory(values.redo === true);
 			else if (method === "ao/textEditEscape") {
 				leftByEscapeAt.current = performance.now();
-				setWanted(false);
+				if (managed) discardUnsaved();
+				else setWanted(false);
 			}
 		};
 		// The page itself handles Escape while editing; main's report of the same press must not close the viewer.
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.target !== frame || event.defaultPrevented) return;
-			if (!onRef.current && performance.now() - leftByEscapeAt.current > SAME_ESCAPE_MS) return;
+			const usedByPage = performance.now() - leftByEscapeAt.current <= SAME_ESCAPE_MS;
+			if (!usedByPage && (managed || !onRef.current)) return;
 			if (Array.from(document.querySelectorAll("[role='menu'][data-state='open']")).some((menu) => menu.getClientRects().length > 0)) return;
 			event.preventDefault();
 			event.stopImmediatePropagation();
@@ -230,11 +269,11 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 			window.removeEventListener("message", onMessage);
 			window.removeEventListener("keydown", onKeyDown, true);
 		};
-	}, [applyChanges, frame, stepHistory]);
+	}, [applyChanges, applyFill, discardUnsaved, frame, managed, setTyping, stepHistory]);
 
 	// The same keys with focus outside the page: on the button that turned editing on, or nowhere after a reload.
 	useEffect(() => {
-		if (!on) return;
+		if (!on || managed) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			const from = event.target;
 			if (event.defaultPrevented || from === frameRef.current) return;
@@ -248,13 +287,13 @@ export function ArtifactPageTextEditor({ children, enabled, path, rawUrl, revisi
 		};
 		window.addEventListener("keydown", onKeyDown, true);
 		return () => window.removeEventListener("keydown", onKeyDown, true);
-	}, [on, stepHistory]);
+	}, [managed, on, stepHistory]);
 
 	const label = t(on ? "artifacts.editText.off" : "artifacts.editText.on");
 	return (
 		<div className="contents" ref={wrapperRef}>
-			{children(shown)}
-			{enabled && toolbarHost ? createPortal(
+			{children}
+			{enabled && !managed && toolbarHost ? createPortal(
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button aria-label={label} aria-pressed={on} onClick={() => setEditing(!on)} size="icon-sm" type="button" variant="quiet">

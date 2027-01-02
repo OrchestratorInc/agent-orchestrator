@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -20,8 +21,8 @@ import (
 // is up, so running it inline deadlocks port binding until the kill times out.
 // Reconciliation is best effort so one malformed legacy row cannot prevent
 // daemon readiness.
-func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, manager sessionLifecycle, telemetry ports.EventSink, logger *slog.Logger) (*automationsvc.Service, <-chan struct{}) {
-	service := automationsvc.New(automationsvc.Deps{Store: store, Spawner: automationSessions{sessions, manager}, Telemetry: telemetry, Logger: logger})
+func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, manager sessionLifecycle, chat *chatsvc.Service, telemetry ports.EventSink, logger *slog.Logger) (*automationsvc.Service, <-chan struct{}) {
+	service := automationsvc.New(automationsvc.Deps{Store: store, Spawner: automationSessions{sessions, manager, chat}, Telemetry: telemetry, Logger: logger})
 	observer := automationobserver.New(service, automationobserver.Config{Logger: logger, Trigger: service.Kicks()})
 	return service, runAutomations(ctx, service.Reconcile, observer.Start, logger)
 }
@@ -49,6 +50,11 @@ func runAutomations(ctx context.Context, reconcile func(context.Context) error, 
 type automationSessions struct {
 	*sessionsvc.Service
 	manager sessionLifecycle
+	chat    *chatsvc.Service
+}
+
+func (s automationSessions) SetAutomationModel(ctx context.Context, id domain.SessionID, model, effort, clientMessageID, ownerID string) error {
+	return s.WithAutomationOwner(ctx, id, ownerID, func() error { return s.chat.SetModel(ctx, id, model, effort, clientMessageID) })
 }
 
 func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {

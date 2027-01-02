@@ -153,6 +153,8 @@ export function toWorkspaceSession(
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		roleAgent: session.roleAgent ? toAgentProvider(session.roleAgent) : undefined,
+		model: session.model,
+		effort: session.effort,
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		reviewerConfig: session.reviewerConfig
 			? {
@@ -303,6 +305,8 @@ export function toLocalWorkspaceSession(
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		roleAgent: session.roleAgent ? toAgentProvider(session.roleAgent) : undefined,
+		model: session.model,
+		effort: session.effort,
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		reviewerConfig: session.reviewerConfig
 			? {
@@ -955,6 +959,7 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 		...(project.identity && !project.standaloneAgent ? { identity: project.identity } : {}),
 		...(project.orchestratorMode ? { cloudOrchestratorMode: project.orchestratorMode } : {}),
 		...(project.createdByUserId ? { cloudCreatedByUserId: project.createdByUserId } : {}),
+		...(project.privateOrchestrator ? { cloudPrivateOrchestrator: true } : {}),
 		...(project.repositoryUrl && !project.standaloneAgent ? { repo: project.repositoryUrl } : {}),
 		// Cloud projects run in control-plane sandboxes; there is no local folder.
 		path: "",

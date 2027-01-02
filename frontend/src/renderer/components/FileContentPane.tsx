@@ -59,7 +59,7 @@ import { AppBrowserLinkContext } from "./AppLink";
 import { BrowserIcon } from "./icons";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { MarkdownFileView } from "./markdown/MarkdownFileView";
+import { SwitchedMarkdownFileView } from "./markdown/SwitchedMarkdownFileView";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { SvgFileView } from "./SvgFileView";
 import { TableFileView } from "./TableFileView";
@@ -108,6 +108,9 @@ function wholeLines(content: string): string {
 	return content.slice(0, content.lastIndexOf("\n") + 1) || content;
 }
 
+/** `show` draws the document editor, given the rendered view and how to draw a part of the file in it; `settle` saves what is typed there, and says whether all of it is in the file; `unsaved` says whether some of it is not. */
+export type DocumentView = { show: (rendered: React.ReactNode, drawPart: (markdown: string) => React.ReactNode) => React.ReactNode; settle: () => Promise<boolean>; unsaved: () => boolean };
+
 export function FileContentPane({
 	onOpenInCenter,
 	active = true,
@@ -138,6 +141,7 @@ export function FileContentPane({
 	onEditingChange,
 	onLongCodeChange,
 	draftKeys,
+	documentView,
 }: {
 	annotation: FileAnnotationModel;
 	onOpenInCenter?: (mode: FileViewMode) => void;
@@ -187,6 +191,8 @@ export function FileContentPane({
 	onLongCodeChange?: (long: boolean) => void;
 	/** Where an artifact's unsaved edit is kept while no view shows it; unset, it goes with the pane. */
 	draftKeys?: readonly string[];
+	/** Shows an editable Markdown file in place of its rendered view. */
+	documentView?: DocumentView;
 	/**
 	 * @deprecated Ignored: centre file tabs and the Files panel now share the
 	 * compact toolbar (breadcrumb + status/counts, icon mode switches).
@@ -553,7 +559,8 @@ export function FileContentPane({
 		return <PanelMessage>{t("files.loadingDiff")}</PanelMessage>;
 	}
 	const cloudSessionUnavailable = ["SESSION_PAUSED", "SESSION_TERMINATED", "WORKER_UNAVAILABLE"].includes(apiErrorCode(query.error?.cause) ?? "");
-	if (query.error && !(cloudSessionUnavailable && query.data)) {
+	// A document being written in stays through a failed refresh.
+	if (query.error && !((cloudSessionUnavailable || documentView) && query.data)) {
 		return (
 			<PanelMessage action={retryAction}>
 				{query.error.message || t("files.error.loadFile")}
@@ -627,23 +634,34 @@ export function FileContentPane({
 		</>
 	);
 
+	const drawMarkdown = (content: string, presentation?: "part") => <SwitchedMarkdownFileView content={content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} presentation={presentation} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />;
+	// One open with text the file does not have stays, also when the file can no longer be edited.
+	const writesDocument = documentView !== undefined && markdownAvailable && (editable || documentView.unsaved());
 	const renderedView = missingText ?? (markdownAvailable
-		? <MarkdownFileView content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
+		? writesDocument ? documentView.show(drawMarkdown(detail.content), (markdown) => drawMarkdown(markdown, "part")) : drawMarkdown(detail.content)
 		: canRenderTable(path, detail) ? <TableFileView content={detail.content} cut={detail.contentTruncated} path={path} />
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
 		: <SvgFileView content={detail.content} notes={source.kind === "artifact" && source.savedVersion === undefined} path={path} />);
-	const beginEditing = () => {
+	const beginEditing = async () => {
 		if (onEdit) {
 			onEdit();
 			return;
+		}
+		let current = detail;
+		if (writesDocument) {
+			// The source opens with what was just typed in the document.
+			if (!(await documentView.settle())) return;
+			const saved = await query.refetch();
+			if (saved.isError || !saved.data) return useUiStore.getState().showGlobalToast(t("files.error.loadArtifact"), undefined, "error");
+			current = saved.data;
 		}
 		setMode("file");
 		if (source.kind !== "memory") {
 			cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
 		}
 		const kept = artifactDraft(draftKeys);
-		setDraft(kept?.content ?? detail.content);
-		setDraftFingerprint(kept?.fingerprint ?? detail.fileFingerprint ?? "");
+		setDraft(kept?.content ?? current.content);
+		setDraftFingerprint(kept?.fingerprint ?? current.fileFingerprint ?? "");
 		setConflict(undefined);
 		setSaveError("");
 		setEditing(true);
@@ -722,7 +740,7 @@ export function FileContentPane({
 				<div className="flex shrink-0 items-center gap-0.5">
 					{editable ? (
 						<Tooltip>
-							<TooltipTrigger asChild><Button aria-label={t("files.editFile")} onClick={beginEditing} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button></TooltipTrigger>
+							<TooltipTrigger asChild><Button aria-label={t("files.editFile")} onClick={() => void beginEditing()} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button></TooltipTrigger>
 							<TooltipContent side="bottom">{t("files.editFile")}</TooltipContent>
 						</Tooltip>
 					) : source.kind === "snapshot" ? (
@@ -756,7 +774,7 @@ export function FileContentPane({
 			].map(({ id, label, icon }) => ({
 				id: `mode:${id}`, label, icon, disabled: editing, mode: { checked: effectiveMode === id }, onSelect: () => selectMode(id),
 			})) : []),
-			...(!editing && editable ? [{ id: "edit", label: t("files.editFile"), icon: <Pencil aria-hidden="true" />, onSelect: beginEditing }] : []),
+			...(!editing && editable ? [{ id: "edit", label: t("files.editFile"), icon: <Pencil aria-hidden="true" />, onSelect: () => void beginEditing() }] : []),
 			...(!editing && !feedbackOff ? [{
 				id: "feedback",
 				label: t("files.addFeedback"),

@@ -549,18 +549,21 @@ WITH RECURSIVE active_path(branch_id, max_sequence, depth) AS (
     ORDER BY path.depth
     LIMIT 1
 )
-SELECT CAST(COALESCE(MIN(message.sequence), 0) AS INTEGER)
-FROM conversation_messages AS message
-JOIN conversation_turns AS turn ON turn.id = message.turn_id
-JOIN active_path AS path ON path.branch_id = message.branch_id
-CROSS JOIN active_opaque_scope_floor
-WHERE message.conversation_id = sqlc.arg(conversation_id)
-  AND message.role = 'user'
-  AND message.origin = 'human'
-  AND message.sequence > active_opaque_scope_floor.fork_after_sequence
-  AND turn.provider_turn_id <> ''
-  AND turn.rolled_back_at IS NULL
-  AND (path.max_sequence IS NULL OR message.sequence <= path.max_sequence);
+SELECT CAST(COALESCE((
+    SELECT message.sequence
+    FROM conversation_messages AS message
+    CROSS JOIN conversation_turns AS turn ON turn.id = message.turn_id
+    CROSS JOIN active_path AS path ON path.branch_id = message.branch_id
+    WHERE message.conversation_id = sqlc.arg(conversation_id)
+      AND message.role = 'user'
+      AND message.origin = 'human'
+      AND message.sequence > (SELECT fork_after_sequence FROM active_opaque_scope_floor)
+      AND turn.provider_turn_id <> ''
+      AND turn.rolled_back_at IS NULL
+      AND (path.max_sequence IS NULL OR message.sequence <= path.max_sequence)
+    ORDER BY message.sequence
+    LIMIT 1
+), 0) AS INTEGER);
 
 -- name: UpdateConversationBranchReplacement :execrows
 UPDATE conversation_branches
@@ -1649,6 +1652,7 @@ WHERE id = sqlc.arg(id)
 SELECT conversation_turns.id,
        conversation_messages.text,
        conversation_messages.client_message_id,
+       conversation_messages.revision,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
@@ -2378,7 +2382,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_activities.* FROM conversation_activities
+SELECT conversation_activities.* FROM conversation_activities INDEXED BY idx_conversation_activities_pending
 JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
 WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
   AND conversation_activities.kind = 'user_input'
@@ -2842,8 +2846,9 @@ WHERE conversation_id = sqlc.arg(conversation_id)
   AND batch_delivery_kind != '';
 
 -- The batched turns a page needs: every member of a batch with a message in
--- [from_sequence, before_sequence), so a drain can still find its siblings'
--- human message. Bounded by the page rather than by the whole history.
+-- [from_sequence, before_sequence), its leading one included, so a drain can
+-- still find its siblings' human message. Bounded by the page rather than by
+-- the whole history.
 -- name: ListConversationBatchedTurnsInRange :many
 SELECT member.id, member.promoted_to_turn_id, member.batch_delivery_kind, member.batch_delivery_steer_id
 FROM conversation_turns AS member
@@ -2860,6 +2865,14 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.batched_input = 1
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
+      UNION
+      SELECT message.turn_id
+      FROM conversation_messages AS message
+      WHERE message.conversation_id = sqlc.arg(conversation_id)
+        AND message.sequence >= sqlc.arg(from_sequence)
+        AND message.sequence < sqlc.arg(before_sequence)
+        AND message.role = 'user'
+        AND message.turn_id IS NOT NULL
   );
 
 -- name: BumpConversationConfigOptionsRevision :exec
@@ -2936,7 +2949,10 @@ WHERE turn_id = sqlc.arg(turn_id)
   AND json_extract(detail_json, '$.event') = 'steer'
   AND (json_extract(detail_json, '$.authoredByUser') = 1
        OR (json_extract(detail_json, '$.origin') = 'human'
-           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(detail_json, '$.content') AS block
+    WHERE json_extract(block.value, '$.excerpt.reference.id') LIKE 'bot-reaction:%');
 
 -- Where the user's own latest message joined a turn while it ran; 0 when none did.
 -- name: SelectTurnLastUserSteerSequence :one
@@ -2946,7 +2962,10 @@ WHERE turn_id = sqlc.arg(turn_id)
   AND json_extract(detail_json, '$.event') = 'steer'
   AND (json_extract(detail_json, '$.authoredByUser') = 1
        OR (json_extract(detail_json, '$.origin') = 'human'
-           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(detail_json, '$.content') AS block
+    WHERE json_extract(block.value, '$.excerpt.reference.id') LIKE 'bot-reaction:%');
 
 -- A turn's tool calls, leaving out work it put in the background.
 -- name: SelectTurnToolTimes :many

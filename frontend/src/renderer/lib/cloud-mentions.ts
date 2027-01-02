@@ -29,6 +29,7 @@ export interface ComposerMention {
 	/** A bot on another of the user's machines: that machine's id and name. */
 	hostId?: string;
 	host?: string;
+	cloudOrgId?: string;
 	/** For a bot: which of the text's `@Name`s its chip is, counting from 0. */
 	at?: number;
 }

@@ -24,6 +24,7 @@ import type {
 import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRIPT_STEP_EVENT, type ScriptRun } from "./script-runs";
 import { CLOUD_AGENT_NAMES } from "./agents";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../chat/pull-request-automation";
+import { isSlackMessageId, SLACK_NEEDED_EVENT, slackSentOf } from "../chat/slack";
 import { sameSentence, usageLimitSentence } from "../chat/usage-limit";
 import { cloudTurnFailureMessage } from "../chat/cloud-turn-failure";
 type Payload = Record<string, unknown>;
@@ -503,6 +504,14 @@ function eventContent(payload: Payload): ConversationContentSummary[] | undefine
 		return [];
 	});
 	return content.length > 0 ? content : undefined;
+}
+/** An empty typed text is not recorded, so a message with captures and no display text was only the captures, and one with neither only its files. */
+function shownMessageText(payload: Payload, text: string | undefined, automation: boolean, hasContent: boolean): string {
+	const displayText = typeof payload.displayText === "string" ? payload.displayText : undefined;
+	if (automation) return displayText ?? text ?? "";
+	if (hasContent) return displayText ?? "";
+	if (payload.content === undefined && displayText) return displayText;
+	return text ?? "";
 }
 /**
  * Whether the items show any of the conversation: a message, or a step of one
@@ -1080,11 +1089,12 @@ export function cloudConversationSnapshot(
 				activity.status = "resolved";
 				activity.inputResponse =
 					action === "accept" && content && typeof content === "object" && !Array.isArray(content) ? { action, content: content as Record<string, unknown> } : { action };
+				if (typeof payload.slackPlace === "string") activity.inputResponse.slackPlace = payload.slackPlace;
 				activity.revision += 1;
 			}
 			continue;
 		}
-		// What a V2 orchestrator told the user, what an orchestrator mentioned here answered, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
+		// What a V2 orchestrator told the user, what an orchestrator mentioned here answered, what it sent or could not send in Slack, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
 		if (event.type === "chat.activity") {
 			const value = (payload.activity ?? {}) as {
 				id?: unknown;
@@ -1093,6 +1103,7 @@ export function cloudConversationSnapshot(
 				detail?: {
 					event?: unknown;
 					orchestratorMessage?: unknown;
+					slackSent?: unknown;
 					botReply?: unknown;
 					action?: unknown;
 					subagent?: unknown;
@@ -1102,7 +1113,9 @@ export function cloudConversationSnapshot(
 			const told = value.kind === "system" && value.detail?.event === "orchestrator_message" ? cloudOrchestratorMessage(value.detail.orchestratorMessage) : undefined;
 			const switched = value.kind === "system" && (value.detail?.event === "orchestrator.v1" || value.detail?.event === "orchestrator.v2") ? value.detail.event : undefined;
 			const answered = value.kind === "system" && value.detail?.event === "bot_reply" ? cloudBotReply(value.detail.botReply) : undefined;
-			if ((told || answered || switched || started) && typeof value.id === "string") {
+			const slackSent = value.kind === "system" && value.detail?.event === "slack_sent" ? slackSentOf(value.detail.slackSent) : undefined;
+			const slackNeeded = value.kind === "system" && value.detail?.event === SLACK_NEEDED_EVENT ? value.detail.event : undefined;
+			if ((told || answered || switched || started || slackSent || slackNeeded) && typeof value.id === "string") {
 				const key = `${turnID ?? "session"}:${value.id}`;
 				if (activities.has(key)) continue;
 				const activity: ConversationActivity = {
@@ -1114,7 +1127,7 @@ export function cloudConversationSnapshot(
 					activityKind: started ? "ao_action" : "system",
 					status: "completed",
 					summary: told?.text ?? (typeof value.summary === "string" ? value.summary : ""),
-					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : answered ? { event: "bot_reply", botReply: answered } : started ? (value.detail as ConversationActivity["detail"]) : { event: switched },
+					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : answered ? { event: "bot_reply", botReply: answered } : slackSent ? { event: "slack_sent", slackSent } : started ? (value.detail as ConversationActivity["detail"]) : { event: switched ?? slackNeeded },
 					createdAt: event.createdAt,
 				};
 				activities.set(key, activity);
@@ -1353,23 +1366,15 @@ export function cloudConversationSnapshot(
 				role: "user",
 				origin: automation ? "automation" : "human",
 				authorName: automation ? undefined : promptAuthorName(payload, viewerUserId),
-				// An empty typed text is not recorded, so a message with captures and
-				// no display text was only the captures, and one with neither only its files.
-				text:
-					automation && typeof payload.displayText === "string"
-						? payload.displayText
-						: content
-							? typeof payload.displayText === "string"
-								? payload.displayText
-								: ""
-							: (text ?? ""),
+				text: shownMessageText(payload, text, automation, content !== undefined),
 				...(content ? { content } : {}),
 				senderLabel: automation && typeof payload.senderLabel === "string" ? payload.senderLabel : undefined,
 				senderSessionId,
 				senderProjectId,
 				senderDisplayName,
-				// The note that asks a new orchestrator to open its chat is known by this.
-				...(automation && typeof payload.clientMessageId === "string" ? { clientMessageId: payload.clientMessageId } : {}),
+				// The note that asks a new orchestrator to open its chat, and a message from Slack, are known by this.
+				...((automation || isSlackMessageId(payload.clientMessageId)) && typeof payload.clientMessageId === "string" ? { clientMessageId: payload.clientMessageId } : {}),
+				...(typeof payload.slackPlace === "string" ? { slackPlace: payload.slackPlace } : {}),
 				...(automation ? {} : mentionsOf(payload)),
 				...(automation ? {} : fromAsideItem(payload)),
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
@@ -1393,10 +1398,12 @@ export function cloudConversationSnapshot(
 			const steerMentions = mentionsOf(payload);
 			// A steer of only files names them in its text, for a client that shows text alone.
 			const queuedTurnID = queuedSteerTurnID(event);
-			// A queued message with quotes or captures reads as it did in the queue, not as the agent's text.
+			// A queued message reads as it did in the queue, not as the agent's text.
 			const quoted = queuedTurnID ? humanMessages.get(queuedTurnID) : undefined;
 			const quotedContent = quoted?.content?.length ? quoted.content : undefined;
-			const steerText = quotedContent ? quoted!.text : attachments.length > 0 && payload.displayText === "" ? "" : (text ?? "");
+			let steerText = text ?? "";
+			if (quoted) steerText = quoted.text;
+			else if (attachments.length > 0 && payload.displayText === "") steerText = "";
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
 			items.push({
 				kind: "activity",
@@ -1414,7 +1421,8 @@ export function cloudConversationSnapshot(
 					...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
 					...steerOrigin(payload),
 					authorName: promptAuthorName(payload, viewerUserId),
-					clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined,
+					clientMessageId: isSlackMessageId(quoted?.clientMessageId) ? quoted?.clientMessageId : typeof clientMessageID === "string" ? clientMessageID : undefined,
+					...(quoted?.slackPlace ? { slackPlace: quoted.slackPlace } : {}),
 					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
 					...steerMentions,
@@ -1489,7 +1497,7 @@ export function cloudConversationSnapshot(
 		const steerText = message ? message.text : (eventText(event) ?? "");
 		steering.push({
 			kind: "activity",
-			id: `cloud-steer-${message?.clientMessageId ?? key}`,
+			id: `cloud-steer-${isSlackMessageId(message?.clientMessageId) ? key : (message?.clientMessageId ?? key)}`,
 			turnId: turnID,
 			sequence: lastSequence + 0.5 + steering.length / 1000,
 			revision: 0,

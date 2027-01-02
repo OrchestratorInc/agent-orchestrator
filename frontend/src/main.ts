@@ -2,6 +2,7 @@ import { desktopPostHogEnabled } from "./main/posthog-policy";
 import { createWrappedStatsCache, wrappedDatabasePath } from "./main/wrapped-cache";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
+import { classifyRemoteHostLink, type RemoteHostAddLink } from "./main/remote-host-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
 import { installShellDownloadGuard } from "./main/shell-downloads";
@@ -152,7 +153,7 @@ import {
 	type AppShortcutId,
 	type KeybindingOverrides,
 } from "./shared/shortcuts";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, parseSlackReturnLink, type SlackReturn } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
@@ -283,6 +284,8 @@ import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
 import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
 import { LOCAL_FILE_SCHEME } from "./shared/local-file";
 import { createArtifactSnapshotRenderer } from "./main/artifact-snapshot-window";
+import { registerSlidePdfIpc } from "./main/slide-pdf-ipc";
+import { guardPresenterWindows, presenterWindowResponse } from "./main/presenter-window";
 import { pruneCloudArtifactFolders, registerCloudArtifactIpc } from "./main/cloud-artifact-ipc";
 import { BrowserProfileImportService } from "./main/browser-profile-import";
 import {
@@ -548,9 +551,11 @@ let pendingFolderPath: string | null = null;
 // mounted (cold-start argv or early open-url). Flushed on the same
 // TRAY_RENDERER_READY_CHANNEL handshake as pendingFolderPath.
 let pendingSessionDeepLink: string | null = null;
-// Billing return (ao-app://billing) that arrived with no shell to take it —
-// flushed on the TRAY_RENDERER_READY handshake like pendingSessionDeepLink.
-let pendingBillingSection: string | null = null;
+// Settings section a link opens (ao-app://billing, ao-app://remote-hosts) that
+// arrived with no shell to take it — flushed on the TRAY_RENDERER_READY
+// handshake like pendingSessionDeepLink.
+let pendingSettingsSection: string | null = null;
+let pendingRemoteHostAddLink: RemoteHostAddLink | null = null;
 let daemonProcess: ChildProcess | null = null;
 let daemonProcessKeepAlive = false;
 // Set once this instance owns the single-instance lock; a no-op before that.
@@ -1542,7 +1547,10 @@ async function createWindowInternal(): Promise<void> {
 	// Harden navigation: never let renderer/terminal content open in-app windows or
 	// navigate the privileged window away from the app origin. External links go to
 	// the OS browser. Keep this in place before exposing any daemon output to the renderer.
-	shellWebContents.setWindowOpenHandler(({ url }) => {
+	guardPresenterWindows(shellWebContents);
+	shellWebContents.setWindowOpenHandler(({ frameName, url }) => {
+		const presenter = presenterWindowResponse({ frameName, url });
+		if (presenter) return presenter;
 		if (isAllowedAppExternalURL(url)) {
 			void shell.openExternal(url);
 		}
@@ -1926,15 +1934,14 @@ async function createWindowInternal(): Promise<void> {
 		artifactZoomEngaged = false;
 		artifactEscapeArmed = false;
 	});
-	shellWebContents.on("did-start-loading", () => {
+	// Main frame only: did-start-loading also fires when an artifact's iframe
+	// loads, which would empty the tray menu and disarm Escape and the shortcuts.
+	shellWebContents.on("did-navigate", () => {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
-		trayLifecycle.clear();
-	});
-	// Main frame only: did-start-loading also fires when an artifact's iframe
-	// loads, which would disarm Escape while its viewer or preview is open.
-	shellWebContents.on("did-navigate", () => {
+		// Not trayLifecycle.clear(): a tray click waiting for this page must survive.
+		trayController?.clear();
 		artifactEscapeArmed = false;
 		chatDraftFlushGate.abort();
 	});
@@ -4858,6 +4865,15 @@ app.once("will-quit", registerArtifactMediaIpc({
 	cloudControlPlaneUrl: () => cloudControlPlaneUrl(),
 	rendererOrigin: () => rendererOriginOf(rendererUrl()),
 }));
+registerSlidePdfIpc({
+	BrowserWindow,
+	ipcMain,
+	dialog,
+	daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+	downloadsDirectory: () => app.getPath("downloads"),
+	isTrustedSender: (sender) => trustedShellWebContents.get(sender.id) === sender,
+	prefersDark: () => nativeTheme.shouldUseDarkColors,
+});
 const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,
 	preload: preloadPath(),
@@ -5328,9 +5344,9 @@ ipcMain.on(TRAY_RENDERER_READY_CHANNEL, (event) => {
 		pendingSessionDeepLink = null;
 	}
 
-	if (pendingBillingSection && event.sender === getShellWebContents()) {
-		event.sender.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, pendingBillingSection);
-		pendingBillingSection = null;
+	if (pendingSettingsSection && event.sender === getShellWebContents()) {
+		event.sender.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, pendingSettingsSection);
+		pendingSettingsSection = null;
 	}
 });
 
@@ -5521,6 +5537,12 @@ function focusCloudWindow(): void {
 // the window was ready waits here. The renderer parses and checks it.
 let pendingShareLink: string | undefined;
 
+ipcMain.handle("remotes:takePendingAddLink", () => {
+	const link = pendingRemoteHostAddLink;
+	pendingRemoteHostAddLink = null;
+	return link;
+});
+
 ipcMain.handle("cloud:takePendingShareLink", () => {
 	const link = pendingShareLink;
 	pendingShareLink = undefined;
@@ -5541,6 +5563,14 @@ ipcMain.handle("cloud:takePendingSharedArtifact", () => pendingSharedArtifacts.s
 ipcMain.handle("cloud:openSharedArtifactWindow", (_event, viewerUrl: unknown) => {
 	if (typeof viewerUrl === "string") openSharedArtifact(viewerUrl);
 });
+
+// Slack's answer to connecting a workspace (ao-app://slack), held until the
+// renderer takes it. Any page can open that link, so one does not replace
+// another, and only the renderer knows which was asked for.
+const MAX_PENDING_SLACK_RETURNS = 5;
+const pendingSlackReturns: SlackReturn[] = [];
+
+ipcMain.handle("cloud:takePendingSlackReturn", () => pendingSlackReturns.shift() ?? null);
 
 function isShareDeepLink(raw: string): boolean {
 	try {
@@ -5613,6 +5643,11 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) contents.send("cloud:openSharedArtifact", artifact);
 		return;
 	}
+	const remoteHost = classifyRemoteHostLink(url);
+	if (remoteHost && !remoteHost.ok) {
+		console.warn("AO: ignored a malformed remote-hosts link");
+		return;
+	}
 	// macOS keeps the app (and tray) alive after the close button —
 	// window-all-closed does not quit — and a link clicked then fires open-url
 	// without activate, so nothing else recreates the shell. Hidden utility
@@ -5629,16 +5664,39 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		else pendingShareLink = url;
 		return;
 	}
+	if (isSlackDeepLink(url)) {
+		const answer = parseSlackReturnLink(url);
+		if (!answer) return;
+		pendingSlackReturns.push(answer);
+		if (pendingSlackReturns.length > MAX_PENDING_SLACK_RETURNS) pendingSlackReturns.shift();
+		const contents = getShellWebContents();
+		if (contents && !contents.isDestroyed()) contents.send("cloud:slackReturn");
+		return;
+	}
 	// Stripe Checkout and the Customer Portal return here (via the control
 	// plane's /billing/return page): open Settings on Billing, which re-reads
 	// the plan when it mounts. Queue while the shell is missing or still
 	// loading — flushed on renderer ready like the other pending links.
 	if (isBillingDeepLink(url)) {
+		pendingRemoteHostAddLink = null;
 		const contents = getShellWebContents();
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
+			pendingSettingsSection = null;
 			contents.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, "billing");
 		} else {
-			pendingBillingSection = "billing";
+			pendingSettingsSection = "billing";
+		}
+		return;
+	}
+	if (remoteHost) {
+		pendingRemoteHostAddLink = remoteHost.link;
+		const contents = getShellWebContents();
+		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
+			pendingSettingsSection = null;
+			contents.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, "remoteHosts");
+			contents.send("remotes:addLink");
+		} else {
+			pendingSettingsSection = "remoteHosts";
 		}
 		return;
 	}

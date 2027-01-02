@@ -690,9 +690,14 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
+	// moreArtifacts reports the More Artifacts preview; nil is off.
+	moreArtifactsMu sync.Mutex
+	moreArtifacts   func(context.Context) bool
 	// backgroundCI reports the Background CI setting; nil is off.
 	backgroundCIMu sync.Mutex
 	backgroundCI   func(context.Context) bool
+	// slack reports whether AO Cloud offers Slack bots; nil is no.
+	slack func() bool
 	// claudeInChrome applies the app's Claude in Chrome choice; see
 	// claude_in_chrome.go.
 	claudeInChrome claudeInChromeState
@@ -4324,11 +4329,16 @@ func (m *Manager) kill(
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
-	ws := workspaceInfo(rec)
+	var removedRepoErr error
+	ws, err := m.workspaceFor(ctx, rec)
+	if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		ws, removedRepoErr = workspaceInfo(rec), err
+	} else if err != nil {
+		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
+	}
 
 	var workspaceProjectRows []ports.WorkspaceRepoInfo
 	workspaceProject := false
-	var removedRepoErr error
 	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); errors.Is(rowErr, ports.ErrWorkspaceRepoUnavailable) {
 		removedRepoErr = rowErr
 		workspaceProject = true
@@ -4575,7 +4585,10 @@ func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID,
 		return m.retireWorkspaceProjectForReplacement(ctx, rec, rows)
 	}
 
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return errors.Errorf("retire replacement %s: %w", id, err)
+	}
 	staleWorkspace := false
 	if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
 		if !errors.Is(err, ports.ErrWorkspaceStale) {
@@ -6120,7 +6133,10 @@ func (m *Manager) saveAndTeardownOne(ctx context.Context, rec domain.SessionReco
 	}
 
 	// 1. Capture uncommitted work (ref may be "" for clean worktrees).
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return errors.Errorf("save %s: %w", rec.ID, err)
+	}
 	ref, err := m.workspace.StashUncommitted(ctx, ws)
 	if err != nil {
 		return errors.Errorf("save %s: stash: %w", rec.ID, err)
@@ -6229,7 +6245,7 @@ func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) e
 	var ws ports.WorkspaceInfo
 	var restoreErr error
 	if legacyScratch {
-		ws = workspaceInfo(rec)
+		ws, restoreErr = m.workspaceFor(ctx, rec)
 	} else {
 		ws, restoreErr = m.restoreSessionWorkspace(ctx, project, rec)
 	}
@@ -6747,18 +6763,21 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 		}
 		ws = workspaceInfoFromRepoInfo(root)
 	} else {
-		var restoreErr error
-		ws, restoreErr = m.workspace.Restore(ctx, ports.WorkspaceConfig{
-			ProjectID:     rec.ProjectID,
-			SessionID:     rec.ID,
-			Kind:          rec.Kind,
-			SessionPrefix: sessionPrefix(project),
-			Branch:        rec.Metadata.Branch,
-			LastBranch:    lastCheckedOutBranch(rec),
-			BaseBranch:    project.Config.WorktreeBaseBranch(),
-			BaseRef:       rec.Metadata.DiffBaseRef,
-			Path:          rec.Metadata.WorkspacePath,
-		})
+		repoPath, restoreErr := m.sessionRepoPath(ctx, rec)
+		if restoreErr == nil {
+			ws, restoreErr = m.workspace.Restore(ctx, ports.WorkspaceConfig{
+				ProjectID:     rec.ProjectID,
+				SessionID:     rec.ID,
+				Kind:          rec.Kind,
+				SessionPrefix: sessionPrefix(project),
+				Branch:        rec.Metadata.Branch,
+				LastBranch:    lastCheckedOutBranch(rec),
+				BaseBranch:    project.Config.WorktreeBaseBranch(),
+				BaseRef:       rec.Metadata.DiffBaseRef,
+				RepoPath:      repoPath,
+				Path:          rec.Metadata.WorkspacePath,
+			})
+		}
 		if restoreErr != nil {
 			m.logger.Error("restore-all: workspace restore failed", "sessionID", rec.ID, "error", restoreErr)
 			captureBackgroundFault(ctx, restoreErr, "boot_restore", "restore_workspace")
@@ -6919,6 +6938,10 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 				return ports.WorkspaceInfo{}, err
 			}
 		}
+		repoPath, err := m.sessionRepoPath(ctx, rec)
+		if err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
 		ws, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID:     rec.ProjectID,
 			SessionID:     rec.ID,
@@ -6929,6 +6952,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 			MergedHeads:   mergedHeads,
 			BaseBranch:    project.Config.WorktreeBaseBranch(),
 			BaseRef:       rec.Metadata.DiffBaseRef,
+			RepoPath:      repoPath,
 			Path:          rec.Metadata.WorkspacePath,
 		})
 		if err != nil {
@@ -8297,7 +8321,13 @@ func (m *Manager) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 		if !rec.IsTerminated || settled[rec.ID] {
 			continue
 		}
-		ws := workspaceInfo(rec)
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			m.logger.Error("cleanup: resolve session repo", "sessionID", rec.ID, "error", err)
+			refusal := cleanupRefusalFor(err)
+			result.Skipped = append(result.Skipped, CleanupSkip{SessionID: rec.ID, Code: refusal.code, Reason: refusal.reason})
+			continue
+		}
 		if ws.Path == "" {
 			m.cleanupAgentWorkspace(ctx, rec, "")
 			m.cleanupSystemPromptDir(rec.ID)
@@ -8843,7 +8873,10 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 // agent runs as a chat session, the only mode with the html tools and ao render.
 // requestedOutput is the deliverable requested at spawn.
 func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, chat bool) (string, error) {
-	project, err := m.loadProject(ctx, projectID)
+	if kind != domain.KindOrchestrator && kind != domain.KindWorker && kind != domain.KindSubagent {
+		return "", nil
+	}
+	project, err := m.promptProject(ctx, projectID, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -8917,7 +8950,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 
 	if projectID != "" {
-		workspacePrompt, repoNames, err := m.workspaceProjectPrompt(ctx, kind, projectID)
+		workspacePrompt, repoNames, err := m.workspaceProjectPrompt(ctx, kind, project)
 		if err != nil {
 			return "", err
 		}
@@ -8959,6 +8992,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
+		if !v2Orchestrator && m.moreArtifactsEnabled(ctx) {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, slidesPrompt, sheetsPrompt, docsPrompt)
+		}
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPrompt)
@@ -9063,15 +9099,11 @@ func (m *Manager) orchestratorV2SkillPointer(chat, browserRun bool) string {
 	return pointer + "\n\n" + chatPagesSection
 }
 
-func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (prompt string, repoNames []string, err error) {
-	project, err := m.loadProject(ctx, projectID)
-	if err != nil {
-		return "", nil, err
-	}
+func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, project domain.ProjectRecord) (prompt string, repoNames []string, err error) {
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
 		return "", nil, nil
 	}
-	repos, err := m.store.ListWorkspaceRepos(ctx, string(projectID))
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
 		return "", nil, errors.Errorf("list workspace repos for prompt: %w", err)
 	}
@@ -9256,6 +9288,36 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"Run `ao artifact add <path>` once per finished deliverable, registering only the entry file (revisions overwrite the existing file). " +
 		"Saving or attaching a file does not authorize publishing it: run `ao artifact share <path>` only when the user asks for a link or project rules require one (it makes a private link; only the user makes a link public). " +
 		"Read the `commands/artifact.md` guide before creating, revising, or sharing artifacts."
+}
+
+// docsPrompt is added while the More Artifacts preview is on.
+const docsPrompt = "## Docs\n\n" +
+	"When the user asks for a written document to keep, such as a report, a plan, a spec, a proposal or notes, read the `commands/docs.md` guide and write it as one Markdown artifact, `<name>.md`: the user sees it as a document and edits it by hand. " +
+	"Files that belong in the repository keep their own format. Make a Word or PDF file only when they ask for that format."
+
+// slidesPrompt is added while the More Artifacts preview is on.
+const slidesPrompt = "## Slides\n\n" +
+	"When the user asks for slides, a deck or a presentation, read the `commands/slides.md` guide and write it as one `<name>.slides.html` artifact: the user sees it as slides and edits them by hand. " +
+	"Make a PowerPoint or PDF file only when they ask for that format."
+
+// sheetsPrompt is added while the More Artifacts preview is on.
+const sheetsPrompt = "## Sheets\n\n" +
+	"When the user asks for a spreadsheet, a budget, a tracker or a table with formulas, read the `commands/sheets.md` guide and write it as one `<name>.sheet.html` artifact: the user sees it as a spreadsheet and edits it by hand. " +
+	"Make an Excel or CSV file only when they ask for that format."
+
+// SetMoreArtifactsEnabled supplies the More Artifacts preview switch. Sessions
+// already running keep the instructions they started with.
+func (m *Manager) SetMoreArtifactsEnabled(enabled func(context.Context) bool) {
+	m.moreArtifactsMu.Lock()
+	defer m.moreArtifactsMu.Unlock()
+	m.moreArtifacts = enabled
+}
+
+func (m *Manager) moreArtifactsEnabled(ctx context.Context) bool {
+	m.moreArtifactsMu.Lock()
+	enabled := m.moreArtifacts
+	m.moreArtifactsMu.Unlock()
+	return enabled != nil && enabled(ctx)
 }
 
 // artifactOutputPrompt is added for a session spawned with the artifact output
