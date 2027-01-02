@@ -8,6 +8,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { usePRCommentWrites } from "../hooks/usePRCommentWrites";
 import { useAddTextToChat } from "../lib/chat-context-bus";
 import { formatTimeCompact } from "../lib/format-time";
+import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { clientForSessionHost } from "../lib/host-clients";
 import { prBrowserUrl, prCheckedOut, prCommentAnchor, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
@@ -366,7 +367,9 @@ function useAttachmentConsent(location: string) {
 	return { confirm, dialog };
 }
 
-export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, onViewInDiff, pr, session }: {
+export type PRCommentFilter = "all" | "unresolved";
+
+export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, onViewInDiff, pr, session, unresolvedRequest }: {
 	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
 	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
@@ -378,9 +381,30 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, 
 	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	pr: SessionPRSummary;
 	session: WorkspaceSession;
+	/** A new key shows only the unresolved threads and focuses the filter. */
+	unresolvedRequest?: number;
 }) {
 	const { t } = useTranslation();
 	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
+	// The filter belongs to the PR it was set on; another PR in the same pane opens on All.
+	const [filterState, setFilterState] = useState<{ url: string; value: PRCommentFilter }>({ url: pr.url, value: "all" });
+	const filter: PRCommentFilter = filterState.url === pr.url ? filterState.value : "all";
+	const setFilter = (value: PRCommentFilter) => setFilterState({ url: pr.url, value });
+	useReveal(linked?.key, () => setFilterState({ url: pr.url, value: "all" }));
+	const unresolvedButtonRef = useRef<HTMLButtonElement>(null);
+	const handledUnresolvedRequest = useRef<number | undefined>(undefined);
+	const focusFilter = useRef(false);
+	useEffect(() => {
+		if (unresolvedRequest === undefined || handledUnresolvedRequest.current === unresolvedRequest) return;
+		handledUnresolvedRequest.current = unresolvedRequest;
+		setFilterState({ url: pr.url, value: "unresolved" });
+		focusFilter.current = true;
+	}, [pr.url, unresolvedRequest]);
+	useEffect(() => {
+		if (!focusFilter.current || !unresolvedButtonRef.current) return;
+		focusFilter.current = false;
+		unresolvedButtonRef.current.focus({ preventScroll: true });
+	});
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
 	const [replying, setReplying] = useState<string | null>(null);
 	// Threads resolved from here, shown as resolved at once rather than after the next summary.
@@ -552,6 +576,10 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, 
 	items.sort((a, b) => b.at - a.at);
 	const resolved = items.filter((item) => item.kind === "thread" && item.thread.resolved);
 	const main = items.filter((item) => !nested.has(item.key) && !(item.kind === "thread" && item.thread.resolved));
+	const unresolvedThreads = main.filter((item) => item.kind === "thread");
+	const unresolvedOnly = filter === "unresolved";
+	const mainViewVisible = useMainViewVisible();
+	const hasThreads = items.some((item) => item.kind === "thread");
 
 	const myAvatar = login ? <PRAvatar name={login} size="lg" /> : undefined;
 	// Each box shows its own post's state: the open reply's, or the new comment's.
@@ -651,61 +679,65 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, 
 			const { review } = item;
 			const verdict = review.verdict === "approved" || review.verdict === "changes_requested" ? review.verdict : "commented";
 			return (
-				<div data-kind="review" key={item.key}>
-					<PRCommentCard
-						anchor={prCommentAnchor(review.reviewUrl)}
-						reveal={revealOf(review.reviewUrl)}
-						at={review.submittedAt}
-						author={review.reviewerId}
-						body={review.body ?? ""}
-						bot={review.isBot}
-						foot={replyAction(item, !mine(review.reviewerId))}
-						label={review.reviewerId}
-						menu={[
-							chatAction(item.key, quoteOf(item), [item.key, review.reviewerId, review.body ?? "", review.reviewUrl]),
-							...(addToChat ? [{ label: t("pr.comments.sendToAgentNow"), onSelect: () => void send(item.key, review.reviewerId, review.body ?? "", review.reviewUrl), disabled: sent.has(item.key) }] : []),
-							...linkActions(review.reviewUrl),
-						]}
-						note={errorFor(item.key)}
-						reply={replyFor(item, undefined, replyQuote(review.reviewerId, review.body ?? ""))}
-						roomy
-						sent={sent.has(item.key)}
-						status={verdict === "commented" ? null : (
-							<span className={cn("inline-flex shrink-0 items-center gap-0.5 text-caption font-medium", verdict === "approved" ? "text-success" : "text-status-in-review")}>
-								{verdict === "approved" ? <CircleCheck aria-hidden="true" className="size-icon-xs" /> : <CircleAlert aria-hidden="true" className="size-icon-xs" />}
-								{t(`pr.comments.verdict.${verdict}`)}
-							</span>
-						)}
-					>
-						{replyList(quoteReplies.get(item.key) ?? [], review.reviewerId)}
-					</PRCommentCard>
+				<div data-kind="review" hidden={unresolvedOnly} key={item.key}>
+					<MainViewVisibleContext.Provider value={mainViewVisible && !unresolvedOnly}>
+						<PRCommentCard
+							anchor={prCommentAnchor(review.reviewUrl)}
+							reveal={revealOf(review.reviewUrl)}
+							at={review.submittedAt}
+							author={review.reviewerId}
+							body={review.body ?? ""}
+							bot={review.isBot}
+							foot={replyAction(item, !mine(review.reviewerId))}
+							label={review.reviewerId}
+							menu={[
+								chatAction(item.key, quoteOf(item), [item.key, review.reviewerId, review.body ?? "", review.reviewUrl]),
+								...(addToChat ? [{ label: t("pr.comments.sendToAgentNow"), onSelect: () => void send(item.key, review.reviewerId, review.body ?? "", review.reviewUrl), disabled: sent.has(item.key) }] : []),
+								...linkActions(review.reviewUrl),
+							]}
+							note={errorFor(item.key)}
+							reply={replyFor(item, undefined, replyQuote(review.reviewerId, review.body ?? ""))}
+							roomy
+							sent={sent.has(item.key)}
+							status={verdict === "commented" ? null : (
+								<span className={cn("inline-flex shrink-0 items-center gap-0.5 text-caption font-medium", verdict === "approved" ? "text-success" : "text-status-in-review")}>
+									{verdict === "approved" ? <CircleCheck aria-hidden="true" className="size-icon-xs" /> : <CircleAlert aria-hidden="true" className="size-icon-xs" />}
+									{t(`pr.comments.verdict.${verdict}`)}
+								</span>
+							)}
+						>
+							{replyList(quoteReplies.get(item.key) ?? [], review.reviewerId)}
+						</PRCommentCard>
+					</MainViewVisibleContext.Provider>
 				</div>
 			);
 		}
 		const { comment } = item;
 		return (
-			<div data-kind="comment" key={item.key}>
-				<PRCommentCard
-					anchor={prCommentAnchor(comment.url)}
-					reveal={revealOf(comment.url)}
-					at={comment.createdAt}
-					author={comment.author}
-					body={comment.body}
-					bot={comment.isBot}
-					foot={replyAction(item, !mine(comment.author))}
-					label={comment.author}
-					menu={[
-						chatAction(item.key, quoteOf(item), [item.key, comment.author, comment.body, comment.url]),
-						...(addToChat ? [{ label: t("pr.comments.sendToAgentNow"), onSelect: () => void send(item.key, comment.author, comment.body, comment.url), disabled: sent.has(item.key) }] : []),
-						...linkActions(comment.url),
-					]}
-					note={errorFor(item.key)}
-					reply={replyFor(item, undefined, replyQuote(comment.author, comment.body))}
-					roomy
-					sent={sent.has(item.key)}
-				>
-					{replyList(quoteReplies.get(item.key) ?? [], comment.author)}
-				</PRCommentCard>
+			<div data-kind="comment" hidden={unresolvedOnly} key={item.key}>
+				<MainViewVisibleContext.Provider value={mainViewVisible && !unresolvedOnly}>
+					<PRCommentCard
+						anchor={prCommentAnchor(comment.url)}
+						reveal={revealOf(comment.url)}
+						at={comment.createdAt}
+						author={comment.author}
+						body={comment.body}
+						bot={comment.isBot}
+						foot={replyAction(item, !mine(comment.author))}
+						label={comment.author}
+						menu={[
+							chatAction(item.key, quoteOf(item), [item.key, comment.author, comment.body, comment.url]),
+							...(addToChat ? [{ label: t("pr.comments.sendToAgentNow"), onSelect: () => void send(item.key, comment.author, comment.body, comment.url), disabled: sent.has(item.key) }] : []),
+							...linkActions(comment.url),
+						]}
+						note={errorFor(item.key)}
+						reply={replyFor(item, undefined, replyQuote(comment.author, comment.body))}
+						roomy
+						sent={sent.has(item.key)}
+					>
+						{replyList(quoteReplies.get(item.key) ?? [], comment.author)}
+					</PRCommentCard>
+				</MainViewVisibleContext.Provider>
 			</div>
 		);
 	};
@@ -726,7 +758,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, 
 	return (
 		<div className="flex min-w-0 flex-col gap-3 text-sm" data-testid="pr-comments">
 			{consent.dialog}
-			{linkedMissing ? (
+			{linkedMissing && !unresolvedOnly ? (
 				<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-control text-muted-foreground" data-pr-comment={linked.anchor} data-testid="pr-comment-missing" role="status">
 					<span className="min-w-0">{t("pr.comments.linkedMissing")}</span>
 					<Button asChild size="xs" variant="secondary">
@@ -737,9 +769,32 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, linked, 
 			{items.length === 0 ? (
 				<p className="m-0 px-0.5 text-xs text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.none")}</p>
 			) : null}
-			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main">{[...main].reverse().map(card)}</div> : null}
-			<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} reveal={revealResolved} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
-			{canWrite ? newComment : null}
+			{hasThreads || unresolvedOnly ? (
+				<div aria-label={t("pr.comments.filter.label")} className="flex min-w-0 items-center gap-1" data-testid="pr-comments-filter" role="group">
+					<Button aria-pressed={!unresolvedOnly} onClick={() => setFilter("all")} size="sm" type="button" variant="ghost">
+						{t("pr.comments.filter.all")}
+					</Button>
+					<Button aria-pressed={unresolvedOnly} onClick={() => setFilter("unresolved")} ref={unresolvedButtonRef} size="sm" type="button" variant="ghost">
+						{t("pr.comments.filter.unresolved")}{" "}
+						{detailsStatus && unresolvedThreads.length === 0 ? null : <span className="text-caption tabular-nums text-passive">{unresolvedThreads.length}</span>}
+					</Button>
+				</div>
+			) : null}
+			{unresolvedOnly && items.length > 0 && unresolvedThreads.length === 0 ? (
+				<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs" data-testid="pr-comments-none-unresolved" role="status">
+					<span className="text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.filter.noneUnresolved")}</span>
+					<Button onClick={() => setFilter("all")} size="xs" type="button" variant="quiet">{t("pr.comments.filter.showAll")}</Button>
+				</div>
+			) : null}
+			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main" hidden={unresolvedOnly && unresolvedThreads.length === 0}>{[...main].reverse().map(card)}</div> : null}
+			{resolved.length > 0 ? (
+				<div className="min-w-0" hidden={unresolvedOnly}>
+					<MainViewVisibleContext.Provider value={mainViewVisible && !unresolvedOnly}>
+						<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} reveal={revealResolved} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
+					</MainViewVisibleContext.Provider>
+				</div>
+			) : null}
+			{canWrite ? <div className="min-w-0" hidden={unresolvedOnly}>{newComment}</div> : null}
 		</div>
 	);
 }
