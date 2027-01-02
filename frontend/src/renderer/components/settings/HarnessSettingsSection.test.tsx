@@ -3250,7 +3250,7 @@ describe("HarnessSettingsSection", () => {
 				unmount();
 				const { page: reopened } = await openRemote();
 				await reopened.findByText("Patch failed");
-				await userEvent.click(reopened.getByRole("button", { name: "Verify again" }));
+				await userEvent.click(reopened.getByRole("button", { name: "Check installation" }));
 				expect(hostMocks.remotePOST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "opencode" } } });
 				return;
 			}
@@ -3305,12 +3305,12 @@ describe("HarnessSettingsSection", () => {
 			expect(screen.getByText("Upgrade log")).toBeInTheDocument();
 			return;
 		}
-		await userEvent.click(screen.getByRole("button", { name: "Verify again" }));
+		await userEvent.click(screen.getByRole("button", { name: "Check installation" }));
 		await screen.findByText("Could not complete the check. Try again or copy diagnostics.");
 		expect(document.querySelector('div[data-agent="opencode"]')).toBeInTheDocument();
 		confirmUpgrade = true;
 		vi.mocked(apiClient.POST).mockClear();
-		await userEvent.click(screen.getByRole("button", { name: "Verify again" }));
+		await userEvent.click(screen.getByRole("button", { name: "Check installation" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "opencode-v2" } } });
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
 		await waitFor(() => expect(document.querySelector('div[data-agent="opencode-v2"]')).toBeInTheDocument());

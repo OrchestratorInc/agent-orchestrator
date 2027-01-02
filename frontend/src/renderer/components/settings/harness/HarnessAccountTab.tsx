@@ -137,11 +137,11 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 		) : localUpdate ? updateButton
 		: manualUpdate ? <Button type="button" data-harness-primary-action="" size="default" variant="secondary" className="min-w-20" onClick={manualUpdate}>{t("settings.harness.manualUpdate")}</Button>
 		: null;
-	const canRetry = isInstalled ? localUpdate && !updateBlocked : !details.installationPending && Boolean(installMethod);
-	const updateFailed = isFailedUpdate(job) || (details.currentOperation === "update" && job?.status === "failed" && !asksForInstallCheck(job));
-	const updateStillNeeded = isInstalled && details.updateAvailable && updateFailed;
-	const canCheckInstall = details.jobFailed && !authBusy && !updateStillNeeded && !(canRetry && isRetryableFailure(job));
-	const hasDetails = details.hasDiagnostics || Boolean(updateError);
+	const canRetry = operation.isInstalled ? localUpdate && !updateBlocked : !operation.installationPending && Boolean(installMethod);
+	const updateFailed = isFailedUpdate(job) || (operation.currentOperation === "update" && job?.status === "failed" && !asksForInstallCheck(job));
+	const updateStillNeeded = operation.isInstalled && operation.updateAvailable && updateFailed;
+	const canCheckInstall = canVerify && !authBusy && !updateStillNeeded && !(canRetry && isRetryableFailure(job));
+	const hasDetails = operation.hasDiagnostics || Boolean(updateError);
 	const canStartUnknownLogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && details.authStatus === "unknown");
 	const accountAction = authBusy ? authBusyAction
 		: operation.busy ? null
@@ -190,11 +190,11 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 		{/* A harness with no installable method explains how it is maintained instead. */}
 		{isInstalled && details.manualOnly && plan?.reason && !(details.showUpdate && !details.canUpdate) ? <p className="-mt-3 text-xs text-settings-muted">{plan.reason}</p> : null}
 
-		{details.installError || details.installWarning || hasDetails ? <div data-harness-install-result="" className="-mt-3 space-y-2">
-			{details.installError ? <p role="alert" className="text-xs text-error">{details.installError}</p> : null}
+		{operation.installError || details.installWarning || hasDetails ? <div data-harness-install-result="" className="-mt-3 space-y-2">
+			{operation.installError ? <p role="alert" className="text-xs text-error">{operation.installError}</p> : null}
 			{details.installWarning ? <p role="status" className="text-xs text-settings-label">{details.installWarning}</p> : null}
 			{canCheckInstall || hasDetails ? <div className="flex flex-wrap items-center gap-2">
-				{canCheckInstall ? <Button type="button" size="sm" variant="secondary" disabled={details.busy} onClick={onVerify}>{t("settings.harness.verifyAgain")}</Button> : null}
+				{canCheckInstall ? <Button type="button" size="sm" variant="secondary" disabled={operation.busy} onClick={onVerify}>{t("settings.harness.verifyAgain")}</Button> : null}
 				{hasDetails ? <Button type="button" aria-expanded={diagnosticsExpanded} size="sm" variant="ghost" onClick={onToggleDiagnostics}>
 					{t(diagnosticsExpanded ? "settings.harness.hideDiagnostics" : "settings.harness.showDiagnostics")}
 				</Button> : null}
