@@ -405,6 +405,11 @@ it("skips passing chat cards and keeps the delayed live fallback mounted across 
 	}
 	await act(() => vi.advanceTimersByTimeAsync(150));
 	expect(screen.getByTestId("live-thumbnail")).toBe(live);
+	act(() => {
+		client.setQueryData(["cloud-artifact-access", "https://example.test", "org", "s1"], { root: "https://example.test/renewed/", expiresAt: Date.now() + 600_000 });
+	});
+	await act(() => vi.advanceTimersByTimeAsync(1));
+	expect(screen.queryByTestId("live-thumbnail")).toBe(live);
 	view.rerender(tile("second"));
 	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
 	view.unmount();
