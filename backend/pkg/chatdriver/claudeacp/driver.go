@@ -632,6 +632,11 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		options["promptSuggestions"] = true
 		rawMessages = append(rawMessages, map[string]string{"type": "prompt_suggestion"})
 	}
+	if cfg.Ephemeral {
+		options["persistSession"] = false
+		// No transcript records the tokens, and the ACP reply does not name the model.
+		rawMessages = append(rawMessages, map[string]string{"type": "result"})
+	}
 	claudeCode := map[string]any{"emitRawSDKMessages": rawMessages}
 	meta["claudeCode"] = claudeCode
 	env := map[string]string{}

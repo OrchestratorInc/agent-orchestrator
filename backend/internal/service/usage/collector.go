@@ -25,6 +25,7 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 )
 
@@ -76,6 +77,7 @@ type HookSignal struct {
 // transcripts.
 type SourceRoots struct {
 	ClaudeProjects      string
+	ClaudeBackground    string
 	CodexSessions       string
 	CodexArchived       string
 	KimiHome            string
@@ -125,6 +127,7 @@ func DefaultSourceRoots(ctx context.Context, dataDir string) (SourceRoots, error
 	kimchiAgentDir := piFamilyAgentDir(home, "KIMCHI_CODING_AGENT_DIR", ".config", "kimchi", "harness")
 	return SourceRoots{
 		ClaudeProjects:      filepath.Join(claudeHome, "projects"),
+		ClaudeBackground:    filepath.Join(dataDir, "usage", "background"),
 		CodexSessions:       filepath.Join(codexHome, "sessions"),
 		CodexArchived:       filepath.Join(codexHome, "archived_sessions"),
 		KimiHome:            filepath.Join(dataDir, "kimi"),
@@ -624,7 +627,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 		return err
 	}
 	sessionLive := !session.IsTerminated && session.Activity.State != domain.ActivityExited
-	reactivating := sessionLive && !finalizing && (signal.Event == "session-start" ||
+	reactivating := sessionLive && !finalizing && signal.Event != BackgroundTaskEvent && (signal.Event == "session-start" ||
 		exists && existing.State == domain.UsageBindingFinalizing)
 	state := domain.UsageBindingActive
 	if exists {
@@ -685,7 +688,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 			"",
 			*mainArtifact,
 			now,
-			signal.Event == "session-start" || finalizing,
+			signal.Event == "session-start" || signal.Event == BackgroundTaskEvent || finalizing,
 		)
 		if err != nil {
 			c.notifySourceInventory(true)
@@ -826,23 +829,15 @@ func (c *Collector) RecordChatRoute(
 // BackgroundTaskEvent records a provider call AO made for a session, such as a title or a prompt suggestion.
 const BackgroundTaskEvent = "background-task"
 
-// RecordBackgroundTask counts a finished background call against the session it served.
+// RecordBackgroundTask counts an unsaved background call against its session, in a file of token counts the usage pipeline reads.
 func (c *Collector) RecordBackgroundTask(
 	ctx context.Context,
 	sessionID domain.SessionID,
 	harness domain.AgentHarness,
-	workspace string,
+	used []ports.ChatModelUsage,
 ) error {
-	if harness != domain.HarnessClaudeCode {
+	if harness != domain.HarnessClaudeCode || len(used) == 0 {
 		return nil
-	}
-	resolved, err := filepath.EvalSymlinks(workspace)
-	if err != nil {
-		return err
-	}
-	paths, err := filepath.Glob(filepath.Join(c.roots.ClaudeProjects, claudeProjectDirName(resolved), "*.jsonl"))
-	if err != nil || len(paths) == 0 {
-		return err
 	}
 	bindings, err := c.store.ListUsageBindingsForSession(ctx, sessionID)
 	if err != nil {
@@ -850,21 +845,74 @@ func (c *Collector) RecordBackgroundTask(
 	}
 	var route domain.UsageBindingRecord
 	for _, binding := range bindings {
-		if binding.Harness == harness && binding.ProviderHint != "" && !binding.UpdatedAt.Before(route.UpdatedAt) {
+		if binding.Harness == harness && !isBackgroundUsageID(sessionID, binding.NativeRootID) &&
+			binding.ProviderHint != "" && !binding.UpdatedAt.Before(route.UpdatedAt) {
 			route = binding
 		}
 	}
-	var errs []error
-	for _, path := range paths {
-		errs = append(errs, c.RecordHook(ctx, sessionID, HookSignal{
-			Event:           BackgroundTaskEvent,
-			Harness:         harness,
-			NativeSessionID: strings.TrimSuffix(filepath.Base(path), ".jsonl"),
-			TranscriptPath:  path,
-			ProviderHint:    route.ProviderHint,
-		}))
+	nativeID := backgroundUsagePrefix(sessionID) + route.ProviderHint
+	path, err := c.backgroundUsagePath(nativeID)
+	if err != nil {
+		return err
 	}
-	return errors.Join(errs...)
+	if err := appendBackgroundUsage(path, used, c.now().UTC()); err != nil {
+		return err
+	}
+	return c.RecordHook(ctx, sessionID, HookSignal{
+		Event:           BackgroundTaskEvent,
+		Harness:         harness,
+		NativeSessionID: nativeID,
+		TranscriptPath:  path,
+		ProviderHint:    route.ProviderHint,
+	})
+}
+
+func backgroundUsagePrefix(sessionID domain.SessionID) string {
+	return "background-" + string(sessionID) + "@"
+}
+
+func isBackgroundUsageID(sessionID domain.SessionID, nativeID string) bool {
+	return strings.HasPrefix(nativeID, backgroundUsagePrefix(sessionID))
+}
+
+func (c *Collector) backgroundUsagePath(nativeID string) (string, error) {
+	if !filepath.IsLocal(nativeID) || filepath.Base(nativeID) != nativeID {
+		return "", errors.Errorf("invalid background usage id %q", nativeID)
+	}
+	return filepath.Join(c.roots.ClaudeBackground, nativeID+".jsonl"), nil
+}
+
+func appendBackgroundUsage(path string, used []ports.ChatModelUsage, now time.Time) error {
+	var lines bytes.Buffer
+	// Ends a line an earlier write left unfinished.
+	lines.WriteByte('\n')
+	encoder := json.NewEncoder(&lines)
+	for _, call := range used {
+		model, _, _ := strings.Cut(call.Model, "[")
+		if err := encoder.Encode(map[string]any{
+			"type": "assistant", "timestamp": now.Format(time.RFC3339Nano),
+			"message": map[string]any{
+				"id": uuid.NewString(), "model": model, "stop_reason": "end_turn",
+				"usage": map[string]int64{
+					"input_tokens":                call.InputTokens,
+					"cache_creation_input_tokens": call.CacheWriteTokens,
+					"cache_read_input_tokens":     call.CacheReadTokens,
+					"output_tokens":               call.OutputTokens,
+				},
+			},
+		}); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // path is under AO's data dir.
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(lines.Bytes())
+	return errors.Join(err, file.Close())
 }
 
 func claudeProjectDirName(path string) string {
@@ -1535,6 +1583,9 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 	}
 	switch binding.Harness {
 	case domain.HarnessClaudeCode:
+		if isBackgroundUsageID(session.ID, binding.NativeRootID) {
+			break
+		}
 		if err := c.registerDiscoveredClaudeSubagents(ctx, binding, path, now, false); err != nil {
 			return err
 		}
@@ -2835,7 +2886,7 @@ func (c *Collector) validateSourceAttribution(
 func (c *Collector) allowedRoots(harness domain.AgentHarness) []string {
 	switch harness {
 	case domain.HarnessClaudeCode:
-		return []string{c.roots.ClaudeProjects}
+		return []string{c.roots.ClaudeProjects, c.roots.ClaudeBackground}
 	case domain.HarnessCodex:
 		return []string{c.roots.CodexSessions, c.roots.CodexArchived}
 	case domain.HarnessKimi:
@@ -2930,6 +2981,23 @@ func pathWithinRoot(ctx context.Context, path, root string) bool {
 // discoverPath finds a native transcript. direct limits Claude to the
 // workspace's own project directory.
 func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string, direct, useMissCache bool) (string, error) {
+	if harness == domain.HarnessClaudeCode && isBackgroundUsageID(sessionID, nativeID) {
+		path, err := c.backgroundUsagePath(nativeID)
+		if err != nil {
+			return "", err
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			return "", nil
+		}
+		return path, nil
+	}
 	if !nativeUsageIDPattern.MatchString(nativeID) {
 		return "", nil
 	}

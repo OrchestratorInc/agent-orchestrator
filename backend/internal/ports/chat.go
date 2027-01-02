@@ -435,6 +435,8 @@ type ChatStartConfig struct {
 	ProviderIDsScoped bool
 	// Ephemeral asks supporting providers not to persist this conversation.
 	Ephemeral bool
+	// OnBackgroundUsage receives a background task's tokens by model, when the provider reports them.
+	OnBackgroundUsage func([]ChatModelUsage)
 	// AdditionalDirectories are extra absolute workspace roots the provider may
 	// access alongside WorkspacePath. Workspace projects use this for child repo
 	// worktrees; it is not a replacement for AO's worktree ownership.
@@ -838,6 +840,17 @@ type ChatUsage struct {
 	// provider did not report money (common for subscription-backed sessions).
 	Cost     *float64
 	Currency string
+	// Models splits one ephemeral turn's tokens by the model that answered.
+	Models []ChatModelUsage
+}
+
+// ChatModelUsage is what one model used in one turn. Input excludes cache tokens.
+type ChatModelUsage struct {
+	Model            string
+	InputTokens      int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	OutputTokens     int64
 }
 
 // ChatRateLimits is the account's quota position.

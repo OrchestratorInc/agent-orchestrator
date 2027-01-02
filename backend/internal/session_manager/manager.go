@@ -801,7 +801,7 @@ func (m *Manager) SetAgentReadiness(provider ports.AgentReadinessProvider) {
 
 // BackgroundTaskUsage counts the provider calls AO makes on a session's behalf.
 type BackgroundTaskUsage interface {
-	RecordBackgroundTask(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace string) error
+	RecordBackgroundTask(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, used []ports.ChatModelUsage) error
 }
 
 // SetBackgroundTaskUsage completes daemon wiring before request handling begins.

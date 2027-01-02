@@ -373,8 +373,12 @@ func TestClaudeSessionMetaAppendsWithoutReplacingPreset(t *testing.T) {
 	if prompt["type"] != "preset" || prompt["preset"] != "claude_code" || prompt["append"] != "AO standing instructions" {
 		t.Fatalf("systemPrompt = %#v", prompt)
 	}
-	if options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options"); options["tools"] != nil || options["env"] != nil {
+	options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
+	if options["tools"] != nil || options["env"] != nil {
 		t.Fatalf("ordinary session received a tool restriction or background env: %#v", options)
+	}
+	if _, set := options["persistSession"]; set {
+		t.Fatalf("ordinary session would not be saved: %#v", options)
 	}
 }
 
@@ -383,7 +387,7 @@ func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
 	for _, window := range []string{"", "50000"} {
 		t.Run("compact window "+window, func(t *testing.T) {
 			meta := claudeSessionMeta(acpdriver.LaunchConfig{
-				SystemPrompt: "Return only task title and slug JSON.", DisableTools: true,
+				SystemPrompt: "Return only task title and slug JSON.", DisableTools: true, Ephemeral: true,
 				Env: map[string]string{claudeAutoCompactWindowEnv: window},
 			})
 			if prompt := meta["systemPrompt"]; prompt != "Return only task title and slug JSON." {
@@ -393,6 +397,9 @@ func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
 			tools, ok := options["tools"].([]string)
 			if !ok || tools == nil || len(tools) != 0 {
 				t.Fatalf("background tools = %#v, want an explicit empty list", options["tools"])
+			}
+			if options["persistSession"] != false {
+				t.Fatalf("background task would be saved: %#v", options)
 			}
 			if options["strictMcpConfig"] != true || !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
 				t.Fatalf("background task can inherit MCP tools: %#v", options)

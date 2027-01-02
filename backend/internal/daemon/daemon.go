@@ -2672,6 +2672,7 @@ func invalidateHarnessBinary(readiness ports.AgentReadinessProvider, harness str
 func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 	return []string{
 		roots.ClaudeProjects,
+		roots.ClaudeBackground,
 		roots.CodexSessions,
 		roots.CodexArchived,
 		roots.KimiHome,

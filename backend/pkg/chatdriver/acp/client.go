@@ -1314,6 +1314,12 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 			State      string             `json:"state"`
 			MCPServers []claudeToolServer `json:"mcp_servers"`
 			Suggestion string             `json:"suggestion"`
+			ModelUsage map[string]struct {
+				InputTokens              int64 `json:"inputTokens"`
+				OutputTokens             int64 `json:"outputTokens"`
+				CacheReadInputTokens     int64 `json:"cacheReadInputTokens"`
+				CacheCreationInputTokens int64 `json:"cacheCreationInputTokens"`
+			} `json:"modelUsage"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
 	}
@@ -1332,6 +1338,20 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	loadingHistory := c.history != nil
 	c.historyMu.Unlock()
 	if loadingHistory {
+		return nil
+	}
+	if payload.Message.Type == "result" && c.host == nil {
+		models := make([]ports.ChatModelUsage, 0, len(payload.Message.ModelUsage))
+		for _, model := range slices.Sorted(maps.Keys(payload.Message.ModelUsage)) {
+			used := payload.Message.ModelUsage[model]
+			models = append(models, ports.ChatModelUsage{
+				Model: model, InputTokens: used.InputTokens, OutputTokens: used.OutputTokens,
+				CacheReadTokens: used.CacheReadInputTokens, CacheWriteTokens: used.CacheCreationInputTokens,
+			})
+		}
+		if len(models) > 0 {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventUsage, Usage: &ports.ChatUsage{Models: models}})
+		}
 		return nil
 	}
 	if c.host != nil && c.host.WorkChanged != nil {

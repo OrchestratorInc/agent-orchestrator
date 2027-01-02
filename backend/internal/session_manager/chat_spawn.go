@@ -147,15 +147,22 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", errors.Errorf("create background task root: %w", err)
 	}
-	workspace, err := os.MkdirTemp(root, "title-")
-	if err != nil {
-		return "", errors.Errorf("create background task workspace: %w", err)
-	}
-	defer func() {
-		if removeErr := os.RemoveAll(workspace); removeErr != nil {
-			err = errors.Join(err, errors.Errorf("remove background task workspace: %w", removeErr))
+	// Older Claude Code versions leave a folder per path even for unsaved chats, so all share one.
+	workspace := filepath.Join(root, "claude")
+	if rec.Harness == domain.HarnessClaudeCode {
+		if err := os.MkdirAll(workspace, 0o700); err != nil {
+			return "", errors.Errorf("create background task workspace: %w", err)
 		}
-	}()
+	} else {
+		if workspace, err = os.MkdirTemp(root, "title-"); err != nil {
+			return "", errors.Errorf("create background task workspace: %w", err)
+		}
+		defer func() {
+			if removeErr := os.RemoveAll(workspace); removeErr != nil {
+				err = errors.Join(err, errors.Errorf("remove background task workspace: %w", removeErr))
+			}
+		}()
+	}
 
 	config := ports.AgentConfig{
 		Model: rec.Metadata.Model, Effort: rec.Metadata.Effort, Permissions: backgroundTaskPermissions(rec.Harness),
@@ -174,18 +181,20 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 	deleteProtectedEnv(env, EnvSessionID, envKeysCaseInsensitive)
 	pinRuntimePermissionEnv(env, config.Permissions)
 
+	var used []ports.ChatModelUsage
 	out, err := run(ctx, rec.Harness, ports.ChatStartConfig{
-		DataDir:       m.dataDir,
-		WorkspacePath: workspace,
-		Env:           env,
-		Model:         config.Model,
-		Effort:        config.Effort,
-		Permissions:   config.Permissions,
-		SystemPrompt:  systemPrompt,
+		DataDir:           m.dataDir,
+		WorkspacePath:     workspace,
+		Env:               env,
+		Model:             config.Model,
+		Effort:            config.Effort,
+		Permissions:       config.Permissions,
+		SystemPrompt:      systemPrompt,
+		OnBackgroundUsage: func(models []ports.ChatModelUsage) { used = append(used, models...) },
 	}, prompt, content...)
-	if m.backgroundTaskUsage != nil {
+	if m.backgroundTaskUsage != nil && len(used) > 0 {
 		if usageErr := m.backgroundTaskUsage.RecordBackgroundTask(
-			context.WithoutCancel(ctx), rec.ID, rec.Harness, workspace,
+			context.WithoutCancel(ctx), rec.ID, rec.Harness, used,
 		); usageErr != nil {
 			m.logger.Warn("background task usage not recorded", "sessionID", rec.ID, "error", usageErr)
 		}

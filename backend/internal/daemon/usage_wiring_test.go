@@ -26,6 +26,7 @@ func TestUsagePipelineWatchRootsIncludesKimiWrites(t *testing.T) {
 
 	roots := usagesvc.SourceRoots{
 		ClaudeProjects:      t.TempDir(),
+		ClaudeBackground:    t.TempDir(),
 		CodexSessions:       t.TempDir(),
 		CodexArchived:       t.TempDir(),
 		KimiHome:            kimiHome,
