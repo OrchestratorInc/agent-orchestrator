@@ -72,7 +72,7 @@ export default function FleetScreen() {
 	const router = useRouter();
 	const tabBar = useTabBarFrost();
 	const headerOverlap = useHeaderOverlap();
-	const { config, configured, configResolved, connection, loading, error, refreshAll, refreshHost, allSessions, allProjects, hostStates, cloud, notificationsUnread, phoneNetwork } = useApp();
+	const { config, configured, configResolved, connection, loading, error, refreshAll, refreshHost, allSessions, allProjects, hostStates, cloud, notificationsUnread, phoneNetwork, linkHealth } = useApp();
 	const { status: cloudStatus, notificationsUnread: cloudUnread, watch: watchCloud, sessionsLoaded: cloudSessionsLoaded, sessionsError: cloudSessionsError, refreshSessions: refreshCloudSessions } = useCloud();
 	// Cloud's own list answering is enough to draw the board: offline machines
 	// re-racing in the background must not hold it on a spinner.
@@ -322,6 +322,7 @@ export default function FleetScreen() {
 		setEmptyBoard((prev) => (prev?.key === boardIdentityKey && prev.empty === empty ? prev : { key: boardIdentityKey, empty }));
 	}, [boardIdentityKey]);
 	const failureKind = useBoardFailureKind();
+	const machinesDown = hostStates.length > 1 && linkHealth !== "phone-offline";
 	// The selected machine's own state, classified as WorkerMachineState does;
 	// reconnecting is not shown as a failure.
 	const machineHost = emptyView === "machine" ? selectedHost ?? loneHost : undefined;
@@ -330,7 +331,7 @@ export default function FleetScreen() {
 		: null;
 	useErrorShown(!boardEmpty ? null
 		: emptyView === "cloud" ? "cloud_unavailable"
-			: emptyView === "error" ? (hostStates.length > 1 ? "unreachable" : failureKind)
+			: emptyView === "error" ? (machinesDown ? "unreachable" : failureKind)
 				: selectedLink === "unreachable" ? "unreachable"
 					: selectedLink === "phone-offline" ? "phone_offline"
 						: null);
@@ -485,9 +486,9 @@ export default function FleetScreen() {
 						/>
 					) : emptyView === "error" ? (
 						<EmptyState
-							icon={hostStates.length > 1 ? "unplug" : failure.icon}
-							title={hostStates.length > 1 ? "No machines connected" : failure.title}
-							message={hostStates.length > 1 ? undefined : failure.hint}
+							icon={machinesDown ? "unplug" : failure.icon}
+							title={machinesDown ? "No machines connected" : failure.title}
+							message={machinesDown ? undefined : failure.hint}
 							action={
 								<View style={styles.errorActions}>
 									<Button title="Retry" icon="refresh-cw" variant="secondary" loading={retrying} onPress={retry} />

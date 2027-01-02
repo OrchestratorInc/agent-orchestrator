@@ -67,6 +67,7 @@ export default function ProjectsScreen() {
 		notificationsUnread,
 		refreshAll,
 		refreshHost,
+		linkHealth,
 	} = useApp();
 	// Each card's machine dot. Changes only when some machine's state does.
 	const freshness = useMachineFreshness();
@@ -158,12 +159,13 @@ export default function ProjectsScreen() {
 	}, [ownItems, sharedEntries]);
 	const failure = useBoardFailure();
 	const failureKind = useBoardFailureKind();
+	const machinesDown = hostStates.length > 1 && linkHealth !== "phone-offline";
 	// The same guards as the render below: nothing while unpaired or while the
 	// spinner stands in for the list.
 	const spinnerShown = (fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady;
 	useErrorShown(unpaired || spinnerShown || rows.length > 0 || sharedEntries.length > 0 ? null
 		: cloudFailed ? "cloud_unavailable"
-			: fleetError && !cloud ? (hostStates.length > 1 ? "unreachable" : failureKind)
+			: fleetError && !cloud ? (machinesDown ? "unreachable" : failureKind)
 				: null);
 
 	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
@@ -255,9 +257,9 @@ export default function ProjectsScreen() {
 							/>
 						) : fleetError && !cloud ? (
 							<EmptyState
-								icon={hostStates.length > 1 ? "unplug" : failure.icon}
-								title={hostStates.length > 1 ? "No machines connected" : failure.title}
-								message={hostStates.length > 1 ? undefined : failure.hint}
+								icon={machinesDown ? "unplug" : failure.icon}
+								title={machinesDown ? "No machines connected" : failure.title}
+								message={machinesDown ? undefined : failure.hint}
 								action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={retrying} onPress={retry} />}
 							/>
 						) : (

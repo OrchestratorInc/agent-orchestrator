@@ -35,9 +35,6 @@ export default function OrchestratorDetailsScreen() {
 	const on = useOrchestratorV2();
 	const machine = inCloud ? undefined : hostStates.find((item) => item.hostId === hostId);
 	const host = inCloud ? cloud ?? undefined : machine;
-	// A machine that drops has no route, but its page stays, with what was typed in it.
-	const lastConfig = useRef(machine?.config);
-	lastConfig.current = machine?.config ?? lastConfig.current;
 	const latestActionConfig = useRef(actionConfig);
 	latestActionConfig.current = actionConfig;
 	const connect = useMemo(() => (inCloud || !hostId ? undefined : () => latestActionConfig.current(hostId)), [hostId, inCloud]);
@@ -83,7 +80,7 @@ export default function OrchestratorDetailsScreen() {
 				<OrchestratorDetails
 					key={`${host.hostId}/${projectId}`}
 					backend={backend}
-					config={lastConfig.current ?? undefined}
+					config={machine?.config ?? undefined}
 					connect={connect}
 					hostId={host.hostId}
 					issue={issue}
