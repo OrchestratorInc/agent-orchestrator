@@ -405,6 +405,17 @@ export function writeDoc(file: DocFile, current: readonly Node[], origin: DocFil
 	return null;
 }
 
+/** A block with a space before each formula that what stands right before it would undo. */
+function spaceFormulas(node: Node): Node {
+	if (node.isLeaf || node.type.spec.code) return node;
+	const children = childrenOf(node);
+	return node.copy(Fragment.from(children.flatMap((child, i) => {
+		const before = children[i - 1];
+		if (child.attrs.kind !== "inlineMath" || !before || !(before.attrs.kind === "inlineMath" || /[\\$]$/.test(before.text ?? ""))) return [spaceFormulas(child)];
+		return [docSchema.text(" ", before.marks.filter((mark) => mark.isInSet(child.marks))), child];
+	})));
+}
+
 /** A block with its words and without the formatting on them, and as plain text when that cannot be written either. */
 function wordsOf(node: Node, plain: boolean): Node {
 	if (plain) return nodes.paragraph!.create(null, docSchema.text(node.textBetween(0, node.content.size, " ", " ").replace(/[\p{Cc}\s]+/gu, " ").trim() || " "));
@@ -430,7 +441,8 @@ export function writeWhatFits(file: DocFile, current: readonly Node[], origin: D
 	const blocks = canonicalBlocks(current).map((node) => {
 		const key = rawKey(node);
 		if (file.keys.includes(key) || known.has(key) || fits(node)) return node;
-		const stand = canonicalBlocks([wordsOf(node, false)]).find(fits) ?? canonicalBlocks([wordsOf(node, true)]).find(fits);
+		const spaced = spaceFormulas(node);
+		const stand = canonicalBlocks([spaced]).find(fits) ?? canonicalBlocks([wordsOf(spaced, false)]).find(fits) ?? canonicalBlocks([wordsOf(node, true)]).find(fits);
 		if (!stand) return node;
 		stands.set(key, stand);
 		return stand;
