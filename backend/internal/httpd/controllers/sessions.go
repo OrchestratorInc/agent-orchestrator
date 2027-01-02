@@ -800,6 +800,11 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	if transfers, ok := c.Svc.(sessionTransferService); ok && sess.MovedTo == nil {
+		if dest, found, err := transfers.SessionMovedTo(r.Context(), sess.ID); err == nil && found && !dest.Pending() {
+			views[0].MovedToURL = destinationURL(dest.HostID, string(dest.ProjectID), string(dest.SessionID))
+		}
+	}
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
 }
 
@@ -3909,6 +3914,18 @@ func sessionLinkURL(hostID string, projectID domain.ProjectID, id domain.Session
 	return link
 }
 
+func destinationURL(host, project, session string) string {
+	for _, id := range []string{project, session} {
+		if strings.TrimSpace(id) == "" || id == "." || id == ".." || strings.Contains(id, "/") {
+			return ""
+		}
+	}
+	if strings.TrimSpace(host) == "" {
+		return ""
+	}
+	return sessionLinkURL(host, domain.ProjectID(project), domain.SessionID(session))
+}
+
 func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 	terminalGeneration := s.Metadata.RuntimeLaunchID
 	view := SessionView{
@@ -3947,6 +3964,16 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 		PRs:                           sessionPRFacts(s.PRs),
 		ArtifactFiles:                 sessionArtifactFiles(r, s),
 		ArtifactDeleteKeepsOtherFiles: true,
+	}
+	if dest := s.MovedTo; dest != nil {
+		switch link := destinationURL("cloud", dest.ProjectID, dest.SessionID); {
+		case strings.TrimSpace(dest.ProjectID) == "":
+			view.MovedToURLUnavailable = "Cloud project ID was not recorded"
+		case link == "" || strings.TrimSpace(dest.OrgID) == "":
+			view.MovedToURLUnavailable = "Cloud destination is incomplete"
+		default:
+			view.MovedToURL = link + "&org=" + url.QueryEscape(dest.OrgID)
+		}
 	}
 	return view
 }

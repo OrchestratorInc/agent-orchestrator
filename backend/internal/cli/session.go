@@ -73,7 +73,13 @@ type sessionRenameRequest struct {
 	DisplayName string `json:"displayName"`
 }
 
+type moveLink struct {
+	MovedToURL            string `json:"movedToUrl,omitempty"`
+	MovedToURLUnavailable string `json:"movedToUrlUnavailable,omitempty"`
+}
+
 type sessionDTO struct {
+	moveLink
 	ID        string `json:"id"`
 	ProjectID string `json:"projectId"`
 	URL       string `json:"url,omitempty"`
@@ -252,6 +258,7 @@ type claimPRResponse struct {
 }
 
 type sessionListEntry struct {
+	moveLink
 	ID             string          `json:"id"`
 	ProjectID      string          `json:"projectId"`
 	URL            string          `json:"url,omitempty"`
@@ -1507,6 +1514,7 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 			last = &activity
 		}
 		entries = append(entries, sessionListEntry{
+			moveLink:       sess.moveLink,
 			ID:             sess.ID,
 			ProjectID:      sess.ProjectID,
 			URL:            sess.URL,
@@ -1763,6 +1771,8 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO, report *sessionRep
 		{"issue", sess.IssueID},
 		{"branch", formatBranchState(sess)},
 		{"terminated", fmt.Sprintf("%t", sess.IsTerminated)},
+		{"moved to", sess.MovedToURL},
+		{"move link unavailable", sess.MovedToURLUnavailable},
 	}
 	for _, field := range fields {
 		if field[1] == "" {

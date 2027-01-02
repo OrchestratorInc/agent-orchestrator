@@ -56,7 +56,7 @@ describe("moveSession", () => {
 			prompt: exported.handoffNote, branch: "feat/move", interfaceMode: "tui", model: "opus", reasoningEffort: "high",
 		}, { idempotencyKey: "m-2" });
 		const completeBody = (source.POST as ReturnType<typeof vi.fn>).mock.calls[2][1].body;
-		expect(completeBody).toEqual({ moveId: "m-2", orgId: "org-1", sessionId: "cloud-9" });
+		expect(completeBody).toEqual({ moveId: "m-2", orgId: "org-1", projectId: "proj-1", sessionId: "cloud-9" });
 	});
 
 	it("caps the carried-over name at 100 code units without splitting an emoji", async () => {

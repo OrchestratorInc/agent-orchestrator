@@ -730,8 +730,10 @@ type WorkspaceTreeEntry struct {
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
 	domain.Session
-	URL    string `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
-	Branch string `json:"branch,omitempty"`
+	URL                   string `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
+	Branch                string `json:"branch,omitempty"`
+	MovedToURL            string `json:"movedToUrl,omitempty" description:"Web address where the session continues after a move."`
+	MovedToURLUnavailable string `json:"movedToUrlUnavailable,omitempty" description:"Why a moved session has no destination link."`
 	// TerminalGeneration is an opaque renderer fence. A restarted controller
 	// may deliberately reuse its terminal handle; clients must still discard the
 	// old attachment when this value changes.
@@ -6700,6 +6702,7 @@ type MoveImportResponse struct {
 type MoveCompleteRequest struct {
 	MoveID    string `json:"moveId" minLength:"1" maxLength:"64"`
 	OrgID     string `json:"orgId" minLength:"1"`
+	ProjectID string `json:"projectId,omitempty" minLength:"1"`
 	SessionID string `json:"sessionId" minLength:"1"`
 }
 

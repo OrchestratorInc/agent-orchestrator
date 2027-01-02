@@ -1015,7 +1015,7 @@ it("keeps recording the move on this computer when that last step fails", async 
 	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(/Orchestrator keeps trying/)).toBeTruthy();
 	expect(useUnfinishedMoveStore.getState().moves).toEqual([
-		expect.objectContaining({ kind: "complete", sessionId: "app-1", orgId: "org-1", cloudSessionId: "cloud-9" }),
+		expect.objectContaining({ kind: "complete", sessionId: "app-1", orgId: "org-1", projectId: "cloud-proj", cloudSessionId: "cloud-9" }),
 	]);
 });
 

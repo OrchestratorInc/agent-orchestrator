@@ -469,6 +469,7 @@ type SessionMetadata struct {
 type SessionMove struct {
 	MoveID    string    `json:"moveId"`
 	OrgID     string    `json:"orgId"`
+	ProjectID string    `json:"projectId,omitempty"`
 	SessionID string    `json:"sessionId"`
 	At        time.Time `json:"at"`
 }

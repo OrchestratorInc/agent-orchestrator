@@ -483,6 +483,29 @@ func TestSessionGet_SuccessWithProjectScope(t *testing.T) {
 	}
 }
 
+func TestSessionMoveLink(t *testing.T) {
+	const cloud = "https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1"
+	d := newTaskDaemon(t)
+	row := `{"id":"demo-1","projectId":"demo","kind":"worker","isTerminated":true,"url":"local","movedToUrl":"` + cloud + `"}`
+	d.set("GET /api/v1/sessions/demo-1", 200, `{"session":`+row+`}`)
+	d.set("GET /api/v1/sessions", 200, `{"sessions":[`+row+`]}`)
+	d.set("GET /api/v1/reports", 200, `{"reports":[]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "session", "get", "demo-1")
+	if err != nil || !strings.Contains(out, "moved to: "+cloud) {
+		t.Fatalf("get: %v\n%s", err, out)
+	}
+	out, _, err = executeCLI(t, fakeClockDeps(), "session", "get", "demo-1", "--json")
+	var detail sessionResponse
+	if err != nil || json.Unmarshal([]byte(out), &detail) != nil || detail.Session.MovedToURL != cloud || detail.Session.URL != "local" {
+		t.Fatalf("get --json: %v\n%s", err, out)
+	}
+	out, _, err = executeCLI(t, fakeClockDeps(), "session", "ls", "--include-terminated", "--json")
+	var list sessionListOutput
+	if err != nil || json.Unmarshal([]byte(out), &list) != nil || len(list.Data) != 1 || list.Data[0].MovedToURL != cloud || list.Data[0].URL != "local" {
+		t.Fatalf("ls --json: %v\n%s", err, out)
+	}
+}
+
 func TestSessionGet_ShowsTheLatestReport(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

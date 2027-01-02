@@ -11098,6 +11098,10 @@ export interface components {
             modelPending?: boolean;
             moveStarted?: string;
             movedTo?: components["schemas"]["SessionMove"];
+            /** @description Web address where the session continues after a move. */
+            movedToUrl?: string;
+            /** @description Why a moved session has no destination link. */
+            movedToUrlUnavailable?: string;
             needsResume: boolean;
             /** @enum {string} */
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
@@ -12892,6 +12896,7 @@ export interface components {
         MoveCompleteRequest: {
             moveId: string;
             orgId: string;
+            projectId?: string;
             sessionId: string;
         };
         MoveCompleteResponse: {
@@ -14454,6 +14459,7 @@ export interface components {
             at: string;
             moveId: string;
             orgId: string;
+            projectId?: string;
             sessionId: string;
         };
         SessionMovedTo: {
