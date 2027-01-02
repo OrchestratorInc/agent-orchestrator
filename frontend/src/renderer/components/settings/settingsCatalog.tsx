@@ -1,6 +1,5 @@
-import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Database, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Slack, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -9,8 +8,11 @@ import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
+import { BrowserScriptsSection } from "./BrowserScriptsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
+import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
+import { DictationSection } from "./DictationSection";
 import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
@@ -23,7 +25,10 @@ import { UseTailscaleSection } from "./UseTailscaleSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
+import { PersonalSecretsSection } from "./PersonalSecretsSection";
 import { SettingsSection } from "./SettingsSection";
+import { SlackSettings } from "./SlackSection";
+import { StorageSection } from "./StorageSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
 
@@ -63,7 +68,7 @@ type CatalogContext = {
 	developerMode?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
-	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
+	/** The org may connect its own Coder, or could on a paid plan: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
 	/**
 	 * The offering lists byo_compute and the person administers the org: gates
@@ -84,6 +89,10 @@ type CatalogContext = {
 	notifications?: boolean;
 	/** The person may make API keys in the signed-in org. */
 	apiKeys?: boolean;
+	/** The control plane keeps write-only secrets for Cloud sessions (offering feature secrets). */
+	secrets?: boolean;
+	/** The control plane can add orchestrators to Slack (offering feature slack). */
+	slack?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -141,9 +150,8 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "notifications",
 		icon: Bell,
 		label: (t) => t("settings.notifications"),
-		// Mention alerts: signed in, against a control plane that has mentions
-		// (one from before them has no preferences).
-		visible: ({ cloudEnabled, notifications }) => cloudEnabled && notifications === true,
+		// Always listed: this computer's notifications live here. The mention
+		// switches join them once a control plane with mentions answered.
 		render: (_t, titleHidden) => <NotificationsSection titleHidden={titleHidden} />,
 	},
 	{
@@ -152,6 +160,20 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		label: (t) => t("settings.apiKeys.title"),
 		visible: ({ cloudEnabled, apiKeys, developerMode }) => cloudEnabled && apiKeys === true && developerMode === true,
 		render: (_t, titleHidden) => <ApiKeysSection titleHidden={titleHidden} />,
+	},
+	{
+		id: "secrets",
+		icon: Lock,
+		label: (t) => t("settings.secrets.title"),
+		visible: ({ cloudEnabled, secrets }) => cloudEnabled && secrets === true,
+		render: (_t, titleHidden) => <PersonalSecretsSection titleHidden={titleHidden} />,
+	},
+	{
+		id: "slack",
+		icon: Slack,
+		label: (t) => t("settings.slack.title"),
+		visible: ({ cloudEnabled, slack }) => cloudEnabled && slack === true,
+		render: (_t, titleHidden) => <SlackSettings titleHidden={titleHidden} />,
 	},
 	{
 		id: "billing",
@@ -167,10 +189,11 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		render: (_t, titleHidden) => (
 			<>
 				<BrowserProfilesSection titleHidden={titleHidden} />
+				<BrowserScriptsSection />
 				<BrowserPasswordsSection />
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />
-				<BrowserApprovalsSection />
+				<OtherComputersSection kind="browser" />
 			</>
 		),
 	},
@@ -218,6 +241,12 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		),
 	},
 	{
+		id: "dictation",
+		icon: Mic,
+		label: (t) => t("settings.dictation"),
+		render: (_t, titleHidden) => <DictationSection titleHidden={titleHidden} />,
+	},
+	{
 		id: "shortcuts",
 		icon: Keyboard,
 		label: (t) => t("settings.shortcuts"),
@@ -234,6 +263,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<MemoryDiagnostics />
 			</SettingsSection>
 		),
+	},
+	{
+		id: "storage",
+		icon: Database,
+		label: (t) => t("settings.storage.title"),
+		pageOnly: true,
+		render: () => <StorageSection />,
 	},
 	{
 		id: "updates",

@@ -5,8 +5,9 @@ import { useEffect, useRef } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import { onAccountEvent } from "./account";
 import { useCloud } from "./cloud/CloudProvider";
+import { activeExperiments, loadExperiments, subscribeExperiments } from "./experiments/store";
 import { markLaunchFrameShown } from "./launchFrame";
-import { captureMobileException, setMobileSentryContext } from "./sentry";
+import { captureMobileException, setMobileSentryContext, setMobileSentryExperiments } from "./sentry";
 import { useApp } from "./store";
 import { updateIdOf } from "./telemetry/context";
 import {
@@ -17,6 +18,7 @@ import {
 	markLaunchUsable,
 	markLaunchVisible,
 	setLaunchHasMachine,
+	setTelemetryExperiments,
 	mobileTelemetry,
 	syncDesktopTelemetryIdentity,
 	telemetryActiveStorage,
@@ -65,6 +67,16 @@ export function TelemetryManager() {
 
 	// Sign-in outcomes and why the phone stopped being signed in.
 	useEffect(() => onAccountEvent(trackAccountEvent), []);
+
+	// Settings › Experimental's switches, read at launch so events and errors
+	// name the experiments running from the first one.
+	useEffect(() => {
+		setTelemetryExperiments(activeExperiments);
+		const tag = () => setMobileSentryExperiments(activeExperiments());
+		const unsubscribe = subscribeExperiments(tag);
+		void loadExperiments().then(tag);
+		return unsubscribe;
+	}, []);
 
 	useEffect(() => {
 		initMobileTelemetry();

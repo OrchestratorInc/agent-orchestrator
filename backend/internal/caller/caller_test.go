@@ -27,3 +27,19 @@ func TestMiddlewareKeepsOnlyABoundedCaller(t *testing.T) {
 		})
 	}
 }
+
+func TestRefuseHostStopsACallMeantForAnotherMachine(t *testing.T) {
+	ran := false
+	handler := RefuseHost(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true }))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/s1/send", nil)
+	req.Header.Set(HostHeader, "build")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if ran || rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"HOST_NOT_RESOLVED"`) || !strings.Contains(rec.Body.String(), "nothing ran") {
+		t.Fatalf("ran = %v, status = %d, body = %s; want a 400 HOST_NOT_RESOLVED and nothing run", ran, rec.Code, rec.Body.String())
+	}
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/sessions", nil))
+	if !ran {
+		t.Fatal("a call without --host was refused")
+	}
+}

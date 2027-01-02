@@ -14,12 +14,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-func newGitHubTracker() (ports.Tracker, error) {
-	return trackergithub.New(trackergithub.Options{Token: &ghTokenSource{}})
+func newGitHubTracker(ctx context.Context) (ports.Tracker, error) {
+	return trackergithub.NewWithContext(ctx, trackergithub.Options{Token: &ghTokenSource{}})
 }
 
 // ghTokenSource mirrors the SCM credential precedence: AO_GITHUB_TOKEN →
@@ -53,7 +54,11 @@ func (s *ghTokenSource) Token(ctx context.Context) (string, error) {
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, ghTokenCommandTimeout)
 	defer cancel()
-	out, err := aoprocess.CommandContext(cmdCtx, "gh", "auth", "token").Output()
+	path, err := forgecli.LookPath(cmdCtx, "gh")
+	if err != nil {
+		return "", err
+	}
+	out, err := aoprocess.CommandContext(cmdCtx, path, "auth", "token").Output()
 	if err != nil {
 		return "", err
 	}
@@ -79,9 +84,10 @@ func newGitLabTracker(gitlabCfg config.GitLabConfig) (ports.Tracker, error) {
 		}
 	}
 	return trackergitlab.New(trackergitlab.Options{
-		Token:        trackergitlab.DefaultTokenSource(),
-		AllowedHosts: gitlabCfg.AllowedHosts,
-		HostTokens:   hostTokens,
+		Token:              trackergitlab.DefaultTokenSource(),
+		SkipTokenPreflight: true,
+		AllowedHosts:       gitlabCfg.AllowedHosts,
+		HostTokens:         hostTokens,
 	})
 }
 
@@ -103,7 +109,7 @@ func newMultiTracker(gitlabCfg config.GitLabConfig, logger *slog.Logger) ports.T
 	// env token exists do we defer to the gh CLI fallback, lazily.
 	env := trackergithub.EnvTokenSource{EnvVars: []string{"AO_GITHUB_TOKEN"}}
 	if _, err := env.Token(context.Background()); err == nil {
-		if t, err := newGitHubTracker(); err != nil {
+		if t, err := newGitHubTracker(context.Background()); err != nil {
 			logTrackerDisabled(logger, "github", err)
 		} else {
 			named = append(named, trackermulti.NamedTracker{Key: "github", Tracker: t})
@@ -134,14 +140,14 @@ func newMultiTracker(gitlabCfg config.GitLabConfig, logger *slog.Logger) ports.T
 type lazyTracker struct {
 	name   string
 	logger *slog.Logger
-	build  func() (ports.Tracker, error)
+	build  func(context.Context) (ports.Tracker, error)
 
 	mu      sync.Mutex
 	tracker ports.Tracker
 }
 
 func (t *lazyTracker) Get(ctx context.Context, id domain.TrackerID) (domain.Issue, error) {
-	tracker, err := t.resolve()
+	tracker, err := t.resolve(ctx)
 	if err != nil {
 		return domain.Issue{}, err
 	}
@@ -149,7 +155,7 @@ func (t *lazyTracker) Get(ctx context.Context, id domain.TrackerID) (domain.Issu
 }
 
 func (t *lazyTracker) List(ctx context.Context, repo domain.TrackerRepo, filter domain.ListFilter) ([]domain.Issue, error) {
-	tracker, err := t.resolve()
+	tracker, err := t.resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -157,20 +163,20 @@ func (t *lazyTracker) List(ctx context.Context, repo domain.TrackerRepo, filter 
 }
 
 func (t *lazyTracker) Preflight(ctx context.Context) error {
-	tracker, err := t.resolve()
+	tracker, err := t.resolve(ctx)
 	if err != nil {
 		return err
 	}
 	return tracker.Preflight(ctx)
 }
 
-func (t *lazyTracker) resolve() (ports.Tracker, error) {
+func (t *lazyTracker) resolve(ctx context.Context) (ports.Tracker, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.tracker != nil {
 		return t.tracker, nil
 	}
-	tracker, err := t.build()
+	tracker, err := t.build(ctx)
 	if err != nil {
 		if t.logger != nil {
 			logTrackerDisabled(t.logger, t.name, err)

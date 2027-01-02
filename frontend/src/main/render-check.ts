@@ -243,11 +243,11 @@ type RenderWindow = { window: BrowserWindow; consoleMessages: RenderCheckMessage
 
 /**
  * Loads an agent's page in a throwaway hidden window, the way readers will see
- * it, and runs `use` on it. The window renders offscreen, so it paints without
+ * it, and runs `check` on it. The window renders offscreen, so it paints without
  * ever being on screen, and never joins the main window or the Browser panel:
  * in-memory partition, sandboxed, no permissions, no popups, no navigation
  * away, and no address on this computer or its network except the page
- * itself. One deadline covers the load and `use`, and the window and the
+ * itself. One deadline covers the load and `check`, and the window and the
  * page's allowance go when they end, however they end.
  */
 async function withRenderWindow<T>(
@@ -257,7 +257,7 @@ async function withRenderWindow<T>(
 	network: RenderNetwork,
 	size: { width: number; height: number },
 	signal: AbortSignal | undefined,
-	use: (view: RenderWindow) => Promise<T>,
+	check: (view: RenderWindow) => Promise<T>,
 ): Promise<T> {
 	const window = new deps.BrowserWindow({
 		show: false,
@@ -317,7 +317,7 @@ async function withRenderWindow<T>(
 			await contents.loadURL(page.href);
 			view.stage = "settling";
 			await sleep(SETTLE_MS);
-			return use(view);
+			return check(view);
 		};
 		// Whichever settles first wins; the loser's later rejection stays handled
 		// by the race, and the window is destroyed below either way.

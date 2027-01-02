@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -642,6 +643,120 @@ func TestUninstallHooksRemovesClaudeHooks(t *testing.T) {
 	}
 }
 
+func TestGetAgentHooksChatModeOmitsTUIHooksAndReconcilesModeSwitches(t *testing.T) {
+	p := &Plugin{resolvedBinary: "claude"}
+	workspace := t.TempDir()
+	settingsDir := filepath.Join(workspace, ".claude")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(settingsDir, "settings.local.json")
+	existing := `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"my own prompt hook","timeout":5}]}]},"permissions":{"defaultMode":"plan"}}`
+	if err := os.WriteFile(settingsPath, []byte(existing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	readHooks := func() map[string][]hooksjson.MatcherGroup {
+		t.Helper()
+		data, err := os.ReadFile(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config struct {
+			Hooks       map[string][]hooksjson.MatcherGroup `json:"hooks"`
+			Permissions json.RawMessage                     `json:"permissions"`
+		}
+		if err := json.Unmarshal(data, &config); err != nil {
+			t.Fatal(err)
+		}
+		if len(config.Permissions) == 0 {
+			t.Fatalf("unrelated settings clobbered: %s", data)
+		}
+		return config.Hooks
+	}
+
+	ctx := context.Background()
+	chatCfg := ports.WorkspaceHookConfig{DataDir: t.TempDir(), SessionID: "sess-1", WorkspacePath: workspace, ChatMode: true}
+	tuiCfg := ports.WorkspaceHookConfig{DataDir: t.TempDir(), SessionID: "sess-1", WorkspacePath: workspace, ChatMode: false}
+
+	omittedInChat := []string{
+		"SessionStart",
+		"UserPromptSubmit",
+		"PermissionRequest",
+		"Stop",
+		"StopFailure",
+		"Notification",
+		"SubagentStart",
+		"SessionEnd",
+	}
+	keptInChat := []struct {
+		event   string
+		command string
+		matcher *string
+	}{
+		{event: "PreToolUse", command: claudeHookCommandPrefix + "pre-tool-use", matcher: &claudeArtifactToolMatcher},
+		{event: "PostToolUse", command: claudeHookCommandPrefix + "post-tool-use"},
+		{event: "PostToolUseFailure", command: claudeHookCommandPrefix + "post-tool-use-failure"},
+		{event: "SubagentStop", command: claudeHookCommandPrefix + "subagent-stop"},
+	}
+
+	assertChatHooks := func(stage string) {
+		t.Helper()
+		hooks := readHooks()
+		for _, event := range omittedInChat {
+			for _, group := range hooks[event] {
+				for _, entry := range group.Hooks {
+					if strings.HasPrefix(entry.Command, claudeHookCommandPrefix) {
+						t.Fatalf("%s: unexpected AO hook under %s: %#v", stage, event, entry)
+					}
+				}
+			}
+		}
+		for _, want := range keptInChat {
+			if got := countClaudeHookCommand(hooks[want.event], want.command); got != 1 {
+				t.Fatalf("%s: %s command %q count = %d, want 1", stage, want.event, want.command, got)
+			}
+			gotMatcher := matcherForCommand(hooks[want.event], want.command)
+			if want.matcher == nil {
+				if gotMatcher != nil {
+					t.Fatalf("%s: %s matcher = %q, want none", stage, want.event, *gotMatcher)
+				}
+			} else if gotMatcher == nil || *gotMatcher != *want.matcher {
+				t.Fatalf("%s: %s matcher = %v, want %q", stage, want.event, gotMatcher, *want.matcher)
+			}
+		}
+		if countClaudeHookCommand(hooks["UserPromptSubmit"], "my own prompt hook") != 1 {
+			t.Fatalf("%s: user UserPromptSubmit hook not preserved: %#v", stage, hooks["UserPromptSubmit"])
+		}
+	}
+
+	if err := p.GetAgentHooks(ctx, chatCfg); err != nil {
+		t.Fatal(err)
+	}
+	assertChatHooks("chat")
+	if installed, err := p.AreHooksInstalled(ctx, workspace); err != nil || !installed {
+		t.Fatalf("AreHooksInstalled in chat mode = (%v, %v), want (true, nil)", installed, err)
+	}
+
+	if err := p.GetAgentHooks(ctx, tuiCfg); err != nil {
+		t.Fatal(err)
+	}
+	hooks := readHooks()
+	for _, spec := range claudeManagedHooks {
+		if got := countClaudeHookCommand(hooks[spec.Event], spec.Command); got != 1 {
+			t.Fatalf("chat->tui: %s command %q count = %d, want 1", spec.Event, spec.Command, got)
+		}
+	}
+	if m := matcherForCommand(hooks["PreToolUse"], claudeHookCommandPrefix+"pre-tool-use"); m != nil {
+		t.Fatalf("chat->tui: PreToolUse matcher = %q, want none", *m)
+	}
+
+	if err := p.GetAgentHooks(ctx, chatCfg); err != nil {
+		t.Fatal(err)
+	}
+	assertChatHooks("tui->chat")
+}
+
 func TestUninstallHooksNoSettingsFile(t *testing.T) {
 	p := &Plugin{resolvedBinary: "claude"}
 	workspace := t.TempDir()
@@ -1174,6 +1289,19 @@ func TestInspectTerminalSurfaceSeparatesClaudeWorkFromComposer(t *testing.T) {
 			wantEditor: ports.TerminalComposerEmpty,
 		},
 		{
+			name:       "a draft longer than the lookback",
+			output:     rule + "\n❯ one\n" + strings.Repeat("  more\n", 12) + rule + "\n⏵⏵ bypass permissions on",
+			wantWork:   ports.TerminalSurfaceWorkIdle,
+			wantEditor: ports.TerminalComposerDraft,
+		},
+		{
+			name: "folder trust question",
+			output: rule + "\n Trust this repository?\n\n /repos/app\n\n Files here can run code without asking.\n\n \x1b[34m❯ No, exit\x1b[39m\n   Yes, I trust this repository\n\n" +
+				" enter to confirm · esc to cancel\n",
+			wantWork:   ports.TerminalSurfaceWorkWaitingInput,
+			wantEditor: ports.TerminalComposerUnknown,
+		},
+		{
 			name:       "permission dialog",
 			output:     "Do you want to proceed?\n❯ 1. Yes\n  2. No\nPress enter to confirm",
 			wantWork:   ports.TerminalSurfaceWorkBlocked,
@@ -1324,12 +1452,43 @@ func TestInspectTerminalSurfaceClaude273DoesNotReadChromeAsDraft(t *testing.T) {
 			wantWork:   ports.TerminalSurfaceWorkIdle,
 			wantEditor: ports.TerminalComposerDraft,
 		},
+		{
+			name: "a draft below an earlier grey hint is still a draft",
+			output: "❯ \x1b[38;2;95;95;95mTry \"fix lint errors\"\x1b[39m\n" + strings.Repeat("─", 48) + "\n❯ keep this draft\n" + strings.Repeat("─", 48) + "\n" +
+				"  ⏵⏵ auto mode on (shift+tab to cycle)",
+			wantWork:   ports.TerminalSurfaceWorkIdle,
+			wantEditor: ports.TerminalComposerDraft,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := plugin.InspectTerminalSurface(tt.output)
 			if got.Work != tt.wantWork || got.Composer != tt.wantEditor {
 				t.Fatalf("InspectTerminalSurface() = %+v, want work=%v composer=%v", got, tt.wantWork, tt.wantEditor)
+			}
+		})
+	}
+}
+
+// The unsent text moves to the chat, so it must come back as typed, or not at all when the screen hides part of it.
+func TestInspectTerminalSurfaceReadsTheDraft(t *testing.T) {
+	rule := strings.Repeat("─", 24)
+	for name, tc := range map[string]struct{ composer, want string }{
+		"one row":           {"❯ keep this", "keep this"},
+		"wrapped rows":      {"❯ please keep all of\n  these words", "please keep all of these words"},
+		"wrapped early":     {"❯ keep every single\n  one", "keep every single one"},
+		"a full row":        {"❯ keep every one of ab\n  cd", "keep every one of ab cd"},
+		"a word cut in two": {"❯ abcdefghijklmnopqrst\n  uvwxyz", "abcdefghijklmnopqrstuvwxyz"},
+		"new lines":         {"❯ one\n  two\n\n    three", "one\ntwo\n\n  three"},
+		"a collapsed paste": {"❯ see [Pasted text #1 +20 lines]", ""},
+		"only a suggestion": {"❯ \x1b[2mTry this\x1b[22m", ""},
+		"a grey suggestion": {"❯\u00a0\x1b[38;2;95;95;95mDeploy the docs\x1b[m", ""},
+		"a colored command": {"❯\u00a0run \x1b[38;2;76;76;238m/model\x1b[m \x1b[38;2;95;95;95m[name]\x1b[39m now", "run /model  now"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := (&Plugin{}).InspectTerminalSurface("earlier\n" + rule + "\n" + tc.composer + "\n" + rule + "\n⏵⏵ auto mode on")
+			if got.Draft != tc.want {
+				t.Fatalf("draft = %q, want %q", got.Draft, tc.want)
 			}
 		})
 	}
@@ -1835,5 +1994,56 @@ func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
 		if got, _ := claudeInChromeEnvValue(env, "windows"); got != "1" || len(env) != 1 {
 			t.Fatalf("project choice in lowercase: env = %v, effective %q, want it kept", env, got)
 		}
+		env = map[string]string{"CLAUDE_CODE_ENABLE_CFC": "0", "claude_code_enable_cfc": "1"}
+		if got, _ := ClaudeInChromeEnvValue(env, "windows"); got != "1" {
+			t.Fatalf("two spellings on windows: effective %q, want the last-sorting name's 1", got)
+		}
+		if got, set := ClaudeInChromeEnvValue(map[string]string{"claude_code_enable_cfc": "0"}, "linux"); set || got != "" {
+			t.Fatalf("lowercase name on linux: effective %q set %v, want unset", got, set)
+		}
 	})
+}
+
+func TestClaudeInChromeArgsCacheInvalidatesOnFileEdit(t *testing.T) {
+	t.Setenv(claudeInChromeEnv, "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".claude.json")
+	env := map[string]string{claudeConfigDirEnv: dir}
+	chrome := map[string]any{"chrome": nil}
+
+	if got := ClaudeInChromeArgs(env, ""); got != nil {
+		t.Fatalf("missing file: got %#v, want nil", got)
+	}
+	if err := os.WriteFile(path, []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, chrome) {
+		t.Fatalf("after create enabled: got %#v, want %#v", got, chrome)
+	}
+	if err := os.WriteFile(path, []byte(`{"claudeInChromeDefaultEnabled":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); got != nil {
+		t.Fatalf("after edit disabled: got %#v, want nil", got)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"claudeInChromeDefaultEnabled":true }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nextMod := info.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(path, nextMod, nextMod); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, chrome) {
+		t.Fatalf("after same-size mtime edit enabled: got %#v, want %#v", got, chrome)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); got != nil {
+		t.Fatalf("after remove: got %#v, want nil", got)
+	}
 }

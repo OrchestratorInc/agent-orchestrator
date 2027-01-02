@@ -6,7 +6,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -20,9 +23,20 @@ var deltaFlushInterval = 50 * time.Millisecond
 // without it, a replayed backlog of tiny chunks would hold the shared writer
 // for one very long transaction.
 const (
-	deltaRunMaxBytes  = 32 * 1024
-	deltaRunMaxEvents = 1024
+	deltaRunMaxBytes             = 32 * 1024
+	deltaRunMaxEvents            = 1024
+	openingFlushVisibleThreshold = 32
 )
+
+func visibleDeltaBytes(s string) int {
+	n := 0
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			n += utf8.RuneLen(r)
+		}
+	}
+	return n
+}
 
 // coalescible reports whether event only appends text to one provider item.
 func coalescible(event ports.ChatEvent) bool {
@@ -64,32 +78,76 @@ func pumpProviderEvents(
 	project func([]ports.ChatEvent) bool,
 ) bool {
 	var (
-		run       []ports.ChatEvent
-		runBytes  int
-		runSince  time.Time
-		lastWrite time.Time
-		lastHead  ports.ChatEvent
+		run                 []ports.ChatEvent
+		runBytes            int
+		runSince            time.Time
+		lastWrite           time.Time
+		lastHead            ports.ChatEvent
+		openingVisibleBytes int
+		pendingUsage        []ports.ChatEvent
+		usageSince          time.Time
 	)
 	timer := time.NewTimer(interval)
 	timer.Stop()
 	defer timer.Stop()
-	flush := func() bool {
+	flushRun := func() bool {
 		if len(run) == 0 {
 			return true
 		}
 		unit := run
 		run, runBytes = nil, 0
+		if !sameStream(lastHead, unit[0]) {
+			openingVisibleBytes = 0
+		}
+		if unit[0].Kind == ports.ChatEventMessageDelta {
+			for _, event := range unit {
+				openingVisibleBytes += visibleDeltaBytes(event.Delta)
+			}
+		}
 		lastWrite, lastHead = time.Now(), unit[0]
 		return project(unit)
 	}
+	flushUsage := func() bool {
+		if len(pendingUsage) == 0 {
+			return true
+		}
+		unit := pendingUsage
+		pendingUsage = nil
+		return project(unit)
+	}
+	flushAll := func() bool {
+		if !flushRun() {
+			return false
+		}
+		return flushUsage()
+	}
 	answer := func(done chan struct{}) bool {
-		written := flush()
+		written := flushAll()
 		close(done)
 		return written
 	}
+	nextDeadline := func() (time.Time, bool) {
+		var deadline time.Time
+		if len(run) > 0 {
+			deadline = lastWrite.Add(interval)
+		}
+		if len(pendingUsage) > 0 {
+			usageDue := usageSince.Add(interval)
+			if deadline.IsZero() || usageDue.Before(deadline) {
+				deadline = usageDue
+			}
+		}
+		return deadline, !deadline.IsZero()
+	}
 	for {
 		if len(run) > 0 && time.Since(runSince) >= interval {
-			if !flush() {
+			if !flushRun() {
+				return false
+			}
+			continue
+		}
+		if len(pendingUsage) > 0 && time.Since(usageSince) >= interval {
+			if !flushUsage() {
 				return false
 			}
 			continue
@@ -106,23 +164,37 @@ func pumpProviderEvents(
 			}
 			continue
 		default:
-			if len(run) > 0 && (time.Since(lastWrite) >= interval || !sameStream(lastHead, run[0])) {
-				if !flush() {
+			openingMessage := len(run) > 0 && run[0].Kind == ports.ChatEventMessageDelta && openingVisibleBytes < openingFlushVisibleThreshold
+			if len(run) > 0 && (time.Since(lastWrite) >= interval || !sameStream(lastHead, run[0]) || openingMessage) {
+				if !flushRun() {
+					return false
+				}
+				continue
+			}
+			if len(pendingUsage) > 0 && time.Since(usageSince) >= interval {
+				if !flushUsage() {
 					return false
 				}
 				continue
 			}
 			var due <-chan time.Time
-			if len(run) > 0 {
-				timer.Reset(time.Until(lastWrite.Add(interval)))
+			if deadline, hasDue := nextDeadline(); hasDue {
+				timer.Reset(max(time.Until(deadline), 0))
 				due = timer.C
 			}
 			select {
 			case event, ok = <-events:
 				timer.Stop()
 			case <-due:
-				if !flush() {
-					return false
+				if len(run) > 0 && (time.Since(lastWrite) >= interval || time.Since(runSince) >= interval) {
+					if !flushRun() {
+						return false
+					}
+				}
+				if len(pendingUsage) > 0 && time.Since(usageSince) >= interval {
+					if !flushUsage() {
+						return false
+					}
 				}
 				continue
 			case done := <-flushRequests:
@@ -134,7 +206,19 @@ func pumpProviderEvents(
 			}
 		}
 		if !ok {
-			return flush()
+			return flushAll()
+		}
+		if interval > 0 && event.Kind == ports.ChatEventUsage && event.Err == nil {
+			if len(pendingUsage) == 0 {
+				usageSince = time.Now()
+			}
+			pendingUsage = append(pendingUsage, event)
+			if len(pendingUsage) >= deltaRunMaxEvents {
+				if !flushAll() {
+					return false
+				}
+			}
+			continue
 		}
 		if coalescible(event) && len(run) > 0 && len(run) < deltaRunMaxEvents && sameStream(run[0], event) &&
 			runBytes+len(event.Delta) <= deltaRunMaxBytes {
@@ -142,12 +226,15 @@ func pumpProviderEvents(
 			runBytes += len(event.Delta)
 			continue
 		}
-		if !flush() {
-			return false
-		}
 		if coalescible(event) {
+			if !flushRun() {
+				return false
+			}
 			run, runBytes, runSince = []ports.ChatEvent{event}, len(event.Delta), time.Now()
 			continue
+		}
+		if !flushAll() {
+			return false
 		}
 		if !project([]ports.ChatEvent{event}) {
 			return false
@@ -209,6 +296,44 @@ func (c *Controller) projectDeltas(ctx context.Context, run []ports.ChatEvent) (
 			}
 			merged.Delta = text.String()
 			return c.apply(txCtx, merged)
+		})
+		if err != nil || projected {
+			return projected, err
+		}
+	}
+	return false, nil
+}
+
+func (c *Controller) projectUsageBatch(ctx context.Context, batch []ports.ChatEvent) (bool, error) {
+	applyBatch := func(txCtx context.Context, events []ports.ChatEvent) error {
+		var merged domain.ConversationUsage
+		hasUsage := false
+		for _, event := range events {
+			if event.Usage == nil {
+				continue
+			}
+			merged = c.mergeUsage(*event.Usage)
+			hasUsage = true
+		}
+		if !hasUsage {
+			return nil
+		}
+		return c.store.RecordUsage(txCtx, c.conversation.ID, merged)
+	}
+	for i, head := range batch {
+		projected, err := c.archive(ctx, head, func(txCtx context.Context) error {
+			fresh := make([]ports.ChatEvent, 1, len(batch)-i)
+			fresh[0] = head
+			for _, next := range batch[i+1:] {
+				ok, err := c.archive(txCtx, next, func(context.Context) error { return nil })
+				if err != nil {
+					return err
+				}
+				if ok {
+					fresh = append(fresh, next)
+				}
+			}
+			return applyBatch(txCtx, fresh)
 		})
 		if err != nil || projected {
 			return projected, err

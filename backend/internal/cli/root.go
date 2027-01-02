@@ -19,6 +19,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -161,6 +162,7 @@ type Deps struct {
 	CommandOutput         func(ctx context.Context, name string, args ...string) ([]byte, error)
 	CommandOutputInDir    func(ctx context.Context, dir, name string, args ...string) ([]byte, error)
 	RunInteractiveCommand func(ctx context.Context, name, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) error
+	WithOpenCodeV2Auth    func(context.Context, string, string, func() error) error
 	ReadSecret            func(io.Reader) ([]byte, error)
 	// DoctorGitHubRESTBase lets tests point the doctor GitHub token probe at
 	// httptest without mutating package-global state.
@@ -209,6 +211,13 @@ func DefaultDeps() Deps {
 		Now:                      time.Now,
 		Sleep:                    time.Sleep,
 
+		WithOpenCodeV2Auth: func(ctx context.Context, binary, action string, run func() error) error {
+			home, err := opencode.V2LaunchAuthHome()
+			if err != nil {
+				return usageError{err}
+			}
+			return opencode.WithV2NativeAuth(ctx, binary, home, action, run)
+		},
 		ResolveAgentBinary: func(ctx context.Context, name string) (string, error) {
 			if name == "claude" {
 				return claudecode.ResolveClaudeBinary(ctx)
@@ -277,6 +286,9 @@ func (d Deps) withDefaults() Deps {
 	if d.RunInteractiveCommand == nil {
 		d.RunInteractiveCommand = def.RunInteractiveCommand
 	}
+	if d.WithOpenCodeV2Auth == nil {
+		d.WithOpenCodeV2Auth = def.WithOpenCodeV2Auth
+	}
 	if d.ReadSecret == nil {
 		d.ReadSecret = def.ReadSecret
 	}
@@ -302,8 +314,8 @@ func (d Deps) withDefaults() Deps {
 }
 
 var hostCommands = map[string]bool{
-	"task": true, "session": true, "project": true, "send": true, "orchestrator": true,
-	"pr": true, "review": true, "automation": true, "search": true, "artifact": true, "call": true, "actions": true,
+	"agent": true, "task": true, "spawn": true, "session": true, "subagent": true, "project": true, "send": true, "orchestrator": true,
+	"pr": true, "review": true, "automation": true, "search": true, "artifact": true, "folder": true, "call": true, "actions": true,
 }
 
 // NewRootCommand builds a testable root command.
@@ -390,35 +402,44 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newSendCommand(ctx))
 	root.AddCommand(newTaskCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
+	root.AddCommand(newFolderCommand(ctx))
+	root.AddCommand(newFollowUpCommand(ctx))
+	root.AddCommand(newRoutineCommand(ctx))
+	root.AddCommand(newSlackCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
-	root.AddCommand(newAppCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newCloudCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMediaCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
-	root.AddCommand(newSkillsCommand())
+	root.AddCommand(newSkillsCommand(ctx))
+	root.AddCommand(newSecretsCommand(ctx))
+	root.AddCommand(newRepoRequestCommand(ctx))
+	root.AddCommand(newWorkerCommand(ctx))
 	root.AddCommand(newBrowserCommand(ctx))
+	root.AddCommand(newComputerCommand(ctx))
 	root.AddCommand(newBrowserHostCommand())
 	root.AddCommand(newDeviceCommand(ctx))
 	root.AddCommand(newHooksCommand(ctx))
 	root.AddCommand(newAgentProcessCommand(ctx))
 	root.AddCommand(newChatHostCommand())
 	root.AddCommand(newUnrealProviderCommand())
+	root.AddCommand(newChatBridgeCommand())
 	root.AddCommand(newLaunchCommand(ctx))
 	root.AddCommand(newPtyHostCommand())
 	root.AddCommand(newCodexLoginCommand(ctx))
 	root.AddCommand(newClaudeLoginCommand(ctx))
+	root.AddCommand(newOpenCodeV2AuthCommand(ctx))
 	root.AddCommand(newImportCommand(ctx))
 	root.AddCommand(newDevCommand(ctx))
 	root.AddCommand(newProjectCommand(ctx))
 	root.AddCommand(newSessionCommand(ctx))
 	root.AddCommand(newOrchestratorCommand(ctx))
+	root.AddCommand(newSubagentCommand(ctx))
 	root.AddCommand(newPRCommand(ctx))
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
-	root.AddCommand(newBotCommand(ctx))
 	root.AddCommand(newConnectorCommand(ctx))
 	root.AddCommand(newSearchCommand(ctx))
 	root.AddCommand(newTokenCommand(ctx))
@@ -455,6 +476,8 @@ type commandContext struct {
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)
+	local                 *localDaemon
+	noTaskRoute           bool
 }
 
 func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
@@ -467,7 +490,7 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 	// "ao completion"/"ao help" are shell setup and self-documentation.
 	// "ao pty-host", "ao browser-host", "ao agent-process", and "ao mcp" are internal runtime
 	// processes. None reflect user activity.
-	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao agent-process", "ao agent-process supervise", "ao mcp":
+	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao chat-bridge", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
 		return false
 	default:
 		return true
@@ -566,7 +589,7 @@ func newDaemonCommand() *cobra.Command {
 		Hidden: true,
 		Args:   noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return daemon.Run(Version)
+			return daemon.Run(Version, daemonTaskStatus)
 		},
 	}
 }

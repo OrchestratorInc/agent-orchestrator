@@ -85,4 +85,11 @@ describe("sanitizeMobileProperties", () => {
 		).toEqual({ target: "session", cold_start: true });
 	});
 
+	it("keeps an experiment switch only for a registered experiment", () => {
+		expect(sanitizeMobileProperties(MOBILE_EVENTS.experimentToggled, { toggle: "master", enabled: true })).toEqual({ toggle: "master", enabled: true });
+		expect(sanitizeMobileProperties(MOBILE_EVENTS.experimentToggled, { toggle: "experiment", experiment: "sample", enabled: false }))
+			.toEqual({ toggle: "experiment", experiment: "sample", enabled: false });
+		expect(sanitizeMobileProperties(MOBILE_EVENTS.experimentToggled, { toggle: "experiment", experiment: "my secret project", enabled: true }))
+			.toEqual({ toggle: "experiment", enabled: true });
+	});
 });

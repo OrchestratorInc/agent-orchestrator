@@ -184,6 +184,18 @@ describe("describeCommandStep", () => {
 		expect(done('grep "# heading" notes.md')).toBe("Searched for # heading");
 	});
 
+	it("keeps a nonbreaking space inside a word, as the shell does", () => {
+		expect(done("cat src/one\u00a0two.txt")).toBe("Read one\u00a0two.txt");
+		expect(done(unwrapShellCommand("bash -c 'cat src/three\u00a0#four.txt'"))).toBe("Read three\u00a0#four.txt");
+		expect(done("cat src/three #four.txt")).toBe("Read three");
+		expect(done("cat src/one two.txt")).toBe("Read 2 files one, two.txt");
+		expect(done("cat src/one\\\u00a0two.txt src/my\\ file.txt")).toBe("Read 2 files one\u00a0two.txt, my file.txt");
+		expect(done("cat C:\\Users\\me\\a.txt")).toBe("Read a.txt");
+		expect(done("cat one\u00a0two.txt")).toBe("Read one\u00a0two.txt");
+		expect(done("cat src/one\\ #two.txt # note")).toBe("Read one #two.txt");
+		expect(done("cat one\u00a0#two.txt one\\ #three.txt")).toBe("Read 2 files one\u00a0#two.txt, one #three.txt");
+	});
+
 	it("reads `&>` as a redirect and `$(...)` as part of its word", () => {
 		expect(done("command -v gh &>/dev/null && gh pr list")).toBe("Listed pull requests");
 		expect(done("npm test &> out.log")).toBe("Ran tests");
@@ -326,7 +338,9 @@ describe("Orchestrator CLI", () => {
 		expect(done("ao artifact add /data/artifacts/s-1/hello.html")).toBe("Saved deliverable hello.html");
 		expect(done('ao report --checkpoint --note "tests pass"')).toBe("Shared progress");
 		expect(done('ao report --done --note "shipped"')).toBe("Marked the task done");
-		expect(done("ao session claim-pr https://github.com/o/r/pull/12")).toBe("Took over PR #12");
+		expect(done("ao session claim-pr https://github.com/o/r/pull/12")).toBe("Claimed PR #12");
+		expect(done('ao session claim-pr "$AO_SESSION_ID" https://github.com/o/r/pull/12 --no-takeover')).toBe("Claimed PR #12");
+		expect(done("ao session claim-pr 12 -p demo")).toBe("Claimed PR #12");
 		expect(done("ao session kill market-place-7 2>&1 | tail -2; sleep 5; ao session get standalone-2")).toBe("Terminated market-place-7");
 		expect(live("ao session kill market-place-7")).toBe("Terminating market-place-7");
 		expect(done("/Users/me/app/daemon/ao frobnicate")).toBe("Used Orchestrator");
@@ -606,6 +620,92 @@ describe("activityToolStep", () => {
 			extraCount: 3,
 			icon: "search",
 		});
+
+		// Grok ACP WebSearch without input.query reads query from detail.query or rawOutput.action.
+		const grokOutput = JSON.stringify({ action: { type: "search", query: "Go slices", sources: [{ url: "https://go.dev/blog/slices-intro" }] } });
+		const grokStep = activityToolStep(commandActivity({
+			summary: "Web search:",
+			detail: { providerToolName: "WebSearch", toolKind: "fetch", input: { backend: true, variant: "WebSearch" }, output: grokOutput },
+		}))!;
+		expect(text(grokStep, "done")).toBe("Searched the web for Go slices");
+		expect(text(grokStep, "live")).toBe("Searching the web for Go slices");
+		expect(grokStep.icon).toBe("web");
+
+		for (const type of ["open_page", "find_in_page"]) {
+			const page = activityToolStep(commandActivity({
+				summary: "Run browser_step",
+				detail: {
+					toolKind: "fetch",
+					input: {},
+					output: JSON.stringify({ action: { type, url: "https://go.dev/blog" } }),
+				},
+			}))!;
+			expect(text(page, "done")).toBe("Fetched go.dev");
+		}
+
+		const untypedAction = activityToolStep(commandActivity({
+			summary: "Run browser_step",
+			detail: {
+				toolKind: "fetch",
+				input: {},
+				output: JSON.stringify({ action: { url: "https://app.test" } }),
+			},
+		}))!;
+		expect(text(untypedAction, "done")).toBe("Used browser step");
+
+		const unrelatedSearch = activityToolStep(commandActivity({
+			summary: "Run browser_step",
+			detail: {
+				toolKind: "other",
+				input: {},
+				output: JSON.stringify({ action: { type: "search", query: "not a web search" } }),
+			},
+		}))!;
+		expect(text(unrelatedSearch, "done")).toBe("Used browser step");
+
+		const untitledFetchWithQuery = activityToolStep(commandActivity({
+			summary: "Run query_docs",
+			detail: {
+				toolKind: "fetch",
+				input: { query: "react hooks" },
+			},
+		}))!;
+		expect(text(untitledFetchWithQuery, "done")).toBe("Used query docs");
+		expect(untitledFetchWithQuery.icon).toBe("tool");
+
+		const variantFetchWithQuery = activityToolStep(commandActivity({
+			summary: "Run query_docs",
+			detail: {
+				toolKind: "fetch",
+				input: { variant: "WebSearch", query: "react hooks" },
+			},
+		}))!;
+		expect(text(variantFetchWithQuery, "done")).toBe("Searched the web for react hooks");
+
+		const truncated = activityToolStep(commandActivity({
+			summary: "Web search:",
+			detail: {
+				providerToolName: "WebSearch",
+				toolKind: "fetch",
+				input: { backend: true, variant: "WebSearch" },
+				output: grokOutput,
+				outputTruncated: true,
+			},
+		}))!;
+		expect(text(truncated, "done")).toBe("Searched the web");
+
+		for (const detail of [
+			{ providerToolName: "WebSearch", toolKind: "fetch" as const, input: { backend: true, variant: "WebSearch" }, query: "Go slices" },
+			{ providerToolName: "web_search", toolKind: "search" as const, input: { backend: true, variant: "WebSearch" }, query: "Go slices" },
+			{ toolKind: "search" as const, input: { backend: true, variant: "WebSearch" }, query: "Go slices" },
+		]) {
+			const step = activityToolStep(commandActivity({ summary: "Web search:", detail }))!;
+			expect(text(step, "done")).toBe("Searched the web for Go slices");
+			expect(step.icon).toBe("web");
+		}
+
+		// File search remains unaffected.
+		expect(text(activityToolStep(toolActivity("Grep", "search", { pattern: "Go slices" }))!, "done")).toBe("Searched for Go slices");
 	});
 
 	it("names reads, searches and fetches like the commands that do the same", () => {

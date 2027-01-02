@@ -17,14 +17,6 @@ export async function loadOnboardingSkipped(): Promise<boolean> {
 	}
 }
 
-export async function setOnboardingSkipped(): Promise<void> {
-	try {
-		await AsyncStorage.setItem(ONBOARDING_SKIPPED_KEY, "1");
-	} catch {
-		/* a lost flag only means onboarding shows again next launch */
-	}
-}
-
 /**
  * Cleared on a successful pair. Without this, a user who skipped, then paired,
  * then later cleared their server config would never be offered onboarding

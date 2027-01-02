@@ -37,7 +37,7 @@ func (s *Service) WaitForWake(ctx context.Context, id domain.SessionID) error {
 	defer ticker.Stop()
 	for {
 		s.wakeMu.Lock()
-		waking := s.backgroundWakes[id] || s.wakeRuns[id] != nil
+		waking := s.backgroundWakes[id] != nil || s.wakeRuns[id] != nil
 		s.wakeMu.Unlock()
 		if !waking {
 			return nil

@@ -8,13 +8,12 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
-import { CloudCpError, type CloudCpAgentStartsIn, type CloudCpProject, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
+import type { CloudCpAgentStartsIn, CloudCpProject, CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { CODER_PROVIDER, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
 import {
 	additionalReposProblem,
 	canonicalGitHubUrl,
 	gitHubFullName,
-	gitHubRepositoryNameFromFolder,
 	isCloudWorkspaceProject,
 	isValidGitHubRepositoryName,
 	isStandaloneCloudProject,
@@ -34,6 +33,8 @@ import { additionalReposProblemMessage, CloudAdditionalReposEditor } from "./Clo
 import { useMountedRef, useReportBusy } from "./CloudProjectSetup";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
+import { ProjectRepositoryRequests } from "./RepositoryRequests";
+import { InstructionsEditor, type InstructionsDraft } from "./ProjectInstructionsSettings";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsSaveFooter as SaveFooter } from "./settings/SettingsSaveFooter";
 import { Input } from "./ui/input";
@@ -44,26 +45,28 @@ import {
 	committedUploadHint,
 	createdRepositoryUrl,
 	createFolderRepository,
-	describeLocalFolder,
 	emptyRepositoryNotice,
 	folderLabel,
-	FolderPushError,
 	folderPushErrorText,
-	grantedRepositoryForRemote,
+	type FolderToUpload,
+	folderUploadErrorText,
 	leftOutNotice,
+	needsCloudSignIn,
 	pushFolderToCreatedRepository,
 	repositoryOwner,
+	resolveLocalFolder,
 	type CreatedFolderRepository,
 } from "../lib/cloud-folder-upload";
 
-type LoadedProps = { project: CloudCpProject; readOnly: boolean; onSaveState?: (state: ProjectSettingsSaveState) => void };
+type LoadedProps = { project: CloudCpProject; readOnly: boolean; onSaveState?: (state: ProjectSettingsSaveState) => void; refreshError?: string; onRetryRefresh: () => void };
 
 /** Loads a Cloud project for one of its settings pages, with the same loading and error states as Scripts. */
-function CloudProjectSettingsPage({ projectId, cloudOrgId, onSaveState, children }: {
+function CloudProjectSettingsPage({ projectId, cloudOrgId, onSaveState, children, keepDraftOnError = false }: {
 	projectId: string;
 	cloudOrgId: string;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	children: (props: LoadedProps) => ReactNode;
+	keepDraftOnError?: boolean;
 }) {
 	const { t } = useTranslation();
 	const { client, ready, baseUrl } = useCloudCp();
@@ -78,8 +81,9 @@ function CloudProjectSettingsPage({ projectId, cloudOrgId, onSaveState, children
 	});
 	if (!ready) return <p role="alert" className="text-sm text-error">{t("settings.cloudProject.signIn")}</p>;
 	if (query.isLoading) return <p className="text-sm text-settings-muted">{t("settings.project.loading")}</p>;
-	if (query.isError || !query.data) return <p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>;
-	return <>{children({ project: query.data, readOnly, onSaveState })}</>;
+	const refreshError = query.isError ? query.error instanceof Error ? query.error.message : t("settings.project.loadFailed") : undefined;
+	if ((query.isError && !keepDraftOnError) || !query.data) return <p role="alert" className="text-sm text-error">{refreshError ?? t("settings.project.loadFailed")}</p>;
+	return <>{children({ project: query.data, readOnly, onSaveState, refreshError, onRetryRefresh: () => { void query.refetch(); } })}</>;
 }
 
 /**
@@ -95,7 +99,8 @@ function useSettingsPageSave(project: CloudCpProject, dirty: boolean, unsaveable
 	const queryClient = useQueryClient();
 	const [savedAt, setSavedAt] = useState(false);
 	const mutation = useMutation({
-		mutationFn: (patch: CloudCpProjectSettingsRequest) => client.updateProjectSettings(project.orgId, project.id, patch),
+		mutationFn: async (patch: CloudCpProjectSettingsRequest | (() => Promise<CloudCpProjectSettingsRequest>)) =>
+			client.updateProjectSettings(project.orgId, project.id, typeof patch === "function" ? await patch() : patch),
 		onSuccess: (response) => {
 			queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), response.project);
 			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
@@ -155,20 +160,27 @@ export function CloudProjectRepositoriesSettings(props: { projectId: string; clo
 	return <CloudProjectSettingsPage {...props}>{(loaded) => <RepositoriesForm key={`${props.cloudOrgId}/${props.projectId}`} {...loaded} />}</CloudProjectSettingsPage>;
 }
 
+function withoutRepositories(urls: readonly string[], excluded: readonly string[]): string[] {
+	return urls.filter((url) => !excluded.some((item) => sameRepository(item, url)));
+}
+
 function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 	const { t } = useTranslation();
+	const { client } = useCloudCp();
 	const offering = useCloudOffering();
 	const standalone = isStandaloneCloudProject(project);
 	// A workspace's agent always starts in the folder holding every repository.
 	const workspace = isCloudWorkspaceProject(project);
 	const storedRepos = projectAdditionalRepos(project.config);
-	const [extras, setExtras] = useState<string[]>(() => storedRepos.map((repo) => repo.url));
+	const storedUrls = storedRepos.map((repo) => repo.url);
+	const [extras, setExtras] = useState<string[]>(storedUrls);
 	const [startsIn, setStartsIn] = useState<CloudCpAgentStartsIn>(() => projectAgentStartsIn(project.config));
 	const [workingDirectory, setWorkingDirectory] = useState(() => projectConfigText(project.config, "workingDirectory"));
-	const [saved, setSaved] = useState(() => ({ extras: storedRepos.map((repo) => repo.url), startsIn: projectAgentStartsIn(project.config), workingDirectory: normalizeWorkingDirectory(projectConfigText(project.config, "workingDirectory")) }));
+	const [saved, setSaved] = useState(() => ({ startsIn: projectAgentStartsIn(project.config), workingDirectory: normalizeWorkingDirectory(projectConfigText(project.config, "workingDirectory")) }));
 	const filledExtras = extras.filter((url) => url !== "");
-	const reposChanged = JSON.stringify(filledExtras) !== JSON.stringify(saved.extras);
-	const dirty = reposChanged || startsIn !== saved.startsIn || normalizeWorkingDirectory(workingDirectory) !== saved.workingDirectory;
+	const addedRepos = withoutRepositories(filledExtras, storedUrls);
+	const removedRepos = withoutRepositories(storedUrls, filledExtras);
+	const dirty = addedRepos.length > 0 || removedRepos.length > 0 || startsIn !== saved.startsIn || normalizeWorkingDirectory(workingDirectory) !== saved.workingDirectory;
 	const repos = useCloudGitHubAppRepositories(project.orgId, !standalone);
 	// The working folder is the folder a session run as the workspace user
 	// adopts, and, once the control plane checks ao-worker sessions out there
@@ -191,10 +203,17 @@ function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 	const [uploading, setUploading] = useState(false);
 	const { mutation, edited } = useSettingsPageSave(project, dirty, reposInvalid || workingDirectoryInvalid, onSaveState, uploading);
 	const locked = readOnly || mutation.isPending;
-	const savedRepos = (urls: readonly string[]) => urls.map((url) => {
-		const branch = storedRepos.find((repo) => sameRepository(repo.url, url))?.branch;
-		return branch ? { url, branch } : { url };
-	});
+	// Applied to the list as it is on the server when the save runs, so a repository added or removed meanwhile stays so.
+	const changeRepos = async (added: readonly string[], removed: readonly string[]) => {
+		const current = projectAdditionalRepos((await client.getProject(project.orgId, project.id)).project.config);
+		const merged = [
+			...current.filter((repo) => !removed.some((url) => sameRepository(url, repo.url))),
+			...withoutRepositories(added, current.map((repo) => repo.url)).map((url) => ({ url })),
+		];
+		const problem = additionalReposProblem(project.repositoryUrl, merged.map((repo) => repo.url));
+		if (problem?.kind === "limit") throw new Error(additionalReposProblemMessage(t, problem));
+		return merged;
+	};
 	// What the server last saved, read by a save when it runs rather than when
 	// it was started: a folder upload's save starts when the upload does, and
 	// the page may have saved other changes (a repository removed) meanwhile.
@@ -203,6 +222,18 @@ function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 		savedRef.current = next;
 		setSaved(next);
 	};
+	// A repository added or removed elsewhere (an approved request) changes the draft the same way.
+	const storedKey = JSON.stringify(storedUrls);
+	const syncedKey = useRef(storedKey);
+	useEffect(() => {
+		const before = JSON.parse(syncedKey.current) as string[];
+		const now = JSON.parse(storedKey) as string[];
+		syncedKey.current = storedKey;
+		setExtras((current) => [
+			...withoutRepositories(current, withoutRepositories(before, now)),
+			...withoutRepositories(withoutRepositories(now, before), current),
+		]);
+	}, [storedKey]);
 	// Saves run one at a time, each on top of what the one before it saved.
 	const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
 	const queueSave = <T,>(save: () => Promise<T>): Promise<T> => {
@@ -214,7 +245,7 @@ function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 	// What the saved workspace and the draft would make of one more
 	// repository; checked before a folder's repository is made.
 	const workspaceFolderProblem = (url: string) => {
-		for (const list of [saved.extras, filledExtras]) {
+		for (const list of [storedUrls, filledExtras]) {
 			const problem = additionalReposProblem(project.repositoryUrl, [...list, url]);
 			if (problem && (problem.kind === "limit" || sameRepository(problem.url, url))) return additionalReposProblemMessage(t, problem);
 		}
@@ -224,38 +255,34 @@ function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 	// top of what is saved when its save runs (the draft's other edits stay a
 	// draft).
 	const saveUploadedRepository = (url: string) => queueSave(async () => {
-		const latest = savedRef.current;
-		if (sameRepository(project.repositoryUrl, url) || latest.extras.some((item) => sameRepository(item, url))) {
+		if (sameRepository(project.repositoryUrl, url)) {
 			addToDraft(url);
 			return;
 		}
-		const extras = [...latest.extras, url];
 		try {
-			await mutation.mutateAsync({ config: { repos: savedRepos(extras) } });
+			await mutation.mutateAsync(async () => ({ config: { repos: await changeRepos([url], []) } }));
 		} catch (err) {
 			// Left in the draft, so Save tries again.
 			addToDraft(url);
 			edited();
 			throw err;
 		}
-		commitSaved({ ...savedRef.current, extras });
 		addToDraft(url);
 	});
 	const submit = () => {
 		if (reposInvalid || workingDirectoryInvalid) return;
 		// The draft as it is now, saved against what is saved when the save runs.
-		const draft = { extras: filledExtras, startsIn, workingDirectory: normalizeWorkingDirectory(workingDirectory) };
+		const draft = { startsIn, workingDirectory: normalizeWorkingDirectory(workingDirectory) };
 		void queueSave(async () => {
 			const latest = savedRef.current;
 			const config: NonNullable<CloudCpProjectSettingsRequest["config"]> = {};
-			if (JSON.stringify(draft.extras) !== JSON.stringify(latest.extras)) {
-				// Keep a stored branch for a repository that stays.
-				config.repos = savedRepos(draft.extras);
-			}
 			if (!workspace && draft.startsIn !== latest.startsIn) config.agentStartsIn = draft.startsIn;
 			// Saved as the control plane stores it, so the field shows what was saved.
 			if (draft.workingDirectory !== latest.workingDirectory) config.workingDirectory = draft.workingDirectory;
-			await mutation.mutateAsync({ config });
+			await mutation.mutateAsync(async () => {
+				if (addedRepos.length > 0 || removedRepos.length > 0) config.repos = await changeRepos(addedRepos, removedRepos);
+				return { config };
+			});
 			setWorkingDirectory(draft.workingDirectory);
 			commitSaved(draft);
 		}).catch(() => {
@@ -264,6 +291,7 @@ function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 	};
 	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit(); }}>
 		{readOnly ? <p role="note" className="text-xs text-settings-label">{t("settings.cloudProject.layoutAdminOnly", { defaultValue: "Only organization owners and admins can change a project's repositories and layout." })}</p> : null}
+		<ProjectRepositoryRequests orgId={project.orgId} projectId={project.id} />
 		{standalone ? (
 			<Field label={t("settings.cloudProject.repositories", { defaultValue: "Repositories" })}>
 				<p className="text-sm text-settings-muted">{t("settings.cloudProject.standaloneRepositories", { defaultValue: "No repository. Sessions start in an empty folder." })}</p>
@@ -283,7 +311,7 @@ function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 				<AddLocalFolder
 					project={project}
 					disabled={locked}
-					atLimit={saved.extras.length >= MAX_PROJECT_ADDITIONAL_REPOS || filledExtras.length >= MAX_PROJECT_ADDITIONAL_REPOS}
+					atLimit={storedUrls.length >= MAX_PROJECT_ADDITIONAL_REPOS || filledExtras.length >= MAX_PROJECT_ADDITIONAL_REPOS}
 					folderProblem={workspaceFolderProblem}
 					onAddExisting={(url) => {
 						if (extras.some((item) => sameRepository(item, url)) || sameRepository(project.repositoryUrl, url)) return;
@@ -380,9 +408,9 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 	const repos = useCloudGitHubAppRepositories(project.orgId);
 	const mounted = useMountedRef();
 	const [phase, setPhase] = useState<"idle" | "creating" | "uploading" | "saving">("idle");
-	const [pending, setPending] = useState<{ folder: string; name: string; committed?: { branch?: string }; leftOut?: string[] } | null>(null);
+	const [pending, setPending] = useState<FolderToUpload | null>(null);
 	// Kept across a failed upload, so a retry pushes to the repository already made.
-	const [created, setCreated] = useState<{ folder: string; repository: CreatedFolderRepository } | null>(null);
+	const [created, setCreated] = useState<{ path: string; repository: CreatedFolderRepository } | null>(null);
 	// note: what became of a repository made for the folder (emptyRepositoryNotice).
 	const [error, setError] = useState<{ message: string; detail?: string; note?: string } | null>(null);
 	const busy = phase !== "idle";
@@ -399,25 +427,24 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			const folder = await aoBridge.app.chooseDirectory({ title: t("cloudWorkspace.chooseFolder", { defaultValue: "Choose a folder for the workspace" }) });
 			if (!folder || !mounted.current) return;
 			setChoosing({ folder });
-			const { remote, committed, leftOut, refusal } = await describeLocalFolder(folder);
+			const resolved = await resolveLocalFolder(folder, repos.data ?? []);
 			if (!mounted.current) return;
-			const existing = grantedRepositoryForRemote(remote, repos.data ?? []);
-			if (existing) {
-				onAddExisting(canonicalGitHubUrl(existing.fullName));
+			if ("existing" in resolved) {
+				onAddExisting(canonicalGitHubUrl(resolved.existing.fullName));
 				return;
 			}
 			// A folder that cannot be uploaded at all is refused before a repository is made.
-			if (refusal) {
-				setError(folderPushErrorText(t, refusal, folder));
+			if ("refusal" in resolved) {
+				setError(folderPushErrorText(t, resolved.refusal, folder));
 				return;
 			}
 			setCreated(null);
-			setPending({ folder, name: gitHubRepositoryNameFromFolder(folderLabel(folder)), ...(committed ? { committed } : {}), ...(leftOut?.length ? { leftOut } : {}) });
+			setPending(resolved.upload);
 		} finally {
 			if (mounted.current) setChoosing(null);
 		}
 	};
-	const madeForPending = pending !== null && created?.folder === pending.folder ? created.repository : undefined;
+	const madeForPending = pending !== null && created?.path === pending.path ? created.repository : undefined;
 	const nameInvalid = pending !== null && !madeForPending && !isValidGitHubRepositoryName(pending.name.trim());
 	// Checked before anything is made: a repository the workspace cannot take
 	// would be left on GitHub.
@@ -432,18 +459,16 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			if (!repository) {
 				setPhase("creating");
 				repository = await createFolderRepository(client, project.orgId, { name: pending.name.trim(), owner: owner || undefined });
-				setCreated({ folder: pending.folder, repository });
+				setCreated({ path: pending.path, repository });
 			}
 			setPhase("uploading");
-			await pushFolderToCreatedRepository(pending.folder, repository);
+			await pushFolderToCreatedRepository(pending.path, repository);
 		} catch (caught) {
-			if ((caught instanceof CloudCpError && caught.status === 401) || (caught instanceof FolderPushError && caught.code === "signed_out")) void aoBridge.cloud.signIn();
+			if (needsCloudSignIn(caught)) void aoBridge.cloud.signIn();
 			if (mounted.current) {
 				setError({
-					...(caught instanceof FolderPushError
-						? folderPushErrorText(t, caught, pending.folder)
-						: { message: caught instanceof Error ? caught.message : t("settings.project.saveFailed") }),
-					...(repository ? { note: emptyRepositoryNotice(t, repository, pending.folder) } : {}),
+					...folderUploadErrorText(t, caught, pending.path, t("settings.project.saveFailed")),
+					...(repository ? { note: emptyRepositoryNotice(t, repository, pending.path) } : {}),
 				});
 				setPhase("idle");
 			}
@@ -460,7 +485,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			setPending(null);
 			setCreated(null);
 		} catch (caught) {
-			if (caught instanceof CloudCpError && caught.status === 401) void aoBridge.cloud.signIn();
+			if (needsCloudSignIn(caught)) void aoBridge.cloud.signIn();
 			if (!mounted.current) return;
 			setPending(null);
 			setCreated(null);
@@ -475,9 +500,9 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 	return <div className="space-y-2">
 		{pending ? <div className="space-y-1">
 			<div className="flex flex-wrap items-center gap-2">
-				<span className="min-w-0 truncate font-mono text-sm text-settings-label" title={pending.folder}>{folderLabel(pending.folder)}</span>
+				<span className="min-w-0 truncate font-mono text-sm text-settings-label" title={pending.path}>{folderLabel(pending.path)}</span>
 				<Input
-					aria-label={t("cloudWorkspace.repositoryName", { defaultValue: "Repository name for {{folder}}", folder: pending.folder })}
+					aria-label={t("cloudWorkspace.repositoryName", { defaultValue: "Repository name for {{folder}}", folder: pending.path })}
 					className="h-7 w-48 font-mono text-label"
 					value={madeForPending ? madeForPending.repository.name : pending.name}
 					maxLength={100}
@@ -488,8 +513,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 					aria-invalid={nameInvalid || problem !== undefined || undefined}
 					onChange={(event) => { setPending({ ...pending, name: event.target.value }); setError(null); }}
 				/>
-				<Button type="button" variant="secondary" size="sm" disabled={disabled || busy || nameInvalid || problem !== undefined} onClick={() => void upload()}>
-					{busy ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : null}
+				<Button loading={busy} type="button" variant="secondary" size="sm" disabled={disabled || nameInvalid || problem !== undefined} onClick={() => void upload()}>
 					{phase === "creating"
 						? t("cloudWorkspace.creatingRepository", { defaultValue: "Creating repository" })
 						: phase === "uploading"
@@ -532,44 +556,27 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
  * (agentRules) and to the orchestrator's (orchestratorRules).
  */
 export function CloudProjectInstructionsSettings(props: { projectId: string; cloudOrgId: string; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
-	return <CloudProjectSettingsPage {...props}>{(loaded) => <InstructionsForm key={`${props.cloudOrgId}/${props.projectId}`} {...loaded} />}</CloudProjectSettingsPage>;
+	return <CloudProjectSettingsPage {...props} keepDraftOnError>{(loaded) => <InstructionsForm key={`${props.cloudOrgId}/${props.projectId}`} {...loaded} />}</CloudProjectSettingsPage>;
 }
 
-function InstructionsForm({ project, readOnly, onSaveState }: LoadedProps) {
+function InstructionsForm({ project, readOnly, onSaveState, refreshError, onRetryRefresh }: LoadedProps) {
 	const { t } = useTranslation();
-	const [agentRules, setAgentRules] = useState(() => projectConfigText(project.config, "agentRules"));
-	const [orchestratorRules, setOrchestratorRules] = useState(() => projectConfigText(project.config, "orchestratorRules"));
-	const [saved, setSaved] = useState(() => ({ agentRules: projectConfigText(project.config, "agentRules"), orchestratorRules: projectConfigText(project.config, "orchestratorRules") }));
-	const dirty = agentRules !== saved.agentRules || orchestratorRules !== saved.orchestratorRules;
-	const tooLong = utf8Bytes(agentRules) > MAX_PROJECT_RULES_BYTES || utf8Bytes(orchestratorRules) > MAX_PROJECT_RULES_BYTES;
-	const { mutation, edited } = useSettingsPageSave(project, dirty, tooLong, onSaveState);
-	const locked = readOnly || mutation.isPending;
-	const submit = () => {
-		if (tooLong) return;
+	const { client, baseUrl } = useCloudCp();
+	const queryClient = useQueryClient();
+	const draft = (project: CloudCpProject): InstructionsDraft => ({ agentRules: projectConfigText(project.config, "agentRules"), orchestratorRules: projectConfigText(project.config, "orchestratorRules") });
+	const save = async (values: InstructionsDraft, baseline: InstructionsDraft) => {
 		const config: NonNullable<CloudCpProjectSettingsRequest["config"]> = {};
-		if (agentRules !== saved.agentRules) config.agentRules = agentRules;
-		if (orchestratorRules !== saved.orchestratorRules) config.orchestratorRules = orchestratorRules;
-		mutation.mutate({ config }, { onSuccess: () => setSaved({ agentRules, orchestratorRules }) });
+		if (values.agentRules !== baseline.agentRules) config.agentRules = values.agentRules;
+		if (values.orchestratorRules !== baseline.orchestratorRules) config.orchestratorRules = values.orchestratorRules;
+		const response = await client.updateProjectSettings(project.orgId, project.id, { config });
+		const queryKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+		await queryClient.cancelQueries({ queryKey, exact: true });
+		queryClient.setQueryData(queryKey, response.project);
+		return draft(response.project);
 	};
-	const box = (id: string, label: string, hint: string, value: string, onChange: (next: string) => void) => (
-		<Field label={label} htmlFor={id} hint={<>
-			<p>{hint}</p>
-			{utf8Bytes(value) > MAX_PROJECT_RULES_BYTES ? <p role="alert" className="text-error">{t("settings.cloudProject.instructionsTooLong", { defaultValue: "Instructions must be at most 16 KB." })}</p> : null}
-		</>}>
-			<textarea className="settings-field-control min-h-40 w-full px-4 py-3 text-sm" disabled={locked} id={id} value={value}
-				onChange={(event) => { onChange(event.target.value); edited(); }} />
-		</Field>
-	);
-	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-		{readOnly ? <p role="note" className="text-xs text-settings-label">{t("settings.cloudProject.instructionsAdminOnly", { defaultValue: "Only organization owners and admins can change a project's instructions." })}</p> : null}
-		{box("cloudProjectAgentRules", t("settings.cloudProject.workerInstructions", { defaultValue: "Worker instructions" }),
-			t("settings.cloudProject.workerInstructionsHint", { defaultValue: "Added to every worker's prompt." }),
-			agentRules, setAgentRules)}
-		{box("cloudProjectOrchestratorRules", t("settings.cloudProject.orchestratorInstructions", { defaultValue: "Orchestrator instructions" }),
-			t("settings.cloudProject.orchestratorInstructionsHint", { defaultValue: "Added to the orchestrator's prompt." }),
-			orchestratorRules, setOrchestratorRules)}
-		<div className="flex-1" />
-		<SaveFooter dirty={dirty} disabled={locked || tooLong}
-			error={mutation.isError ? mutation.error instanceof Error ? mutation.error.message : t("settings.project.saveFailed") : undefined} />
-	</form>;
+	return <InstructionsEditor initial={draft(project)} persist={save} onSaveState={onSaveState}
+		refreshError={refreshError} onRetryRefresh={onRetryRefresh}
+		readOnlyMessage={readOnly ? t("settings.cloudProject.instructionsAdminOnly") : undefined}
+		validate={(value) => utf8Bytes(value) > MAX_PROJECT_RULES_BYTES ? t("settings.cloudProject.instructionsTooLong") : undefined}
+		onSaved={() => { void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }); }} />;
 }

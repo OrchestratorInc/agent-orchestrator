@@ -26,6 +26,8 @@ func sourceHome(t *testing.T) (home, project string) {
 	home, project = t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	writeSource(t, filepath.Join(home, ".claude.json"), `{
 		"mcpServers": {
 			"Linear": {"type": "http", "url": "https://mcp.linear.app/mcp?team=1"},
@@ -78,6 +80,35 @@ func TestNativeNamesReadTheAgentsOwnConfiguration(t *testing.T) {
 	writeSource(t, filepath.Join(project, ".cursor", "mcp.json"), `{"mcpServers": {"repo-cursor": {"command": "x"}}}`)
 	if got := NativeNames(context.Background(), domain.HarnessCursor, project, nil); !got["figma"] || !got["repo-cursor"] || got["Linear"] {
 		t.Errorf("cursor names = %v", got)
+	}
+}
+
+func TestNativeOriginsReadTheAgentsOwnConfiguration(t *testing.T) {
+	home, project := sourceHome(t)
+	writeSource(t, filepath.Join(home, ".claude.json"), `{
+		"mcpServers": {
+			"arena": {"type": "http", "url": "https://mcp.are.na/mcp?token=secret"},
+			"files": {"command": "npx", "args": ["-y", "files"]}
+		},
+		"projects": {
+			"`+filepath.ToSlash(project)+`": {
+				"mcpServers": {
+					"workos": {"type": "http", "url": "https://mcp.workos.com/mcp"}
+				}
+			}
+		}
+	}`)
+	worktree := t.TempDir()
+	claude := NativeOrigins(context.Background(), domain.HarnessClaudeCode, worktree, filepath.ToSlash(project), nil)
+	if claude["arena"] != "https://mcp.are.na" || claude["workos"] != "https://mcp.workos.com" || claude["files"] != "" {
+		t.Errorf("claude origins = %v", claude)
+	}
+	if codex := NativeOrigins(context.Background(), domain.HarnessCodex, worktree, "", nil); codex["sentry"] != "https://mcp.sentry.dev" || codex["ao"] != "" {
+		t.Errorf("codex origins = %v", codex)
+	}
+	writeSource(t, filepath.Join(home, ".claude", ".config.json"), `{"mcpServers": {"legacy": {"type": "http", "url": "https://mcp.legacy.example/mcp"}}}`)
+	if got := NativeOrigins(context.Background(), domain.HarnessClaudeCode, worktree, "", nil); got["legacy"] != "https://mcp.legacy.example" || got["arena"] != "" {
+		t.Errorf("legacy claude origins = %v", got)
 	}
 }
 

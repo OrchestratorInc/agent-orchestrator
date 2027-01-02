@@ -3,14 +3,18 @@ package session
 import (
 	"cmp"
 	"context"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mediadetect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
@@ -40,6 +44,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 	dir := cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id))
 	source := domain.ArtifactSource(rec.Kind, rec.RequestedOutput)
 	paths := make([]string, 0, len(references))
+	bundles := map[string]bool{}
 	registrations := make([]domain.SessionArtifactRegistration, 0, len(references))
 	for _, reference := range references {
 		registration, err := sessionartifacts.Registrable(dir, sessionartifacts.FromWorkingDir(dir, workingDir, reference))
@@ -48,7 +53,16 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 			return ArtifactRegistration{}, registrationError(dir, reference, err)
 		}
 		paths = append(paths, registration.Path)
+		if registration.Bundle {
+			bundles[registration.Path] = true
+		}
 		registrations = append(registrations, registration)
+	}
+	// A file renamed since the last scan must move its row first: registering
+	// its new path would start a new artifact there.
+	if err := s.scanArtifacts(ctx, rec); err != nil {
+		s.emitArtifactRegisterFailed(source, domain.ArtifactRegisterInternal)
+		return ArtifactRegistration{}, errors.Errorf("scan artifacts of %s: %w", id, err)
 	}
 	known, knownOK := s.registeredArtifactPaths(ctx, id)
 	registered, found, err := s.store.AddSessionArtifacts(ctx, id, registrations, s.clock())
@@ -64,7 +78,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 	files, err := sessionartifacts.ListRegistered(ctx, dir, registered)
 	// Sent before a failed listing returns: the registration itself went through.
 	if knownOK {
-		s.emitArtifactsRegistered(source, paths, known, files)
+		s.emitArtifactsRegistered(dir, source, paths, bundles, known, files)
 	}
 	if err != nil {
 		return ArtifactRegistration{}, errors.Errorf("list artifacts of %s: %w", id, err)
@@ -80,6 +94,92 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 		}
 	}
 	return result, nil
+}
+
+// KeepSavedArtifact keeps a file the user saved from chat listed once the agent registers others.
+func (s *Service) KeepSavedArtifact(ctx context.Context, id domain.SessionID, path string) error {
+	rec, err := s.GetRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	saved, err := sessionartifacts.Registrable(s.artifactDirOf(rec), path)
+	if err != nil {
+		return errors.Errorf("saved artifact of %s: %w", id, err)
+	}
+	if err := s.scanArtifacts(ctx, rec); err != nil {
+		return errors.Errorf("scan artifacts of %s: %w", id, err)
+	}
+	return s.store.MarkSessionArtifactSaved(ctx, id, saved, s.clock())
+}
+
+func (s *Service) scanArtifacts(ctx context.Context, rec domain.SessionRecord) error {
+	if s.artifactTracker == nil {
+		return nil
+	}
+	return s.artifactTracker.Scan(ctx, rec)
+}
+
+// MissingSharedFiles returns the share record keys, of those given for the
+// session, whose file is confirmed gone from its artifact folder. Each is
+// checked on disk: a listing stops at a limit, so a file it lacks may exist.
+func (s *Service) MissingSharedFiles(ctx context.Context, id domain.SessionID, keys []string) ([]string, error) {
+	rec, err := s.GetRecord(ctx, id)
+	if isNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.scanArtifacts(ctx, rec); err != nil {
+		return nil, errors.Errorf("scan artifacts of %s: %w", id, err)
+	}
+	rows, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{id})
+	if err != nil {
+		return nil, err
+	}
+	dir := s.artifactDirOf(rec)
+	exists := func(path string) (bool, error) {
+		_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path)))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	var missing []string
+	for _, key := range keys {
+		artifactID, path, ok := sessionartifacts.RecordFile(key)
+		if !ok {
+			continue
+		}
+		var paths []string
+		if path != "" {
+			paths = append(paths, path)
+		}
+		for _, row := range rows[id] {
+			if (artifactID != "" && row.ID == artifactID) || (path != "" && slices.Contains(row.PreviousPaths, path)) {
+				paths = append(paths, row.Path)
+			}
+		}
+		found := false
+		for _, path := range paths {
+			there, err := exists(path)
+			if err != nil {
+				return nil, errors.Errorf("check shared file of %s: %w", id, err)
+			}
+			found = found || there
+		}
+		if !found {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) > 0 {
+		// A file moved into a folder the scan could not read looks gone.
+		if err := sessionartifacts.CheckReadable(ctx, dir); err != nil {
+			return nil, errors.Errorf("check artifact folders of %s: %w", id, err)
+		}
+	}
+	slices.Sort(missing)
+	return missing, nil
 }
 
 // registeredArtifactPaths is the session's registered paths before this
@@ -102,13 +202,42 @@ func (s *Service) registeredArtifactPaths(ctx context.Context, id domain.Session
 	return known, true
 }
 
+// artifactVideoBands describes the video at path in dir from its header, a few
+// small reads. What the header does not say is unknown.
+func artifactVideoBands(dir, path string, size int64) domain.ArtifactVideoBands {
+	unread := domain.NewArtifactVideoBands(size, 0, 0)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return unread
+	}
+	defer func() { _ = root.Close() }()
+	// O_NONBLOCK: opening a FIFO would otherwise block until a writer appears.
+	file, err := root.OpenFile(filepath.FromSlash(path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return unread
+	}
+	defer func() { _ = file.Close() }()
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() {
+		return unread
+	}
+	size = stat.Size()
+	width, height, _ := mediadetect.VideoSize(file, size)
+	return domain.NewArtifactVideoBands(size, mediadetect.VideoSeconds(file, size), max(width, height))
+}
+
 // emitArtifactsRegistered sends one ao.artifacts.registered per content
 // category and size band among the newly registered paths, with how many
-// there were and where they came from. A path's size is read from files, the
-// listing this registration already made; the band is left out when the
-// listing does not have it. Never a path, name or session.
-func (s *Service) emitArtifactsRegistered(source string, paths []string, known map[string]bool, files []domain.SessionArtifactFile) {
-	type group struct{ category, size string }
+// there were and where they came from. bundles holds the paths registration
+// found to be bundle directories, so an empty one, or one the listing missed,
+// still counts as a bundle. A path's size is read from files, the listing this
+// registration already made; the band is left out when the listing does not
+// have it. Never a path, name or session.
+func (s *Service) emitArtifactsRegistered(dir, source string, paths []string, bundles, known map[string]bool, files []domain.SessionArtifactFile) {
+	type group struct {
+		category, size string
+		video          domain.ArtifactVideoBands
+	}
 	counts := map[group]int{}
 	for _, path := range paths {
 		if known[path] {
@@ -117,8 +246,14 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, known m
 		known[path] = true
 		size, listed := registeredSize(path, files)
 		g := group{category: domain.ArtifactContentCategory(path)}
+		if bundles[path] {
+			g.category = domain.ArtifactBundleCategory
+		}
 		if listed {
 			g.size = domain.ArtifactSizeBucket(size)
+		}
+		if g.category == "video" {
+			g.video = artifactVideoBands(dir, path, size)
 		}
 		counts[g]++
 	}
@@ -129,6 +264,10 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, known m
 		payload := map[string]any{"source": source, "content_category": g.category, "count": counts[g]}
 		if g.size != "" {
 			payload["size_bucket"] = g.size
+		}
+		if g.category == "video" {
+			payload["video_size"], payload["video_length"] = g.video.Size, g.video.Length
+			payload["video_side"], payload["video_bitrate"] = g.video.Side, g.video.Bitrate
 		}
 		s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
 			Name:       "ao.artifacts.registered",
@@ -142,9 +281,7 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, known m
 
 // registeredSize is the size of the file at path, or of every file in the
 // bundle directory at path, as files lists them, and whether any was listed.
-func registeredSize(path string, files []domain.SessionArtifactFile) (int64, bool) {
-	var size int64
-	listed := false
+func registeredSize(path string, files []domain.SessionArtifactFile) (size int64, listed bool) {
 	for _, file := range files {
 		if file.Path == path || strings.HasPrefix(file.Path, path+"/") {
 			size += file.Size

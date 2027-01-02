@@ -5,6 +5,7 @@ import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { ApprovalMode } from "../types/conversation";
 import { STANDALONE_WORKSPACE_ID, type SessionKind } from "../types/workspace";
+import { useSettings, useUpdateHarnessDefault } from "./useSettings";
 import { remoteWorkspaceQueryKey, workspaceQueryKey } from "./useWorkspaceQuery";
 
 type ProjectPermissionsConfig = {
@@ -18,7 +19,8 @@ type ProjectPermissionsConfig = {
 /**
  * The project's remembered permission mode, and saving or forgetting it. Only an
  * explicit toggle writes it; selecting a session mode is separate. `null` forgets.
- * A Scratchpad session has no project to read.
+ * A Scratchpad session has no project to read. For Claude Code it also reads and
+ * saves the mode every project starts in (`appMode`, `rememberForAll`).
  */
 export function useRememberProjectPermissions(projectId: string, sourceHarness?: string, hostId?: string, kind?: SessionKind) {
 	const queryClient = useQueryClient();
@@ -56,6 +58,11 @@ export function useRememberProjectPermissions(projectId: string, sourceHarness?:
 	});
 	const remember = useCallback((permissions: ApprovalMode | null) =>
 		mutation.mutateAsync({ targetProjectId: projectId, permissions, sourceHarness }), [mutation.mutateAsync, projectId, sourceHarness]);
+	const claude = sourceHarness === "claude-code";
+	const { settings } = useSettings(hostId, claude && hasProject);
+	const appDefault = useUpdateHarnessDefault(hostId);
+	const rememberForAll = useCallback((permissions: ApprovalMode | null) =>
+		appDefault.update({ agentId: "claude-code", permissions: permissions ?? "" }), [appDefault.update]);
 	const belongsToProject = mutation.variables?.targetProjectId === projectId;
 	const config = project.data?.config;
 	const role = kind === "orchestrator" ? config?.orchestrator : config?.worker;
@@ -69,10 +76,12 @@ export function useRememberProjectPermissions(projectId: string, sourceHarness?:
 		: stored;
 	return {
 		remember,
-		pending: belongsToProject && mutation.isPending,
+		pending: (belongsToProject && mutation.isPending) || appDefault.saving,
 		savedMode,
+		appMode: claude ? settings?.harnessDefaults?.["claude-code"]?.permissions || undefined : undefined,
+		rememberForAll: claude && hasProject ? rememberForAll : undefined,
 		error: belongsToProject && mutation.error
 			? apiErrorMessage(mutation.error, "Could not remember permissions for this project.")
-			: undefined,
+			: appDefault.error,
 	};
 }

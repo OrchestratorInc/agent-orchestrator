@@ -24,11 +24,11 @@ func CommandMayChangePR(command string) bool {
 // prCreatingCommand matches `gh pr create` or `glab mr create` (and their `new`
 // aliases) where the shell runs a command: at the start, or after a separator,
 // behind any environment assignments and prefix words. A mention inside a
-// quoted string or a sentence (`echo "gh pr create"`) is not a command. A quote
-// that opens the whole command is allowed: a shell wrapper a provider did not
-// fully unwrap leaves one there.
+// quoted string or a sentence (`echo "gh pr create"`) is not a command. A shell
+// wrapper that opens the whole command is allowed, and so is its quote alone: a
+// wrapper that could not be fully removed leaves one there.
 var prCreatingCommand = regexp.MustCompile(
-	"(?:^['\"]?|[\\n;&|(){}`])\\s*" +
+	"(?:^(?:(?:\\S*/)?(?:ba|z|da|fi)?sh\\s+-l?c\\s+)?['\"]?|[\\n;&|(){}`])\\s*" +
 		`(?:(?:command|exec|env|time|noglob|if|then|else|do|while|until|!)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*` +
 		`(?:\S*[/\\])?(?:gh(?:\.exe)?\s+pr|glab(?:\.exe)?\s+mr)\s+(?:create|new)(?:[\s;&|)]|$)`)
 

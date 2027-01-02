@@ -2,6 +2,7 @@
 package pricing
 
 import (
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -105,6 +106,66 @@ func TrustedClaudeRoute(raw string) string {
 	return ""
 }
 
+// ClaudeRouteFromEnv resolves the Claude billing route from an environment lookup.
+func ClaudeRouteFromEnv(getenv func(string) string) string {
+	if getenv == nil {
+		return ""
+	}
+	bedrock := routeFlagEnabled(getenv("CLAUDE_CODE_USE_BEDROCK"))
+	vertex := routeFlagEnabled(getenv("CLAUDE_CODE_USE_VERTEX"))
+	foundry := routeFlagEnabled(getenv("CLAUDE_CODE_USE_FOUNDRY"))
+	enabled := 0
+	if bedrock {
+		enabled++
+	}
+	if vertex {
+		enabled++
+	}
+	if foundry {
+		enabled++
+	}
+	if enabled > 1 || foundry {
+		return UnidentifiedBillingRoute
+	}
+	if bedrock {
+		return "bedrock"
+	}
+	if vertex {
+		return "vertex_ai"
+	}
+	baseURL := strings.TrimSpace(getenv("ANTHROPIC_BASE_URL"))
+	if baseURL == "" {
+		return "anthropic"
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return UnidentifiedBillingRoute
+	}
+	if parsed.Hostname() == "" && !strings.Contains(baseURL, "://") {
+		parsed, err = url.Parse("https://" + baseURL)
+	}
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return UnidentifiedBillingRoute
+	}
+	switch strings.ToLower(parsed.Hostname()) {
+	case "api.anthropic.com":
+		return "anthropic"
+	case "api.z.ai":
+		return "zai"
+	default:
+		return UnidentifiedBillingRoute
+	}
+}
+
+func routeFlagEnabled(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
 // CanonicalModelID normalizes a reported model for exact provider-local lookup.
 // It removes at most one exact canonical provider prefix.
 func CanonicalModelID(providerID, raw string) string {
@@ -112,6 +173,18 @@ func CanonicalModelID(providerID, raw string) string {
 	prefix := CanonicalProviderID(providerID)
 	if prefix != "" {
 		modelID = strings.TrimPrefix(modelID, prefix+"/")
+	}
+	return modelID
+}
+
+// catalogModelID is CanonicalModelID for a name a gateway may have written: "x-ai/grok-4.6", "anthropic/claude-haiku-5.5".
+func catalogModelID(providerID, raw string) string {
+	modelID := CanonicalModelID(providerID, raw)
+	if vendor, name, ok := strings.Cut(modelID, "/"); ok && CanonicalProviderID(vendor) == providerID {
+		modelID = name
+	}
+	if providerID == "anthropic" {
+		modelID = strings.ReplaceAll(modelID, ".", "-")
 	}
 	return modelID
 }
