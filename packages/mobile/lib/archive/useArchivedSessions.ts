@@ -29,6 +29,7 @@ export const ARCHIVE_SEARCH_LIMIT = 1000;
 type Stream = {
 	rows: DashboardSession[];
 	cursor: string | null;
+	requestedCursors: ReadonlySet<string>;
 	done: boolean;
 	loading: boolean;
 	loaded: boolean;
@@ -41,15 +42,28 @@ const sourceKey = (source: ArchiveSource) => `${source.hostId}\n${source.project
 
 function freshStream(source: ArchiveSource): Stream {
 	const count = archiveSourceCount(source);
-	return { rows: [], cursor: null, done: count === 0, loading: false, loaded: false, error: null, seenCount: count };
+	return { rows: [], cursor: null, requestedCursors: new Set(), done: count === 0, loading: false, loaded: false, error: null, seenCount: count };
+}
+
+function uniqueRows(rows: DashboardSession[], previous: DashboardSession[] = []) {
+	const seen = new Set(previous.map((row) => row.id));
+	return rows.filter((row) => {
+		if (seen.has(row.id)) return false;
+		seen.add(row.id);
+		return true;
+	});
 }
 
 function appendPage(stream: Stream, rows: DashboardSession[], nextCursor: string | null): Stream {
-	const seen = new Set(stream.rows.map((row) => row.id));
+	const requestedCursors = new Set(nextCursor === null ? [] : stream.requestedCursors);
+	if (nextCursor !== null && stream.cursor !== null) requestedCursors.add(stream.cursor);
+	const repeated = nextCursor !== null && requestedCursors.has(nextCursor);
 	return {
 		...stream,
-		rows: [...stream.rows, ...rows.filter((row) => !seen.has(row.id))],
-		cursor: nextCursor,
+		rows: [...stream.rows, ...uniqueRows(rows, stream.rows)],
+		cursor: repeated ? stream.cursor : nextCursor,
+		requestedCursors,
+		error: repeated ? "Couldn't load the rest of the archive." : null,
 		done: nextCursor === null,
 		loading: false,
 		loaded: true,
@@ -72,8 +86,10 @@ function appendPage(stream: Stream, rows: DashboardSession[], nextCursor: string
  * - otherwise only additions happened, all within page one, and the rows past
  *   it stay, so the list does not collapse under someone scrolling it.
  */
-function refreshFirstPage(stream: Stream, rows: DashboardSession[], nextCursor: string | null, count: number): Stream {
-	if (!stream.loaded) return { ...appendPage(stream, rows, nextCursor), seenCount: count };
+function refreshFirstPage(previous: Stream, page: DashboardSession[], nextCursor: string | null, count: number): Stream {
+	const stream = { ...previous, requestedCursors: new Set<string>() };
+	if (!stream.loaded) return { ...appendPage(stream, page, nextCursor), seenCount: count };
+	const rows = uniqueRows(page);
 	if (nextCursor === null) return { ...stream, rows, cursor: null, done: true, loading: false, seenCount: count };
 	const last = rows[rows.length - 1];
 	const firstPageIds = new Set(rows.map((row) => row.id));
