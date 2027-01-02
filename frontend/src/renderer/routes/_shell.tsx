@@ -147,7 +147,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { buildSidebarSessionOrder, orderedSidebarProjects, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
-import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
+import { isSettingsPageOpen, onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-management-telemetry";
 import { markLaunchUsable } from "../lib/launch-telemetry";
 import { useSessionOpenTiming } from "../lib/performance-telemetry";
@@ -1692,7 +1692,7 @@ function ShellLayout() {
 	useEffect(
 		() =>
 			onDedicatedShortcut("new-shell-terminal", (handler) => aoBridge.app.onNewShellTerminalShortcut(handler), () => {
-				if (!routeParams.sessionId) return;
+				if (!routeParams.sessionId || isSettingsPageOpen()) return;
 				beginTerminalTypeAhead();
 				requestNewShellTerminal();
 			}),
