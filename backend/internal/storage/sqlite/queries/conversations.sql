@@ -1416,9 +1416,13 @@ UPDATE conversation_activities
 SET turn_id = sqlc.arg(anchor_turn_id),
     revision = revision + 1,
     updated_at = sqlc.arg(updated_at)
-WHERE conversation_activities.conversation_id = sqlc.arg(target_conversation_id)
+WHERE rowid IN (
+      SELECT candidate.rowid
+      FROM conversation_activities AS candidate INDEXED BY idx_conversation_activities_pending
+      WHERE candidate.conversation_id = sqlc.arg(target_conversation_id)
+        AND candidate.kind = 'system'
+  )
   AND turn_id IS NULL
-  AND kind = 'system'
   AND json_extract(detail_json, '$.event') = 'compaction'
   AND sequence >= COALESCE((
       SELECT MIN(sequence) FROM (
@@ -1434,7 +1438,7 @@ WHERE conversation_activities.conversation_id = sqlc.arg(target_conversation_id)
 UPDATE conversations
 SET compacted_at = (
       SELECT MAX(activity.created_at)
-      FROM conversation_activities AS activity
+      FROM conversation_activities AS activity INDEXED BY idx_conversation_activities_pending
       WHERE activity.conversation_id = conversations.id
         AND activity.kind = 'system'
         AND json_extract(activity.detail_json, '$.event') = 'compaction'
@@ -2041,7 +2045,7 @@ SELECT activity.id,
        activity.detail_json,
        activity.created_at,
        turn.completed_at AS turn_completed_at
-FROM conversation_activities AS activity
+FROM conversation_activities AS activity INDEXED BY idx_conversation_activities_pending
 JOIN active_path AS path ON path.branch_id = activity.branch_id
 LEFT JOIN conversation_turns AS turn ON turn.id = activity.turn_id
 WHERE activity.conversation_id = sqlc.arg(conversation_id)
@@ -2144,9 +2148,13 @@ WHERE conversation_id = sqlc.arg(conversation_id) AND kind = 'user_input' AND st
 -- name: FailPendingConversationRequestsForSession :exec
 UPDATE conversation_activities
 SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
-WHERE conversation_activities.conversation_id = sqlc.arg(target_conversation_id)
-  AND kind IN ('approval', 'user_input')
-  AND status = 'pending'
+WHERE rowid IN (
+    SELECT candidate.rowid
+    FROM conversation_activities AS candidate INDEXED BY idx_conversation_activities_pending
+    WHERE candidate.conversation_id = sqlc.arg(target_conversation_id)
+      AND candidate.kind IN ('approval', 'user_input')
+      AND candidate.status = 'pending'
+  )
   AND instr(request_id, 'ao-ask-') <> 1
   AND turn_id IN (
     SELECT id
