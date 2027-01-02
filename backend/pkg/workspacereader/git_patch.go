@@ -8,8 +8,10 @@ import (
 
 // GitReadArgs applies the common non-interactive read policy before a host starts Git.
 func GitReadArgs(root string, args ...string) []string {
-	globalArgs := make([]string, 0, 12+len(args))
-	globalArgs = append(globalArgs, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull, "-c", "diff.external=", "-c", "diff.suppressBlankEmpty=false", "-c", "core.fsmonitor=false", "-C", root)
+	globalArgs := make([]string, 0, 16+len(args))
+	globalArgs = append(globalArgs, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull,
+		"-c", "color.ui=never", "-c", "color.diff=never", "-c", "diff.external=", "-c", "diff.suppressBlankEmpty=false",
+		"-c", "core.fsmonitor=false", "-C", root)
 	return append(globalArgs, args...)
 }
 

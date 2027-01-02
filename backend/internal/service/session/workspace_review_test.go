@@ -166,6 +166,7 @@ func TestGetWorkspaceDiffsBatchesPathsAndHonorsWhitespace(t *testing.T) {
 	runGit(t, repo, "add", "notes.txt")
 	runGit(t, repo, "commit", "-m", "add notes")
 	runGit(t, repo, "config", "diff.suppressBlankEmpty", "true")
+	runGit(t, repo, "config", "color.ui", "always")
 	writeWorkspaceFile(t, repo, "README.md", "goodbye\n")
 	writeWorkspaceFile(t, repo, "src/app.go", "package main\n\nfunc main() {}\n")
 	writeWorkspaceFile(t, repo, "notes.txt", "top\n\nnew\n\nbottom\n")
@@ -200,6 +201,9 @@ func TestGetWorkspaceDiffsBatchesPathsAndHonorsWhitespace(t *testing.T) {
 		"individual": detail.Diff,
 		"batched":    got.Groups[0].Patch,
 	} {
+		if strings.Contains(patch, "\x1b") {
+			t.Errorf("%s patch contains Git color escapes: %q", name, patch)
+		}
 		if !strings.Contains(patch, "\n \n-old\n+new\n \n") {
 			t.Fatalf("%s patch lost single-space blank context lines:\n%s", name, patch)
 		}
@@ -231,6 +235,7 @@ func TestCommitReviewUsesOnlyTheSelectedCommit(t *testing.T) {
 	writeWorkspaceFile(t, repo, "README.md", "second commit\n")
 	runGit(t, repo, "add", "README.md")
 	runGit(t, repo, "commit", "-m", "second change")
+	runGit(t, repo, "config", "color.diff", "always")
 
 	store := newFakeStore()
 	store.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{Branch: "ao/commit-review", WorkspacePath: repo, DiffBaseSHA: base, DiffBaseRef: "main"}}
@@ -270,6 +275,9 @@ func TestCommitReviewUsesOnlyTheSelectedCommit(t *testing.T) {
 	}
 	if detail.Content != "first commit\n" || !strings.Contains(detail.Diff, "+first commit") || detail.Editable {
 		t.Fatalf("selected commit detail = %#v", detail)
+	}
+	if strings.Contains(diffs.Groups[0].Patch, "\x1b") || strings.Contains(detail.Diff, "\x1b") {
+		t.Errorf("selected commit contains Git color escapes: batch %q, detail %q", diffs.Groups[0].Patch, detail.Diff)
 	}
 	after, err := svc.GetWorkspaceSelectionFileRevision(context.Background(), "ao-1", WorkspaceSelectionRevisionInput{Path: "README.md", Side: WorkspaceBlobAfter, Scope: WorkspaceDiffCommitted, CommitSHA: first, WorkspaceVersion: files.WorkspaceVersion})
 	if err != nil {
