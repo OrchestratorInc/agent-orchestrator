@@ -505,10 +505,13 @@ export const SessionInspector = memo(function SessionInspector({
 		const side = sideTabs.get(target);
 		side?.select();
 		const next = side ? "sideChat" : target;
+		if (next === browserTabView(PENDING_BROWSER_TAB_ID)) return;
+		setOptimisticBrowserTab(null);
+		setPendingBrowserReopen(null);
 		// Asked for here, a panel docked in the center pane comes back.
 		if (uiSessionId && dockedKey.split("\n").includes(next)) closePRTab(uiSessionId, panelTabId(next));
 		const nextBrowserTabId = browserTabIdFromView(next);
-		if (nextBrowserTabId && nextBrowserTabId !== PENDING_BROWSER_TAB_ID && browserView && browserView.activeTabId !== nextBrowserTabId) {
+		if (nextBrowserTabId && browserView && browserView.activeTabId !== nextBrowserTabId) {
 			void browserView.selectTab(nextBrowserTabId);
 		}
 		setTabMenuOpen(false);
@@ -623,16 +626,15 @@ export const SessionInspector = memo(function SessionInspector({
 		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
 		: undefined;
 	const modularBrowserTabs = browserView !== undefined;
-	const browserTabsRef = useRef<BrowserViewModel["tabs"]>(browserView?.tabs ?? NO_BROWSER_TABS);
-	browserTabsRef.current = browserView?.tabs ?? NO_BROWSER_TABS;
-	const [optimisticBrowserTab, setOptimisticBrowserTab] = useState<{ key: string; prevIds: Set<string> } | null>(null);
+	const [optimisticBrowserTab, setOptimisticBrowserTab] = useState<{ key: string; prevIds: Set<string>; settled: boolean } | null>(null);
 	const optimisticForSession = modularBrowserTabs && optimisticBrowserTab !== null && optimisticBrowserTab.key === uiKey
 		? optimisticBrowserTab
 		: null;
 	const createdRealBrowserTab = optimisticForSession
 		? browserView?.tabs.find((tab) => !optimisticForSession.prevIds.has(tab.id))
 		: undefined;
-	const hasOptimisticBrowserTab = optimisticForSession !== null && createdRealBrowserTab === undefined;
+	const optimisticSettled = optimisticForSession?.settled === true;
+	const hasOptimisticBrowserTab = optimisticForSession !== null && !optimisticSettled && createdRealBrowserTab === undefined;
 	const liveBrowserTabs = (() => {
 		if (!modularBrowserTabs) return NO_BROWSER_TABS;
 		if (!hasOptimisticBrowserTab) return browserView.tabs;
@@ -645,18 +647,22 @@ export const SessionInspector = memo(function SessionInspector({
 	const activeBrowserTabId = hasOptimisticBrowserTab
 		? PENDING_BROWSER_TAB_ID
 		: (createdRealBrowserTab?.id ?? realActiveBrowserTabId);
+	const settledBrowserTabId = createdRealBrowserTab?.id ?? (optimisticSettled ? realActiveBrowserTabId : undefined);
 	const [browserFocusUrlRequest, setBrowserFocusUrlRequest] = useState(0);
-	const pendingNewBrowserTabRef = useRef(false);
+	const [pendingBrowserReopen, setPendingBrowserReopen] = useState<{ token: number; settled: boolean } | null>(null);
 	const resolvedRequestedView: InspectorView = (() => {
 		if (requestedView === "pr" && launcherPRView) return launcherPRView;
 		if (modularBrowserTabs) {
+			if (hasOptimisticBrowserTab && isBrowserInspectorView(requestedView)) {
+				return browserTabView(PENDING_BROWSER_TAB_ID);
+			}
+			if (settledBrowserTabId && isBrowserInspectorView(requestedView)) {
+				return browserTabView(settledBrowserTabId);
+			}
 			if (requestedView === "browser") {
 				return activeBrowserTabId ? browserTabView(activeBrowserTabId) : "browser";
 			}
 			const tabId = browserTabIdFromView(requestedView);
-			if (tabId === PENDING_BROWSER_TAB_ID && createdRealBrowserTab) {
-				return browserTabView(createdRealBrowserTab.id);
-			}
 			if (tabId !== undefined && !liveBrowserTabById.has(tabId)) {
 				return activeBrowserTabId ? browserTabView(activeBrowserTabId) : requestedView;
 			}
@@ -838,12 +844,15 @@ export const SessionInspector = memo(function SessionInspector({
 		const ui = useUiStore.getState();
 		if (!ui.inspectorSessions[uiSessionId]?.openTabs?.some((id) => id !== "summary" || summaryShown)) ui.setInspectorOpen(uiSessionId, false);
 	}, [closeInspectorTab, dockedKey, requestedView, summaryShown, uiSessionId]);
-	const fallbackView = view === requestedView ? undefined : view;
+	const fallbackView = view === requestedView || browserTabIdFromView(view) === PENDING_BROWSER_TAB_ID ? undefined : view;
 	useLayoutEffect(() => {
 		if (uiSessionId && storedFallback !== undefined && (storedFallback ?? undefined) !== fallbackView) setInspectorFallbackView(uiSessionId, fallbackView);
 	}, [fallbackView, setInspectorFallbackView, storedFallback, uiSessionId]);
 	// The launcher's bare "pr" and "browser" are kept as the tab they opened.
-	const namedView = (requestedView === "pr" || requestedView === "browser") && resolvedRequestedView !== requestedView && requestedState === "there"
+	const namedView = (requestedView === "pr" || requestedView === "browser")
+		&& resolvedRequestedView !== requestedView
+		&& browserTabIdFromView(resolvedRequestedView) !== PENDING_BROWSER_TAB_ID
+		&& requestedState === "there"
 		? resolvedRequestedView : undefined;
 	useLayoutEffect(() => {
 		if (!isInspectorVisible || !namedView) return;
@@ -877,27 +886,33 @@ export const SessionInspector = memo(function SessionInspector({
 		if ((prev.key !== uiKey || !prev.tabId) && chosenBrowserTabId && chosenBrowserTabId !== nextTabId) void browserView?.selectTab(chosenBrowserTabId);
 		if (prev.key !== uiKey) {
 			setOptimisticBrowserTab(null);
-			pendingNewBrowserTabRef.current = false;
+			setPendingBrowserReopen(null);
 			return;
 		}
-		if (createdRealBrowserTab) {
+		if (createdRealBrowserTab || optimisticSettled) {
 			setOptimisticBrowserTab(null);
-			pendingNewBrowserTabRef.current = false;
-			if (requestedView === browserTabView(PENDING_BROWSER_TAB_ID) || requestedView === "browser") {
-				setView(browserTabView(createdRealBrowserTab.id));
+			setPendingBrowserReopen(null);
+			if (settledBrowserTabId && isBrowserInspectorView(requestedView)) {
+				const nextBrowserView = browserTabView(settledBrowserTabId);
+				if (requestedView !== nextBrowserView) setView(nextBrowserView);
 			}
 			return;
 		}
 		if (hasOptimisticBrowserTab) return;
-		if (!nextTabId || nextTabId === prev.tabId) return;
-		if (pendingNewBrowserTabRef.current) {
-			pendingNewBrowserTabRef.current = false;
+		const tabChanged = Boolean(nextTabId && nextTabId !== prev.tabId);
+		if (tabChanged && pendingBrowserReopen !== null) {
+			setPendingBrowserReopen(null);
 			setView(browserTabView(nextTabId));
 			setBrowserFocusUrlRequest((count) => count + 1);
 			return;
 		}
+		if (pendingBrowserReopen?.settled) {
+			setPendingBrowserReopen(null);
+			return;
+		}
+		if (!tabChanged) return;
 		if (prev.tabId && chosenBrowserTabId) setView(browserTabView(nextTabId));
-	}, [browserView, chosenBrowserTabId, createdRealBrowserTab, hasOptimisticBrowserTab, modularBrowserTabs, realActiveBrowserTabId, requestedView, setView, uiKey]);
+	}, [browserView, chosenBrowserTabId, createdRealBrowserTab, hasOptimisticBrowserTab, modularBrowserTabs, optimisticSettled, pendingBrowserReopen, realActiveBrowserTabId, requestedView, setView, settledBrowserTabId, uiKey]);
 	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
 	const closedTabsRef = useRef<InspectorView[]>([]);
 	const closeSidebar = useCallback((keepOpen = false) => {
@@ -940,7 +955,8 @@ export const SessionInspector = memo(function SessionInspector({
 		const closingBrowserTabId = browserTabIdFromView(target);
 		if (closingBrowserTabId === PENDING_BROWSER_TAB_ID) {
 			setOptimisticBrowserTab(null);
-			pendingNewBrowserTabRef.current = false;
+			setPendingBrowserReopen(null);
+			if (realActiveBrowserTabId) return;
 		} else if (closingBrowserTabId && browserView) {
 			void browserView.closeTab(closingBrowserTabId);
 		}
@@ -1159,6 +1175,21 @@ export const SessionInspector = memo(function SessionInspector({
 	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
 	const tabShortcutsLive = Boolean(isInspectorVisible) && session !== undefined;
 	const inspectorScoped = useTabShortcutsTargetInspector();
+	const trackBrowserReopen = (reopened: Promise<boolean>) => {
+		const token = ++nextPendingBrowserReopenToken;
+		setPendingBrowserReopen({ token, settled: false });
+		const clear = () => setPendingBrowserReopen((cur) => (cur?.token === token ? null : cur));
+		void reopened.then(
+			(opened) => {
+				if (!opened) {
+					clear();
+					return;
+				}
+				setPendingBrowserReopen((cur) => (cur?.token === token ? { token, settled: true } : cur));
+			},
+			clear,
+		);
+	};
 	const tabShortcuts = useRef({ cycle: (_step: number) => {}, close: () => {}, reopen: () => {} });
 	tabShortcuts.current = {
 		cycle: (step) => {
@@ -1175,8 +1206,7 @@ export const SessionInspector = memo(function SessionInspector({
 				return;
 			}
 			if (modularBrowserTabs && browserView && browserView.closedTabs.length > 0) {
-				pendingNewBrowserTabRef.current = true;
-				void browserView.reopenClosedTab();
+				trackBrowserReopen(browserView.reopenClosedTab());
 			}
 		},
 	};
@@ -1259,16 +1289,11 @@ export const SessionInspector = memo(function SessionInspector({
 	const reopenClosedBrowserTab = (tab: ClosedBrowserTab) => {
 		if (!browserView) return;
 		setTabMenuOpen(false);
-		const prevIds = new Set(browserView.tabs.map((open) => open.id));
-		const settle = () => queueMicrotask(() => {
-			if (!browserTabsRef.current.some((open) => !prevIds.has(open.id))) pendingNewBrowserTabRef.current = false;
-		});
-		pendingNewBrowserTabRef.current = true;
 		// The list was read when it opened; the agent may have pushed this tab out of the history since.
-		const reopened: Promise<unknown> = browserView.closedTabs.some((closed) => closed.id === tab.id)
+		const reopened = browserView.closedTabs.some((closed) => closed.id === tab.id)
 			? browserView.reopenClosedTab(tab.id)
 			: browserView.openTab(tab.url);
-		void reopened.then(settle, settle);
+		trackBrowserReopen(reopened);
 	};
 	// Opens the panel's tab, or goes to it when it is already open.
 	const openLauncherTab = (next: InspectorView) => {
@@ -1287,23 +1312,20 @@ export const SessionInspector = memo(function SessionInspector({
 			const addingToBrowser = isBrowserInspectorView(view) && !placeholderView;
 			if (addingToBrowser || browserView.tabs.length === 0) {
 				const prevIds = new Set(browserView.tabs.map((tab) => tab.id));
-				pendingNewBrowserTabRef.current = true;
-				setOptimisticBrowserTab({ key: uiKey, prevIds });
-				setView(browserTabView(PENDING_BROWSER_TAB_ID));
+				if (!addingToBrowser) setView("browser");
+				setOptimisticBrowserTab({ key: uiKey, prevIds, settled: false });
+				const clearOptimistic = () => {
+					setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? null : cur));
+				};
 				void browserView.openTab().then(
-					() => {
-						queueMicrotask(() => {
-							if (browserTabsRef.current.some((tab) => !prevIds.has(tab.id))) return;
-							setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? null : cur));
-							pendingNewBrowserTabRef.current = false;
-							if (uiSessionId) closeInspectorTab(uiSessionId, browserTabView(PENDING_BROWSER_TAB_ID));
-							if (!addingToBrowser) setView("browser");
-						});
+					(opened) => {
+						if (!opened) {
+							clearOptimistic();
+							return;
+						}
+						setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? { ...cur, settled: true } : cur));
 					},
-					() => {
-						setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? null : cur));
-						pendingNewBrowserTabRef.current = false;
-					},
+					clearOptimistic,
 				);
 				return;
 			}
@@ -1560,6 +1582,7 @@ const NO_BROWSER_TABS: BrowserViewModel["tabs"] = [];
 const BROWSER_TAB_PREFIX = "browser:";
 const EMPTY_SIDEBAR_CLOSE_MS = 300;
 const PENDING_BROWSER_TAB_ID = "__pending__";
+let nextPendingBrowserReopenToken = 0;
 const browserTabView = (tabId: string): InspectorView => `${BROWSER_TAB_PREFIX}${tabId}`;
 
 /** The right sidebar's tab id for one subagent's conversation. */
