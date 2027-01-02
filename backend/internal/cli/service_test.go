@@ -668,6 +668,60 @@ func TestServiceSystemdStatusSeparatesActiveFromEnabled(t *testing.T) {
 	}
 }
 
+func TestServiceSystemdStatusAsksToReinstallOldUnit(t *testing.T) {
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	for _, tc := range []struct {
+		name, policy string
+		oldUnit      bool
+		want         bool
+	}{
+		{"old unit", "stop\n", true, true},
+		{"old unit with a drop-in", "continue\n", true, false},
+		{"systemd without the setting", "", true, false},
+		{"current unit", "stop\n", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setConfigEnv(t)
+			setServiceHome(t)
+			t.Setenv("XDG_CONFIG_HOME", "")
+			deps := systemdDeps(t, nil, nil)
+			inner := deps.CommandOutput
+			deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if slices.Contains(args, "OOMPolicy") {
+					return []byte(tc.policy), nil
+				}
+				return inner(ctx, name, args...)
+			}
+			if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait"); err != nil {
+				t.Fatal(err)
+			}
+			spec, _ := (&commandContext{deps: deps.withDefaults()}).currentServiceSpec(0)
+			unit, err := os.ReadFile(spec.File)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.oldUnit {
+				unit = []byte(strings.Replace(string(unit), "OOMPolicy=continue\n", "", 1))
+				if err := os.WriteFile(spec.File, unit, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, _, err := executeCLI(t, deps, "service", "status")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(out, "run `ao service install` again"); got != tc.want {
+				t.Fatalf("reinstall note = %t, want %t:\n%s", got, tc.want, out)
+			}
+			if after, _ := os.ReadFile(spec.File); string(after) != string(unit) {
+				t.Fatalf("status rewrote the unit:\n%s", after)
+			}
+		})
+	}
+}
+
 // writeSelfHostedService installs what scripts/setup-self-hosted.sh would: its
 // LaunchAgent and a runner that exports dataDir when it is set.
 func writeSelfHostedService(t *testing.T, agents, dataDir string) string {
