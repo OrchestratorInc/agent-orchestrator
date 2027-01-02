@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
 	endpoints: [] as unknown[],
 	paired: [] as unknown[], others: {} as Record<string, unknown>,
 	stillAnswers: vi.fn(async (): Promise<boolean> => false),
+	pullOther: vi.fn(),
 }));
 const dictation = vi.hoisted(() => ({ sync: vi.fn() }));
 vi.mock("./voice/dictationSettings", () => ({ syncSharedDictationLanguage: dictation.sync }));
@@ -36,7 +37,7 @@ vi.mock("./accountHosts", () => ({ syncAccountHosts: vi.fn(), cancelAccountHostS
 vi.mock("./installId", () => ({ primeInstallId: vi.fn() }));
 vi.mock("./telemetry/runtime", () => ({ mobileTelemetry: () => null, trackFeature: vi.fn() }));
 vi.mock("./chat/conversationEvents", () => ({ useConversationEventTransport: () => {} }));
-vi.mock("./otherHosts", async (importOriginal) => ({ ...(await importOriginal<typeof import("./otherHosts")>()), useOtherHosts: () => ({ snapshots: state.others, refreshHost: vi.fn() }) }));
+vi.mock("./otherHosts", async (importOriginal) => ({ ...(await importOriginal<typeof import("./otherHosts")>()), useOtherHosts: () => ({ snapshots: state.others, refreshHost: vi.fn(), pullHost: state.pullOther }) }));
 
 import { UnreachableError } from "./connectionError";
 import { IncompatibleHostVersionError } from "./race";
@@ -94,6 +95,48 @@ it("coalesces manual refreshes into one follow-up so a completed mutation is not
 	await act(async () => { slow.resolve(board("Before mutation")); await Promise.all([first, second]); });
 	expect(state.sessions).toHaveBeenCalledTimes(2);
 	expect(current.sessions[0].displayName).toBe("Fresh");
+});
+
+it("ends a pull with the connected machine's board, whatever the unread count or a sleeping machine takes", async () => {
+	const other = { id: "b", name: "b", platform: "darwin", endpoints: [], token: "secret", lastConnected: 0 };
+	state.paired = [{ id: "a", name: "a", endpoints: [], lastConnected: 1 }, other];
+	const { emptyHostSnapshot } = await import("./otherHosts");
+	state.others = { b: { ...emptyHostSnapshot(other), reach: { phase: "offline", attempting: false }, connection: "closed", loading: false } };
+	await mount();
+	expect(current.hostStates.map((host) => [host.hostId, host.connection])).toEqual([["a", "open"], ["b", "closed"]]);
+	state.notifications.mockReturnValue(new Promise(() => {}));
+	state.pullOther.mockReturnValue(new Promise(() => {}));
+	state.sessions.mockResolvedValue(board("Pulled"));
+	let ended = false;
+	await act(async () => { void current.pullAll().then(() => { ended = true; }); });
+	expect(ended).toBe(true);
+	expect(current.sessions[0].displayName).toBe("Pulled");
+	expect(state.pullOther).toHaveBeenCalledWith("b");
+});
+
+it("ends a pull with the poll already on its way, then reads once more behind it", async () => {
+	const slow = deferred(); state.sessions.mockReturnValueOnce(slow.promise);
+	await mount();
+	let ended = false;
+	await act(async () => { void current.pull().then(() => { ended = true; }); });
+	expect(ended).toBe(false);
+	const followUp = deferred(); state.sessions.mockReturnValueOnce(followUp.promise);
+	await act(async () => { slow.resolve(board("Before the pull")); });
+	expect(ended).toBe(true);
+	expect(state.sessions).toHaveBeenCalledTimes(2);
+	await act(async () => { followUp.resolve(board("After the pull")); });
+	expect(current.sessions[0].displayName).toBe("After the pull");
+	await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
+	expect(state.sessions).toHaveBeenCalledTimes(3);
+});
+
+it("keeps polling after a pull cuts off the last poll's unread count", async () => {
+	state.notifications.mockImplementationOnce((_config, _query, { signal }: { signal: AbortSignal }) => new Promise((_, reject) => { signal.addEventListener("abort", () => reject(new Error("aborted"))); }));
+	await mount();
+	await act(async () => { await current.pull(); });
+	expect(state.sessions).toHaveBeenCalledTimes(2);
+	await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
+	expect(state.sessions).toHaveBeenCalledTimes(3);
 });
 
 it("cancels the load on backgrounding and ignores its late response", async () => {

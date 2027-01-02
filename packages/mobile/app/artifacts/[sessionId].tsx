@@ -21,6 +21,7 @@ import { font, fontScaleCap, press, radius, space, type } from "../../lib/tokens
 import { Button, EmptyState } from "../../lib/ui";
 import { useSessionArtifacts } from "../../lib/useSessionArtifacts";
 import { MINUTE_MS, useNow } from "../../lib/useNow";
+import { useRefreshActions } from "../../lib/useRefreshActions";
 
 /** Session-scoped counterpart of the desktop's Artifacts inspector tab. */
 export default function SessionArtifactsScreen() {
@@ -53,7 +54,6 @@ function SessionArtifactsContent() {
 	const versionOf = useCallback((filePath: string) => artifacts?.find((file) => file.path === filePath)?.updatedAt, [artifacts]);
 	const onDeleted = useCallback((artifact: SessionArtifact) => markDeleted(artifact.path), [markDeleted]);
 	const { openMenu, menu, toast } = useArtifactActions(sessionId, backend, onDeleted);
-	const [refreshing, setRefreshing] = useState(false);
 	// Each pull to refresh lets a card whose preview failed try it again.
 	const [refreshes, setRefreshes] = useState(0);
 
@@ -113,16 +113,14 @@ function SessionArtifactsContent() {
 		</View>
 	), [backend, columns, now, open, openCardMenu, refreshes, sessionId, versionOf, visiblePaths]);
 
-	const onRefresh = useCallback(async () => {
+	const { refreshing, onRefresh } = useRefreshActions(async () => {
 		haptics.tap();
-		setRefreshing(true);
 		try {
 			await reload();
 		} finally {
-			setRefreshing(false);
 			setRefreshes((count) => count + 1);
 		}
-	}, [reload]);
+	}, { scope: sessionId });
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="fileText" title="These artifacts belong to another machine" message="Open them from that machine's session." action={<Button title="Open board" icon={{ ios: "square.grid.2x2", android: "dashboard" }} onPress={() => router.navigate("/")} />} /></View>;
 	if (unavailable) return <View style={styles.center}><EmptyState icon="cloud" title="Artifacts unavailable" message={unavailable} /></View>;

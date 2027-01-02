@@ -83,7 +83,7 @@ const options: PickerOption[] = [
 function render(over: Partial<Parameters<typeof NativePickerList>[0]> = {}) {
 	const handlers = { onSelect: vi.fn(), onRefresh: vi.fn(() => Promise.resolve()) };
 	act(() => {
-		renderer = create(<NativePickerList header={<Logo />} options={options} selected="claude-code" refreshing={false} {...handlers} {...over} />);
+		renderer = create(<NativePickerList header={<Logo />} options={options} selected="claude-code" {...handlers} {...over} />);
 	});
 	return handlers;
 }

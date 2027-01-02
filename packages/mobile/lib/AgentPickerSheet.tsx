@@ -23,7 +23,6 @@ export function AgentPickerSheet({
 	selected,
 	onSelect,
 	onRefresh,
-	refreshing = false,
 	error,
 	title = "Agent",
 	subtitle = "The CLI that runs this session.",
@@ -35,7 +34,6 @@ export function AgentPickerSheet({
 	onSelect: (id: string) => void;
 	/** Settles once the catalog has been fetched again. */
 	onRefresh: () => Promise<void>;
-	refreshing?: boolean;
 	error?: string | null;
 	/** Android's, in the body; iOS carries the title in the sheet's native bar. */
 	title?: string;
@@ -69,7 +67,6 @@ export function AgentPickerSheet({
 				onClose();
 				onSelect(id);
 			}}
-			refreshing={refreshing}
 			onRefresh={onRefresh}
 			empty="No agents reported. Check that Orchestrator is running on your computer, then pull down to refresh."
 		/>

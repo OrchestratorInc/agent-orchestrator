@@ -9,7 +9,7 @@ const fixture = vi.hoisted(() => ({
 	cardRenders: [] as string[], params: {} as { hostId?: string; projectId?: string },
 	configForHost: vi.fn(() => ({ host: "ao.test", httpPort: "3011", muxPort: "3011", password: "test" })),
 	summaries: new Map<string, SessionPRSummary>(),
-	reload: vi.fn(), refreshAll: vi.fn(async () => {}), focus: undefined as (() => void) | undefined, summaryTargets: [] as unknown[][],
+	reload: vi.fn(), refreshAll: vi.fn(async () => {}), pullAll: vi.fn(async () => {}), focus: undefined as (() => void) | undefined, summaryTargets: [] as unknown[][],
 	getArchivedPRSessions: vi.fn(),
 	theme: new Proxy({}, { get: () => "#888888" }),
 	router: { push: vi.fn(), navigate: vi.fn(), back: vi.fn(), canGoBack: () => true, replace: vi.fn() },
@@ -99,7 +99,7 @@ beforeEach(() => {
 		projects: [], projectsKnown: true, orchestrators: [], orchestratorId: null, stats: {}, lastSyncAt: 0,
 	}));
 	fixture.cardRenders = []; fixture.params = {}; fixture.summaries.clear();
-	fixture.reload.mockClear(); fixture.refreshAll.mockReset(); fixture.refreshAll.mockImplementation(async () => {}); fixture.focus = undefined; fixture.summaryTargets = [];
+	fixture.reload.mockClear(); fixture.refreshAll.mockReset(); fixture.refreshAll.mockImplementation(async () => {}); fixture.pullAll.mockReset(); fixture.pullAll.mockImplementation(async () => {}); fixture.focus = undefined; fixture.summaryTargets = [];
 	fixture.getArchivedPRSessions.mockReset();
 	resetPRMerges();
 });
@@ -260,7 +260,7 @@ it("retries from the freshness line without turning on the pull-to-refresh spinn
 
 it("shows the pull-to-refresh spinner for a pull until the refresh lands", async () => {
 	let answer!: () => void;
-	fixture.refreshAll.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = resolve; }));
+	fixture.pullAll.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = resolve; }));
 	act(() => { renderer = create(<PRsScreen />); });
 	const control = () => renderer!.root.findByType("SectionList" as never).props.refreshControl;
 	await act(async () => { control().props.onRefresh(); });

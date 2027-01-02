@@ -35,7 +35,6 @@ function FilesBranchSheet() {
 	const git = useKeyedBackend(useFilesBackend().backend)?.git;
 	const [list, setList] = useState<WorkspaceBranches>();
 	const [error, setError] = useState<string>();
-	const [refreshing, setRefreshing] = useState(false);
 	const [query, setQuery] = useState("");
 	// Only the newest read lands: a slow first one must not undo a pull to refresh.
 	const latest = useRef(0);
@@ -58,10 +57,6 @@ function FilesBranchSheet() {
 		void load(controller.signal);
 		return () => controller.abort();
 	}, [load]);
-	const refresh = async () => {
-		setRefreshing(true);
-		try { await load(); } finally { setRefreshing(false); }
-	};
 
 	const branches = list?.branches ?? [];
 	const choose = (id: string) => {
@@ -85,8 +80,7 @@ function FilesBranchSheet() {
 			options={branchOptions(branches, query)}
 			selected={selected}
 			onSelect={choose}
-			refreshing={refreshing}
-			onRefresh={refresh}
+			onRefresh={load}
 		/>
 	);
 }

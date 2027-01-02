@@ -59,6 +59,7 @@ import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 import { userFacingError } from "../../lib/connectionError";
 import { ToastHost } from "../../lib/Toast";
 import type { ToastDuration } from "../../lib/Toast.types";
+import { PULL_HOLD_MS } from "../../lib/useRefreshActions";
 import { useToast } from "../../lib/useToast";
 import { NotificationSwipeRow } from "../../lib/NotificationSwipeRow";
 import { MachineIdentity } from "../../lib/MachineIdentity";
@@ -113,6 +114,7 @@ function NotificationsContent() {
 	const hostsRef = useRef(hostStates);
 	hostsRef.current = hostStates;
 	const loadGeneration = useRef(0);
+	const pullTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const loadingMoreRef = useRef(false);
 	const loadedOnceRef = useRef(false);
 	const [loading, setLoading] = useState(true);
@@ -186,6 +188,10 @@ function NotificationsContent() {
 				setRefreshing(mode === "refresh");
 				setReloading(mode === "reload");
 			}
+			if (mode === "refresh") {
+				clearTimeout(pullTimer.current);
+				pullTimer.current = setTimeout(() => setRefreshing(false), PULL_HOLD_MS);
+			}
 			if (mode === "more") {
 				loadingMoreRef.current = true;
 				setLoadingMore(true);
@@ -195,16 +201,15 @@ function NotificationsContent() {
 			const cloudRequest = cloudOrg && (mode !== "more" || cloudCursor)
 				? fetchCloudNotificationPage(cloudRef.current.client, cloudOrg, mode === "more" ? cloudCursor : undefined, PAGE_SIZE)
 				: Promise.resolve(null);
-			const [results, cloudResult] = await Promise.all([Promise.all(targets.map(async ({ host, source, cursor }) => {
+			const reads = targets.map(async ({ host, source, cursor }) => {
 				try {
 					const page = await getNotifications(source, { status: "all", limit: PAGE_SIZE, cursor });
 					return { host, source, page } as const;
 				} catch (cause) {
 					return { host, source, error: userFacingError(cause, `Couldn't load notifications from ${host.name}.`) } as const;
 				}
-			})), cloudRequest]);
-			if (generation !== loadGeneration.current) return;
-			updateFeeds((previous) => {
+			});
+			const show = (results: Awaited<(typeof reads)[number]>[], cloudResult: Awaited<typeof cloudRequest>) => updateFeeds((previous) => {
 				const paired = new Set(hosts.map((host) => host.hostId));
 				if (cloudOrg) paired.add(CLOUD_HOST_ID);
 				const next = Object.fromEntries(Object.entries(previous).filter(([hostId]) => paired.has(hostId)));
@@ -262,6 +267,19 @@ function NotificationsContent() {
 				}
 				return next;
 			});
+			const current = () => generation === loadGeneration.current;
+			if (mode === "more") {
+				const [results, cloudResult] = await Promise.all([Promise.all(reads), cloudRequest]);
+				if (current()) show(results, cloudResult);
+			} else {
+				// Each machine's rows as it answers, so a slow one holds up only its own.
+				show([], null);
+				await Promise.all([
+					...reads.map((read) => read.then((result) => { if (current()) show([result], null); })),
+					cloudRequest.then((result) => { if (result && current()) show([], result); }),
+				]);
+			}
+			if (!current()) return;
 			loadedOnceRef.current = true;
 			setLoading(false);
 			setRefreshing(false);

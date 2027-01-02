@@ -66,6 +66,7 @@ export default function ProjectsScreen() {
 		cloud,
 		notificationsUnread,
 		refreshAll,
+		pullAll,
 	} = useApp();
 	// Each card's machine dot. Changes only when some machine's state does.
 	const freshness = useMachineFreshness();
@@ -100,7 +101,7 @@ export default function ProjectsScreen() {
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry buttons that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
-	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(refreshAll);
+	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(refreshAll, { pull: pullAll });
 	const cloudRetry = useRefreshActions(refreshCloudProjects);
 	const unpaired = !configured && hostStates.length === 0 && !cloud && !cloudPending;
 	// The title's accessory: under the large title on iOS, pinned under the bar

@@ -47,6 +47,34 @@ describe("another paired host's live runner", () => {
 		} finally { runner.stop(); }
 	});
 
+	it("reads the board again on a pull while the last unread count is still out, and keeps one poll going", async () => {
+		vi.useFakeTimers();
+		const { getSessions, getNotifications } = await import("./api");
+		const { emptyHostSnapshot, startVerifiedOtherHost } = await import("./otherHosts");
+		const board = { projects: [], sessions: [], orchestrators: [], orchestratorId: null, stats: {} };
+		const unread = { notifications: [], unreadCount: 0, nextCursor: undefined };
+		let answerUnread = (_page: typeof unread) => {};
+		const counts: number[] = [];
+		vi.mocked(getSessions).mockResolvedValue(board);
+		vi.mocked(getNotifications).mockResolvedValue(unread).mockReturnValueOnce(new Promise((resolve) => { answerUnread = resolve; }));
+		const runner = startVerifiedOtherHost(host, { ...emptyHostSnapshot(host), config, connection: "open" }, (patch) => { if (patch.notificationsUnread !== undefined) counts.push(patch.notificationsUnread); })!;
+		try {
+			void runner.refresh();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(getSessions).toHaveBeenCalledTimes(1);
+			await runner.pull();
+			expect(getSessions).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(0);
+			answerUnread({ ...unread, unreadCount: 7 });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(counts).toEqual([0]);
+			await vi.advanceTimersByTimeAsync(8_000);
+			expect(getSessions).toHaveBeenCalledTimes(3);
+			await vi.advanceTimersByTimeAsync(8_000);
+			expect(getSessions).toHaveBeenCalledTimes(4);
+		} finally { runner.stop(); }
+	});
+
 	// One unanswered poll on another machine used to read as "This machine is
 	// offline" in its chat and project views. Its outcomes are tracked like the
 	// selected machine's, so a blip reads as reconnecting and only a sustained

@@ -30,7 +30,6 @@ export type ManifestState = {
 	manifest: WorkspaceManifest | null;
 	loading: boolean;
 	error?: string;
-	refreshing: boolean;
 	refresh: () => Promise<void>;
 };
 
@@ -42,7 +41,6 @@ export type ManifestState = {
 export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: string, enabled = true): ManifestState {
 	const [manifest, setManifest] = useState<WorkspaceManifest | null>(null);
 	const [loading, setLoading] = useState(true);
-	const [refreshing, setRefreshing] = useState(false);
 	const [error, setError] = useState<string>();
 	const current = useRef({ backend, sessionId });
 	current.current = { backend, sessionId };
@@ -76,10 +74,5 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 		return () => clearInterval(timer);
 	}, [load]));
 
-	const refresh = useCallback(async () => {
-		setRefreshing(true);
-		try { await load(); } finally { setRefreshing(false); }
-	}, [load]);
-
-	return { manifest, loading: loading && !manifest, error, refreshing, refresh };
+	return { manifest, loading: loading && !manifest, error, refresh: load };
 }

@@ -82,6 +82,8 @@ export type CloudState = {
 	 */
 	signOut(options?: { keepPush?: boolean }): Promise<void>;
 	refresh(): Promise<void>;
+	/** The same refresh, settled once the projects and sessions, shared ones included, are in; the rest finishes behind it. */
+	refreshBoard(): Promise<void>;
 	refreshProjects(): Promise<void>;
 	refreshSessions(): Promise<void>;
 	refreshConnections(): Promise<void>;
@@ -706,22 +708,31 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	useEffect(() => onPushPermissionGranted(() => {
 		if (statusRef.current === "ready" && !signingOut.current) syncCloudPush();
 	}), [syncCloudPush]);
-	const refresh = useCallback(async () => {
+	const startRefresh = useCallback((): { board: Promise<unknown>; all: Promise<unknown> } => {
 		// A workspace in error resolves again: refreshing its lists alone never
 		// brings it back to ready.
 		if (!orgRef.current || statusRef.current === "error") {
-			await resolve();
-			return;
+			const resolved = resolve();
+			return { board: resolved, all: resolved };
 		}
 		const own = generation.current;
-		await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
-		if (own !== generation.current) return;
-		void refreshPeople();
-		// So does the push registration: notifications just allowed, or a
-		// choice Cloud didn't take, goes again. Signed out or another account
-		// meanwhile (adopting one clears `signingOut`): not this account's to register.
-		if (own === generation.current && !signingOut.current) syncCloudPush();
+		const board = Promise.all([refreshProjects(), refreshSessions(), refreshShared()]);
+		const all = Promise.all([board, refreshConnections(), refreshNotifications()]).then(() => {
+			if (own !== generation.current) return;
+			void refreshPeople();
+			// So does the push registration: notifications just allowed, or a
+			// choice Cloud didn't take, goes again. Signed out or another account
+			// meanwhile (adopting one clears `signingOut`): not this account's to register.
+			if (own === generation.current && !signingOut.current) syncCloudPush();
+		});
+		return { board, all };
 	}, [refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, resolve, syncCloudPush]);
+	const refresh = useCallback(async () => { await startRefresh().all; }, [startRefresh]);
+	const refreshBoard = useCallback(async () => {
+		const { board, all } = startRefresh();
+		all.catch(() => {});
+		await board;
+	}, [startRefresh]);
 
 	const upsertSession = useCallback((session: CloudSession) => {
 		sessionRead.current?.updates.push(session);
@@ -752,7 +763,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		projects, projectsLoaded, projectsError, sessions, sessionsLoaded, sessionsError, connections, savedConnections, connectionsLoaded, connectionsError, notificationsUnread,
 		shared: shared?.projects ?? NO_SHARED_PROJECTS, sharedLoaded: shared !== null, sharedError, sharedAccess: shared?.access ?? NO_SHARED_ACCESS,
 		chatHarnesses: me?.chatHarnesses ?? NO_CHAT_HARNESSES,
-		signIn, signOut, refresh, refreshProjects, refreshSessions, refreshConnections, refreshNotifications, refreshShared, upsertSession, upsertProject, scoped, watch,
-	}), [account, client, connections, connectionsError, connectionsLoaded, error, me, notificationsUnread, org, projects, projectsError, projectsLoaded, refresh, refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared, savedConnections, scoped, sessions, sessionsError, sessionsLoaded, shared, sharedError, signIn, signOut, status, upsertProject, upsertSession, watch]);
+		signIn, signOut, refresh, refreshBoard, refreshProjects, refreshSessions, refreshConnections, refreshNotifications, refreshShared, upsertSession, upsertProject, scoped, watch,
+	}), [account, client, connections, connectionsError, connectionsLoaded, error, me, notificationsUnread, org, projects, projectsError, projectsLoaded, refresh, refreshBoard, refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared, savedConnections, scoped, sessions, sessionsError, sessionsLoaded, shared, sharedError, signIn, signOut, status, upsertProject, upsertSession, watch]);
 	return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>;
 }

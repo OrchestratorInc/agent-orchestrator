@@ -75,7 +75,7 @@ function SessionFilesContent() {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [tab, setTab] = useState<Tab>(initialTab === "all" ? "all" : "changes");
-	const { manifest, loading, error, refreshing, refresh: refreshManifest } = useWorkspaceManifest(hostMatches ? backend : null, id, hostMatches);
+	const { manifest, loading, error, refresh: refreshManifest } = useWorkspaceManifest(hostMatches ? backend : null, id, hostMatches);
 	// What the list compares: the worktree, or another branch or the session's
 	// pull request, and which of its changes. The pickers need the daemon's
 	// branches and its Uncommitted section; without them (Orchestrator Cloud, an
@@ -222,7 +222,7 @@ function SessionFilesContent() {
 				contentInsetAdjustmentBehavior="automatic"
 				stickySectionHeadersEnabled={false}
 				contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
-				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} {...refreshControlColors(t)} />}
+				refreshControl={<RefreshControl refreshing={changesRetry.refreshing} onRefresh={changesRetry.onRefresh} {...refreshControlColors(t)} />}
 				renderSectionHeader={renderChangeSectionHeader}
 				renderItem={renderChangeItem}
 				ItemSeparatorComponent={FileRowDivider}

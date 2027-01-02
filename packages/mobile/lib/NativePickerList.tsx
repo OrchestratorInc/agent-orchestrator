@@ -12,6 +12,7 @@ import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { duration, iconSize, sheetInset, space, stateOpacity, type } from "./tokens";
 import { ScreenHost } from "./native-host";
 import { usePressFeedback } from "./pressFeedback";
+import { useRefreshActions } from "./useRefreshActions";
 
 export type PickerOption = {
 	id: string;
@@ -47,13 +48,12 @@ export function pickerSections(options: readonly PickerOption[]): { title?: stri
  * `header` is React Native and sits above the rows. `footer` follows them as
  * SwiftUI `FieldGroup.Section`s on iOS or a React Native element on Android.
  */
-export function NativePickerList({ header, options, selected, onSelect, refreshing, onRefresh, empty, footer }: {
+export function NativePickerList({ header, options, selected, onSelect, onRefresh, empty, footer }: {
 	header: ReactNode;
 	options: PickerOption[];
 	selected: string;
 	onSelect(id: string): void;
-	refreshing: boolean;
-	/** Settles once the list has been fetched again; iOS holds its spinner until then. */
+	/** Settles once the list has been fetched again; a pull's spinner holds until then, for at most PULL_HOLD_MS. */
 	onRefresh(): Promise<void>;
 	/** Said in place of the rows when there are none. */
 	empty?: string;
@@ -62,12 +62,13 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { scheme } = useThemeState();
+	const pull = useRefreshActions(onRefresh);
 	if (Platform.OS === "ios") {
 		return (
 			<View style={styles.screen}>
 				<View style={styles.header}>{header}</View>
 				<ScreenHost style={styles.form} colorScheme={scheme}>
-					<FieldGroup modifiers={[scrollContentBackground("hidden"), scrollIndicators("hidden"), refreshable(onRefresh), keyboardClearance()]}>
+					<FieldGroup modifiers={[scrollContentBackground("hidden"), scrollIndicators("hidden"), refreshable(pull.onRefresh), keyboardClearance()]}>
 						{options.length === 0 ? (
 							<FieldGroup.Section>
 								{empty ? <SwiftUIText modifiers={[secondaryForeground]}>{empty}</SwiftUIText> : null}
@@ -96,7 +97,7 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 			// keyboard is up, rather than spend it on dismissing the keyboard.
 			keyboardShouldPersistTaps="handled"
 			contentContainerStyle={styles.content}
-			refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} {...refreshControlColors(t)} />}
+			refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} {...refreshControlColors(t)} />}
 			ListHeaderComponent={<View style={styles.header}>{header}</View>}
 			ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
 			ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : undefined}

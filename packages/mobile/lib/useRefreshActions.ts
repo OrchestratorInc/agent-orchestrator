@@ -3,14 +3,14 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 /**
  * The longest a pull's spinner holds.
  *
- * Just past PROBE_TIMEOUT_MS: a machine that answers, or one that is back,
- * answers inside it. One that is not answering would otherwise hold the
- * spinner through the slow-link race (SLOW_LINK_PROBE_TIMEOUT_MS) or a
- * request timeout, ~15 s per pull, measured on device; and a machine that
- * stopped answering a moment ago still reads as connected until its next
- * poll fails, so whether a pull would wait cannot be told in advance.
+ * A machine that answers does so well inside it. One that is not answering
+ * would otherwise hold the spinner through the slow-link race
+ * (SLOW_LINK_PROBE_TIMEOUT_MS) or a request timeout, ~15 s per pull, measured
+ * on device; and a machine that stopped answering a moment ago still reads as
+ * connected until its next poll fails, so whether a pull would wait cannot be
+ * told in advance.
  */
-export const PULL_HOLD_MS = 4_000;
+export const PULL_HOLD_MS = 2_000;
 
 export type RefreshActionsOptions = {
 	/**
@@ -26,6 +26,8 @@ export type RefreshActionsOptions = {
 	 * a retry, shown through `retrying`.
 	 */
 	pullHoldMs?: number;
+	/** What a pull runs, when it waits for less than a Retry does. */
+	pull?: () => Promise<unknown>;
 };
 
 /**
@@ -60,10 +62,12 @@ export function useRefreshActions(refresh: () => Promise<unknown>, options: Refr
 	// before it commits, and a Retry on the board still shown must refresh the
 	// machine that board is for.
 	const latest = useRef(refresh);
+	const latestPull = useRef(options.pull ?? refresh);
 	const latestScope = useRef(scope);
 	const latestHold = useRef(options.pullHoldMs ?? PULL_HOLD_MS);
 	useLayoutEffect(() => {
 		latest.current = refresh;
+		latestPull.current = options.pull ?? refresh;
 		latestScope.current = scope;
 		latestHold.current = options.pullHoldMs ?? PULL_HOLD_MS;
 	});
@@ -92,7 +96,7 @@ export function useRefreshActions(refresh: () => Promise<unknown>, options: Refr
 		// the pull the same way as one that rejects.
 		let run: Promise<unknown>;
 		try {
-			run = latest.current();
+			run = latestPull.current();
 		} catch (error) {
 			run = Promise.reject(error);
 		}
@@ -106,9 +110,9 @@ export function useRefreshActions(refresh: () => Promise<unknown>, options: Refr
 			setPulling((current) => (current?.id === id ? null : current));
 		}
 		if (settled) return;
+		// Not awaited: iOS's `refreshable` keeps its own spinner up until this settles.
 		track(key, 1);
-		await finished;
-		track(key, -1);
+		void finished.then(() => track(key, -1));
 	}, [track]);
 	const retry = useCallback(async () => {
 		const key = latestScope.current;

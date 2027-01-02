@@ -65,7 +65,7 @@ export default function ModelSheetRoute() {
 			setRefreshing(false);
 		}
 	};
-	return <ModelPickerSheet catalog={catalog} selected={selected} loading={loading} refreshing={refreshing} error={error} onClose={() => backOr(router)} onSelect={(value) => takeSheetResult<string>(resultKey)?.(value)} onRefresh={refresh} />;
+	return <ModelPickerSheet catalog={catalog} selected={selected} loading={loading} error={error} onClose={() => backOr(router)} onSelect={(value) => takeSheetResult<string>(resultKey)?.(value)} onRefresh={refresh} />;
 }
 
 export { SheetErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
