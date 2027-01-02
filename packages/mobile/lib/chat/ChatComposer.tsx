@@ -708,7 +708,7 @@ function Composer({
 
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
 	// stays the field's and inserts a newline, rather than being caught and dropped.
-	const canSubmit = !preparing && !submitting && !pending && !completedRetry && !disabled && !(draftKey && !draftLoaded);
+	const canSubmit = !dictating && !stopped && !preparing && !submitting && !pending && !completedRetry && !disabled && !(draftKey && !draftLoaded);
 	// Down, the machine's state outranks the agent's: what the chat last heard
 	// from the agent ("stopped") is as old as everything else on the page.
 	const machineDown = machineState?.kind === "unreachable" || machineState?.kind === "offline";
@@ -1180,10 +1180,10 @@ function Composer({
 	) : null;
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : switchingAccount ? `Switching to ${switchingAccount.slice(0, SWITCHING_NAME_MAX)}…` : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
-	const sendBlocked = Boolean(preparing || disabled || stopped || machineDown || pending || submitting || completedRetry || (draftKey && !draftLoaded));
+	const sendBlocked = !canSubmit || machineDown;
 	const nothingToSend = (!hasDraft || onlyReplies) && attachments.length === 0;
 	const send = (intent: ComposerDeliveryIntent, from?: "keyboard") => {
-		if (!canSubmit || nothingToSend || machineDown) return;
+		if (sendBlocked || nothingToSend) return;
 		settle(() => { void latestSubmit.current(intent, from); });
 	};
 	// A full touch target around a compact tinted disc, so the controls row keeps
@@ -1191,8 +1191,8 @@ function Composer({
 	const steerAction = deliveryPresentation.showSteerAction ? <Pressable
 		accessibilityRole="button"
 		accessibilityLabel="Steer this turn now"
-		accessibilityState={{ disabled: disabled || submitting || pending }}
-		disabled={disabled || submitting || pending}
+		accessibilityState={{ disabled: sendBlocked }}
+		disabled={sendBlocked}
 		android_ripple={iconFeedback.android_ripple}
 		onPress={() => send("steer")}
 		style={({ pressed }) => [styles.steerAction, pressed && iconFeedback.pressed]}
