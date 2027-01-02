@@ -17468,6 +17468,7 @@ components:
         kind:
           type: string
           enum: [permission, question, review, merge, failed, stuck]
+          description: What it asks of the user. Only an older control plane still sends review, which clients hide.
         title:
           type: string
           description: One short line. Absent when nothing says more than the kind.

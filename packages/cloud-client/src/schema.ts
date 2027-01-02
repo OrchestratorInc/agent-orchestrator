@@ -8460,7 +8460,10 @@ export interface components {
         };
         NeedsYouItem: {
             id: string;
-            /** @enum {string} */
+            /**
+             * @description What it asks of the user. Only an older control plane still sends review, which clients hide.
+             * @enum {string}
+             */
             kind: "permission" | "question" | "review" | "merge" | "failed" | "stuck";
             /** @description One short line. Absent when nothing says more than the kind. */
             title?: string;

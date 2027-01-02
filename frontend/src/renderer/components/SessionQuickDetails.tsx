@@ -17,7 +17,6 @@ import {
 	CircleHelp,
 	CircleX,
 	Cloud,
-	Eye,
 	FileDiff,
 	Frame,
 	GitBranch,
@@ -1450,10 +1449,9 @@ function QuickShowMore({ grouped = false, expanded, onToggle, testId }: { groupe
 	);
 }
 
-const NEEDS_YOU_LOOK: Record<NeedsYouItem["kind"], { icon: typeof Eye; tone: string; action: "approve" | "answer" | "review" | "merge" | "look" }> = {
+const NEEDS_YOU_LOOK: Record<NeedsYouItem["kind"], { icon: typeof CircleAlert; tone: string; action: "approve" | "answer" | "merge" | "look" }> = {
 	permission: { icon: ShieldQuestion, tone: "text-status-needs-you", action: "approve" },
 	question: { icon: CircleHelp, tone: "text-caution", action: "answer" },
-	review: { icon: Eye, tone: "text-caution", action: "review" },
 	merge: { icon: GitPullRequest, tone: "text-success", action: "merge" },
 	failed: { icon: CircleX, tone: "text-destructive", action: "look" },
 	stuck: { icon: CircleAlert, tone: "text-status-needs-you", action: "look" },
@@ -1503,7 +1501,7 @@ function NeedsYouRow({ item, onOpen, onOpenPR, tooltipSide }: {
 	const title = item.title || t(`needsYou.untitled.${item.kind}`);
 	const action = t(`needsYou.action.${look.action}`);
 	const { prUrl } = item;
-	const shownTitle = item.kind === "review" || item.kind === "merge" ? prDisplayTitle(title) : title;
+	const shownTitle = item.kind === "merge" ? prDisplayTitle(title) : title;
 	const wait = item.since ? formatTimeCompact(item.since) : "";
 	const prNumber = prUrl ? /\/(?:pull|merge_requests)\/(\d+)/.exec(prUrl)?.[1] : undefined;
 	const row = (

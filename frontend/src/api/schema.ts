@@ -13019,7 +13019,10 @@ export interface components {
             /** @description The chat item that shows a question or permission request. */
             activityId?: string;
             id: string;
-            /** @enum {string} */
+            /**
+             * @description What it asks of the user. Only an older daemon still sends review, which clients hide.
+             * @enum {string}
+             */
             kind: "permission" | "question" | "review" | "merge" | "failed" | "stuck";
             /** @description How many further questions the question card has. */
             more?: number;

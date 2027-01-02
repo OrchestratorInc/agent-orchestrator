@@ -37708,6 +37708,8 @@ components:
         id:
           type: string
         kind:
+          description: What it asks of the user. Only an older daemon still sends
+            review, which clients hide.
           enum:
           - permission
           - question

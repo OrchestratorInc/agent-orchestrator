@@ -248,6 +248,25 @@ func TestNeedsYouListsWhatWaitsPermissionsFirst(t *testing.T) {
 	}
 }
 
+func TestNeedsYouLeavesOutAPRThatWaitsForReview(t *testing.T) {
+	r := newNeedsRig(t)
+	r.observe(domain.CIFailing, domain.ReviewNone, domain.MergeBlocked)
+	r.look(time.Minute, 0, "the worker fixes its checks")
+	r.look(40*time.Minute, 1, "the worker does nothing about them")
+	r.lastWakeHas("It looks stuck")
+	r.tells("Its checks fail: " + workerPRLink)
+	r.wants("stuck", domain.NeedsYouStuck)
+	r.observe(domain.CIPassing, domain.ReviewRequired, domain.MergeBlocked)
+	r.look(time.Minute, 2, "ready for review")
+	r.lastWakeHas("It is ready for review")
+	r.wants("ready for review")
+	r.look(48*time.Hour, 2, "two days pass")
+	r.wants("still waits for review")
+	r.observe(domain.CIPassing, domain.ReviewApproved, domain.MergeMergeable)
+	r.look(time.Minute, 3, "approved")
+	r.wants("ready to merge", domain.NeedsYouMerge)
+}
+
 func TestNeedsYouClearsWhenTheUserAnswersInTheChat(t *testing.T) {
 	link := "[acme/web#7](" + workerPRLink + ") is ready to merge."
 	for name, tc := range map[string]struct {
