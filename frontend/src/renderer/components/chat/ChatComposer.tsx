@@ -5044,7 +5044,9 @@ export const ChatComposer = memo(function ChatComposer({
 										shape="pill"
 										loading={canStopTurn ? stopping && !quietWork : canContinueTurn ? continuing : sendActionLoading}
 										disabled={!canStopTurn && !canContinueTurn && !sendActionEnabled}
-										onClick={canStopTurn ? onInterrupt : canContinueTurn ? continueTurn : undefined}
+										onClick={canStopTurn ? (event) => {
+											if (event.detail <= 1) onInterrupt?.();
+										} : canContinueTurn ? continueTurn : undefined}
 										aria-label={canStopTurn ? (stopping ? "Stopping turn" : "Stop turn") : canContinueTurn ? "Continue turn" : sendActionLabel}
 										data-telemetry-id={canStopTurn ? "composer.stop" : "composer.send"}
 									>

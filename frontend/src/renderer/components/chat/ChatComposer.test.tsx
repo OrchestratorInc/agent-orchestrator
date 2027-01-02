@@ -4146,16 +4146,20 @@ describe("unavailable states", () => {
 		expect(onSend).not.toHaveBeenCalled();
 	});
 
-	it("keeps the primary action as queue while the agent is working and a draft exists", async () => {
+	it("queues once without stopping the running turn on a double-click", async () => {
 		const onSend = vi.fn();
 		const onInterrupt = vi.fn();
 		render(<ChatComposer onSend={onSend} willQueue onInterrupt={onInterrupt} />);
 
 		await typeInComposer(screen.getByLabelText("Message the agent"), "follow up");
-		await userEvent.click(screen.getByRole("button", { name: "Queue message" }));
+		await userEvent.dblClick(screen.getByRole("button", { name: "Queue message" }));
 
+		expect(onSend).toHaveBeenCalledOnce();
 		expect(onSend).toHaveBeenCalledWith("follow up");
 		expect(onInterrupt).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Stop turn" }));
+		expect(onInterrupt).toHaveBeenCalledOnce();
 	});
 
 	it("sends a message entered while the previous one is in flight as soon as that one lands", async () => {
