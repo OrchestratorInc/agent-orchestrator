@@ -2,7 +2,8 @@ import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow } from "./BrowserContinueElsewhere";
 import { BrowserImportStart } from "./BrowserImportStart";
-import { RutoIllustration } from "./illustrations/RutoIllustration";
+import { BrowserStartPage } from "./BrowserStartPage";
+import { BrowserSuggestionIcon, faviconForOpenTab } from "./BrowserSuggestionIcon";
 import {
 	memo,
 	useCallback,
@@ -2006,10 +2007,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					<BrowserImportStart
 						blank={navState.url === "" && !isBlankTabLoading}
 						fallback={
-							<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
-								{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
-								<p>{t("browser.emptyUrl")}</p>
-							</div>
+							navState.error ? (
+								<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
+									<p>{t("browser.emptyUrl")}</p>
+								</div>
+							) : (
+								<BrowserStartPage
+									key={activeTabId}
+									onNavigate={navigateFromAddressBar}
+									profileId={hasNativeBrowser ? profileState.profileId : null}
+									tabs={tabs}
+									viewId={viewId}
+								/>
+							)
 						}
 						onUseProfile={switchToImportedProfile}
 						profileId={hasNativeBrowser ? profileState.profileId : null}
@@ -2324,54 +2334,6 @@ function getDisplayUrl(url: string): string {
 	}
 }
 
-
-function webOrigin(url: string): string | undefined {
-	try {
-		const parsed = new URL(url);
-		return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function faviconForOpenTab(url: string, tabs: BrowserViewModel["tabs"]): string | undefined {
-	const origin = webOrigin(url);
-	if (!origin) return undefined;
-	return tabs.find((tab) => tab.favicon && webOrigin(tab.url) === origin)?.favicon;
-}
-
-function BrowserSuggestionIcon({ cachedFavicon, url, viewId }: { cachedFavicon?: string; url: string; viewId: string }) {
-	const origin = webOrigin(url);
-	const nativeCompositionEnabled = window.ao?.browser.nativeCompositionEnabled === true;
-	const directFavicon = !nativeCompositionEnabled && origin ? `${origin}/favicon.ico` : undefined;
-	const [favicon, setFavicon] = useState(cachedFavicon ?? directFavicon);
-	useEffect(() => {
-		setFavicon(cachedFavicon ?? directFavicon);
-		const historyFavicon = window.ao?.browser.historyFavicon;
-		if (cachedFavicon || !nativeCompositionEnabled || !viewId || typeof historyFavicon !== "function") return;
-		let current = true;
-		void historyFavicon({ viewId, url }).then(
-			(nextFavicon) => {
-				if (current && nextFavicon) setFavicon(nextFavicon);
-			},
-			() => undefined,
-		);
-		return () => {
-			current = false;
-		};
-	}, [cachedFavicon, directFavicon, nativeCompositionEnabled, url, viewId]);
-	if (!favicon) {
-		return <BrowserIcon aria-hidden="true" className="size-icon-md shrink-0 text-settings-muted" />;
-	}
-	return (
-		<img
-			alt=""
-			className="size-icon-md shrink-0 rounded-sm object-contain"
-			onError={() => setFavicon(undefined)}
-			src={favicon}
-		/>
-	);
-}
 
 function StaticPreview({ url }: { url: string }) {
 	return (

@@ -93,3 +93,13 @@ export type BrowserHistorySuggestion = {
 	url: string;
 	title?: string;
 };
+
+export type BrowserHistoryPage = BrowserHistorySuggestion & {
+	lastVisited: string;
+	visitCount: number;
+};
+
+export type BrowserHistoryPages = {
+	mostVisited: BrowserHistoryPage[];
+	recent: BrowserHistoryPage[];
+};

@@ -3146,6 +3146,7 @@ describe("browser profile partitions and replacement", () => {
 			"https://example.com",
 		);
 		expect(await temporary.invoke("browser:history:suggest", { viewId: temporaryNav.viewId, query: "example" })).toEqual([]);
+		expect(await temporary.invoke("browser:history:pages", temporaryNav.viewId)).toEqual({ mostVisited: [], recent: [] });
 		expect(history.record).toHaveBeenCalledTimes(1);
 	});
 

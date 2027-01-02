@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
 	BROWSER_IMPORT_MAX_HISTORY_ENTRIES,
+	type BrowserHistoryPages,
 	type BrowserHistorySuggestion,
 } from "../shared/browser-profile-import";
 import { isBrowserProfileId } from "../shared/browser-profiles";
@@ -13,6 +14,7 @@ const HISTORY_MAX_FILE_BYTES = 4 * 1024 * 1024;
 const HISTORY_MAX_URL_LENGTH = 4_096;
 const HISTORY_MAX_TITLE_LENGTH = 512;
 const HISTORY_MAX_SUGGESTIONS = 8;
+const HISTORY_MAX_PAGES = 5;
 
 export type BrowserHistoryEntry = {
 	url: string;
@@ -242,6 +244,14 @@ export class BrowserHistoryStore {
 			.sort((a, b) => a.score - b.score || Date.parse(b.entry.lastVisited) - Date.parse(a.entry.lastVisited))
 			.slice(0, HISTORY_MAX_SUGGESTIONS)
 			.map(({ entry }) => ({ url: entry.url, ...(entry.title ? { title: entry.title } : {}) }));
+	}
+
+	async pages(profileId: string): Promise<BrowserHistoryPages> {
+		const recent = (await this.load(profileId)).sort(
+			(a, b) => Date.parse(b.lastVisited) - Date.parse(a.lastVisited),
+		);
+		const mostVisited = [...recent].sort((a, b) => b.visitCount - a.visitCount);
+		return { mostVisited: mostVisited.slice(0, HISTORY_MAX_PAGES), recent: recent.slice(0, HISTORY_MAX_PAGES) };
 	}
 
 	async clear(profileId: string): Promise<void> {

@@ -341,6 +341,7 @@ export const aoBridge: AoBridge =
 				isLoading: false,
 			}),
 			historySuggestions: async () => [],
+			historyPages: async () => ({ mostVisited: [], recent: [] }),
 			historyFavicon: async () => undefined,
 			userBrowser: async () => null,
 			openInUserBrowser: async () => ({ name: "", chrome: false }),
