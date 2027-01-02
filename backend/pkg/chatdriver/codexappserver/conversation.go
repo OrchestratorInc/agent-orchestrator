@@ -729,6 +729,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		} `json:"turn"`
 	}
 	if err := c.conn.request(ctx, "turn/start", params, &resp); err != nil {
+		if strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) && answerUndelivered(err) {
+			return ports.ChatTurnRef{}, errors.Errorf("%w: turn/start: %w", ports.ErrChatReplyUndelivered, err)
+		}
 		return ports.ChatTurnRef{}, errors.Errorf("turn/start: %w", err)
 	}
 	c.fastTier = msg.Settings.Fast
@@ -739,7 +742,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if c.host != nil && c.host.RecoverMissedCompletions {
 		go c.watchTurn(ctx, resp.Turn.ID)
 	}
-	if msg.Origin == domain.MessageOriginHuman {
+	if msg.HasHumanFollowUp() {
 		c.closeAsyncQuestions()
 	}
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(resp.Turn.ID)}, nil

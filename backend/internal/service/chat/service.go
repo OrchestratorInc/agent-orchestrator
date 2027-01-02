@@ -1580,6 +1580,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		controller.restoreAskQuestions(liveRows.Activities)
+		if restorer, ok := conv.(ports.ChatAsyncQuestionRestorer); ok {
+			for _, a := range liveRows.Activities {
+				if a.Kind == domain.ActivityKindUserInput && a.Status == domain.ActivityStatusPending &&
+					a.TurnID == "" && a.RequestID != "" && a.RequestID == a.ProviderItemID && !strings.HasPrefix(a.RequestID, askRequestPrefix) {
+					restorer.RestoreAsyncQuestion(a.RequestID, a.Detail, controller.answerAttempt(ctx, a.RequestID))
+				}
+			}
+		}
 		s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {

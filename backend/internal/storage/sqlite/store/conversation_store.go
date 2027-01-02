@@ -4011,16 +4011,23 @@ func (s *Store) SettleTurnByID(
 	errMessage string,
 	now time.Time,
 ) error {
-	return s.settleTurnByID(ctx, turnID, nil, state, errMessage, now)
+	return s.settleTurnByID(ctx, turnID, nil, state, errMessage, "", now)
 }
 
 // SettleRefusedBatchLead fails a batch lead the provider refused at send, so a
 // usage limit holds the queue when any claimed follower is the user's prompt.
 func (s *Store) SettleRefusedBatchLead(ctx context.Context, turnID string, followers []string, errMessage string, now time.Time) error {
-	return s.settleTurnByID(ctx, turnID, followers, domain.TurnStateFailed, errMessage, now)
+	return s.settleTurnByID(ctx, turnID, followers, domain.TurnStateFailed, errMessage, "", now)
 }
 
-func (s *Store) settleTurnByID(ctx context.Context, turnID string, followers []string, state domain.TurnState, errMessage string, now time.Time) error {
+const answerUndelivered = "answer_undelivered"
+
+// SettleUndeliveredAnswer records a failed attempt that is safe to retry.
+func (s *Store) SettleUndeliveredAnswer(ctx context.Context, turnID, errMessage string, now time.Time) error {
+	return s.settleTurnByID(ctx, turnID, nil, domain.TurnStateFailed, errMessage, answerUndelivered, now)
+}
+
+func (s *Store) settleTurnByID(ctx context.Context, turnID string, followers []string, state domain.TurnState, errMessage, failureCode string, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "settle turn "+turnID, func(q *gen.Queries) error {
@@ -4031,7 +4038,7 @@ func (s *Store) settleTurnByID(ctx context.Context, turnID string, followers []s
 		if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
 			State:        state,
 			ErrorMessage: errMessage,
-			FailureCode:  "",
+			FailureCode:  failureCode,
 			CompletedAt:  sql.NullTime{Time: now, Valid: true},
 			ID:           turnID,
 		}); err != nil {
@@ -6028,6 +6035,10 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		FailureCode:        domain.ConversationFailureCode(row.FailureCode),
 		RequestedAt:        row.RequestedAt,
 		ProviderSwitchJSON: row.ProviderSwitchJson,
+	}
+	if row.FailureCode == answerUndelivered {
+		turn.AnswerUndelivered = true
+		turn.FailureCode = ""
 	}
 	if row.RetryOfTurnID.Valid {
 		turn.RetryOfTurnID = row.RetryOfTurnID.String

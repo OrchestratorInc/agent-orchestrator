@@ -94,6 +94,7 @@ type Store interface {
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, failureCode domain.ConversationFailureCode, usageLimitResetsAt time.Time, now time.Time) error
+	SettleUndeliveredAnswer(ctx context.Context, turnID, errMessage string, now time.Time) error
 	SettleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, resumedConversationID string, now time.Time) error
 	SettleUnboundRunningTurn(ctx context.Context, conversationID string, session domain.SessionID, turnID string, now time.Time) error
@@ -2601,11 +2602,14 @@ func (c *Controller) dispatch(
 				"batch provider input could not be recorded: "+err.Error(), c.now(), false); failErr != nil {
 				c.log.Error("failed to settle unrecorded queued batch", "error", failErr)
 			}
+		} else if strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
+			if settleErr := c.store.SettleUndeliveredAnswer(context.WithoutCancel(ctx), turnID, "provider input could not be recorded: "+err.Error(), c.now()); settleErr != nil {
+				c.log.Error("failed to settle unrecorded answer", "error", settleErr)
+			}
+			return domain.ConversationTurn{}, errors.Errorf("%w: record provider input: %w", ports.ErrChatReplyUndelivered, err)
 		} else if settleErr := c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID,
 			domain.TurnStateFailed, "provider input could not be recorded: "+err.Error(), c.now()); settleErr != nil {
 			c.log.Error("failed to settle unrecorded provider input", "error", settleErr)
-		} else if strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
-			return domain.ConversationTurn{}, errors.Errorf("%w: record provider input: %w", ports.ErrChatReplyUndelivered, err)
 		}
 		return domain.ConversationTurn{}, errors.Errorf("record provider input: %w", err)
 	}
@@ -2693,7 +2697,9 @@ func (c *Controller) dispatch(
 		// undispatched turn the database returned first.
 		completedAt := c.now()
 		var settleErr error
-		if holds, ok := c.store.(queueHoldStore); ok {
+		if len(followers) == 0 && strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) && errors.Is(err, ports.ErrChatReplyUndelivered) {
+			settleErr = c.store.SettleUndeliveredAnswer(context.WithoutCancel(ctx), turnID, err.Error(), completedAt)
+		} else if holds, ok := c.store.(queueHoldStore); ok {
 			settleErr = holds.SettleRefusedBatchLead(context.WithoutCancel(ctx), turnID, followers, err.Error(), completedAt)
 		} else {
 			settleErr = c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), completedAt)
@@ -3818,6 +3824,21 @@ func (c *Controller) steerQueuedAnswer(ctx context.Context, turn domain.Conversa
 	return turn
 }
 
+func (c *Controller) answerAttempt(ctx context.Context, requestID string) int {
+	var answer ports.ChatInputAnswerMessage
+	for {
+		turn, found, err := sentMessageReceipt(ctx, c.store, c.conversation.ID, answer.UserMessage(requestID), true)
+		if err != nil {
+			c.log.Warn("chat: could not recover answer receipt", "error", err)
+			return answer.Attempt
+		}
+		if !found || (!turn.AnswerUndelivered && turn.State != domain.TurnStateCancelled) {
+			return answer.Attempt
+		}
+		answer.Attempt++
+	}
+}
+
 func (c *Controller) finishInputSend(
 	ctx context.Context, requestID string, response ports.ChatInputResponse,
 	msg *ports.ChatInputAnswerMessage, turn domain.ConversationTurn, err error,
@@ -3833,7 +3854,7 @@ func (c *Controller) finishInputSend(
 	}
 	if err == nil {
 		switch {
-		case turn.State == domain.TurnStateCancelled:
+		case turn.State == domain.TurnStateCancelled || turn.AnswerUndelivered:
 			err = ports.ErrChatReplyUndelivered
 		case turn.ID == "" || turn.State == domain.TurnStateFailed:
 			err = ports.ErrChatReplyUnconfirmed

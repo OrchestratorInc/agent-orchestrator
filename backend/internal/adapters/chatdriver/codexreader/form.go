@@ -240,6 +240,53 @@ func ParseAsyncForm(n Notification) (Form, bool) {
 	return form, true
 }
 
+// RestoreAsyncForm recovers the answer fields of a stored agent-message question.
+func RestoreAsyncForm(id string, detail json.RawMessage) (Form, bool) {
+	var saved struct {
+		Mode   ports.ChatInputMode `json:"inputMode"`
+		Schema struct {
+			Required   []string `json:"required"`
+			Properties map[string]struct {
+				Title       string `json:"title"`
+				Description string `json:"description"`
+				OneOf       []struct {
+					Label string `json:"const"`
+				} `json:"oneOf"`
+				Meta struct {
+					Custom struct {
+						QuestionID string `json:"questionId"`
+					} `json:"_askUserQuestionCustomAnswer"`
+				} `json:"_meta"`
+			} `json:"properties"`
+		} `json:"schema"`
+	}
+	if json.Unmarshal(detail, &saved) != nil || saved.Mode != ports.ChatInputModeForm || len(saved.Schema.Required) == 0 {
+		return Form{}, false
+	}
+	form := Form{Params: codexproto.ToolRequestUserInputParams{ItemID: id}, custom: make(map[string]string)}
+	for i, key := range saved.Schema.Required {
+		field := saved.Schema.Properties[key]
+		if key != fmt.Sprintf("question_%d", i) || field.Description == "" {
+			return Form{}, false
+		}
+		question := codexproto.ToolRequestUserInputQuestion{ID: key, Question: field.Description}
+		if len(field.OneOf) > 0 {
+			custom := key + "_custom"
+			if saved.Schema.Properties[custom].Meta.Custom.QuestionID != key {
+				return Form{}, false
+			}
+			form.custom[key] = custom
+			for _, choice := range field.OneOf {
+				question.Options = append(question.Options, codexproto.ToolRequestUserInputOption{Label: choice.Label})
+			}
+		} else if field.Title != "Answer" {
+			return Form{}, false
+		}
+		form.Params.Questions = append(form.Params.Questions, question)
+	}
+	return form, true
+}
+
 // AnswerText is the reply as the message that answers an async question.
 func (f Form) AnswerText(reply FormReply) string {
 	questions := f.Params.Questions

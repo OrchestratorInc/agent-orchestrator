@@ -65,6 +65,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 			SenderSessionID: queued.SenderSessionID, SenderProjectID: queued.SenderProjectID,
 			SenderDisplayName: queued.SenderDisplayName,
 		}
+		combined.BatchHasHumanFollowUp = combined.BatchHasHumanFollowUp || msg.HasHumanFollowUp()
 		if queued.DeliveryContentJSON != "" {
 			if err := json.Unmarshal([]byte(queued.DeliveryContentJSON), &msg.Content); err != nil {
 				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
