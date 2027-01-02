@@ -2669,7 +2669,7 @@ describe("CreateProjectFlow project import validation", () => {
 			items: [
 				{
 					githubRepositoryId: "555",
-					name: "private-repo",
+					name: "r".repeat(70),
 					fullName: "acme/private-repo",
 					htmlUrl: "https://github.com/acme/private-repo",
 					defaultBranch: "main",
@@ -2710,7 +2710,7 @@ describe("CreateProjectFlow project import validation", () => {
 		await user.click(await screen.findByRole("button", { name: "Create" }));
 
 		await waitFor(() => expect(openProject).toHaveBeenCalledWith("cp-own"));
-		expect(cloudMocks.createOrchestrator).toHaveBeenLastCalledWith("org-1", expect.objectContaining({ name: "private-repo 2" }));
+		expect(cloudMocks.createOrchestrator.mock.calls.map(([, body]) => body.name)).toEqual(["r".repeat(64), `${"r".repeat(62)} 2`]);
 		expect(cloudMocks.createOrchestrator.mock.lastCall?.[1].config).not.toHaveProperty("repos");
 		expect(cloudMocks.addProjectRepository).toHaveBeenCalledWith("org-1", "cp-own", "555");
 		expect(openProject).toHaveBeenCalledOnce();

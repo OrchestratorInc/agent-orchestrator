@@ -1,4 +1,5 @@
 const MAX_NAME_TRIES = 50;
+const MAX_NAME_LENGTH = 64;
 
 /**
  * Makes a private Cloud orchestrator on repositories another project already
@@ -15,8 +16,9 @@ export async function createOrchestratorOnUsedRepository<P extends { id: string 
 }): Promise<P> {
 	let project: P | undefined;
 	for (let number = 1; !project; number++) {
+		const suffix = number === 1 ? "" : ` ${number}`;
 		try {
-			project = await create(number === 1 ? name : `${name} ${number}`);
+			project = await create(name.slice(0, MAX_NAME_LENGTH - suffix.length) + suffix);
 		} catch (error) {
 			if ((error as { code?: unknown } | null)?.code !== "orchestrator_name_taken" || number >= MAX_NAME_TRIES) throw error;
 		}

@@ -55,6 +55,7 @@ import { type CloneProgress, usePreparedClone } from "../hooks/usePreparedClone"
 import { clientForSessionHost } from "../lib/host-clients";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "../lib/bridge";
 import { ipcErrorMessage } from "../lib/ipc-error-message";
 import { CloudCpError, type CloudCpCreateOrchestratorRequest, type CloudCpProject } from "../lib/cloud-cp";
@@ -1522,7 +1523,7 @@ function CloudProjectCard({
 	const createOwnOrchestrator = (orgId: string, repo: { name: string; githubRepositoryId: string }, config: CloudCpCreateOrchestratorRequest["config"]) => {
 		const extraIds = extraRepoUrls.filter((url) => url !== "").map((url) => {
 			const id = githubAppRepos.data?.find((item) => sameRepository(canonicalGitHubUrl(item.fullName), url))?.githubRepositoryId;
-			if (!id) throw new Error(t("createProject.couldNotAdd"));
+			if (!id) throw new AoError("CLOUD_REPO_NOT_GRANTED", t("createProject.couldNotAdd"));
 			return id;
 		});
 		return createOrchestratorOnUsedRepository<CloudCpProject>({
