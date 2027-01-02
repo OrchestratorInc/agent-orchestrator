@@ -4559,6 +4559,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/auto-fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set any of a session's automatic fixing switches together */
+        patch: operations["setSessionAutoFix"];
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/auto-inject-ci": {
         parameters: {
             query?: never;
@@ -4572,7 +4589,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Set automatic CI-failure injection for a session and its PRs */
+        /** Set automatic CI-failure and merge-conflict injection for a session and its PRs */
         patch: operations["setSessionAutoInjectCI"];
         trace?: never;
     };
@@ -11040,6 +11057,7 @@ export interface components {
             artifactDeleteKeepsOtherFiles?: boolean;
             artifactFiles?: components["schemas"]["SessionArtifact"][];
             autoInjectCI: boolean;
+            autoInjectConflicts: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
             branch?: string;
@@ -12618,6 +12636,8 @@ export interface components {
             reviewerSurface?: components["schemas"]["DomainReviewerSurface"];
             reviews: components["schemas"]["PRReviewState"][];
             runs: components["schemas"]["ReviewRun"][];
+            /** @description What reviewers last wrote in Chat passes that ended without a submit. These are not review results. Present only when the request asks for them. */
+            unsubmittedMessages?: null | components["schemas"]["UnsubmittedReviewMessage"][];
         };
         ListRoutinesResponse: {
             routines: components["schemas"]["RoutineResponse"][];
@@ -12909,6 +12929,7 @@ export interface components {
         };
         MoveManifest: {
             autoInjectCI: boolean;
+            autoInjectConflicts?: null | boolean;
             autoInjectReview: boolean;
             autoReview: boolean;
             branch: string;
@@ -13335,6 +13356,7 @@ export interface components {
             agentRulesFile?: string;
             attribution?: components["schemas"]["AttributionConfig"];
             autoInjectCI?: null | boolean;
+            autoInjectConflicts?: null | boolean;
             autoInjectReview?: null | boolean;
             autoReview?: boolean;
             browserTemporary?: boolean;
@@ -14149,6 +14171,7 @@ export interface components {
         Session: {
             activity: components["schemas"]["DomainActivity"];
             autoInjectCI: boolean;
+            autoInjectConflicts: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
             branchNaming?: boolean;
@@ -14949,6 +14972,16 @@ export interface components {
         SetReviewActivityResponse: {
             ok: boolean;
             reviewSessionId: string;
+        };
+        SetSessionAutoFixRequest: {
+            autoInjectCI?: boolean;
+            autoInjectConflicts?: boolean;
+            autoInjectReview?: boolean;
+        };
+        SetSessionAutoFixResponse: {
+            ok: boolean;
+            session: components["schemas"]["ControllersSessionView"];
+            sessionId: string;
         };
         SetSessionAutoInjectCIRequest: {
             autoInjectCI: boolean;
@@ -15767,6 +15800,15 @@ export interface components {
         UnregisterPushDeviceResponse: {
             deleted: boolean;
             token: string;
+        };
+        UnsubmittedReviewMessage: {
+            /** Format: date-time */
+            createdAt: string;
+            harness: string;
+            message: string;
+            prUrl: string;
+            runId: string;
+            targetSha: string;
         };
         UpdateAccountHandoffRequest: {
             enabled: null | boolean;
@@ -33634,6 +33676,69 @@ export interface operations {
             };
         };
     };
+    setSessionAutoFix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSessionAutoFixRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetSessionAutoFixResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     setSessionAutoInjectCI: {
         parameters: {
             query?: never;
@@ -43310,7 +43415,10 @@ export interface operations {
     };
     listReviews: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Include what reviewers last wrote in Chat passes that ended without a submit. */
+                unsubmittedMessages?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */

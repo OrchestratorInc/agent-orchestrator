@@ -2745,7 +2745,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("button", { name: "Stop turn" })).not.toBeInTheDocument();
 	});
 
-	it("draws a bubbles chat's failed turn as a bubble of the bot's, with no rows, and says nothing for a stopped one", () => {
+	it("draws a bubbles chat's failed turn as an error notice, with no rows, and says nothing for a stopped one", () => {
 		const turnId = "turn-ended";
 		const snapshot = (turn: Partial<ConversationSnapshot["turns"][number]>): ConversationSnapshot => ({
 			...chatFixtureEmpty,
@@ -2762,8 +2762,9 @@ describe("ChatWorkspace timeline", () => {
 		);
 		const failed = bubbles(snapshot({ errorMessage: "The model is not supported." }));
 		expect(screen.queryByText(/Worked for/)).toBeNull();
-		expect(screen.queryByText("The agent ran into a problem")).toBeNull();
-		expect(screen.getByText("The model is not supported.")).toHaveClass("chat-bubble");
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("The model is not supported.").closest(".chat-reply-bubble")).toBeNull();
+		expect(screen.getByText("The model is not supported.").closest("[data-testid=turn-error]")).toBeInTheDocument();
 		expect(document.querySelectorAll("[data-outcome-bubble] [data-testid=face]")).toHaveLength(0);
 		failed.unmount();
 

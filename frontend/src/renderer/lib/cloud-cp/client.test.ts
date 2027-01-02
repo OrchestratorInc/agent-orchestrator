@@ -675,30 +675,15 @@ describe("cloud control-plane session lifecycle", () => {
 		});
 	});
 
-	it("patches automatic CI feedback for one cloud session", async () => {
-		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ session: { id: "session/1", autoInjectCI: false } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+	it("patches terminate-on-merge for one cloud session", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ session: { id: "session/1", terminateOnPrMerge: false } }), { status: 200, headers: { "Content-Type": "application/json" } }));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test/", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
 
-		await client.setSessionAutoInjectCI("org/1", "session/1", false);
+		await client.setSessionMergePolicy("org/1", "session/1", false);
 
 		expect(fetchMock).toHaveBeenCalledWith(
-			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/auto-inject-ci",
-			expect.objectContaining({ method: "PATCH", body: JSON.stringify({ autoInjectCI: false }) }),
-		);
-	});
-
-	it.each([
-		["review feedback", "setSessionAutoInjectReview", "auto-inject-review", "autoInjectReview"],
-		["terminate-on-merge", "setSessionMergePolicy", "merge-policy", "terminateOnPrMerge"],
-	] as const)("patches %s for one cloud session", async (_label, method, path, field) => {
-		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ session: { id: "session/1", [field]: false } }), { status: 200, headers: { "Content-Type": "application/json" } }));
-		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test/", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
-
-		await client[method]("org/1", "session/1", false);
-
-		expect(fetchMock).toHaveBeenCalledWith(
-			`https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/${path}`,
-			expect.objectContaining({ method: "PATCH", body: JSON.stringify({ [field]: false }) }),
+			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/merge-policy",
+			expect.objectContaining({ method: "PATCH", body: JSON.stringify({ terminateOnPrMerge: false }) }),
 		);
 	});
 });

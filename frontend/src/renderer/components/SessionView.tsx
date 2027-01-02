@@ -152,6 +152,7 @@ import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { useFullscreenArtifact, type ArtifactOpenRequest } from "./SessionArtifactsView";
 import { SessionTopbarActions } from "./SessionTopbarActions";
+import { SessionOrchestratorProvider } from "./SessionOwnerCrumb";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { PageTopbar, PageTopbarTrailingAction } from "./PageTopbar";
 import { SessionTopbarHost, SessionTopbarScope } from "./SessionTopbarPortal";
@@ -5230,7 +5231,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	return (
 		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted && !fullscreenArtifact}>
 			<WorkerLabelContext.Provider value={workerLabels}>
-				<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
+				<AppBrowserLinkContext.Provider value={browserLink}>
+					<SessionOrchestratorProvider route={sessionTopbarRoute} session={session}>{view}</SessionOrchestratorProvider>
+				</AppBrowserLinkContext.Provider>
 			</WorkerLabelContext.Provider>
 		</MainViewVisibleContext.Provider>
 	);
