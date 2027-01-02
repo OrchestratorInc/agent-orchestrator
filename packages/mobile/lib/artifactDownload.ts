@@ -38,8 +38,12 @@ export function downloadArtifact(source: { uri: string; headers?: Record<string,
 				downloaded.delete();
 				throw new ArtifactTooLargeError();
 			}
-			if (target.exists) target.delete();
-			downloaded.move(target);
+			try {
+				await downloaded.move(target, { overwrite: true });
+			} catch (error) {
+				if (partial.exists) partial.delete();
+				throw error;
+			}
 		}
 		pruneCache(directory, entry);
 		return target.uri;

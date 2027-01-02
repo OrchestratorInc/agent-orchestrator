@@ -97,8 +97,13 @@ function fetchPicture(url: string) {
 			downloaded.delete();
 			return;
 		}
-		if (target.exists) target.delete();
-		downloaded.move(target);
+		try {
+			await downloaded.move(target, { overwrite: true });
+		} catch {
+			if (!target.exists && files.delete(url)) notify();
+			if (partial.exists) partial.delete();
+			return;
+		}
 		files.set(url, target.uri);
 		notify();
 	})().catch(() => {});
