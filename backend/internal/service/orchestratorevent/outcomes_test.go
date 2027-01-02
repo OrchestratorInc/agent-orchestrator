@@ -1490,3 +1490,41 @@ func TestASubagentsAnswerIsNotHeldWhilePausedOrTheUserIsActive(t *testing.T) {
 		t.Fatalf("notes %+v result %+v, want it shown at once", r.notes, res)
 	}
 }
+
+func TestFailedWakeTellsReminderOnce(t *testing.T) {
+	r := newOutcomeRig(t)
+	if _, err := r.followUps().Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), Delay: 10 * time.Minute, Instruction: "check CI"}); err != nil {
+		t.Fatal(err)
+	}
+	r.setPaused(true)
+	r.settle(r.h)
+	r.now = r.now.Add(11 * time.Minute)
+	r.setPaused(false)
+	r.tick(r.h)
+	*r.turnState = domain.TurnStateFailed
+	r.endWakeTurn("")
+	r.tick(r.h)
+	if len(r.shown) != 1 || strings.Count(r.shown[0].Text, "check CI") != 1 {
+		t.Fatalf("shown = %+v", r.shown)
+	}
+}
+
+func TestFailedWakeTellsRoutineResultOnce(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.wants = domain.OrchestratorNotifications{Routines: true}
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	r.report(workers.started[0], domain.ReportDone, "Build passed")
+	r.runDue()
+	*r.turnState = domain.TurnStateFailed
+	r.endWakeTurn("")
+	r.tick(r.h)
+	if len(r.alerts) != 1 {
+		t.Fatalf("routine notifications = %v", r.alerts)
+	}
+	if len(r.shown) != 1 || strings.Count(r.shown[0].Text+r.shown[0].Detail, "Build passed") != 1 {
+		t.Fatalf("shown = %+v", r.shown)
+	}
+}

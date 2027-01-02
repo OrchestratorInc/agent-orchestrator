@@ -165,11 +165,25 @@ export function persistRemoteCache(queryClient: QueryClient): () => void {
 	if (typeof indexedDB === "undefined") return () => {};
 	const timers = new Map<string, ReturnType<typeof setTimeout>>();
 	const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+		if (event.type === "removed") {
+			clearTimeout(timers.get(JSON.stringify(event.query.queryKey)));
+			return;
+		}
 		if (event.type !== "updated") return;
 		const { queryKey } = event.query;
 		const hostId = cachedHost(queryKey);
 		if (!hostId) return;
 		const key = JSON.stringify(queryKey);
+		if (event.action.type === "fetch" && isChat(queryKey) && event.query.state.data === undefined) {
+			void openDatabase()
+				.then(db => done(db.transaction(STORE).objectStore(STORE).get(key)))
+				.then((entry: Entry | undefined) => {
+					if (!entry || event.query.state.data !== undefined || queryClient.getQueryCache().get(event.query.queryHash) !== event.query) return;
+					saved.add(entry.data as object);
+					queryClient.setQueryData(queryKey, { pages: [entry.data], pageParams: [undefined] }, { updatedAt: entry.savedAt });
+				})
+				.catch(() => undefined);
+		}
 		clearTimeout(timers.get(key));
 		timers.set(key, setTimeout(() => {
 			timers.delete(key);

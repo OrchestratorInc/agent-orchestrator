@@ -260,6 +260,7 @@ type HeldReportSummary struct {
 
 // FiredWatch is an event watch a held report matched.
 type FiredWatch struct {
+	MatchState  string      `json:"matchState,omitempty"`
 	FollowUpID  string      `json:"followUpId"`
 	SessionID   SessionID   `json:"sessionId"`
 	ReportID    string      `json:"reportId"`
@@ -312,12 +313,14 @@ func FollowUpDuePayloadOf(f OrchestratorFollowUp) FollowUpDuePayload {
 
 // Reasons a routine.worker event wakes the orchestrator.
 const (
-	RoutineWorkerWaiting  = "waiting"
-	RoutineWorkerTimedOut = "timed_out"
+	RoutineWorkerStartFailed = "start_failed"
+	RoutineWorkerWaiting     = "waiting"
+	RoutineWorkerTimedOut    = "timed_out"
 )
 
 // RoutineWorkerPayload is the payload of a routine.worker event: a hidden routine worker needs the orchestrator.
 type RoutineWorkerPayload struct {
+	Error     string    `json:"error,omitempty"`
 	SessionID SessionID `json:"sessionId"`
 	Name      string    `json:"name"`
 	Reason    string    `json:"reason"`

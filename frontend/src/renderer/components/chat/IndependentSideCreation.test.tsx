@@ -1,5 +1,6 @@
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { daemonSideChatBackend } from "./sideChatBackend";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { cloudSideChatBackend } from "../../lib/cloud-side-chats";
@@ -231,18 +232,21 @@ describe("selection creation activation", () => {
 });
 
 describe("side list polling", () => {
-	it("does not re-render when a poll returns the same empty list", async () => {
+	it.each(["local", "remote"])("polls an empty %s list every 30 seconds without re-rendering", async (host) => {
 		listed = [];
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
 			let renders = 0;
-			const hook = renderHook(() => { renders++; return useIndependentSideChats("session", [], [], async () => [], false); });
+			const backend = host === "remote" ? { ...daemonSideChatBackend, quietListPollMs: 15_000 } : daemonSideChatBackend;
+			const hook = renderHook(() => { renders++; return useIndependentSideChats("session", [], [], async () => [], false, true, undefined, undefined, true, undefined, backend); });
 			await waitFor(() => expect(hook.result.current.loaded).toBe(true));
 			await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
 			const listCalls = () => get.mock.calls.filter(([path]) => String(path).endsWith("/side-chats")).length;
 			const before = { renders, calls: listCalls() };
-			await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
-			expect(listCalls()).toBeGreaterThanOrEqual(before.calls + 3);
+			await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+			expect(listCalls()).toBe(before.calls);
+			await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+			expect(listCalls()).toBe(before.calls + 1);
 			expect(renders).toBe(before.renders);
 		} finally {
 			vi.useRealTimers();

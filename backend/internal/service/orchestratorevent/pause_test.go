@@ -684,3 +684,29 @@ func TestArchivingEndsTheWatches(t *testing.T) {
 		t.Fatalf("watch = %s, want canceled", got.Status)
 	}
 }
+
+func TestFailedResumeKeepsSilentDoneWarning(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	watch, err := r.followUps().Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), WorkerID: worker, State: "done", Instruction: "start B"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.setPaused(true)
+	r.settle(r.h)
+	if err := r.h.reportSilentStop(r.ctx, domain.SessionRecord{ID: worker, ProjectID: "proj"}, domain.WorkerTurn{EndedAt: r.now.Add(-time.Hour)}, r.now); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(r.h)
+	r.setPaused(false)
+	r.settle(r.h)
+	if len(r.delivery.sent) != 1 || !strings.Contains(r.delivery.sent[0].message, "Completion is unconfirmed.") || r.followUp(watch.ID).Status == domain.FollowUpOpen {
+		t.Fatalf("resume did not fire watch: %+v", r.delivery.sent)
+	}
+	*r.turnState = domain.TurnStateFailed
+	r.endWakeTurn("")
+	r.tick(r.h)
+	if len(r.shown) != 1 || strings.Count(r.shown[0].Text, "ended without reporting. Completion is unconfirmed.") != 1 {
+		t.Fatalf("failed resume recovery = %+v", r.shown)
+	}
+}

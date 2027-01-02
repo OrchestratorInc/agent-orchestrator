@@ -3,16 +3,16 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { address, getMock } = vi.hoisted(() => ({ address: { known: true, changed: () => {} }, getMock: vi.fn() }));
+const { address, getMock, patchMock } = vi.hoisted(() => ({ address: { known: true, changed: () => {} }, getMock: vi.fn(), patchMock: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: getMock },
+	apiClient: { GET: getMock, PATCH: patchMock },
 	apiErrorMessage: () => "request failed",
 	hasTrustedApiBaseUrl: () => address.known,
 	subscribeApiBaseUrl: (listener: () => void) => { address.changed = listener; return () => undefined; },
 }));
 
-import { settingsQueryKey, useSettings, useSettingsPolling } from "./useSettings";
+import { settingsQueryKey, useSettings, useSettingsPolling, useUpdateArchiveOnMerge, useUpdateSkillSharing } from "./useSettings";
 
 function wrapper(queryClient: QueryClient) {
 	return ({ children }: { children: ReactNode }) => (
@@ -108,4 +108,49 @@ describe("useSettings polling", () => {
 		expect(getMock).toHaveBeenCalledTimes(1);
 		first.unmount();
 	});
+});
+
+it("shows the latest switch choice while saving and rolls a refusal back to the last saved value", async () => {
+	const client = new QueryClient();
+	let saved = false;
+	getMock.mockImplementation(async () => ({ data: { skillSharing: saved } }));
+	let accept!: () => void;
+	let refuse!: () => void;
+	patchMock.mockImplementationOnce(() => new Promise(resolve => {
+		accept = () => { saved = true; resolve({ data: {} }); };
+	})).mockImplementationOnce(() => new Promise(resolve => {
+		refuse = () => resolve({ error: new Error("offline") });
+	}));
+	const { result } = renderHook(() => {
+		const { settings } = useSettings();
+		const change = useUpdateSkillSharing();
+		return { ...change, checked: change.pending ?? settings?.skillSharing };
+	}, { wrapper: wrapper(client) });
+	await waitFor(() => expect(result.current.checked).toBe(false));
+	act(() => result.current.update(true));
+	await waitFor(() => expect(result.current.checked).toBe(true));
+	act(() => result.current.update(false));
+	await waitFor(() => expect(result.current.checked).toBe(false));
+	expect(patchMock).toHaveBeenCalledTimes(1);
+	accept();
+	await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+	expect(result.current.checked).toBe(false);
+	refuse();
+	await waitFor(() => expect(result.current.error).toBe("request failed"));
+	expect(result.current.checked).toBe(true);
+});
+
+it("keeps the archive switch on while a successful save refreshes settings", async () => {
+	const client = new QueryClient();
+	getMock.mockResolvedValueOnce({ data: { archiveOnMerge: false } }).mockReturnValueOnce(new Promise(() => {}));
+	patchMock.mockResolvedValueOnce({ data: {} });
+	const { result } = renderHook(() => {
+		const { settings } = useSettings();
+		const change = useUpdateArchiveOnMerge("settings");
+		return { ...change, checked: change.pending ?? settings?.archiveOnMerge };
+	}, { wrapper: wrapper(client) });
+	await waitFor(() => expect(result.current.checked).toBe(false));
+	act(() => result.current.update(true));
+	await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+	expect(result.current.checked).toBe(true);
 });

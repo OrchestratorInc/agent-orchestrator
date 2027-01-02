@@ -98,6 +98,7 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		_ = json.Unmarshal(event.Payload, &p)
 		names := make([]string, len(p.Routines))
 		for i, r := range p.Routines {
+			t.Facts = append(t.Facts, "Routine "+r.Name+" is due: "+r.Instruction)
 			names[i] = "'" + r.Name + "'"
 			t.Routines = append(t.Routines, r.Name)
 		}
@@ -107,15 +108,32 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		_ = json.Unmarshal(event.Payload, &p)
 		t.Kind, t.Ref = domain.WakeTriggerRoutine, string(p.SessionID)
 		t.Routines = []string{routineName(p.Name)}
-		if p.Reason == domain.RoutineWorkerTimedOut {
+		switch p.Reason {
+		case domain.RoutineWorkerStartFailed:
+			t.Why = text
+		case domain.RoutineWorkerTimedOut:
 			t.Why = "Routine run " + p.Name + " ran too long and is being stopped."
-		} else {
+		default:
 			t.Why = "Routine run " + p.Name + " is waiting for an approval or an answer."
 		}
+		t.Facts = append(t.Facts, t.Why)
 	case domain.OrchestratorEventUnpaused:
 		var p domain.UnpausedPayload
 		_ = json.Unmarshal(event.Payload, &p)
 		t.Kind, t.Why = domain.WakeTriggerUnpause, "You were unpaused; this is what was held."
+		for _, fu := range p.FollowUps {
+			t.Facts = append(t.Facts, "Reminder: "+fu.Instruction)
+		}
+		for _, r := range p.Routines {
+			t.Facts = append(t.Facts, "Routine "+r.Name+" is due: "+r.Instruction)
+		}
+		warned := make(map[string]bool)
+		for _, w := range p.Watches {
+			if w.ReportState == domain.ReportSilent && w.MatchState == string(domain.ReportDone) && !warned[w.ReportID] {
+				t.Facts = append(t.Facts, unconfirmedCompletion(f.plainName(ctx, w.SessionID)))
+				warned[w.ReportID] = true
+			}
+		}
 		for _, r := range p.Reports {
 			switch r.State {
 			case domain.ReportNeedsInput:
@@ -185,7 +203,7 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
 		}
 		id, stays := fu.ID, fu.ForPR() && !fu.EndsPRWatch()
-		out = append(out, reportsvc.DueEvent{Key: fu.FiringKey(), Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+		out = append(out, reportsvc.DueEvent{Key: fu.FiringKey(), Text: text, Why: why, Fallback: "Reminder: " + fu.Instruction, Commit: func(ctx context.Context, turnID string) error {
 			firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 			var err error
 			if stays {
@@ -232,7 +250,7 @@ func (f *Filter) userDueEvent(fu domain.OrchestratorFollowUp, at time.Time) repo
 	}
 	id, rearm := fu.ID, fu.FireMode == domain.FollowUpUnlessEventBy
 	interval := UserFollowUpInterval(fu)
-	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, Fallback: "Reminder: " + fu.Instruction, Commit: func(ctx context.Context, turnID string) error {
 		now := f.now().UTC()
 		firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 		var err error
@@ -645,6 +663,9 @@ func (f *Filter) render(ctx context.Context, event domain.OrchestratorEvent) (st
 		if err := json.Unmarshal(event.Payload, &p); err != nil {
 			return "", errors.Errorf("decode routine.worker event: %w", err)
 		}
+		if p.Reason == domain.RoutineWorkerStartFailed {
+			return "Routine " + routineName(p.Name) + " failed to start. " + p.Error, nil
+		}
 		worker := fmt.Sprintf("%s (hidden routine worker %s)", p.Name, p.SessionID)
 		if p.Reason == domain.RoutineWorkerTimedOut {
 			return fmt.Sprintf("%s has not reported within %s and is being stopped. Read what it did with session_read before it is removed in about an hour.",
@@ -719,7 +740,9 @@ func (f *Filter) unpausedText(ctx context.Context, projectID domain.ProjectID, p
 	for _, w := range p.Watches {
 		worker := f.sessionLink(ctx, projectID, w.SessionID)
 		summary = append(summary, fmt.Sprintf("watch %s fired on %s", w.FollowUpID, worker))
-		if w.Conditional {
+		if w.ReportState == domain.ReportSilent && w.MatchState == string(domain.ReportDone) {
+			details = append(details, fmt.Sprintf("%s Your follow-up for watch %s: %s", unconfirmedCompletion(worker), w.FollowUpID, w.Instruction))
+		} else if w.Conditional {
 			details = append(details, fmt.Sprintf("Worker %s confirmed what watch %s waited for: %s", worker, w.FollowUpID, w.Instruction))
 		} else {
 			details = append(details, fmt.Sprintf("Worker %s reported %s, which watch %s waited for. Your follow-up for it: %s", worker, w.ReportState, w.FollowUpID, w.Instruction))

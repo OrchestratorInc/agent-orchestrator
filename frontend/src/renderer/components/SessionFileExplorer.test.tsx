@@ -390,6 +390,15 @@ describe("SessionFileExplorer", () => {
 		actionsHost.remove();
 	});
 
+	it("keeps changes during a failed refresh", async () => {
+		const { client } = renderWithQuery(<SessionFileExplorer sessionId="refresh" />);
+		await screen.findByTestId("review-pane");
+		getMock.mockRejectedValue(new Error("offline"));
+		await act(() => client.invalidateQueries({ queryKey: ["session-workspace-files", "refresh"] }));
+		expect(await screen.findByText("offline")).toBeInTheDocument();
+		expect(screen.getByTestId("review-pane")).toBeInTheDocument();
+	});
+
 	it("defaults to the continuous changes review and can switch to the full file tree", async () => {
 		const sessionId = "sess-explorer-2";
 		renderWithQuery(<SessionFileExplorer sessionId={sessionId} />);

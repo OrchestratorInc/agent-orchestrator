@@ -361,7 +361,7 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 	var errs []error
 	for _, rec := range t.sessions {
 		turn, ok := turns[rec.ID]
-		if !ok || !idleAfterTurn(rec, turn, t.orchestrated) {
+		if !ok || !stoppedAfterTurn(rec, turn, t.orchestrated) {
 			continue
 		}
 		latest, found, err := h.latestOwnReport(ctx, rec.ID)
@@ -478,10 +478,10 @@ func (h *HealthLoop) reportOverdueWait(ctx context.Context, rec domain.SessionRe
 	return h.handleReport(ctx, created)
 }
 
-// idleAfterTurn reports a live, orchestrated worker that is idle after a finished turn.
-func idleAfterTurn(rec domain.SessionRecord, turn domain.WorkerTurn, orchestrated map[domain.ProjectID]bool) bool {
+func stoppedAfterTurn(rec domain.SessionRecord, turn domain.WorkerTurn, orchestrated map[domain.ProjectID]bool) bool {
 	return rec.Kind == domain.KindWorker && !rec.IsTerminated && !rec.IsTaskPreparation && !rec.ProvisionState.IsProvisioning() &&
-		orchestrated[rec.ProjectID] && rec.Activity.State == domain.ActivityIdle &&
+		orchestrated[rec.ProjectID] && (rec.Activity.State == domain.ActivityIdle ||
+		(rec.Activity.State == domain.ActivityExited && !rec.RuntimeReleased() && turn.EndedAt.Equal(rec.Activity.LastActivityAt))) &&
 		!turn.StartedAt.IsZero() && !turn.EndedAt.IsZero()
 }
 
@@ -497,7 +497,7 @@ func pastSilentGrace(rec domain.SessionRecord, turn domain.WorkerTurn, now time.
 func (h *HealthLoop) reportSilentStop(ctx context.Context, rec domain.SessionRecord, turn domain.WorkerTurn, now time.Time) error {
 	created, err := h.store.CreateReport(ctx, domain.ReportRecord{
 		ID: "rpt_" + uuid.NewString(), SessionID: rec.ID, ProjectID: rec.ProjectID, State: domain.ReportSilent,
-		Note:      "Stopped mid-task without reporting; its turn ended " + shortDuration(now.Sub(turn.EndedAt)) + " ago.",
+		Note:      domain.SilentStopNote + "; its turn ended " + shortDuration(now.Sub(turn.EndedAt)) + " ago.",
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now.Add(RideAlongLimit + time.Hour), RepeatCount: 1,
 	})
 	if err != nil {

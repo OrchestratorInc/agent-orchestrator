@@ -49,7 +49,7 @@ vi.mock("./ReadOnlyFileView", () => ({
 
 function renderWithQuery(children: ReactNode) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return render(<QueryClientProvider client={client}><TooltipProvider>{children}</TooltipProvider></QueryClientProvider>);
+	return { client, ...render(<QueryClientProvider client={client}><TooltipProvider>{children}</TooltipProvider></QueryClientProvider>) };
 }
 
 function noopAnnotation(): FileAnnotationModel {
@@ -1158,6 +1158,21 @@ describe("FileContentPane", () => {
 
 		expect(await screen.findByText("Unable to load workspace file")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+	});
+
+	it.each([403, 404])("keeps a file during a failed refresh until a %i response", async (status) => {
+		getMock.mockResolvedValue({ data: { sessionId: "sess-1", path: "file.txt", status: "unmodified", content: "cached", diff: "", size: 6 } });
+		const { client } = renderWithQuery(<FileContentPane annotation={noopAnnotation()} path="file.txt" sessionId="sess-1" split={false} />);
+		await screen.findByText("cached");
+		const refresh = () => client.invalidateQueries({ queryKey: ["session-workspace-file"] });
+		getMock.mockRejectedValue(new Error("offline"));
+		await act(refresh);
+		await screen.findByText("offline");
+		expect(screen.getByText("cached")).toBeInTheDocument();
+		getMock.mockResolvedValue({ error: new Error("unavailable"), response: { status } });
+		await act(refresh);
+		await screen.findByText("unavailable");
+		expect(screen.queryByText("cached")).not.toBeInTheDocument();
 	});
 
 	it("shows a retry action on load failure and refetches on click", async () => {

@@ -2359,6 +2359,22 @@ describe("SessionInspector PR section", () => {
     expect((await screen.findByTestId("pr-state")).tagName).toBe("SPAN");
   });
 
+  it("keeps the PR reply composer mounted through a refused resolution", async () => {
+    servePRTab(conversationPR());
+    const thread = within(await screen.findByRole("article", { name: "src/search.ts:12" }));
+    await userEvent.click(thread.getByRole("button", { name: "Reply" }));
+    const draft = thread.getByRole("textbox", { name: "Write a reply…" });
+    await userEvent.type(draft, "Still drafting");
+    let refuse!: () => void;
+    postMock.mockImplementationOnce(() => new Promise(resolve => { refuse = () => resolve({ error: new Error("offline") }); }));
+    await userEvent.click(thread.getByRole("button", { name: "Actions for src/search.ts:12" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Resolve" }));
+    expect(draft).toBeInTheDocument();
+    refuse();
+    await waitFor(() => expect(thread.queryByText("resolved")).not.toBeInTheDocument());
+    expect(draft).toBeInTheDocument();
+  });
+
   it("replies at a card, resolves a thread from its menu, and posts a new comment from the box under the list", async () => {
     servePRTab(conversationPR());
     const comments = within(await screen.findByTestId("pr-comments"));
@@ -5402,6 +5418,45 @@ describe("SessionInspector summary reviews", () => {
     const review = (await screen.findAllByTestId("review-comment")).find((row) => row.getAttribute("data-kind") === "summary")!;
     await expandComment(review);
     expect(within(review).getByText("Prompt to fix all issues").tagName).toBe("SUMMARY");
+  });
+
+  it("keeps the review reply composer mounted through a refused resolution", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: [mayaThread("PRRT_1", "src/panel.tsx", 42, "Guard this optional value.")],
+    }));
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+    const row = await commentRowWith("Guard this optional value.");
+    await expandComment(row);
+    await userEvent.click(within(row).getByRole("button", { name: "Reply" }));
+    const draft = within(row).getByRole("textbox", { name: "Write a reply…" });
+    await userEvent.type(draft, "Still drafting");
+    let refuse!: () => void;
+    postMock.mockImplementationOnce(() => new Promise(resolve => { refuse = () => resolve({ error: new Error("offline") }); }));
+    await userEvent.click(screen.getByRole("button", { name: "Actions for maya" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Resolve" }));
+    expect(draft).toBeInTheDocument();
+    refuse();
+    await screen.findByText("Could not resolve the thread.");
+    expect(draft).toBeInTheDocument();
+  });
+
+  it("moves a pending review comment immediately and restores it on refusal", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: [mayaThread("PRRT_1", "src/panel.tsx", 42, "Guard this optional value.")],
+    }));
+    let refuse!: () => void;
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+    await commentRowWith("Guard this optional value.");
+    expect(screen.getByText("1 open")).toBeInTheDocument();
+    postMock.mockImplementationOnce(() => new Promise(resolve => { refuse = () => resolve({ error: new Error("offline") }); }));
+    await userEvent.click(screen.getByRole("button", { name: "Actions for maya" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Resolve" }));
+    expect(screen.queryByText("1 open")).not.toBeInTheDocument();
+    refuse();
+    expect(await screen.findByText("1 open")).toBeInTheDocument();
+    expect(await screen.findByText("Could not resolve the thread.")).toBeInTheDocument();
   });
 
   it("resolves an inline thread from its menu, moves it to Resolved, and opens its file", async () => {

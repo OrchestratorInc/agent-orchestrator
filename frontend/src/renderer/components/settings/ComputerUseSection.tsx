@@ -402,8 +402,8 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 function AgentAccessRow({ installed, access }: { installed: boolean; access: ReturnType<typeof useUpdateComputerUse> }) {
 	const { t } = useTranslation();
 	const { settings, isLoading } = useSettings();
-	const { update, saving, error } = access;
-	const enabled = settings?.computerUse ?? false;
+	const { update, pending, saving, error } = access;
+	const enabled = pending ?? settings?.computerUse ?? false;
 	return (
 		<div className="flex w-full flex-col">
 			<SettingsRow
