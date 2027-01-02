@@ -279,6 +279,7 @@ export interface CloudCpArtifactCommentsListOptions extends CloudCpRequestOption
 }
 
 export interface CloudCpSideChatEventsOptions {
+	onActivity?: () => void;
 	onEvent: (event: CloudCpSideChatEvent) => void;
 	onError?: (error: CloudCpError) => void;
 	signal?: AbortSignal;

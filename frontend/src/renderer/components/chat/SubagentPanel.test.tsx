@@ -414,7 +414,10 @@ describe("SubagentPanel", () => {
 		function cloudPanel(list: ReturnType<typeof events>, viewOnly = false) {
 			let disconnect: () => void;
 			const client = {
-				subscribeSideChatEvents: vi.fn<NonNullable<CloudSubagentClient["subscribeSideChatEvents"]>>(() => new Promise<void>((resolve) => { disconnect = resolve; })),
+				subscribeSideChatEvents: vi.fn<NonNullable<CloudSubagentClient["subscribeSideChatEvents"]>>((_org, _session, _id, options) => new Promise<void>((resolve) => {
+					disconnect = resolve;
+					options.signal?.addEventListener("abort", () => resolve());
+				})),
 				listSubagents: vi.fn(async () => ({ subagents: [kid, nested] })),
 				listSideChatEvents: vi.fn(async (_org: string, _session: string, id: string, query?: { after?: number }) => {
 					const page = id === "kid" ? list.filter((event) => event.sequence > (query?.after ?? 0)) : [];
@@ -467,6 +470,25 @@ describe("SubagentPanel", () => {
 				expect(next.after).toBe(4);
 				client.unmount();
 				expect(next.signal?.aborted).toBe(true);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("reconnects a silent stream but keeps one receiving heartbeats", async () => {
+			const client = cloudPanel(events([["user_message", { text: "Check records" }]]));
+			await waitFor(() => expect(client.subscribeSideChatEvents).toHaveBeenCalled());
+			const stream = client.subscribeSideChatEvents.mock.calls[0][3];
+			vi.useFakeTimers();
+			try {
+				act(() => stream.onOpen?.());
+				await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+				stream.onActivity?.();
+				await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+				expect(stream.signal?.aborted).toBe(false);
+				await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+				expect(stream.signal?.aborted).toBe(true);
+				expect(client.subscribeSideChatEvents).toHaveBeenCalledTimes(2);
 			} finally {
 				vi.useRealTimers();
 			}

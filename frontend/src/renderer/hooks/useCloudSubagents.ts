@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isSubagentSpawn, type SubagentSession } from "../components/chat/subagent-team";
 import { appI18n } from "../i18n";
+import { STREAM_STALL_MS } from "../lib/cloud-cp/session-events-hub";
 import type { CloudCpClient } from "../lib/cloud-cp/client";
 import type { CloudCpClientEvent, CloudCpSubagent } from "../lib/cloud-cp/types";
 import { describeCloudError } from "../lib/cloud-error-copy";
@@ -60,36 +61,59 @@ function useSubagentStream(client: CloudSubagentClient, orgId: string, sessionId
 		const subscribe = client.subscribeSideChatEvents;
 		if (!id || !subscribe) return;
 		const key = [...listKey(orgId, sessionId), "events", id];
-		const controller = new AbortController();
-		const { signal } = controller;
+		let stopped = false;
+		let connection: AbortController;
 		let retry: ReturnType<typeof setTimeout>;
+		let watchdog: ReturnType<typeof setTimeout>;
 		let delay = 1_000;
 		const connect = async () => {
+			connection = new AbortController();
+			const { signal } = connection;
+			const activity = () => {
+				if (signal.aborted) return;
+				clearTimeout(watchdog);
+				watchdog = setTimeout(() => connection.abort(), STREAM_STALL_MS);
+			};
 			const after = queryClient.getQueryData<CloudCpClientEvent[]>(key)?.at(-1)?.sequence ?? 0;
 			let openedAt: number | undefined;
-			let received = false;
+			let sequence = after;
+			const pending: CloudCpClientEvent[] = [];
+			const flush = () => {
+				if (stopped || !pending.length) return;
+				const batch = pending.splice(0);
+				queryClient.setQueryData<CloudCpClientEvent[]>(key, (events = []) => {
+					const last = events.at(-1)?.sequence ?? 0;
+					const added = batch.filter((event) => event.sequence > last);
+					return added.length ? [...events, ...added] : undefined;
+				});
+			};
 			await subscribe(orgId, sessionId, id, {
-				after, signal,
+				after, signal, onActivity: activity,
 				onOpen: () => {
 					if (signal.aborted) return;
 					openedAt = Date.now();
 					setLiveId(id);
+					activity();
 				},
 				onEvent: (event) => {
-					if (signal.aborted) return;
-					received = true;
-					queryClient.setQueryData<CloudCpClientEvent[]>(key, (events = []) =>
-						event.sequence > (events.at(-1)?.sequence ?? 0) ? [...events, subagentChatEvent(event)] : undefined);
+					if (signal.aborted || event.sequence <= sequence) return;
+					sequence = event.sequence;
+					pending.push(subagentChatEvent(event));
+					if (pending.length === 1) queueMicrotask(flush);
 				},
 			}).catch(ignore);
-			if (signal.aborted) return;
+			clearTimeout(watchdog);
+			if (stopped) return;
+			flush();
 			setLiveId();
-			delay = received || (openedAt !== undefined && Date.now() - openedAt >= 15_000) ? 1_000 : Math.min(delay * 2, SAFETY_READ_MS);
+			delay = sequence > after || (openedAt !== undefined && Date.now() - openedAt >= 15_000) ? 1_000 : Math.min(delay * 2, SAFETY_READ_MS);
 			retry = setTimeout(() => void connect(), delay);
 		};
 		void connect();
 		return () => {
-			controller.abort();
+			stopped = true;
+			connection.abort();
+			clearTimeout(watchdog);
 			setLiveId();
 			clearTimeout(retry);
 		};

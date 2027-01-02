@@ -220,6 +220,7 @@ export interface SubscribeSideChatEventsBridgedOptions extends Omit<SubscribeMyN
 	sessionId: string;
 	sideChatId: string;
 	onEvent: (event: CloudCpSideChatEvent) => void;
+	onActivity?: () => void;
 	/** The control plane accepted the stream. One too old to stream answers its JSON page, then ends without an event. */
 	onOpen?: () => void;
 }
@@ -232,6 +233,7 @@ export async function subscribeSideChatEventsBridged({ orgId, sessionId, sideCha
 
 interface EventStreamOptions<T> extends Omit<SubscribeMyNotificationEventsBridgedOptions, "onEvent"> {
 	onEvent: (event: T) => void;
+	onActivity?: () => void;
 	onOpen?: () => void;
 }
 
@@ -259,7 +261,11 @@ async function subscribeEventStream<T>(basePath: string, options: EventStreamOpt
 		}
 		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
 			if (settled) return;
-			if (event.type === "chunk") { for (const frame of parser.push(event.data)) deliver(frame.data); return; }
+			if (event.type === "chunk") {
+				options.onActivity?.();
+				for (const frame of parser.push(event.data)) deliver(frame.data);
+				return;
+			}
 			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame.data); finish(); return; }
 			fail(new CloudCpError(event.message, { status: 0 })); finish();
 		});

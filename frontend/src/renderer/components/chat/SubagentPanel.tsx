@@ -311,8 +311,8 @@ function SubagentConversation({
 	const subagentKind = isSubagentSpawn(agent.launch);
 	const hostId = useContext(ChatHostId);
 	const source = useContext(SubagentSourceContext);
-	const [openNested, setOpenNested] = useState<string>();
-	const child = source.useConversation(childSession, hostId, openNested ? "hidden" : undefined);
+	const [openNested, setOpenNested] = useState<Subagent["launch"]>();
+	const child = source.useConversation(childSession, hostId, openNested && launchedSession(openNested) ? "hidden" : undefined);
 	const childSnapshot = child.snapshot;
 	const childItems = useMemo(() => {
 		if (!childSnapshot) return undefined;
@@ -339,10 +339,13 @@ function SubagentConversation({
 		() => (childItems && nestedReports ? nestedSubagents(childItems, nestedReports, nestedSessions, running) : undefined),
 		[childItems, nestedReports, nestedSessions, running],
 	);
+	const openNestedLaunch = useCallback((id: string) => {
+		setOpenNested(nested?.launches.find((entry) => entry.id === id));
+	}, [nested]);
 	const openNestedLink = useCallback(
 		(sessionId: string) => {
 			const launch = nested?.launches.find((entry) => launchedSession(entry) === sessionId);
-			if (launch) setOpenNested(launch.id);
+			if (launch) setOpenNested(launch);
 			return launch !== undefined;
 		},
 		[nested],
@@ -370,7 +373,7 @@ function SubagentConversation({
 		quietFocus.current = true;
 		backButton.current?.focus();
 	}, [autoFocusBack]);
-	const nestedLaunch = nested?.launches.find((entry) => entry.id === openNested);
+	const nestedLaunch = nested?.launches.find((entry) => entry.id === openNested?.id);
 	if (nested && nestedLaunch) {
 		return (
 			<SubagentConversation
@@ -446,7 +449,7 @@ function SubagentConversation({
 				<ChatImageSessionScope sessionId={linkScope}>
 					<ChatLinkSessionScope sessionId={linkScope}>
 						<ChatSubagentLinks open={openNestedLink}>
-							<OpenSubagentContext.Provider value={setOpenNested}>
+							<OpenSubagentContext.Provider value={openNestedLaunch}>
 								<SubagentTranscript
 									agent={shown}
 									nested={nested}
