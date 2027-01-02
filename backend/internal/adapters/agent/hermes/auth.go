@@ -19,6 +19,7 @@ import (
 var (
 	_ ports.AgentAuthChecker            = (*Plugin)(nil)
 	_ ports.AgentAuthDiagnosticsChecker = (*Plugin)(nil)
+	_ ports.AgentRuntimeLaunchEnv       = (*Plugin)(nil)
 )
 
 // hermesCredentialEnv are the inference-provider keys Hermes reads (its

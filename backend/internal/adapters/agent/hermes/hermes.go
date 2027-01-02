@@ -468,6 +468,22 @@ func rememberIdentity(path string) {
 	}
 }
 
+// launcherReleases holds the release each launcher was last qualified as.
+var launcherReleases sync.Map
+
+// titledLaunchTakesOverrides reports a release from before 0.22.3, where Hermes began refusing overrides
+// on a new titled session and storing the launch marker. 0.22.1 starts but ignores them.
+func titledLaunchTakesOverrides(launcher string) bool {
+	release, _ := launcherReleases.Load(launcher)
+	line, _ := release.(string)
+	m := nativeVersionLine.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	version := strings.Join(m[1:4], ".")
+	return strings.HasPrefix(version, "0.21.") || version == "0.22.0" || version == "0.22.1" || version == "0.22.2"
+}
+
 func forgetIdentity(path string) { confirmedIdentities.Delete(path) }
 
 // probeNativeVersion runs `hermes --version` and checks its banner. It reports
@@ -493,13 +509,18 @@ func probeNativeVersion(ctx context.Context, path string) (ok bool, reason strin
 		if root := launcherSourceRoot(path); root != "" && !sourceUnmodified(ctx, root) {
 			return false, fmt.Sprintf("source checkout %s is modified or its state could not be verified with git; Orchestrator qualifies only unmodified releases", root), false
 		}
+		launcherReleases.Store(path, firstLine)
 		return true, "", false
 	}
-	if err == nil && qualifiedSourceCheckout(ctx, path, firstLine) {
-		return true, "", false
-	}
-	if err == nil && qualifiedHomebrewKeg(path, firstLine) {
-		return true, "", false
+	if err == nil {
+		release := qualifiedSourceCheckout(ctx, path, firstLine)
+		if release == "" {
+			release = qualifiedHomebrewKeg(path, firstLine)
+		}
+		if release != "" {
+			launcherReleases.Store(path, release)
+			return true, "", false
+		}
 	}
 	if len(firstLine) > 120 {
 		firstLine = firstLine[:120]
@@ -525,9 +546,15 @@ var qualifiedReleaseLines = [][2]int{{0, 21}, {0, 22}, {0, 23}, {1, 0}, {1, 1}}
 // qualifiedSourceCheckout accepts the banner Hermes prints when its own git
 // lookup finds no release tag (`vgit.<sha>`, e.g. after a shallow or cold
 // checkout) if the launcher's source checkout is exactly a qualified release.
-func qualifiedSourceCheckout(ctx context.Context, launcher, line string) bool {
-	tag := SourceReleaseTag(ctx, launcher, line)
-	return tag != "" && supportedNativeVersion("Hermes Agent "+tag)
+func qualifiedSourceCheckout(ctx context.Context, launcher, line string) string {
+	return qualifiedRelease(SourceReleaseTag(ctx, launcher, line))
+}
+
+func qualifiedRelease(tag string) string {
+	if release := "Hermes Agent " + tag; supportedNativeVersion(release) {
+		return release
+	}
+	return ""
 }
 
 // qualifiedHomebrewKeg accepts the `vunknown` banner a Homebrew bottle prints
@@ -535,12 +562,11 @@ func qualifiedSourceCheckout(ctx context.Context, launcher, line string) bool {
 // banner names no release, so Homebrew's own record must: the keg directory
 // and its INSTALL_RECEIPT.json have to agree on it. installedVersionText in
 // systeminstall already takes a Homebrew install's version from the same keg.
-func qualifiedHomebrewKeg(launcher, banner string) bool {
+func qualifiedHomebrewKeg(launcher, banner string) string {
 	if !nativeUnknownVersionLine.MatchString(banner) {
-		return false
+		return ""
 	}
-	version := homebrewKegVersion(launcher)
-	return version != "" && supportedNativeVersion("Hermes Agent v"+version)
+	return qualifiedRelease("v" + homebrewKegVersion(launcher))
 }
 
 // homebrewKegVersion returns the release of the hermes-agent keg a launcher
@@ -840,19 +866,39 @@ func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, con
 	if err != nil {
 		return nil, err
 	}
-	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath, "--continue", conversation}
+	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath}
 	// Creation overrides ride only fresh launches. Hermes rejects them on
 	// resume — "Resume retains gateway session policy; creation overrides are
 	// unsupported on resume. -m/--model, --provider differ from this session's
 	// launch: resume without them and use /model after resuming to switch." —
 	// so a restore that carried a configured --model/--reasoning died at
 	// startup and the switch surfaced a dead terminal.
+	var overrides []string
 	if create {
-		cmd = append(cmd, "--create-if-missing")
-		agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
-		agentbase.AppendEffortFlag(&cmd, cfg.Config, "--reasoning")
+		agentbase.AppendModelFlag(&overrides, cfg.Config, "--model")
+		agentbase.AppendEffortFlag(&overrides, cfg.Config, "--reasoning")
 	}
+	// Hermes creates a titled session with its default model, then refuses the overrides as a resume change.
+	if len(overrides) == 0 || titledLaunchTakesOverrides(binary) {
+		cmd = append(cmd, "--continue", conversation)
+		if create {
+			cmd = append(cmd, "--create-if-missing")
+		}
+	} else if cfg.Prompt == "" {
+		if err := markLaunchUnused(cfg.DataDir, cfg.SessionID, conversation); err != nil {
+			return nil, err
+		}
+	}
+	cmd = append(cmd, overrides...)
 	return append(cmd, permissionArgs(cfg.Permissions)...), nil
+}
+
+func titlePrefix(id string) string {
+	safeID := titleUnsafe.ReplaceAllString(id, "-")
+	if len(safeID) > 64 {
+		safeID = safeID[:64]
+	}
+	return "ao-" + safeID + "-"
 }
 
 // newSessionTitle records a fresh native title for an AO launch. The random
@@ -863,11 +909,7 @@ func newSessionTitle(data, id string) (string, error) {
 	if _, err := rand.Read(suffix); err != nil {
 		return "", err
 	}
-	safeID := titleUnsafe.ReplaceAllString(id, "-")
-	if len(safeID) > 64 {
-		safeID = safeID[:64]
-	}
-	title := "ao-" + safeID + "-" + hex.EncodeToString(suffix)
+	title := titlePrefix(id) + hex.EncodeToString(suffix)
 	dir := sessionDir(data, id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -876,6 +918,52 @@ func newSessionTitle(data, id string) (string, error) {
 		return "", err
 	}
 	return title, nil
+}
+
+// unusedLaunchFile names the untitled launch that has had no message yet: Hermes deletes such a session on exit.
+const unusedLaunchFile = "unused-launch"
+
+func openSessionDirs(data string) (*os.Root, error) {
+	return os.OpenRoot(filepath.Join(data, "agents", "hermes"))
+}
+
+func markLaunchUnused(data, id, title string) error {
+	root, err := openSessionDirs(data)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return root.WriteFile(filepath.Join(id, unusedLaunchFile), []byte(title), 0o600)
+}
+
+func launchUnused(data, id, title string) bool {
+	root, err := openSessionDirs(data)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	b, err := root.ReadFile(filepath.Join(id, unusedLaunchFile))
+	return err == nil && string(b) == title
+}
+
+func markLaunchUsed(data, id string) {
+	root, err := openSessionDirs(data)
+	if err != nil {
+		return
+	}
+	defer func() { _ = root.Close() }()
+	_ = root.Remove(filepath.Join(id, unusedLaunchFile))
+}
+
+// launchMarkerEnv travels in the NODE_* client environment Hermes freezes with each session it creates.
+const launchMarkerEnv = "NODE_AO_HERMES_LAUNCH"
+
+// AugmentRuntimeLaunchEnv marks the launch so an untitled conversation can still be found exactly.
+func (*Plugin) AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, sessionID domain.SessionID, _ string) {
+	title, err := sessionTitle(dataDir, string(sessionID))
+	if err == nil && strings.HasPrefix(title, titlePrefix(string(sessionID))) {
+		env[launchMarkerEnv] = title
+	}
 }
 
 func sessionTitle(data, id string) (string, error) {
@@ -1605,6 +1693,11 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, errors.Errorf("hermes: Orchestrator native session title unavailable: %w", err)
 	}
 	nativeID, err := p.titledSessionID(ctx, cfg.DataDir, cfg.Session.ID, title)
+	if errors.Is(err, errNativeConversationNotFound) && launchUnused(cfg.DataDir, cfg.Session.ID, title) {
+		// The same title keeps a live session findable: idle-update checks call this before Hermes has saved it.
+		cmd, err := p.sessionCommand(ctx, launch, title, true)
+		return cmd, err == nil, err
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -1615,6 +1708,36 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 	return cmd, true, nil
+}
+
+var errNativeConversationNotFound = errors.New("native conversation not found")
+
+// markedSessions spares rereading every session's stored policy on each activity check.
+var markedSessions sync.Map
+
+const markedSessionQuery = `SELECT s.id FROM sessions s
+JOIN (SELECT key, CASE WHEN json_valid(value) THEN json_extract(value, '$.policy.client_env_json') END AS env FROM state_meta) m
+ON m.key = 'gateway.local_policy.v1:' || s.id
+WHERE CASE WHEN json_valid(m.env) THEN json_extract(m.env, '$.` + launchMarkerEnv + `') END = ?
+ORDER BY s.started_at LIMIT 1`
+
+func markedSessionID(ctx context.Context, db *sql.DB, title string) (string, error) {
+	var nativeID string
+	if known, ok := markedSessions.Load(title); ok {
+		err := db.QueryRowContext(ctx, "SELECT id FROM sessions WHERE id=?", known).Scan(&nativeID)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nativeID, err
+		}
+		markedSessions.Delete(title)
+	}
+	if err := db.QueryRowContext(ctx, markedSessionQuery, title).Scan(&nativeID); err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return "", sql.ErrNoRows
+		}
+		return "", err
+	}
+	markedSessions.Store(title, nativeID)
+	return nativeID, nil
 }
 
 // titledSessionID reads the native conversation AO titled for a session.
@@ -1633,7 +1756,10 @@ func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (str
 	var nativeID string
 	err = db.QueryRowContext(ctx, "SELECT id FROM sessions WHERE title=? ORDER BY started_at LIMIT 1", title).Scan(&nativeID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", errors.Errorf("hermes: native conversation %q not found; it may have been renamed or deleted in Hermes", title)
+		nativeID, err = markedSessionID(ctx, db, title)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errors.Errorf("hermes: %w: %q; it may have been renamed or deleted in Hermes", errNativeConversationNotFound, title)
 	}
 	if err != nil {
 		var coded interface{ Code() int }
@@ -1641,6 +1767,12 @@ func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (str
 			return "", errors.Errorf("hermes: native state database needs WAL recovery; resume Hermes natively once, then retry restore: %w", err)
 		}
 		return "", errors.Errorf("hermes: native state database unavailable: %w", err)
+	}
+	if launchUnused(data, id, title) {
+		var used bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?)", nativeID).Scan(&used); err == nil && used {
+			markLaunchUsed(data, id)
+		}
 	}
 	return nativeID, nil
 }
