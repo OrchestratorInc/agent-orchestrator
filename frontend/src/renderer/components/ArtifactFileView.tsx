@@ -6,6 +6,7 @@ import { artifactDraftKeys, promoteArtifactDraft } from "../stores/artifact-draf
 import { LocalArtifactCommentMarks, LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
 import { LocalMediaBoxLayerContext, LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
+import type { VideoAddress } from "../hooks/useCloudVideoAddress";
 import { useMoreArtifacts } from "../hooks/useMoreArtifacts";
 import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
@@ -63,6 +64,7 @@ export function ArtifactFileView({
 	publishedWithoutComments = false,
 	commentsElsewhere = false,
 	cloud = false,
+	videoAddress,
 	artifactRoot,
 	onAccessRefused,
 	save,
@@ -101,6 +103,8 @@ export function ArtifactFileView({
 	onEditingChange?: (editing: boolean) => void;
 	/** Fetches rawUrl through the cloud control-plane bridge. */
 	cloud?: boolean;
+	/** Where a cloud video plays from, when not rawUrl. */
+	videoAddress?: VideoAddress;
 	/** The URL the file's relative links resolve against. */
 	artifactRoot?: string;
 	/** Called when a cloud media file fails to load, to take a fresh link. */
@@ -139,8 +143,8 @@ export function ArtifactFileView({
 	const shown = useRef({ id: artifact?.id, replaced: 0 });
 	if (shown.current.id !== artifact?.id) shown.current = { id: artifact?.id, replaced: shown.current.replaced + (shown.current.id ? 1 : 0) };
 	const source = useMemo(
-		() => ({ kind: "artifact" as const, rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save }),
-		[rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save],
+		() => ({ kind: "artifact" as const, rawUrl, readOnly, noFeedback, cloud, videoAddress, artifactRoot, onAccessRefused, save }),
+		[rawUrl, readOnly, noFeedback, cloud, videoAddress, artifactRoot, onAccessRefused, save],
 	);
 	const onThisComputer = !cloud && (!hostId || hostId === LOCAL_HOST);
 	const localFile = useMemo(() => (onThisComputer ? { sessionId, path } : null), [onThisComputer, sessionId, path]);

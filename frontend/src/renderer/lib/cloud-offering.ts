@@ -64,6 +64,8 @@ export const SERVICE_KEYS_FEATURE = "service-keys";
 export const SECRETS_FEATURE = "secrets";
 /** Offering feature of a control plane where people connect Slack and give their Cloud orchestrators Slack bots. */
 export const SLACK_FEATURE = "slack";
+/** Offering feature of a control plane that plays session videos from its CDN (getSessionArtifactVideoUrl). */
+export const SESSION_VIDEO_URL_FEATURE = "session.videoUrl";
 export const COMMAND_RUNS_FEATURE = "session.commandRuns";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt

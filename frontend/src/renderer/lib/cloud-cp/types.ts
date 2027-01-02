@@ -1284,6 +1284,13 @@ export interface CloudCpArtifactAccessResponse {
 	expiresAt: string;
 }
 
+/** GET /orgs/{orgId}/sessions/{sessionId}/artifacts/video-url */
+export interface CloudCpArtifactVideoUrlResponse {
+	/** Absolute on the CDN, or a control-plane path while the CDN is off. */
+	url: string;
+	expiresAt: string;
+}
+
 /** POST /orgs/{orgId}/sessions/{sessionId}/renders/{renderId}/access */
 export interface CloudCpRenderAccessResponse {
 	/** Control-plane path that serves the one render. */

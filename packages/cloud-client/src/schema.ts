@@ -2760,6 +2760,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/video-url": {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Returns where to play one of the session's videos from, after the same access check as its artifact files. The URL is signed and works for whoever holds it until expiresAt, so ask again after that and never log or share it. It may serve a lighter copy of the video; the file itself is read through createSessionArtifactAccess. Offered when offering.features lists session.videoUrl; otherwise url is the file's path on this control plane. A file that is not a video is 415. */
+        get: operations["getSessionArtifactVideoUrl"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/content": {
         parameters: {
             query?: never;
@@ -7098,7 +7120,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. slack when people can connect a Slack workspace and give their own Orchestrator V2 orchestrators Slack bots (the Slack operations); without it a client shows none of it. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. session.videoUrl when getSessionArtifactVideoUrl answers with a CDN address; without it a client plays a session's videos from their artifact path. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. slack when people can connect a Slack workspace and give their own Orchestrator V2 orchestrators Slack bots (the Slack operations); without it a client shows none of it. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -10331,6 +10353,12 @@ export interface components {
         SessionArtifactAccess: {
             /** @description Path on this control plane ending in "/", for example /api/cloud/v1/artifact-files/<token>/. */
             filesPrefix: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        SessionArtifactVideoUrl: {
+            /** @description Absolute on the CDN, or a path on this control plane where the CDN does not serve session videos. */
+            url: string;
             /** Format: date-time */
             expiresAt: string;
         };
@@ -19009,6 +19037,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionArtifactAccess"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionArtifactVideoUrl: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The video's address. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionArtifactVideoUrl"];
                 };
             };
             default: components["responses"]["Error"];

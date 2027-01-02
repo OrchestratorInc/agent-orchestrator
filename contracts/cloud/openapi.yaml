@@ -5810,6 +5810,35 @@ paths:
                 $ref: "#/components/schemas/SessionArtifactAccess"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/video-url:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: path
+        in: query
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getSessionArtifactVideoUrl
+      x-ao-key-level: read
+      tags: [Artifacts]
+      description: >-
+        Returns where to play one of the session's videos from, after the same
+        access check as its artifact files. The URL is signed and works for
+        whoever holds it until expiresAt, so ask again after that and never log
+        or share it. It may serve a lighter copy of the video; the file itself
+        is read through createSessionArtifactAccess. Offered when
+        offering.features lists session.videoUrl; otherwise url is the file's
+        path on this control plane. A file that is not a video is 415.
+      responses:
+        "200":
+          description: The video's address.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionArtifactVideoUrl"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/content:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -14469,6 +14498,9 @@ components:
             sessionPublishDraft, sessionReadDraft, sessionPublishSelection,
             sessionAskToWrite); without it those operations answer 404 and
             the composer lease applies.
+            session.videoUrl when getSessionArtifactVideoUrl answers with a
+            CDN address; without it a client plays a session's videos from their
+            artifact path.
             cloud-desktop when the control plane serves Cloud
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
@@ -21403,6 +21435,19 @@ components:
           description: >-
             Path on this control plane ending in "/", for example
             /api/cloud/v1/artifact-files/<token>/.
+        expiresAt:
+          type: string
+          format: date-time
+    SessionArtifactVideoUrl:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url:
+          type: string
+          description: >-
+            Absolute on the CDN, or a path on this control plane where the CDN
+            does not serve session videos.
         expiresAt:
           type: string
           format: date-time

@@ -10,6 +10,7 @@ import type { LocalFileInspectResult } from "../../shared/local-file";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
+import type { VideoAddress } from "./useCloudVideoAddress";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { CHECKED_OUT_BRANCH, buildReviewTarget, defaultChanges, followsDefaultSelection, isLegacyManifest, workspaceSelectionKey } from "../lib/files-review-selection";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -91,7 +92,7 @@ export type FilesSource =
 	 * `cloud` fetches rawUrl through the cloud control-plane bridge;
 	 * `artifactRoot` is the URL relative links resolve against.
 	 */
-	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; /** Takes no new comments, as a file not registered as an artifact. */ noFeedback?: boolean; cloud?: boolean; artifactRoot?: string; onAccessRefused?: () => void; save?: ArtifactSave; savedVersion?: number };
+	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; /** Takes no new comments, as a file not registered as an artifact. */ noFeedback?: boolean; cloud?: boolean; videoAddress?: VideoAddress; artifactRoot?: string; onAccessRefused?: () => void; save?: ArtifactSave; savedVersion?: number };
 
 /** Saves an edit of an artifact file somewhere other than the local daemon, as a cloud session's control plane. */
 export type ArtifactSave = (input: { path: string; content: string; expectedFileFingerprint: string }) => Promise<{ fileFingerprint: string; size: number }>;

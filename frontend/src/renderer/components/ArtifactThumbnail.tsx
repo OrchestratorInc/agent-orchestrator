@@ -5,6 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
+import { useCloudVideoAddress } from "../hooks/useCloudVideoAddress";
 import { CLOUD_TEXT_ARTIFACT, CloudArtifactAccessError, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { fileMediaKind, mediaCrossOrigin } from "../lib/file-media";
@@ -119,15 +120,16 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	// not download it again.
 	const pinnedMedia = cloud && (pdfPath || isVideo);
 	const pinned = usePinnedArtifactUrl(pinnedMedia ? access.data : undefined, pinnedMedia ? row.path : undefined, row.updatedAt);
+	const videoAddress = useCloudVideoAddress({ orgId: row.cloud?.orgId, sessionId: row.sessionId, path: row.path, version: row.updatedAt }, cloud && visible && previewLive);
 	const retryPinned = () => {
 		setFailed(true);
-		if (!cloud) return;
+		if (!cloud || videoAddress) return;
 		pinned.repin();
 		refreshAccess();
 	};
 	// A video shows the frame Chromium paints after a metadata preload,
 	// which reads only the ranges it needs rather than the whole file.
-	const video = !isVideo || !previewLive || !panelVisible ? undefined : cloud ? pinned.url : contentUrl ? versionedUrl(contentUrl, row.updatedAt) : undefined;
+	const video = !isVideo || !previewLive || !panelVisible ? undefined : videoAddress ? videoAddress.src : cloud ? pinned.url : contentUrl ? versionedUrl(contentUrl, row.updatedAt) : undefined;
 	const [videoReady, setVideoReady] = useState(false);
 	useLayoutEffect(() => setVideoReady(false), [video]);
 	// A removed video keeps its connection unless its source is cleared; Activity reveals the same element without it.
@@ -213,7 +215,7 @@ export function ArtifactThumbnail({ row, previewLive = true, excerpt = false, pa
 	const text = plainText && content.trim() ? content.slice(0, 4000) : "";
 	const markdownWidth = view === "document" ? DOCUMENT_PAGE_WIDTH : MARKDOWN_PAGE_WIDTH;
 	const Icon = artifactFileIcon(row);
-	const accessPending = cloud && cloudPreviewable && !access.data && access.fetchStatus === "fetching";
+	const accessPending = (cloud && cloudPreviewable && !access.data && access.fetchStatus === "fetching") || Boolean(videoAddress && !videoAddress.src);
 	const imagePending = checkImage && imageStatus.isPending;
 	const unavailable = failed || access.isError || (readText && file.isError) || (checkImage && (imageStatus.isError || (imageStatus.data !== undefined && imageStatus.data >= 400)))
 		|| (cloud && !cloudPreviewable) || pageAvailable === false || (page && !contentUrl) || (textPreview && !contentUrl)
