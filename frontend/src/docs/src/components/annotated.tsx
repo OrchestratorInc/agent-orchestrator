@@ -1,4 +1,4 @@
-import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import { Children, isValidElement, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
 type MarkProps = { x: number; y: number; title: ReactNode; children?: ReactNode };
 
@@ -34,7 +34,7 @@ export function Annotated({
             key={index}
             className="docs-annotated-pin"
             data-n={index + 1}
-            style={{ left: `${mark.props.x}%`, top: `${mark.props.y}%` }}
+            style={{ left: `${mark.props.x}%`, "--pin-y": `${mark.props.y}%` } as CSSProperties}
             aria-hidden="true"
           >
             {index + 1}

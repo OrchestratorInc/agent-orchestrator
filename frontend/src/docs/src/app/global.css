@@ -2007,10 +2007,14 @@ a.docs-feature-card:hover .docs-art-card {
 
 /* The screenshots are dark in either theme, so the pins keep one look. */
 .docs-annotated-pin {
+  --pin-size: 22px;
+  --pin-halo: 6px;
+  --pin-inset: calc(var(--pin-size) / 2 + var(--pin-halo));
   position: absolute;
+  top: clamp(var(--pin-inset), var(--pin-y), 100% - var(--pin-inset));
   display: grid;
-  width: 22px;
-  height: 22px;
+  width: var(--pin-size);
+  height: var(--pin-size);
   place-items: center;
   border-radius: 999px;
   background: #fafafa;
@@ -2033,15 +2037,21 @@ a.docs-feature-card:hover .docs-art-card {
 .docs-annotated:has(li[data-n="7"]:hover) .docs-annotated-pin[data-n="7"],
 .docs-annotated:has(li[data-n="8"]:hover) .docs-annotated-pin[data-n="8"],
 .docs-annotated:has(li[data-n="9"]:hover) .docs-annotated-pin[data-n="9"] {
-  box-shadow: 0 0 0 3px rgb(0 0 0 / 0.45), 0 0 0 6px rgb(250 250 250 / 0.55);
+  box-shadow: 0 0 0 3px rgb(0 0 0 / 0.45), 0 0 0 var(--pin-halo) rgb(250 250 250 / 0.55);
 }
 
 @media (max-width: 39.99rem) {
   .docs-annotated-pin {
-    width: 16px;
-    height: 16px;
+    --pin-size: 16px;
     box-shadow: 0 0 0 2px rgb(0 0 0 / 0.45);
     font-size: 11px;
+  }
+}
+
+@media (max-width: 19.99rem) {
+  .docs-annotated-pin {
+    --pin-size: 14px;
+    --pin-halo: 4px;
   }
 }
 
