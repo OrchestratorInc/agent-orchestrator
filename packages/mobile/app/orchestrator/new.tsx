@@ -77,7 +77,12 @@ export default function NewOrchestratorScreen() {
 				<EmptyState
 					icon="unplug"
 					title={waitingFor ? machineIssueTitle(waitingFor) : "Nowhere to make an orchestrator"}
-					action={waitingFor?.kind === "unreachable" ? <Button title="Retry" icon="refresh" loading={retrying} onPress={retry} /> : undefined}
+					action={waitingFor?.kind === "unreachable" || elsewhere.length ? (
+						<>
+							{waitingFor?.kind === "unreachable" ? <Button title="Retry" icon="refresh" loading={retrying} onPress={retry} /> : null}
+							{elsewhere.map((item) => <Button key={item.id} title={`New project on ${item.label}`} variant="ghost" onPress={() => newProject(item.id)} />)}
+						</>
+					) : undefined}
 				/>
 			)}
 		</View>
