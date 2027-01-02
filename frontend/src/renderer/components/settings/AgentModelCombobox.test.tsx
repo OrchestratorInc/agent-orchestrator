@@ -634,7 +634,14 @@ describe("AgentModelCombobox", () => {
 		// The first 50 catalog models. The custom-model action appears
 		// only after the user types a value that does not match the catalog.
 		expect(screen.getAllByRole("menuitem")).toHaveLength(50);
-		expect(screen.getByText("Showing 50 of 1,397 matching models — type to narrow")).toBeInTheDocument();
+		expect(
+			screen.getByText(`Showing ${(50).toLocaleString()} of ${models.length.toLocaleString()} matching models — type to narrow`, {
+				// Locales such as ru-RU format the thousands separator as U+00A0; the default
+				// normalizer rewrites it to an ASCII space in the DOM text but not in the
+				// expected string, so match the rendered text verbatim instead.
+				normalizer: (text) => text,
+			}),
+		).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: /Model 1000/ })).not.toBeInTheDocument();
 	});
 
@@ -853,7 +860,7 @@ describe("AgentModelCombobox", () => {
 		await userEvent.type(search, "provider-1/model-99");
 
 		expect(screen.getByText("provider-1", { selector: "div" })).toBeInTheDocument();
-		expect(screen.getByText("Showing 1 of 1 matching models")).toBeInTheDocument();
+		expect(screen.getByText(`Showing ${(1).toLocaleString()} of ${(1).toLocaleString()} matching models`)).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("menuitem", { name: /Model 99/ }));
 		expect(onChange).toHaveBeenCalledWith("provider-1/model-99");
 	});
