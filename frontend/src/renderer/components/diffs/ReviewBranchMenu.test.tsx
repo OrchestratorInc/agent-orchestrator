@@ -134,6 +134,21 @@ describe("ReviewBranchMenu", () => {
 		expect(screen.getByRole("menuitem", { name: "No matching branches" })).toBeInTheDocument();
 	});
 
+	it("matches branch names without accent marks and keeps the original label and id", async () => {
+		const { props } = renderMenu({
+			rows: [
+				branchRow({ id: "local:main", name: "main", checkedOut: true, selected: true, updatedAt: minutesAgo(5) }),
+				branchRow({ id: "local:feat/café-bar", name: "feat/café-bar" }),
+			],
+		});
+		await openMenu();
+		await userEvent.type(screen.getByRole("searchbox", { name: "Search branches" }), "cafe-bar");
+		const rows = screen.getAllByRole("menuitemradio");
+		expect(rows.map((row) => row.textContent)).toEqual(["feat/café-barUpdated 2h ago"]);
+		await userEvent.click(rows[0]);
+		expect(props.onSelect).toHaveBeenCalledWith("local:feat/café-bar");
+	});
+
 	it("shows a cut-off branch name in full on hover, and only when it is cut off", async () => {
 		const longName = "origin/ao/dev/market-place-13/root-orchestrator";
 		// jsdom has no layout: a name wider than 20 characters overflows its row.

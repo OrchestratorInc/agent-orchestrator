@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { GitBranch, GitPullRequest } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { formatTimeCompact } from "../../lib/format-time";
+import { foldSearchText } from "../../lib/search-text";
 import { useTruncatedText } from "../../hooks/useTruncatedText";
 import { SettingsMenuTrigger } from "../settings/SettingsMenuTrigger";
 import {
@@ -89,9 +90,10 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 	};
 
 	const searchable = state === "ready" && rows.length > SEARCH_THRESHOLD;
-	const query = searchable ? search.trim().toLocaleLowerCase() : "";
+	const foldQuery = (text: string) => foldSearchText(text.toLocaleLowerCase());
+	const query = searchable ? foldQuery(search.trim()) : "";
 	const visibleRows = query
-		? rows.filter((row) => `${rowLabel(row)} ${row.prNumber ? `#${row.prNumber}` : ""}`.toLocaleLowerCase().includes(query))
+		? rows.filter((row) => foldQuery(`${rowLabel(row)} ${row.prNumber ? `#${row.prNumber}` : ""}`).includes(query))
 		: rows;
 	const selectedId = rows.find((row) => row.selected)?.id ?? "";
 	// A picked branch further down than the first page stays in reach without paging to it.

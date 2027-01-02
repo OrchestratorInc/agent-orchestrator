@@ -38,6 +38,12 @@ describe("branchOptions", () => {
 		expect(branchOptions(branches, "login", NOW).map((option) => option.id)).toEqual(["pr:https://x/pull/42"]);
 		expect(branchOptions(branches, "#42", NOW)).toHaveLength(1);
 	});
+
+	it("matches a branch name without its accent marks and keeps the original id and title", () => {
+		const options = branchOptions([row({ name: "feat/café-bar" })], "cafe-bar", NOW);
+		expect(options).toEqual([{ id: "branch:feat/café-bar", title: "feat/café-bar", detail: undefined }]);
+		expect(branchOptions([row({ name: "ΟΣᴬ" })], "ΟΣ", NOW).map((option) => option.id)).toEqual(["branch:ΟΣᴬ"]);
+	});
 });
 
 describe("changesOptions", () => {
