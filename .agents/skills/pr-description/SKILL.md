@@ -53,6 +53,9 @@ long notes with `<details>`.
 - Keep permanent tests only for a realistic gap in existing checks where a
   regression would warrant a hotfix or have serious consequences. Say what
   they protect and why, or “Tests kept: none”.
+- State the **Site impact**: the docs and orchestrator.inc pages this change
+  makes wrong, or `none`. `AGENTS.md`, "Docs and orchestrator.inc pages", says
+  what to list and who to tag.
 - Public PRs use only public context. Describe security fixes as hardening
   without exploit steps. Omit private links, session IDs and personal data.
   In private repos, link an existing restricted session only if safe for
