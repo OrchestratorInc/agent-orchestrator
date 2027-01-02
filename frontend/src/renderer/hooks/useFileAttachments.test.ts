@@ -369,7 +369,7 @@ describe("useFileAttachments", () => {
 			expect(result.current.attachments[0]).toMatchObject({ name: "huge.mov", bytes: 2048 * mb, file: huge });
 			expect(result.current.attachments[0]?.data).toBeUndefined();
 			expect(read).not.toHaveBeenCalled();
-			expect(result.current.toPayload()).toEqual([{ mimeType: "video/quicktime", data: "", file: huge }]);
+			expect(result.current.toPayload()).toEqual([{ mimeType: "video/quicktime", data: "", file: huge, name: "huge.mov" }]);
 		} finally {
 			read.mockRestore();
 		}
@@ -408,14 +408,15 @@ describe("useFileAttachments", () => {
 		const picked = file("clip.mov");
 		const pasted = file("paste.png");
 		Object.defineProperty(picked, "size", { value: 150 * mb });
-		Object.defineProperty(pasted, "size", { value: 30 * mb });
+		Object.defineProperty(pasted, "size", { value: 180 * mb });
 		const path = vi.spyOn(window.ao!.app, "getPathForFile").mockImplementation((item) => item === picked ? "/picked/clip.mov" : "");
 		const read = vi.spyOn(FileReader.prototype, "readAsDataURL");
 		try {
 			const { result } = renderHook(() => useFileAttachments({ maxAttachmentBytes: 150 * mb }));
 			await act(async () => { await result.current.addFiles([picked, pasted]); });
 			expect(result.current.attachments.map((entry) => entry.file)).toEqual([picked]);
-			expect(result.current.error).toBe("paste.png is 30 MB. The limit is 25 MB.");
+			expect(result.current.error).toBe("paste.png is 180 MB. The limit is 25 MB.");
+			expect((await result.current.toSettledPayload())[0]?.name).toBe("clip.mov");
 			expect(read).not.toHaveBeenCalled();
 		} finally {
 			path.mockRestore();

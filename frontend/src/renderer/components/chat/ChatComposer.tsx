@@ -4603,7 +4603,7 @@ export const ChatComposer = memo(function ChatComposer({
 								<ul className="contents" aria-label="Attached files">
 								{stripAttachments.map(({ file, path, preview, mediaUrl }) => {
 									const bytes = "bytes" in file ? file.bytes : undefined;
-									const skipPreview = cloudAttachments && bytes !== undefined && bytes > MAX_CLOUD_CP_BINARY_BYTES;
+									const skipPreview = (cloud || cloudAttachments || isCloudAttachmentReference(path)) && bytes !== undefined && bytes > MAX_CLOUD_CP_BINARY_BYTES;
 									const removeLabel = `Remove ${file.name}`;
 									const removeDisabled = controlsDisabled || queuedEditRecovery || draftMutationPending;
 									// Busy rather than disabled while another file attaches: it lasts a few frames,
@@ -4667,7 +4667,7 @@ export const ChatComposer = memo(function ChatComposer({
 											key={file.id}
 											name={file.name}
 											mimeType={file.mimeType}
-											file={cloudAttachments && file.file && file.file.size > MAX_CLOUD_CP_BINARY_BYTES ? undefined : file.file}
+											file={(cloud || cloudAttachments) && file.file && file.file.size > MAX_CLOUD_CP_BINARY_BYTES ? undefined : file.file}
 											statusLabel={statusLabel}
 											cancelLabel={cancelLabel}
 											onCancel={onCancel}

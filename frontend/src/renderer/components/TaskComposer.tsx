@@ -407,16 +407,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// so files uploaded into it before then are already where the agent reads them.
 	const [preparedSessionId, setPreparedSessionId] = useState("");
 	const requestRef = useRef<{ payload: string; id: string } | undefined>(undefined);
-	const {
-		attachments,
-		error: attachmentError,
-		addFiles,
-		remove: removeAttachment,
-		clear: clearAttachments,
-		getAttachments,
-		toSettledPayload,
-		hasPendingWork,
-	} = useFileAttachments();
 	// Cloud vs local is decided here and nowhere else: a cloud project routes task
 	// creation to the control plane (which provisions a sandbox), while a local
 	// project keeps the existing daemon flow untouched.
@@ -437,6 +427,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// settings: the control plane gives it a project of its own.
 	const isCloudStandalone = !hostId && projectId === CLOUD_STANDALONE_WORKSPACE_ID;
 	const isCloudProject = !hostId && (Boolean(cloudProject) || isCloudStandalone);
+	const {
+		attachments,
+		error: attachmentError,
+		addFiles,
+		remove: removeAttachment,
+		clear: clearAttachments,
+		getAttachments,
+		toSettledPayload,
+		hasPendingWork,
+	} = useFileAttachments({ maxAttachmentBytes: isCloudProject ? cloudOffering.maxAttachmentBytes : undefined });
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;

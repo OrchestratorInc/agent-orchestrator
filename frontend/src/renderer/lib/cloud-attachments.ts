@@ -83,7 +83,7 @@ export async function binaryRequest(
 		return await raceAbort(file ? aoBridge.cloudCp.requestBinary(request, file) : aoBridge.cloudCp.requestBinary(request), signal);
 	} catch (error) {
 		if (options.signal?.aborted) throw options.signal.reason ?? error;
-		if (guard.aborted || isAbort(error)) throw new Error("Orchestrator Cloud did not answer in time. Try again.");
+		if (guard.aborted || isAbort(error)) throw new AoError("CLOUD_ATTACHMENT_TIMEOUT", "Orchestrator Cloud did not answer in time. Try again.");
 		const message = (error instanceof Error ? error.message : String(error))
 			.replace(/^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/, "").trim();
 		if (/fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|network/i.test(message)) {
@@ -133,7 +133,7 @@ export async function uploadCloudAttachment(
 	} else {
 		if (source) {
 			const error = cloudSizeError(file.name, source.size, Infinity, source);
-			if (error) throw new Error(error);
+			if (error) throw new AoError("CLOUD_ATTACHMENT_TOO_LARGE", error);
 		}
 		const bytes = source ? new Uint8Array(await source.arrayBuffer()) : "bytes" in file ? file.bytes : base64Bytes(file.data);
 		response = await binaryRequest({

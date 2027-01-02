@@ -711,7 +711,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 
 	const toPayload = useCallback(
 		(): FileAttachmentPayload[] =>
-			attachments.flatMap(({ mimeType, data, file }) => attachmentPayload({ mimeType, data, file })),
+			attachments.flatMap(attachmentPayload),
 		[attachments],
 	);
 
@@ -724,7 +724,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		while (pendingReadsRef.current.size > 0) {
 			await Promise.allSettled(Array.from(pendingReadsRef.current));
 		}
-		return attachmentsRef.current.flatMap(({ mimeType, data, file }) => attachmentPayload({ mimeType, data, file }));
+		return attachmentsRef.current.flatMap(attachmentPayload);
 	}, []);
 	// Read from the same ref as toSettledPayload so a submit resumed after FileReader
 	// completion can cache staged paths without waiting for another React render.

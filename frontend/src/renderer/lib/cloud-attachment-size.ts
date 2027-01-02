@@ -7,10 +7,8 @@ export function diskFile(file?: Blob): file is File {
 }
 
 export function cloudSizeError(name: string, bytes: number, limit: number, file?: Blob): string | undefined {
-	if (bytes <= limit) {
-		if (bytes <= CLOUD_MAX_ATTACHMENT_BYTES || diskFile(file)) return;
-		limit = CLOUD_MAX_ATTACHMENT_BYTES;
-	}
+	if (limit > CLOUD_MAX_ATTACHMENT_BYTES && !diskFile(file)) limit = CLOUD_MAX_ATTACHMENT_BYTES;
+	if (bytes <= limit) return;
 	const unit = limit >= 1024 * 1024 ? 1024 * 1024 : 1;
 	const formatter = new Intl.NumberFormat(appI18n.language, {
 		style: "unit", unitDisplay: unit === 1 ? "long" : "short", unit: unit === 1 ? "byte" : "megabyte", maximumFractionDigits: 2,
