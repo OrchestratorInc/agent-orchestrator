@@ -67,7 +67,8 @@ type serveResult struct {
 	RunFile string `json:"runFile"`
 	DataDir string `json:"dataDir"`
 	// owner is the daemon's run-file owner, from the same read as PID.
-	owner string
+	owner       string
+	childExited bool
 }
 
 // startedProcess is a detached child the CLI launched. Exited delivers the
@@ -187,21 +188,14 @@ func (c *commandContext) serve(ctx context.Context, out, errOut io.Writer, opts 
 	if err != nil {
 		return nil, fmt.Errorf("start daemon: %w", err)
 	}
-	// Forward the child's one exit notification so both the readiness wait
-	// and the loser cleanup can observe it.
-	exited := make(chan error, 1)
-	childDone := make(chan struct{})
-	go func() {
-		e := <-child.Exited
-		close(childDone) // before the wait can see the exit
-		exited <- e
-	}()
-	res, err := c.waitServeReady(ctx, cfg, child.PID, exited, opts.timeout, false, nil)
+	res, err := c.waitServeReady(ctx, cfg, child.PID, child.Exited, opts.timeout, false, nil)
 	if res != nil && res.PID != child.PID {
 		// A concurrent serve won the start. Our child is waiting on the
 		// data-dir lock and would take over the moment the winner stops,
 		// so stop and reap it, unless it already exited.
-		stopLosingChild(child, childDone)
+		if !res.childExited {
+			stopLosingChild(child)
+		}
 		if err == nil {
 			err = c.checkDaemonLocalOnly(ctx, cfg, opts)
 		}
@@ -214,9 +208,9 @@ func (c *commandContext) serve(ctx context.Context, out, errOut io.Writer, opts 
 
 // stopLosingChild kills a started daemon that lost a concurrent start and
 // waits briefly for it to exit, so it cannot become a second daemon later.
-func stopLosingChild(child startedProcess, done <-chan struct{}) {
+func stopLosingChild(child startedProcess) {
 	select {
-	case <-done:
+	case <-child.Exited:
 		return // already gone
 	default:
 	}
@@ -225,7 +219,7 @@ func stopLosingChild(child startedProcess, done <-chan struct{}) {
 	}
 	_ = child.Kill()
 	select {
-	case <-done:
+	case <-child.Exited:
 	case <-time.After(5 * time.Second):
 	}
 }
@@ -644,6 +638,7 @@ func (c *commandContext) waitServeReady(ctx context.Context, cfg config.Config, 
 			// start; that winner serves this data dir just as well.
 			if st, err := c.inspectDaemon(ctx); err == nil && st.State == stateReady && checkDaemonDataDir(st, cfg.DataDir) == nil {
 				res := newServeResult(st, true)
+				res.childExited = true
 				return &res, nil
 			}
 			return nil, daemonExitedError(exitErr, cfg.DataDir, logPath)

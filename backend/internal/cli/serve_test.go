@@ -999,11 +999,11 @@ func TestServeForegroundFollowsBootingAppReplacement(t *testing.T) {
 
 // A child already known to have exited is neither killed nor waited for.
 func TestStopLosingChildSkipsExitedChild(t *testing.T) {
-	done := make(chan struct{})
-	close(done)
+	exited := make(chan error, 1)
+	exited <- errors.New("exit status 75")
 	killed := false
 	start := time.Now()
-	stopLosingChild(startedProcess{Kill: func() error { killed = true; return nil }}, done)
+	stopLosingChild(startedProcess{Exited: exited, Kill: func() error { killed = true; return nil }})
 	if killed || time.Since(start) > time.Second {
 		t.Fatalf("killed=%t after %s; want an immediate return", killed, time.Since(start))
 	}
