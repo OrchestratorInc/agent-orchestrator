@@ -405,7 +405,8 @@ func (m *Manager) createSubagentWorktree(ctx context.Context, in subagentLaunch,
 	defer m.acquireWorkspaceGate(in.record.ProjectID)()
 	ws, _, err := m.createForkWorkspace(ctx, &ports.SpawnFork{StartPoint: head}, ports.WorkspaceConfig{
 		ProjectID: in.record.ProjectID, SessionID: id, Kind: domain.KindWorker, SessionPrefix: sessionPrefix(in.project),
-		Branch: DefaultSpawnBranch(id, domain.KindWorker, sessionPrefix(in.project), domain.ProjectKindSingleRepo, m.dataDir),
+		Branch:  DefaultSpawnBranch(id, domain.KindWorker, sessionPrefix(in.project), domain.ProjectKindSingleRepo, m.dataDir),
+		BaseRef: head, StartRef: head,
 	})
 	if err != nil {
 		if ws.Path != "" {

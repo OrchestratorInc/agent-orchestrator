@@ -143,6 +143,9 @@ func TestIsolatedSubagentGetsAWorktreeAtItsParentsCommit(t *testing.T) {
 	if !ws.lastCfg.FreshBranch || ws.lastCfg.StartPoint != head {
 		t.Fatalf("worktree = %+v, want a new branch at %s", ws.lastCfg, head)
 	}
+	if ws.lastCfg.StartRef != head || ws.lastCfg.BaseRef != head {
+		t.Fatalf("worktree = %+v, want no default branch lookup", ws.lastCfg)
+	}
 	if launcher.started[0].WorkspacePath != got.Metadata.WorkspacePath {
 		t.Fatalf("chat started in %s", launcher.started[0].WorkspacePath)
 	}
