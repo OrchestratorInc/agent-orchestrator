@@ -524,6 +524,26 @@ describe("ChatWorkspace queued delete guard", () => {
 		}
 	});
 
+	it("leaves a press on anything but a queued row action alone", async () => {
+		const { rerender, chat, first, deleteSecond } = setupTwoQueuedMessages();
+		const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+		try {
+			dispatchPointerEvent(deleteSecond, "pointerdown", { ...point, pointerId: 1, detail: 0 });
+			dispatchPointerEvent(deleteSecond, "click", { ...point, pointerId: 1, detail: 1 });
+			rerender(chat([first]));
+			const row = screen.getByTestId("queued-message-queued-first");
+
+			// The row itself is not a queued row action, so the guard leaves it be.
+			const press = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: point.x, clientY: point.y });
+			expect(fireEvent(row, press)).toBe(true);
+			const click = new MouseEvent("click", { bubbles: true, cancelable: true, clientX: point.x, clientY: point.y, detail: 2 });
+			expect(fireEvent(row, click)).toBe(true);
+			await act(async () => {});
+		} finally {
+			now.mockRestore();
+		}
+	});
+
 	it("lets a press far from the delete point through and ends the guard", async () => {
 		const { onCancelQueuedTurn, rerender, chat, first, deleteSecond } = setupTwoQueuedMessages();
 		const now = vi.spyOn(performance, "now").mockReturnValue(1000);

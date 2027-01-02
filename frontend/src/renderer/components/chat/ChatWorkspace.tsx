@@ -9548,6 +9548,14 @@ function steerEchoArrived(item: ConversationItem, echo: SteerEcho): boolean {
 
 const QUEUED_DELETE_PRESS_GUARD_MS = 500;
 const QUEUED_DELETE_PRESS_GUARD_RADIUS = 4;
+// The controls a queued row can slide under the pointer: its delete and steer
+// buttons. Only those are swallowed, so the rest of the chat still answers a
+// press the moment a queued delete starts.
+const QUEUED_ROW_ACTION_SELECTOR = '[aria-label="Delete queued message"], [aria-label="Steer this queued message into the running turn"]';
+
+function isQueuedRowAction(target: EventTarget | null): boolean {
+	return target instanceof Element && Boolean(target.closest(QUEUED_ROW_ACTION_SELECTOR));
+}
 
 function useQueuedDeleteGuard() {
 	const pressPoint = useRef<{ x: number; y: number } | undefined>(undefined);
@@ -9581,7 +9589,7 @@ function useQueuedDeleteGuard() {
 		() => ({
 			onPointerDownCapture: (event: ReactPointerEvent<HTMLElement>) => {
 				suppressedPointers.current.delete(event.pointerId);
-				if (!activeAt(event.clientX, event.clientY)) return;
+				if (!activeAt(event.clientX, event.clientY) || !isQueuedRowAction(event.target)) return;
 				suppressedPointers.current.add(event.pointerId);
 				swallow(event);
 			},
@@ -9596,7 +9604,7 @@ function useQueuedDeleteGuard() {
 				}
 				// Keyboard activation has no pointer position. Do not let a guard
 				// from an earlier mouse press swallow it.
-				if (event.detail > 0 && activeAt(event.clientX, event.clientY)) {
+				if (event.detail > 0 && isQueuedRowAction(event.target) && activeAt(event.clientX, event.clientY)) {
 					swallow(event);
 					return;
 				}
