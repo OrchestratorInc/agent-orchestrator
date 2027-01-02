@@ -220,7 +220,10 @@ type Service struct {
 	mu                  sync.Mutex
 	// keysMu serializes changes to AO's provider keys and their OS user
 	// environment copies: saves, removals and the startup republication.
-	keysMu         sync.Mutex
+	keysMu sync.Mutex
+	// keyFilesMu covers a whole key save or removal in Continue's and Gemini's
+	// own files; it is taken before keysMu.
+	keyFilesMu     sync.Mutex
 	operations     map[string]*loginOperation
 	terminalStarts map[string]bool
 	// unclosedConnects holds, per harness, the hidden connect terminal that

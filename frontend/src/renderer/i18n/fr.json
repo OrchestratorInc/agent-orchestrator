@@ -6721,7 +6721,7 @@
 	"settings.apiKeys.rejected": "Le fournisseur a refusé cette clé.",
 	"settings.apiKeys.unreachable": "Impossible de joindre le fournisseur pour vérifier cette clé.",
 	"settings.apiKeys.savedWithdrawFailed": "Enregistrée, mais les apps hors d'AO peuvent encore voir cette clé jusqu'à votre déconnexion.",
-	"settings.apiKeys.removed": "Supprimée. Les copies qu'un agent a enregistrées dans ses propres réglages y restent.",
+	"settings.apiKeys.removed": "Supprimée. Les copies qu'un agent a enregistrées dans ses propres réglages peuvent y rester.",
 	"settings.apiKeys.removedWithdrawFailed": "Supprimée, mais les apps hors d'AO peuvent encore voir cette clé jusqu'à votre déconnexion.",
 	"settings.apiKeys.removeFailed": "Impossible de supprimer la clé.",
 	"settings.apiKeys.confirmRemove": "Confirmer la suppression",

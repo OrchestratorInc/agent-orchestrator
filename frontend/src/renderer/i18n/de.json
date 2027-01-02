@@ -6522,7 +6522,7 @@
 	"settings.apiKeys.rejected": "Der Anbieter hat diesen Schlüssel abgelehnt.",
 	"settings.apiKeys.unreachable": "Der Anbieter war zum Prüfen dieses Schlüssels nicht erreichbar.",
 	"settings.apiKeys.savedWithdrawFailed": "Gespeichert, aber Apps außerhalb von AO sehen diesen Schlüssel noch, bis du dich abmeldest.",
-	"settings.apiKeys.removed": "Entfernt. Kopien, die ein Agent in seinen eigenen Einstellungen gespeichert hat, bleiben dort.",
+	"settings.apiKeys.removed": "Entfernt. Kopien, die ein Agent in seinen eigenen Einstellungen gespeichert hat, bleiben möglicherweise dort.",
 	"settings.apiKeys.removedWithdrawFailed": "Entfernt, aber Apps außerhalb von AO sehen diesen Schlüssel noch, bis du dich abmeldest.",
 	"settings.apiKeys.removeFailed": "Der Schlüssel konnte nicht entfernt werden.",
 	"settings.apiKeys.confirmRemove": "Entfernen bestätigen",

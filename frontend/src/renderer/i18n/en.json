@@ -6412,7 +6412,7 @@
 	"settings.apiKeys.rejected": "The provider rejected this key.",
 	"settings.apiKeys.unreachable": "Couldn't reach the provider to check this key.",
 	"settings.apiKeys.savedWithdrawFailed": "Saved, but apps outside AO can still see this key until you log out.",
-	"settings.apiKeys.removed": "Removed. Copies an agent saved in its own settings stay there.",
+	"settings.apiKeys.removed": "Removed. Copies an agent saved in its own settings may stay there.",
 	"settings.apiKeys.removedWithdrawFailed": "Removed, but apps outside AO can still see this key until you log out.",
 	"settings.apiKeys.removeFailed": "Could not remove the key.",
 	"settings.apiKeys.confirmRemove": "Confirm remove",

@@ -408,8 +408,12 @@ func (s *Service) withdrawProviderKey(ctx context.Context, name, value string) (
 }
 
 // RemoveProviderKey deletes name and its companions from AO's store, this
-// daemon's environment, and the OS user environment when AO published it.
-// Copies a harness wrote into its own configuration are left in place.
+// daemon's environment, the OS user environment when AO published it, and the
+// files of Continue and Gemini when their own panel saved the key, including
+// an earlier key it replaced if AO noted that one. If one of those copies
+// cannot be cleared, the key stays saved and removal can be retried. Copies
+// other harnesses keep in their own configuration, and any value AO did not
+// write, are left in place.
 func (s *Service) RemoveProviderKey(ctx context.Context, name, expectedRevision string) (ProviderKey, error) {
 	if _, ok := providerKeyCatalog[name]; !ok {
 		return ProviderKey{}, unknownProviderKey(name)
@@ -430,6 +434,8 @@ func (s *Service) RemoveProviderKey(ctx context.Context, name, expectedRevision 
 // startup republication cannot publish a key again after it is removed. It
 // reports whether a withdrawal from the OS user environment failed.
 func (s *Service) removeProviderKey(ctx context.Context, name, expectedRevision string) (bool, error) {
+	s.keyFilesMu.Lock()
+	defer s.keyFilesMu.Unlock()
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	keys, err := providerkeys.Load(s.dataDir)
@@ -445,16 +451,23 @@ func (s *Service) removeProviderKey(ctx context.Context, name, expectedRevision 
 	}
 	withdrawFailed := false
 	for _, n := range append([]string{name}, companionVariables[name]...) {
+		if err := s.removeKeyCopies(ctx, n, keys[n]); err != nil {
+			return false, err
+		}
 		failed, err := s.withdrawProviderKey(ctx, n, keys[n])
 		if err != nil {
 			return false, err
 		}
 		withdrawFailed = withdrawFailed || failed
-		if err := providerkeys.Remove(ctx, s.dataDir, n); err != nil {
+		removeErr := providerkeys.Remove(ctx, s.dataDir, n)
+		// Put back what the user exported before AO replaced it, if anything,
+		// also when the key is gone but one of its records could not be written.
+		if left, err := providerkeys.Load(s.dataDir); removeErr == nil || err == nil && left[n] == "" {
+			_ = providerkeys.RestoreInherited(n)
+		}
+		if removeErr != nil {
 			return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The provider key could not be removed.")
 		}
-		// Put back what the user exported before AO replaced it, if anything.
-		_ = providerkeys.RestoreInherited(n)
 	}
 	return withdrawFailed, nil
 }

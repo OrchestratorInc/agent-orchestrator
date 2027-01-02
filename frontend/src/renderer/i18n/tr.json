@@ -6291,7 +6291,7 @@
 	"settings.apiKeys.rejected": "Sağlayıcı bu anahtarı reddetti.",
 	"settings.apiKeys.unreachable": "Bu anahtarı denetlemek için sağlayıcıya erişilemedi.",
 	"settings.apiKeys.savedWithdrawFailed": "Kaydedildi ancak siz oturumu kapatana kadar AO dışındaki uygulamalar bu anahtarı görmeye devam edebilir.",
-	"settings.apiKeys.removed": "Kaldırıldı. Bir aracının kendi ayarlarına kaydettiği kopyalar orada kalır.",
+	"settings.apiKeys.removed": "Kaldırıldı. Bir aracının kendi ayarlarına kaydettiği kopyalar orada kalabilir.",
 	"settings.apiKeys.removedWithdrawFailed": "Kaldırıldı ancak siz oturumu kapatana kadar AO dışındaki uygulamalar bu anahtarı görmeye devam edebilir.",
 	"settings.apiKeys.removeFailed": "Anahtar kaldırılamadı.",
 	"settings.apiKeys.confirmRemove": "Kaldırmayı onayla",

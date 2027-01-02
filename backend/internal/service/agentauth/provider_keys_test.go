@@ -543,3 +543,37 @@ func TestRemoveProviderKeyChecksExpectedRevision(t *testing.T) {
 		t.Fatalf("stored key after matching removal = %q, want empty", keys["COMMAND_CODE_API_KEY"])
 	}
 }
+
+type endsOnceKeyIsGone struct {
+	context.Context
+	dataDir, name string
+}
+
+func (c endsOnceKeyIsGone) Err() error {
+	if keys, err := providerkeys.Load(c.dataDir); err == nil && keys[c.name] == "" {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+func TestInterruptedRemovalDoesNotKeepTheKeyInTheDaemon(t *testing.T) {
+	stubDeviceEnvironment(t)
+	t.Setenv("XAI_API_KEY", "users-own")
+	dir := t.TempDir()
+	svc := NewWithAgentResolver(nil, nil, nil, dir)
+	if _, err := svc.SaveProviderKey(t.Context(), "XAI_API_KEY", "xai-secret", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RemoveProviderKey(endsOnceKeyIsGone{t.Context(), dir, "XAI_API_KEY"}, "XAI_API_KEY", ""); err == nil {
+		t.Fatal("reported an unfinished removal as done")
+	}
+	if got := os.Getenv("XAI_API_KEY"); got != "users-own" {
+		t.Fatalf("daemon still has %q after the key was deleted", got)
+	}
+	if _, err := svc.RemoveProviderKey(t.Context(), "XAI_API_KEY", ""); err != nil {
+		t.Fatalf("the removal could not be finished: %v", err)
+	}
+	if device, err := providerkeys.DeviceNames(dir); err != nil || device["XAI_API_KEY"] {
+		t.Fatalf("device marker stayed: %v, %v", device, err)
+	}
+}

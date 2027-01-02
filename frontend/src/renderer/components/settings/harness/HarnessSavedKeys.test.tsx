@@ -54,7 +54,7 @@ describe("HarnessSavedKeys", () => {
 		expect(onProviderKeysChanged).toHaveBeenCalled();
 		// The notice stays once the reloaded list no longer has the key.
 		rerender(<HarnessSavedKeys agentId="amp" hostId="host-1" providerKeys={[{ ...ampKey, configured: false }]} onProviderKeysChanged={onProviderKeysChanged} />);
-		expect(await screen.findByText("Removed. Copies an agent saved in its own settings stay there.")).toBeVisible();
+		expect(await screen.findByText("Removed. Copies an agent saved in its own settings may stay there.")).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
 	});
 

@@ -753,7 +753,7 @@ describe("HarnessLoginPanel", () => {
 			expect(removeProviderKey).not.toHaveBeenCalled();
 			await user.click(screen.getByRole("button", { name: "Confirm remove" }));
 			expect(removeProviderKey).toHaveBeenCalledWith("OPENAI_API_KEY", undefined);
-			expect(await screen.findByText("Removed. Copies an agent saved in its own settings stay there.")).toBeVisible();
+			expect(await screen.findByText("Removed. Copies an agent saved in its own settings may stay there.")).toBeVisible();
 			expect(onProviderKeysChanged).toHaveBeenCalled();
 		});
 
@@ -778,7 +778,7 @@ describe("HarnessLoginPanel", () => {
 			await user.click(await screen.findByRole("button", { name: "Remove" }));
 			await user.click(screen.getByRole("button", { name: "Confirm remove" }));
 			expect(removeProviderKey).toHaveBeenCalledWith("GEMINI_API_KEY", undefined);
-			expect(await screen.findByText("Removed. Copies an agent saved in its own settings stay there.")).toBeVisible();
+			expect(await screen.findByText("Removed. Copies an agent saved in its own settings may stay there.")).toBeVisible();
 			expect(onProviderKeysChanged).toHaveBeenCalled();
 		});
 

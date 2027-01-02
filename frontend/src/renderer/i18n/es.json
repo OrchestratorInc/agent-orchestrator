@@ -6721,7 +6721,7 @@
 	"settings.apiKeys.rejected": "El proveedor rechazó esta clave.",
 	"settings.apiKeys.unreachable": "No se pudo contactar con el proveedor para comprobar esta clave.",
 	"settings.apiKeys.savedWithdrawFailed": "Guardada, pero las apps fuera de AO pueden seguir viendo esta clave hasta que cierres sesión.",
-	"settings.apiKeys.removed": "Eliminada. Las copias que un agente guardó en su propia configuración se mantienen.",
+	"settings.apiKeys.removed": "Eliminada. Es posible que se mantengan las copias que un agente guardó en su propia configuración.",
 	"settings.apiKeys.removedWithdrawFailed": "Eliminada, pero las apps fuera de AO pueden seguir viendo esta clave hasta que cierres sesión.",
 	"settings.apiKeys.removeFailed": "No se pudo eliminar la clave.",
 	"settings.apiKeys.confirmRemove": "Confirmar eliminación",

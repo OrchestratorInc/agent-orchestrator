@@ -6837,7 +6837,7 @@
 	"settings.apiKeys.rejected": "Провайдер отклонил этот ключ.",
 	"settings.apiKeys.unreachable": "Не удалось связаться с провайдером для проверки ключа.",
 	"settings.apiKeys.savedWithdrawFailed": "Сохранено, но приложения вне AO будут видеть этот ключ, пока вы не выйдете из системы.",
-	"settings.apiKeys.removed": "Удалено. Копии, сохранённые агентом в его настройках, остаются там.",
+	"settings.apiKeys.removed": "Удалено. Копии, сохранённые агентом в его настройках, могут там остаться.",
 	"settings.apiKeys.removedWithdrawFailed": "Удалено, но приложения вне AO будут видеть этот ключ, пока вы не выйдете из системы.",
 	"settings.apiKeys.removeFailed": "Не удалось удалить ключ.",
 	"settings.apiKeys.confirmRemove": "Подтвердить удаление",

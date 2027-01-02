@@ -6721,7 +6721,7 @@
 	"settings.apiKeys.rejected": "O provedor recusou esta chave.",
 	"settings.apiKeys.unreachable": "Não foi possível contatar o provedor para verificar esta chave.",
 	"settings.apiKeys.savedWithdrawFailed": "Salva, mas apps fora do AO ainda podem ver esta chave até você sair da sessão.",
-	"settings.apiKeys.removed": "Removida. Cópias que um agente salvou nas próprias configurações continuam lá.",
+	"settings.apiKeys.removed": "Removida. Cópias que um agente salvou nas próprias configurações podem continuar lá.",
 	"settings.apiKeys.removedWithdrawFailed": "Removida, mas apps fora do AO ainda podem ver esta chave até você sair da sessão.",
 	"settings.apiKeys.removeFailed": "Não foi possível remover a chave.",
 	"settings.apiKeys.confirmRemove": "Confirmar remoção",
