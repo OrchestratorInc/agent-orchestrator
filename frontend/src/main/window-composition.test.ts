@@ -4,6 +4,7 @@ import { createWindowComposition } from "./window-composition";
 
 function setup(platform: NodeJS.Platform = "win32", allowShellDebugging = false, hasLivePageBelow?: () => boolean) {
 	let bounds = { x: 0, y: 0, width: 900, height: 640 };
+	let fullScreen = false;
 	let boundsChanged: (() => void) | undefined;
 	const addChildView = vi.fn();
 	const removeChildView = vi.fn();
@@ -26,6 +27,7 @@ function setup(platform: NodeJS.Platform = "win32", allowShellDebugging = false,
 			removeListener,
 		},
 		isDestroyed: () => false,
+		isFullScreen: () => fullScreen,
 	};
 	const FakeWebContentsView = vi.fn(function () {
 		return view;
@@ -50,6 +52,9 @@ function setup(platform: NodeJS.Platform = "win32", allowShellDebugging = false,
 		removeListener,
 		setBounds: (next: typeof bounds) => {
 			bounds = next;
+		},
+		setFullScreen: (next: boolean) => {
+			fullScreen = next;
 		},
 		view,
 	};
@@ -145,6 +150,24 @@ describe("createWindowComposition", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it.each([
+		{ platform: "win32", fullScreen: true, height: 639, follows: false },
+		{ platform: "win32", fullScreen: true, height: 638, follows: true },
+		{ platform: "win32", fullScreen: false, height: 639, follows: true },
+		{ platform: "darwin", fullScreen: true, height: 639, follows: true },
+	] as const)("keeps the shell's size only through the 1px trim of an inactive full-screen Windows window: %o", ({ platform, fullScreen, height, follows }) => {
+		const { emitBoundsChanged, setBounds, setFullScreen, view } = setup(platform);
+		setFullScreen(fullScreen);
+		view.setBounds.mockClear();
+
+		setBounds({ x: 0, y: 0, width: 900, height });
+		emitBoundsChanged();
+		setBounds({ x: 0, y: 0, width: 900, height: 640 });
+		emitBoundsChanged();
+
+		expect(view.setBounds.mock.calls.map(([rect]) => rect.height)).toEqual(follows ? [height, 640] : []);
 	});
 
 	it("resizes and disposes the explicit shell without recreating it", () => {

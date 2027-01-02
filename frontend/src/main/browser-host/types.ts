@@ -370,6 +370,8 @@ export type BrowserViewHostOptions = {
   isAgentBrowserUrl?: (url: string) => boolean;
   mainWindow: BrowserWindowLike;
   shellWebContents?: WebContents;
+  // The area panel bounds are measured in, when it can differ from the window's.
+  getShellBounds?: () => BrowserRect;
   emptyPageColor?: () => string;
   ipcMain: Pick<IpcMain, "handle" | "on" | "removeHandler" | "off">;
   shell: ShellLike;
