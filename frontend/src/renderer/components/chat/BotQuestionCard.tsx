@@ -1,6 +1,6 @@
-import { createContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { createContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUp, Check } from "@/components/app-icons";
+import { ArrowUp, Check, ChevronLeft, ChevronRight } from "@/components/app-icons";
 import { readChatElicitationDraft, type ChatDraftScope } from "../../lib/chat-drafts";
 import { cn } from "../../lib/utils";
 import { reviewOffer } from "../../lib/review-offer";
@@ -344,6 +344,29 @@ function PagerDots({ total, at }: { total: number; at: number }) {
 	);
 }
 
+/** Quiet arrows around the count, which page through a finished card. */
+function QuestionArrows({ total, at, onGo }: { total: number; at: number; onGo: (at: number) => void }) {
+	const { t } = useTranslation();
+	const previous = useRef<HTMLButtonElement>(null);
+	const next = useRef<HTMLButtonElement>(null);
+	// An arrow that reaches the end is disabled and would drop focus: hand it to the other one.
+	useLayoutEffect(() => {
+		if (at === total - 1 && document.activeElement === next.current) previous.current?.focus({ preventScroll: true });
+		if (at === 0 && document.activeElement === previous.current) next.current?.focus({ preventScroll: true });
+	}, [at, total]);
+	return (
+		<div className="flex items-center gap-0.5 tabular-nums">
+			<Button ref={previous} type="button" variant="quiet" size="icon-xs" disabled={at === 0} aria-label={t("bots.question.previousQuestion")} onClick={() => onGo(at - 1)}>
+				<ChevronLeft aria-hidden="true" className="size-icon-sm" />
+			</Button>
+			<span aria-live="polite" className="min-w-12 text-center">{t("bots.question.pager", { current: at + 1, total })}</span>
+			<Button ref={next} type="button" variant="quiet" size="icon-xs" disabled={at === total - 1} aria-label={t("bots.question.nextQuestion")} onClick={() => onGo(at + 1)}>
+				<ChevronRight aria-hidden="true" className="size-icon-sm" />
+			</Button>
+		</div>
+	);
+}
+
 /** The box in front of an option of a question that takes several picks: the shared checkbox's look, drawn (a button cannot hold a button). */
 export function PickBox({ checked }: { checked: boolean }) {
 	return (
@@ -428,13 +451,13 @@ export function AnsweredCard({ prompt, asked, options, picks, ending, createdAt,
 	multi?: boolean;
 	/** What Copy takes, when the card stands for more than its own question. */
 	copy?: string;
-	/** The card's bottom row, when it steps through several questions. */
+	/** The card's bottom row: how the question was settled, and the arrows when there are several. */
 	footer?: ReactNode;
 }) {
 	return (
 		<CardRow copy={copy ?? questionAsChecklist(prompt, options, picks, ending)} createdAt={createdAt}>
 		<div className="chat-question-card flex flex-col gap-1 p-1.5" data-history-question="" data-testid="bot-question-answered">
-			<div className="px-1.5 pb-1 pt-1"><AskedText asked={asked} /></div>
+			<div className="px-1.5 pb-1 pt-1"><AskedText key={prompt} asked={asked} /></div>
 			{picks.picked.length === 0 && picks.written.length === 0 && ending ? <p className="px-1.5 pb-1 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : (
 				<>
 					{/* An option is matched by its value; "(Recommended)" only helped while choosing. */}
@@ -478,31 +501,27 @@ export function AnsweredQuestions({ activity, harness, content, ending, answered
 	if (!questions) return null;
 	const shown = content ? questions : questions.slice(0, 1);
 	const question = shown[Math.min(at, shown.length - 1)]!;
-	const stepping = shown.length > 1;
+	const picks = cardPicks(question, content);
+	const answered = picks.picked.length + picks.written.length > 0;
 	return (
 		<section aria-label={t("bots.question.history")} className="flex min-w-0 flex-col gap-1" data-answered-questions="">
 			<AnsweredCard
-				key={question.name}
 				prompt={question.prompt}
 				asked={question.asked}
 				options={question.options}
-				picks={cardPicks(question, content)}
-				ending={content ? t("bots.question.skipped") : ending}
+				picks={picks}
+				ending={content ? undefined : ending}
 				createdAt={activity.createdAt}
 				multi={question.multi}
 				// One card is one message: Copy takes every question in it.
-				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), t("bots.question.skipped"))).join("\n\n") : undefined}
-				footer={stepping ? (
-					<div className="flex items-center justify-between gap-3 pt-2">
-						<span className="pl-1.5"><PagerDots total={shown.length} at={at} /></span>
-						<div className="flex items-center gap-1.5">
-							<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={at === 0} onClick={() => setAt(at - 1)}>
-								{t("bots.question.back")}
-							</Button>
-							<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={at >= shown.length - 1} onClick={() => setAt(at + 1)}>
-								{t("bots.question.next")}
-							</Button>
-						</div>
+				copy={content ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), t("bots.question.skipped"))).join("\n\n") : undefined}
+				footer={content ? (
+					<div className="flex items-center justify-between gap-3 pt-2 text-xs text-muted-foreground">
+						<span className="flex h-7 items-center gap-1 pl-1.5">
+							{answered ? <Check aria-hidden="true" className="size-icon-xs" /> : null}
+							{t(answered ? "bots.question.answered" : "bots.question.skipped")}
+						</span>
+						{shown.length > 1 ? <QuestionArrows total={shown.length} at={at} onGo={setAt} /> : null}
 					</div>
 				) : undefined}
 			/>

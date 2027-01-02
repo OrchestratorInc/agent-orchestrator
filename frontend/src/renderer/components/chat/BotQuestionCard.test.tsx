@@ -268,19 +268,21 @@ describe("AnsweredQuestions", () => {
 		// The other option stays listed beside the pick.
 		expect(screen.getByText("ao-landing")).toBeInTheDocument();
 		expect(screen.getByText("alpha").closest("[data-checked]")).not.toBeNull();
-		expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
-		fireEvent.click(screen.getByRole("button", { name: "Next" }));
+		expect(screen.getByRole("button", { name: "Previous question" })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "Next question" }));
 		expect(screen.getByText("And then?")).toBeInTheDocument();
 		expect(screen.getByText("ao-landing").closest("[data-checked]")).not.toBeNull();
 		expect(screen.getByText("alpha")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
-		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByRole("button", { name: "Next question" })).toBeDisabled();
+		expect(screen.getByText("2 of 2")).toBeInTheDocument();
+		expect(screen.getByText("Answered")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Previous question" }));
 		expect(screen.getByText("Which repo first?")).toBeInTheDocument();
 	});
 
-	it("has no Back or Next for a single question", () => {
+	it("has no arrows for a single question", () => {
 		render(<AnsweredQuestions activity={asked({ question_0: repo })} content={{ question_0: "alpha" }} ending="Cancelled" />);
-		expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Next question" })).toBeNull();
 	});
 });
 
