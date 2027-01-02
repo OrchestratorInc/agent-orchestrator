@@ -116,11 +116,14 @@ const HTML_ANCHOR_PATTERN = /<a\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/a>/g
 // from the API must pass through unchanged.
 const HTML_BLOCK_PATTERN = /<(?:p|ul|ol|li|div|h[1-6])(?:\s[^>]*)?>/i;
 
+// Takes the whole run of "<", so "<<b>script>" cannot leave a tag behind.
+const HTML_TAG_PATTERN = /(?<!<)<+[a-z/!?][^>]*>/gi;
+
 /** Rewrites an HTML anchor as a Markdown link; mentions and non-https links keep only their text. */
 function htmlAnchorToMarkdown(_match: string, attributes: string, inner: string): string {
 	// Escaped only once it becomes a link label: a mention such as
 	// "@dependabot[bot]" must stay intact for the attribution cleanup.
-	const text = inner.replace(/<[^>]*>/g, "").trim();
+	const text = inner.replace(HTML_TAG_PATTERN, "").trim();
 	const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attributes);
 	const url = (href?.[1] ?? href?.[2] ?? "").replace(/&amp;/gi, "&");
 	if (text === "" || text.startsWith("@") || !/^https:\/\/[^\s()]+$/.test(url)) return text;
@@ -134,9 +137,9 @@ function htmlAnchorToMarkdown(_match: string, attributes: string, inner: string)
  * a string or a per-version array, and for the GitHub provider it is the
  * release body rendered by releases.atom as HTML. Links, list items, bold and
  * code are rewritten as Markdown so the notes render the same as the release
- * body fetched from the API; every other tag is stripped rather than forwarded
- * so no call site can be tempted to inject it as markup. The result is
- * length-capped because a release body has no size limit.
+ * body fetched from the API; every other tag, encoded ones included, is stripped
+ * rather than forwarded so no call site can be tempted to inject it as markup.
+ * The result is length-capped because a release body has no size limit.
  */
 export function normalizeReleaseNotes(
 	notes: string | Array<{ version?: string; note?: string | null }> | null | undefined,
@@ -161,13 +164,14 @@ export function normalizeReleaseNotes(
 		// "<li>a</li><li>b</li>" does not collapse into "ab".
 		.replace(/<\/(p|div|li|ul|ol|h[1-6]|tr)>/gi, "\n")
 		.replace(/<br\s*\/?>/gi, "\n")
-		.replace(/<[^>]*>/g, "")
+		.replace(HTML_TAG_PATTERN, "")
 		.replace(/&nbsp;/gi, " ")
 		.replace(/&amp;/gi, "&")
-		.replace(/&lt;/gi, "<")
-		.replace(/&gt;/gi, ">")
+		.replace(/&(?:lt|#0*60|#x0*3c);/gi, "<")
+		.replace(/&(?:gt|#0*62|#x0*3e);/gi, ">")
 		.replace(/&quot;/gi, '"')
 		.replace(/&#39;/gi, "'")
+		.replace(HTML_TAG_PATTERN, "")
 		.replace(/[ \t]+/g, " ")
 		.replace(/\n{3,}/g, "\n\n")
 		.split("\n")
